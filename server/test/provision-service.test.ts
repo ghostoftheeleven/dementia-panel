@@ -250,9 +250,11 @@ describe('удаление контейнера (teardown)', () => {
     expect((await ProvisionService.teardown(own)).success).toBe(true);
     expect((await ProvisionService.teardown(foreign)).success).toBe(true);
 
-    expect(ssh.calls[0].command).toContain('docker rm -f amnezia-awg');
+    // Имя контейнера — недоверенное значение из вывода docker ps ноды: подставляется с shellQuote (инвариант 25);
+    // внутри внешнего sh -c кавычки перекрываются повторно — проверяем структуру, а не точное экранирование
+    expect(ssh.calls[0].command).toMatch(/docker rm -f '\\?''amnezia-awg'\\?''/);
     expect(ssh.calls[0].command).toContain('rm -rf /opt/amnezia/awg');
-    expect(ssh.calls[1].command).toContain('docker rm -f amnezia-awg2');
+    expect(ssh.calls[1].command).toMatch(/docker rm -f '\\?''amnezia-awg2'\\?''/);
     expect(ssh.calls[1].command).not.toContain('rm -rf /opt/amnezia');
     // Заглушка проверки доступности — своя у панели, удаляется в обоих случаях
     for (const call of ssh.calls) {

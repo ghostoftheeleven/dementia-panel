@@ -172,6 +172,31 @@ describe('Гостевой доступ (только просмотр)', () => 
       expect(text).not.toContain(subscriberToken);
       expect(text).not.toContain('ssh-secret');
       expect(servers.body[0]).not.toHaveProperty('ssh_password');
+      // Реквизиты SSH — разведданные о нодах, для просмотра не нужны
+      expect(servers.body[0]).not.toHaveProperty('ssh_user');
+      expect(servers.body[0]).not.toHaveProperty('ssh_port');
+      expect(servers.body[0]).not.toHaveProperty('host_key');
+    });
+
+    it('не получает фрагменты токенов и адреса партнёров', async () => {
+      const partner = await admin.api('/api/partners', 'POST', { name: 'Партнёр гостя', node_ids: [] });
+      expect(partner.status).toBe(201);
+      const partnerId = partner.body.partner.id;
+      db.prepare('UPDATE partners SET last_ip = ? WHERE id = ?').run('203.0.113.99', partnerId);
+
+      const partners = await asGuest('/api/partners');
+      expect(partners.status).toBe(200);
+      expect(partners.body[0]).not.toHaveProperty('token_hint');
+      expect(partners.body[0]).not.toHaveProperty('last_ip');
+      expect(JSON.stringify(partners.body)).not.toContain('203.0.113.99');
+
+      // Журнал аудита партнёра с IP-адресами гостю закрыт
+      expect((await asGuest(`/api/partners/${partnerId}/audit`)).status).toBe(403);
+      expect((await asGuest(`/api/partners/${partnerId}/clients`)).status).toBe(200);
+
+      // Администратор видит всё целиком
+      const full = await admin.api('/api/partners');
+      expect(full.body[0].token_hint).toBeTruthy();
     });
 
     it('администратор те же данные видит целиком (маскирование только для гостя)', async () => {
@@ -179,6 +204,9 @@ describe('Гостевой доступ (только просмотр)', () => 
       expect(subscribers.body[0].token).toBe(subscriberToken);
       const clients = await admin.api(`/api/servers/${serverId}/clients`);
       expect(clients.body[0].preshared_key).toBeTruthy();
+      const servers = await admin.api('/api/servers');
+      expect(servers.body[0].ssh_user).toBeTruthy();
+      expect(servers.body[0].ssh_port).toBeTruthy();
     });
 
     it('события входа и учётной записи гостю не показываются, остальные — да', async () => {

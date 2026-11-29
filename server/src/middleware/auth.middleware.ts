@@ -30,7 +30,7 @@ const GUEST_READABLE: RegExp[] = [
   /^\/api\/bridges$/,
   /^\/api\/events$/,
   /^\/api\/partners$/,
-  /^\/api\/partners\/\d+\/(clients|audit)$/,
+  /^\/api\/partners\/\d+\/clients$/,
   /^\/api\/remote-panels$/,
   /^\/api\/version$/,
 ];
@@ -39,6 +39,8 @@ const GUEST_READABLE: RegExp[] = [
 const GUEST_HIDDEN_FIELDS = new Set([
   'token', 'token_hash', 'preshared_key', 'client_private_key', 'server_private_key', 'client_uuid',
   'ssh_password', 'ssh_key', 'password', 'private_key', 'stub_token', 'cdn_key', 'cdn_cert',
+  // token_hint — верификатор фрагмента живого токена партнёра; last_ip/ssh_* — разведданные о нодах и партнёрах
+  'token_hint', 'last_ip', 'ssh_user', 'ssh_port', 'host_key',
 ]);
 
 function redactForGuest(value: unknown): unknown {

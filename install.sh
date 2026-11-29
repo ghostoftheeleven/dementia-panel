@@ -111,9 +111,17 @@ rand_chars() { # rand_chars ДЛИНА НАБОР — случайная стр�
 
 port_listeners() { # port_listeners ПОРТ — строки процессов, слушающих TCP-порт (пусто, если порт свободен)
   if command -v ss >/dev/null 2>&1; then
-    ss -ltnpH "sport = :$1" 2>/dev/null || true
+    # -H/--no-header появилась в iproute2 4.19: на Ubuntu 18.04/Debian 9 ss с ней падает молча — без заголовка
+    local out
+    out="$(ss -ltnpH "sport = :$1" 2>/dev/null)"
+    if [ -z "$out" ]; then
+      # Заголовок не мешает: номера порта в нём нет
+      out="$(ss -ltnp "sport = :$1" 2>/dev/null | tail -n +2)"
+    fi
+    printf '%s\n' "$out"
   elif command -v netstat >/dev/null 2>&1; then
-    netstat -ltnp 2>/dev/null | awk -v port=":$1" '$4 ~ port"$"' || true
+    # Адрес порта всегда в 4-й колонке, а перед номером — ':' : суффикс ":3001" не должен цеплять ":13001"
+    netstat -ltnp 2>/dev/null | awk -v port="$1" '{ n = split($4, a, ":"); if (a[n] == port) print }' || true
   fi
 }
 
@@ -350,7 +358,21 @@ fi
 if [ "$UPDATE" = true ] || [ "$RENAME_LEGACY" = true ]; then
   systemctl stop "$SERVICE" 2>/dev/null || true
   systemctl stop "$LEGACY_SERVICE" 2>/dev/null || true
+  # Служба остановлена: любой сбой ниже (npm ci, сборка, ошибка записи) не должен оставлять работающую панель
+  # выключенной. EXIT-ловушка поднимает её обратно, если сценарий прервался до успешной проверки здоровья
+  SERVICE_STOPPED=true
 fi
+
+restore_stopped_service() {
+  # Срабатывает при выходе до успешной проверки: версия кода может не собраться (обрыв сети, память) —
+  # лучше запущенная прежняя панель, чем простой VPN-управления до ручного вмешательства
+  if [ "${SERVICE_STOPPED:-false}" = true ] && [ "${PANEL_UP:-false}" != true ]; then
+    echo -e "${YELLOW}Установка прервана — поднимаю остановленную службу панели обратно...${NC}"
+    systemctl start "$SERVICE" 2>/dev/null || true
+  fi
+}
+# EXIT-ловушка в bash одна: обе проверки — восстановление службы и напоминание об учётных данных
+trap 'restore_stopped_service; print_pending_credentials' EXIT
 if [ "$RENAME_LEGACY" = true ]; then
   # Служба остановлена — каталог прежней установки переезжает; старый путь остаётся ссылкой (им пользуются скрипты и
   # процесс обновления из интерфейса прежней версии)
@@ -668,12 +690,17 @@ systemctl restart dementia.service
 # 7. Firewall Configuration
 echo -e "\n${CYAN}[6/7] Настройка сетевого экрана (Firewall)...${NC}"
 if command -v ufw >/dev/null 2>&1 && ufw status | grep -q "Status: active"; then
-  ufw allow "${PANEL_PORT}/tcp" >/dev/null 2>&1 || true
-  echo -e "${GREEN}✓ Порт ${PANEL_PORT}/tcp открыт в UFW.${NC}"
+  if ufw allow "${PANEL_PORT}/tcp" >/dev/null 2>&1; then
+    echo -e "${GREEN}✓ Порт ${PANEL_PORT}/tcp открыт в UFW.${NC}"
+  else
+    echo -e "${YELLOW}Не удалось открыть порт ${PANEL_PORT}/tcp в UFW — проверьте правила вручную (ufw status).${NC}"
+  fi
 elif command -v firewall-cmd >/dev/null 2>&1 && firewall-cmd --state >/dev/null 2>&1; then
-  firewall-cmd --permanent --add-port="${PANEL_PORT}/tcp" >/dev/null 2>&1 || true
-  firewall-cmd --reload >/dev/null 2>&1 || true
-  echo -e "${GREEN}✓ Порт ${PANEL_PORT}/tcp открыт в firewalld.${NC}"
+  if firewall-cmd --permanent --add-port="${PANEL_PORT}/tcp" >/dev/null 2>&1 && firewall-cmd --reload >/dev/null 2>&1; then
+    echo -e "${GREEN}✓ Порт ${PANEL_PORT}/tcp открыт в firewalld.${NC}"
+  else
+    echo -e "${YELLOW}Не удалось открыть порт ${PANEL_PORT}/tcp в firewalld — проверьте правила вручную.${NC}"
+  fi
 else
   echo "Активный фаервол не обнаружен — порт ${PANEL_PORT}/tcp открывать не требуется."
 fi

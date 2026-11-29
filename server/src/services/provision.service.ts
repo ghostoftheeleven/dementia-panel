@@ -120,12 +120,29 @@ const pendingSync = new Map<number, Promise<OperationResult>>();
 // То же для применения параметров: каждое применение перезапускает контейнер и рвёт туннели всех клиентов
 const pendingApply = new Map<number, Promise<OperationResult>>();
 const installing = new Set<number>();
+
 /**
- * Строка сервера, параметры которой заведомо работают на ноде (последнее успешное применение или состояние без needs_apply
- * перед первой правкой). По ней откатываются неудачные правки: несколько правок до применения объединяются в одно, и откат
- * к «прежнему» значению отдельного запроса вернул бы в БД значение, которого на ноде никогда не было (инвариант 28).
+ * Колонки, которые меняет применение на ноде и которые откатывает applyOrRollback. Только они попадают в базу отката —
+ * секреты (ssh_password, ключи сервера) в applied_baseline не нужны и не пишутся.
  */
-const appliedBaseline = new Map<number, Record<string, SqlValue>>();
+const BASELINE_COLUMNS = [
+  'awg_port', 'subnet',
+  'jc', 'jmin', 'jmax', 's1', 's2', 's3', 's4', 'h1', 'h2', 'h3', 'h4', 'i1', 'i2', 'i3', 'i4', 'i5',
+  'header_protection_key', 'awg_version', 'extra_params',
+  'reality_sni', 'reality_dest', 'reality_short_ids', 'xray_flow', 'xray_fingerprint', 'xray_transport', 'xhttp_path', 'xhttp_mode',
+] as const;
+
+/**
+ * База отката — колонки порта/подсети/параметров, которые заведомо работают на ноде (последнее успешное применение
+ * или состояние без needs_apply перед первой правкой). Хранится в БД (servers.applied_baseline, JSON): в памяти она
+ * терялась при перезапуске панели, и откат возвращал в БД значения, которых на ноде никогда не было (инвариант 28).
+ */
+function saveBaseline(server: ServerRow): void {
+  const snapshot: Record<string, SqlValue> = {};
+  const row = server as unknown as Record<string, SqlValue>;
+  for (const key of BASELINE_COLUMNS) snapshot[key] = row[key] ?? null;
+  db.prepare('UPDATE servers SET applied_baseline = ? WHERE id = ?').run(JSON.stringify(snapshot), server.id);
+}
 
 function loadServer(serverId: number): ServerRow {
   const server = db.prepare('SELECT * FROM servers WHERE id = ?').get(serverId) as ServerRow | undefined;
@@ -379,8 +396,6 @@ export class ProvisionService {
       throw new HttpError(423, 'Идёт перенос панели на другой сервер: результат сканирования не сохранён. Завершите или отмените перенос.');
     }
     const columns = paramsToColumns(parsed.params);
-    // Параметры берутся с ноды: прежняя база отката больше не соответствует ей
-    appliedBaseline.delete(server.id);
 
     let imported = 0;
     let skipped = 0;
@@ -398,6 +413,9 @@ export class ProvisionService {
         target.name, iface, target.confPath, target.tool, target.managedBy,
         server.id
       );
+
+      // Параметры взяты с ноды и уже записаны в БД: именно они — заведомо рабочая база для отката будущих правок
+      saveBaseline(db.prepare('SELECT * FROM servers WHERE id = ?').get(server.id) as unknown as ServerRow);
 
       const existing = db.prepare('SELECT client_public_key, client_ip FROM clients WHERE server_id = ?').all(server.id) as unknown as ClientEndpointProjection[];
       const knownKeys = new Set(existing.map((c) => c.client_public_key));
@@ -568,7 +586,7 @@ export class ProvisionService {
       `).run(pubKey, privKey, psk, PANEL_CONTAINER, PANEL_CONF, serverId);
 
       // После установки на ноде ровно то, что в БД: это новая база для отката неудачных правок
-      appliedBaseline.set(serverId, { ...(db.prepare('SELECT * FROM servers WHERE id = ?').get(serverId) as unknown as ServerRow) });
+      saveBaseline(db.prepare('SELECT * FROM servers WHERE id = ?').get(serverId) as unknown as ServerRow);
       await this.reapplyExtraPorts(serverId, log);
       log('\r\n=== AmneziaWG успешно установлен и готов к работе! ===\r\n');
       EventService.log('info', 'server.installed', `AmneziaWG установлен на ноде «${server.name}»`, { kind: 'server', id: serverId });
@@ -739,7 +757,8 @@ export class ProvisionService {
         serverId
       );
 
-      appliedBaseline.set(serverId, { ...(db.prepare('SELECT * FROM servers WHERE id = ?').get(serverId) as unknown as ServerRow) });
+      // На ноде ровно то, что в БД: новая база отката
+      saveBaseline(db.prepare('SELECT * FROM servers WHERE id = ?').get(serverId) as unknown as ServerRow);
       log('\r\n=== Xray (VLESS) успешно установлен и готов к работе! ===\r\n');
       EventService.log('info', 'server.installed', `Xray (VLESS) установлен на ноде «${server.name}»`, { kind: 'server', id: serverId });
       return { success: true };
@@ -915,7 +934,8 @@ export class ProvisionService {
         throw new Error(`Ошибка применения параметров: ${result.stderr.trim() || `код ${result.code}`}`);
       }
       db.prepare('UPDATE servers SET needs_apply = 0, needs_sync = 0, last_error = NULL WHERE id = ?').run(serverId);
-      appliedBaseline.set(serverId, { ...server });
+      // server прочитан из БД до применения — это и есть параметры, которые теперь заведомо работают на ноде
+      saveBaseline(server);
       await this.reapplyExtraPorts(serverId);
       return { success: true };
     } catch (err) {
@@ -953,7 +973,7 @@ export class ProvisionService {
         throw new Error(`Ошибка применения параметров: ${result.stderr.trim() || `код ${result.code}`}`);
       }
       db.prepare('UPDATE servers SET needs_apply = 0, needs_sync = 0, last_error = NULL WHERE id = ?').run(serverId);
-      appliedBaseline.set(serverId, { ...server });
+      saveBaseline(server);
       return { success: true };
     } catch (err) {
       const message = errorMessage(err);
@@ -964,12 +984,18 @@ export class ProvisionService {
 
   /** Запоминает работающие на ноде параметры перед первой правкой (если неприменённых изменений нет) */
   static noteAppliedBaseline(server: ServerRow): void {
-    if (!appliedBaseline.has(server.id) && !server.needs_apply) appliedBaseline.set(server.id, { ...server });
+    if (!server.applied_baseline && !server.needs_apply) saveBaseline(server);
   }
 
   /** Значения, к которым откатывать неудачное применение; undefined — неизвестно (тогда откат к значению запроса) */
   static appliedBaselineOf(serverId: number): Record<string, SqlValue> | undefined {
-    return appliedBaseline.get(serverId);
+    const row = db.prepare('SELECT applied_baseline FROM servers WHERE id = ?').get(serverId) as { applied_baseline: string | null } | undefined;
+    if (!row?.applied_baseline) return undefined;
+    try {
+      return JSON.parse(row.applied_baseline) as Record<string, SqlValue>;
+    } catch {
+      return undefined;
+    }
   }
 
   /**
@@ -998,7 +1024,7 @@ export class ProvisionService {
         // Заглушка проверки доступности удаляется вместе с AmneziaWG
         const result = await SshService.executeCommand(
           credentials,
-          `${SshService.sudo(credentials)}sh -c ${shellQuote(`docker rm -f ${c.name} >/dev/null 2>&1${cleanup}; ${stubRemoveScript()}; ${extraPortsRemoveScript()}; echo done`)}`,
+          `${SshService.sudo(credentials)}sh -c ${shellQuote(`docker rm -f ${shellQuote(c.name)} >/dev/null 2>&1${cleanup}; ${stubRemoveScript()}; ${extraPortsRemoveScript()}; echo done`)}`,
           { timeoutMs: 120000 }
         );
         if (result.code !== 0) throw new Error(result.stderr.trim() || `код ${result.code}`);

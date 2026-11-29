@@ -174,7 +174,10 @@ export class ExtraPortsService {
         const credentials = ProvisionService.getCredentials(server);
         const result = await SshService.executeCommand(
           credentials,
-          `${SshService.sudo(credentials)}sh -c ${shellQuote(healthScript(String(server.container_name), Number(server.awg_port)))}`,
+          // Правила построены для deployed_port ?? awg_port (rulesOf) — сверять надо с ним же, а не с awg_port:
+          // в окне смены порта (needs_apply сброшен, переприменение ещё не завершилось) иначе правила «не находятся»
+          // по новому порту и зря сбрасывается отметка — лишний цикл без выдачи портов в подписке
+          `${SshService.sudo(credentials)}sh -c ${shellQuote(healthScript(String(server.container_name), Number(server.deployed_port ?? server.awg_port)))}`,
           { timeoutMs: 30000 }
         );
         if (result.code !== 0) return;

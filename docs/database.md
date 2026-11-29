@@ -36,6 +36,8 @@ SQLite (`node:sqlite`, Node ≥ 22.13), файл `data/dementia.db`, режим 
 | v19 | Globalping в проверке из стран: `probe_results.gp_ok`, `gp_total`, `gp_eyeball` — см. [probes.md](probes.md) |
 | v20 | `bridge_links.cascade_port`, `cascade_secret` и `cascade_pending` — [каскад XHTTP](bridges.md#cascade) |
 | v21 | `provider_accounts` и `provider_reminders` — вкладка «Провайдеры» ([providers.md](providers.md)) |
+| v22 | Удаление избыточного индекса `idx_events_id` (`id` уже `INTEGER PRIMARY KEY`) |
+| v23 | `servers.applied_baseline` — JSON колонок порта/подсети/параметров, заведомо работающих на ноде: база отката неудачных правок переживает перезапуск панели (инвариант 28) |
 
 ## Таблицы
 
@@ -52,6 +54,7 @@ SQLite (`node:sqlite`, Node ≥ 22.13), файл `data/dementia.db`, режим 
 | `jc, jmin, jmax, s1, s2, s3, s4, h1..h4, i1..i5, header_protection_key, extra_params` | Параметры обфускации, см. [awg-protocol.md](awg-protocol.md). `h1..h4` — текст (число или диапазон) |
 | `status` | `uninstalled`, `installing`, `online`, `offline`, `error` |
 | `needs_sync`, `needs_apply` | Изменения ещё не доставлены на ноду (повторяются фоновым опросом) |
+| `applied_baseline` | JSON колонок порта/подсети/параметров, заведомо работающих на ноде (последнее успешное применение). По ним откатываются неудачные правки; секреты в снимок не входят. NULL — база ещё неизвестна (инвариант 28) |
 | `last_error`, `fail_count`, `last_seen` | Состояние опроса; 3 неудачи подряд → `offline` |
 | `container_name`, `iface`, `conf_path`, `awg_tool` | Где AmneziaWG на ноде (`amnezia-awg`/`awg0`/`/opt/amnezia/awg/awg0.conf`/`awg` у панели) |
 | `managed_by` | `dementia` — контейнер панели, `amnezia` — контейнер приложения Amnezia, `partner` — нода партнёра |

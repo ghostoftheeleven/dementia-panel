@@ -197,6 +197,31 @@ describe('резервный домен подписок', () => {
     expect((await api('/api/settings')).body.subscription_url).toBe('');
   });
 
+  it('смена домена удаляет записи прежнего и убирает его из сертификата, иначе старое имя резолвилось бы вечно', async () => {
+    setSetting('panel_origin_ip', PANEL_IP);
+    setSetting('cf_token', encryptSecret('cf-token'));
+    setSetting('ssl_email', 'admin@example.com');
+    bridgeRow({ panel_forward: 1 });
+    const cf = cloudflare();
+    vi.spyOn(SslService, 'issueLetsEncryptCloudflare').mockResolvedValue({ success: true });
+
+    const first = await api('/api/bridges/failover', 'POST', { domain: FAILOVER });
+    expect(first.status).toBe(200);
+    const oldRecords = [...cf.records.keys()];
+    expect(oldRecords.length).toBeGreaterThan(0);
+    expect(JSON.parse(getSetting('ssl_alt_names')!)).toEqual([FAILOVER]);
+
+    // Тот же мост и аккаунт, но новое имя: прежние записи должны быть удалены из Cloudflare,
+    // а старое имя — убрано из ssl_alt_names (иначе осталось бы в сертификате при продлениях)
+    const moved = await api('/api/bridges/failover', 'POST', { domain: 'new.example.com' });
+    expect(moved.status).toBe(200);
+    expect(getSetting('failover_domain')).toBe('new.example.com');
+    expect(JSON.parse(getSetting('ssl_alt_names')!)).toEqual(['new.example.com']);
+    for (const id of oldRecords) expect(cf.records.has(id)).toBe(false);
+    expect([...cf.records.values()].every((r) => r.name === 'new.example.com')).toBe(true);
+    expect(JSON.parse(getSetting('failover_records')!).length).not.toBe(0);
+  });
+
   it('при ошибке Cloudflare всё откатывается; чужие записи и домен панели не трогаются', async () => {
     setSetting('panel_origin_ip', PANEL_IP);
     setSetting('cf_token', encryptSecret('cf-token'));

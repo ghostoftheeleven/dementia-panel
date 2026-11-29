@@ -97,14 +97,26 @@ if ! command -v docker >/dev/null 2>&1; then
   else
     curl -fsSL https://get.docker.com | sh
   fi
-  systemctl enable --now docker
+  # На хостах без systemd (OpenVZ/LXC-шаблоны, WSL) systemctl нет или она не работает, а dockerd уже может быть запущен
+  if command -v systemctl >/dev/null 2>&1; then
+    systemctl enable --now docker </dev/null 2>/dev/null || echo "Предупреждение: systemctl enable --now docker завершился с ошибкой"
+  fi
+  if ! docker info >/dev/null 2>&1; then
+    echo "Ошибка: Docker установлен, но не запущен. На OpenVZ/LXC без systemd запустите dockerd вручную или выберите хостинг с KVM."
+    exit 1
+  fi
   echo "Docker успешно установлен!"
 else
   echo "Docker уже установлен: $(docker --version)"
 fi
 
 echo "[3/6] Загрузка официального образа Xray-core..."
-docker pull "$IMAGE_NAME"
+# Без таймаута зависший реестр держит pull дольше SSH-сессии панели, и процесс остаётся бесхозным на ноде
+if command -v timeout >/dev/null 2>&1; then
+  timeout -s TERM -k 30 1080 docker pull "$IMAGE_NAME"
+else
+  docker pull "$IMAGE_NAME"
+fi
 
 echo "[4/6] Подготовка конфигурации Xray-core..."
 mkdir -p "$XRAY_DIR"

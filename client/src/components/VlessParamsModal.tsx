@@ -205,7 +205,7 @@ export function VlessParamsModal({ server, onClose, onUpdated }: VlessParamsModa
                         </div>
                         <div className="flex items-center gap-2">
                           <span
-                            className={`px-1.5 py-0.5 rounded text-[11px] font-medium ${
+                            className={`px-1.5 py-0.5 rounded text-xs font-medium ${
                               c.suitable ? 'bg-ok-soft text-ok' : 'bg-bad-soft text-bad'
                             }`}
                           >

@@ -41,7 +41,8 @@ function errorMessage(err: unknown): string {
  */
 export function serializeServer(s: ServerRow & { client_count?: number; active_client_count?: number }) {
   if (!s) return s;
-  // cdn_key — приватный ключ сертификата входа через CDN, cdn_cert не нужен интерфейсу (инвариант 1)
+  // cdn_key — приватный ключ сертификата входа через CDN, cdn_cert не нужен интерфейсу (инвариант 1);
+  // applied_baseline — служебная база отката, интерфейсу не нужна
   const {
     ssh_password,
     ssh_key,
@@ -50,6 +51,7 @@ export function serializeServer(s: ServerRow & { client_count?: number; active_c
     extra_params: _extraParams,
     cdn_key,
     cdn_cert,
+    applied_baseline: _appliedBaseline,
     ...rest
   } = s;
   const params = paramsFromRow(s);

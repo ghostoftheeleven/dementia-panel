@@ -1,4 +1,7 @@
 import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import { dataDir } from '../config.js';
 import { db, transaction, getSetting, setSetting } from '../db/index.js';
 import type { AdminRow, SessionRow } from '../db/types.js';
 import { encryptSecret, decryptSecret } from './secrets.service.js';
@@ -102,10 +105,26 @@ export class AuthService {
     db.prepare('INSERT INTO admins (username, password_hash, salt) VALUES (?, ?, ?)').run(user, hash, salt);
 
     if (generated) {
-      console.log('==================================================================');
-      console.log(`[AUTH] Создан администратор. Логин: ${user}  Пароль: ${pass}`);
-      console.log('[AUTH] Сохраните их: пароль больше показан не будет (новый выдаёт: node dist/cli/reset-admin.js).');
-      console.log('==================================================================');
+      // Пароль не должен оставаться в журнале процесса (инвариант 27): journald и сборщики логов хранят его годами.
+      // В терминале (ручной первый запуск) — показываем один раз; службой — пишем в файл с правами 600 рядом с БД
+      if (process.stdout.isTTY) {
+        console.log('==================================================================');
+        console.log(`[AUTH] Создан администратор. Логин: ${user}  Пароль: ${pass}`);
+        console.log('[AUTH] Сохраните их: пароль больше показан не будет (новый выдаёт: node dist/cli/reset-admin.js).');
+        console.log('==================================================================');
+      } else {
+        try {
+          const file = path.join(dataDir, 'initial-credentials.txt');
+          fs.writeFileSync(file, `Логин: ${user}\nПароль: ${pass}\nУдалите этот файл после первого входа.\n`, { mode: 0o600 });
+          console.log(`[AUTH] Создан администратор "${user}". Логин и пароль — в файле ${file} (доступен только root); новый пароль: node dist/cli/reset-admin.js`);
+        } catch {
+          // data/ недоступен для записи — лучше один раз в журнал, чем невозможность войти вообще
+          console.log('==================================================================');
+          console.log(`[AUTH] Создан администратор. Логин: ${user}  Пароль: ${pass}`);
+          console.log('[AUTH] Сохраните их: пароль больше показан не будет (новый выдаёт: node dist/cli/reset-admin.js).');
+          console.log('==================================================================');
+        }
+      }
     } else {
       console.log(`[AUTH] Создан администратор "${user}" (пароль из PANEL_PASSWORD)`);
     }

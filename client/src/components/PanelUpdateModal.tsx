@@ -1,5 +1,4 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
 import { X, ArrowUpCircle, Loader2, CheckCircle2, AlertTriangle, ExternalLink, RotateCcw, Terminal } from 'lucide-react';
 import type { PanelUpdateStatus, VersionInfo } from '../types';
 import { api } from '../api';
@@ -89,8 +88,9 @@ export const PanelUpdateModal: React.FC<PanelUpdateModalProps> = ({ info, onClos
   const canClose = !running;
   const showResult = status && !running && status.state !== 'idle' && (status.to === info.latest || status.state !== 'success');
 
-  return createPortal(
-    <ModalShell label="Обновление панели" onClose={onClose}>
+  // Портал даёт сам ModalShell: вложенный createPortal дублирует его
+  return (
+    <ModalShell label="Обновление панели" onClose={onClose} closeOnEsc={canClose}>
       <div className="bg-card border border-line rounded-2xl w-full max-w-xl shadow-pop overflow-hidden flex flex-col max-h-[90vh]">
         <div className="flex items-center justify-between px-6 py-4 border-b border-line bg-card">
           <div className="flex items-center gap-2">
@@ -255,7 +255,6 @@ export const PanelUpdateModal: React.FC<PanelUpdateModalProps> = ({ info, onClos
           </div>
         )}
       </div>
-    </ModalShell>,
-    document.body
+    </ModalShell>
   );
 };

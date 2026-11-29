@@ -1,7 +1,8 @@
 export const cardClass = 'bg-card border border-line rounded-2xl p-6 shadow-pop space-y-4';
 export const inputClass =
   'w-full bg-paper border border-line rounded-xl px-3.5 py-2 text-ink placeholder-faint focus:outline-none focus:border-brand transition text-sm';
-export const iconButton = 'p-1.5 text-muted hover:bg-soft rounded-lg transition border border-line';
+/** Кнопки-иконки: на телефоне цель нажатия не меньше 40 px, поэтому padding крупнее компактного десктопного */
+export const iconButton = 'p-2.5 text-muted hover:bg-soft rounded-lg transition border border-line';
 
 export const AUDIT_LABELS: Record<string, string> = {
   created: 'Доступ создан',

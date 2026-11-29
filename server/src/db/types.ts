@@ -118,6 +118,8 @@ export interface ServerRow {
   extra_ports: string | null;
   extra_ports_hash: string | null;
   extra_ports_error: string | null;
+  /** JSON колонок порта/подсети/параметров, заведомо работающих на ноде — база отката неудачных правок (инвариант 28) */
+  applied_baseline: string | null;
   created_at: string;
 }
 

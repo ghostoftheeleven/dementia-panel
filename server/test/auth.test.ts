@@ -75,17 +75,28 @@ describe('случайные учётные данные администрат�
 });
 
 describe('администратор при первом запуске без PANEL_USER и PANEL_PASSWORD', () => {
-  it('получает случайные логин и пароль, которые выводятся в журнал один раз и подходят для входа', async () => {
+  it('без терминала получает логин и пароль файлам с правами 600, а не в журнале; они подходят для входа', async () => {
     const { vi } = await import('vitest');
+    const fs = await import('node:fs');
+    const path = await import('node:path');
+    const { dataDir } = await import('../src/config.js');
+    const file = path.join(dataDir, 'initial-credentials.txt');
     db.exec('DELETE FROM sessions; DELETE FROM admins;');
+    fs.rmSync(file, { force: true });
     const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    // stdout тестов — не TTY, как и у службы systemd: учётные данные не должны попасть в журнал (инвариант 27)
+    expect(process.stdout.isTTY).toBeFalsy();
 
     AuthService.ensureDefaultAdmin(undefined, undefined);
 
     const printed = log.mock.calls.map((call) => String(call[0])).join('\n');
-    const [, login, password] = /Логин: (\S+)\s+Пароль: (\S+)/.exec(printed)!;
+    expect(printed).toContain('initial-credentials.txt');
+    const content = fs.readFileSync(file, 'utf-8');
+    const [, login, password] = /Логин: (\S+)\s+Пароль: (\S+)/.exec(content)!;
     expect(login).toMatch(/^[a-z][a-z0-9]{9}$/);
     expect(password).toMatch(/^[A-Za-z0-9]{20}$/);
+    // Пароль в журнал не попадает даже как часть других строк
+    expect(printed).not.toContain(password);
     expect(AuthService.login(login, password)).not.toBeNull();
     expect(AuthService.login('admin', 'admin')).toBeNull();
 
@@ -95,5 +106,6 @@ describe('администратор при первом запуске без P
     expect(log).not.toHaveBeenCalled();
     expect((db.prepare('SELECT COUNT(*) AS c FROM admins').get() as any).c).toBe(1);
     log.mockRestore();
+    fs.rmSync(file, { force: true });
   });
 });

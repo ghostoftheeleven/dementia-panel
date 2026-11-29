@@ -15,7 +15,8 @@ interface SubscriptionPage {
 }
 
 function escapeHtml(value: string): string {
-  return value.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
+  // Кавычки тоже: значения подставляются в атрибуты (href="…", value="…") — защита вглубь
+  return value.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;').replaceAll("'", '&#39;');
 }
 
 function formatTraffic(bytes: number): string {

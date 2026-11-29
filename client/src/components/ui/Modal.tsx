@@ -22,14 +22,21 @@ interface ModalShellProps {
    * в меню нечего потерять, а у обычных окон с формами закрытие по фону не принято (AGENTS.md).
    */
   variant?: 'center' | 'drawer';
+  /**
+   * Закрывать ли окно по Esc (по умолчанию — да). Выключайте, пока идёт необратимый процесс,
+   * который нельзя прервать закрытием окна (обновление панели), — тогда и кнопку закрытия прячьте/блокируйте.
+   */
+  closeOnEsc?: boolean;
   children: React.ReactNode;
 }
 
-export const ModalShell: React.FC<ModalShellProps> = ({ label, onClose, elevated = false, variant = 'center', children }) => {
+export const ModalShell: React.FC<ModalShellProps> = ({ label, onClose, elevated = false, variant = 'center', closeOnEsc = true, children }) => {
   const ref = useRef<HTMLDivElement>(null);
   const onCloseRef = useRef(onClose);
+  const closeOnEscRef = useRef(closeOnEsc);
   useEffect(() => {
     onCloseRef.current = onClose;
+    closeOnEscRef.current = closeOnEsc;
   });
 
   useEffect(() => {
@@ -50,7 +57,7 @@ export const ModalShell: React.FC<ModalShellProps> = ({ label, onClose, elevated
       if (stack[stack.length - 1] !== id) return;
       if (e.key === 'Escape') {
         e.stopPropagation();
-        onCloseRef.current();
+        if (closeOnEscRef.current) onCloseRef.current();
         return;
       }
       if (e.key !== 'Tab' || !root) return;

@@ -436,7 +436,8 @@ describe('удаление ноды (teardown)', () => {
     expect(res.success).toBe(true);
 
     const cmd = ssh.calls[0].command;
-    expect(cmd).toContain('docker rm -f amnezia-awg');
+    // Имя контейнера экранируется shellQuote (инвариант 25) — структурная проверка, а не точное экранирование
+    expect(cmd).toMatch(/docker rm -f '\\?''amnezia-awg'\\?''/);
     expect(cmd).toContain('/opt/amnezia/awg');
     expect(cmd).toContain('dementia-probe');
   });

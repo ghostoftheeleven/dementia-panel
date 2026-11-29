@@ -72,6 +72,26 @@ describe('ModalShell', () => {
     expect(document.body.style.overflow).not.toBe('hidden');
   });
 
+  it('closeOnEsc={false} не даёт Esc закрыть окно, а после снятия запрета — закрывает', () => {
+    const onClose = vi.fn();
+    const { rerender } = render(
+      <ModalShell label="обновление" onClose={onClose} closeOnEsc={false}>
+        <button>внутри</button>
+      </ModalShell>
+    );
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(onClose).not.toHaveBeenCalled();
+    expect(screen.getByRole('dialog', { name: 'обновление' })).toBeInTheDocument();
+
+    rerender(
+      <ModalShell label="обновление" onClose={onClose} closeOnEsc>
+        <button>внутри</button>
+      </ModalShell>
+    );
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
   it('Esc закрывает только верхнее из окон (открытое позже)', () => {
     const outer = vi.fn();
     const inner = vi.fn();

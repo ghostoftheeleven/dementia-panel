@@ -31,6 +31,19 @@ if [ "$EUID" -ne 0 ]; then
   exit 1
 fi
 
+# Контейнер приложения AmneziaVPN тоже называется amnezia-awg, а его конфигурация и клиенты — внутри него (инвариант 26).
+# Панель проверяет это до отправки скрипта, но и сам скрипт не должен удалять чужой контейнер, если его запустят
+# в обход панели: свой контейнер опознаётся по метке demension.env И монтированию каталога хоста ровно в /opt/amnezia/awg
+if command -v docker >/dev/null 2>&1 && docker ps -a --format '{{.Names}}' 2>/dev/null | grep -Fxq "$CONTAINER_NAME"; then
+  MOUNT_SRC="$(docker inspect -f '{{range .Mounts}}{{if eq .Destination "/opt/amnezia/awg"}}{{.Source}}{{end}}{{end}}' "$CONTAINER_NAME" 2>/dev/null || true)"
+  if [ ! -f "$AWG_DIR/demension.env" ] || [ "$MOUNT_SRC" != "$AWG_DIR" ]; then
+    echo "Ошибка: контейнер $CONTAINER_NAME уже существует, но не похож на контейнер панели (нет метки $AWG_DIR/demension.env"
+    echo "и/или монтирования $AWG_DIR) — это может быть контейнер приложения AmneziaVPN с чужими клиентами внутри."
+    echo "Установка отменена до любых изменений. Подключите сервер сканированием или разберитесь с контейнером вручную."
+    exit 1
+  fi
+fi
+
 # Detect package manager
 if command -v apt-get >/dev/null 2>&1; then
   PM="apt"
@@ -81,7 +94,14 @@ if ! command -v docker >/dev/null 2>&1; then
   else
     curl -fsSL https://get.docker.com | sh
   fi
-  systemctl enable --now docker
+  # На хостах без systemd (OpenVZ/LXC-шаблоны, WSL) systemctl нет или она не работает, а dockerd уже может быть запущен
+  if command -v systemctl >/dev/null 2>&1; then
+    systemctl enable --now docker </dev/null 2>/dev/null || echo "Предупреждение: systemctl enable --now docker завершился с ошибкой"
+  fi
+  if ! docker info >/dev/null 2>&1; then
+    echo "Ошибка: Docker установлен, но не запущен. На OpenVZ/LXC без systemd запустите dockerd вручную или выберите хостинг с KVM."
+    exit 1
+  fi
   echo "Docker успешно установлен!"
 else
   echo "Docker уже установлен: $(docker --version)"
@@ -97,7 +117,12 @@ chmod 644 /etc/sysctl.d/99-amneziawg.conf
 sysctl -p /etc/sysctl.d/99-amneziawg.conf >/dev/null 2>&1 || true
 
 echo "[4/7] Загрузка официального образа AmneziaWG..."
-docker pull "$IMAGE_NAME"
+# Без таймаута зависший реестр держит pull дольше SSH-сессии панели, и процесс остаётся бесхозным на ноде
+if command -v timeout >/dev/null 2>&1; then
+  timeout -s TERM -k 30 1080 docker pull "$IMAGE_NAME"
+else
+  docker pull "$IMAGE_NAME"
+fi
 
 echo "[5/7] Подготовка конфигурации AmneziaWG..."
 mkdir -p "$AWG_DIR"

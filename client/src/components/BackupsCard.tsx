@@ -2,10 +2,12 @@ import React, { useEffect, useState } from 'react';
 import { CloudDownload, DatabaseBackup, KeyRound, Loader2, Play, Save, Trash2 } from 'lucide-react';
 import { api } from '../api';
 import type { BackupSettings, RemoteBackup } from '../types';
+import { useFeedback } from './ui/feedback-context';
 
 const input = 'w-full bg-paper border border-line rounded-xl px-3 py-2 text-sm text-ink';
 
 export const BackupsCard: React.FC = () => {
+  const { confirm } = useFeedback();
   const [form, setForm] = useState<BackupSettings | null>(null);
   const [secrets, setSecrets] = useState({ yandex_password: '', google_client_secret: '', google_refresh_token: '' });
   const [files, setFiles] = useState<RemoteBackup[]>([]);
@@ -33,6 +35,19 @@ export const BackupsCard: React.FC = () => {
     setForm(saved); setSecrets({ yandex_password: '', google_client_secret: '', google_refresh_token: '' });
     setMessage({ ok: true, text: 'Настройки резервных копий сохранены' });
   });
+
+  /** Удаление копии необратимо: без архива восстановить панель нечем, поэтому спрашиваем подтверждение */
+  const removeFile = async (file: RemoteBackup) => {
+    if (!(await confirm({
+      message: `Удалить резервную копию «${file.name}» из хранилища? Действие необратимо: без неё данные панели не восстановить.`,
+      danger: true,
+      confirmLabel: 'Удалить',
+    }))) return;
+    await action(async () => {
+      await api.deleteBackup(file.id);
+      await loadFiles();
+    });
+  };
 
   return (
     <section className="bg-card border border-line rounded-2xl p-6 space-y-5">
@@ -62,7 +77,18 @@ export const BackupsCard: React.FC = () => {
 
       <div className="border-t border-line pt-4 space-y-2">
         <div className="flex items-center justify-between"><h4 className="text-sm font-semibold text-ink">Удалённые копии</h4><button onClick={() => void loadFiles()} className="text-xs text-muted hover:text-ink">Обновить</button></div>
-        {files.map((file) => <div key={file.id} className="flex items-center gap-3 bg-paper rounded-xl px-3 py-2 text-xs"><span className="flex-1 truncate text-ink">{file.name}</span><span className="text-muted">{Math.ceil(file.size / 1024)} КБ</span><button title="Скачать" onClick={() => action(() => api.downloadBackup(file.id, file.name))} className="text-info"><CloudDownload className="w-4 h-4" /></button><button title="Удалить" onClick={() => action(async () => { await api.deleteBackup(file.id); await loadFiles(); })} className="text-bad"><Trash2 className="w-4 h-4" /></button></div>)}
+        {files.map((file) => (
+          <div key={file.id} className="flex items-center gap-3 bg-paper rounded-xl px-3 py-2 text-xs">
+            <span className="flex-1 truncate text-ink">{file.name}</span>
+            <span className="text-muted">{Math.ceil(file.size / 1024)} КБ</span>
+            <button title="Скачать" aria-label={`Скачать копию ${file.name}`} onClick={() => action(() => api.downloadBackup(file.id, file.name))} className="p-1.5 rounded-lg text-info hover:bg-soft transition">
+              <CloudDownload className="w-4 h-4" />
+            </button>
+            <button title="Удалить" aria-label={`Удалить копию ${file.name}`} onClick={() => void removeFile(file)} className="p-1.5 rounded-lg text-bad hover:bg-bad-soft transition">
+              <Trash2 className="w-4 h-4" />
+            </button>
+          </div>
+        ))}
         {files.length === 0 && <p className="text-xs text-faint">Список появится после подключения хранилища.</p>}
       </div>
 

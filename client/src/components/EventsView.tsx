@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { AlertTriangle, ChevronLeft, ChevronRight, Info, RefreshCw, XCircle } from 'lucide-react';
 import { api } from '../api';
 import type { EventLevel, EventsPage } from '../types';
@@ -12,14 +12,24 @@ export const EventsView: React.FC = () => {
   const [offset, setOffset] = useState(0);
   const [page, setPage] = useState<EventsPage>({ items: [], total: 0 });
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
   const limit = 50;
+  // Номер последнего запроса: ответ на быстро сменённый фильтр/страницу не должен перезаписать актуальный
+  const requestRef = useRef(0);
 
   const load = useCallback(async () => {
+    const requestId = ++requestRef.current;
     setLoading(true);
     try {
-      setPage(await api.getEvents({ level: level || undefined, limit, offset }));
+      const data = await api.getEvents({ level: level || undefined, limit, offset });
+      if (requestId === requestRef.current) {
+        setPage(data);
+        setError(null);
+      }
+    } catch (err: any) {
+      if (requestId === requestRef.current) setError(err.message || 'Не удалось загрузить события');
     } finally {
-      setLoading(false);
+      if (requestId === requestRef.current) setLoading(false);
     }
   }, [level, offset]);
 
@@ -43,6 +53,16 @@ export const EventsView: React.FC = () => {
         </div>
       </div>
 
+      {error && (
+        <div role="alert" className="flex flex-wrap items-center gap-2 p-3 rounded-xl bg-bad-soft border border-line text-xs text-bad">
+          <AlertTriangle className="w-4 h-4 shrink-0" />
+          <span className="flex-1 min-w-0 break-words">{error}</span>
+          <button onClick={() => void load()} className="px-3 py-1.5 rounded-lg bg-soft text-ink text-xs font-medium hover:bg-soft-2 transition">
+            Повторить
+          </button>
+        </div>
+      )}
+
       <div className="divide-y divide-line border-y border-line">
         {page.items.map((event) => {
           const Icon = icons[event.level];
@@ -61,7 +81,7 @@ export const EventsView: React.FC = () => {
             </div>
           );
         })}
-        {!loading && page.items.length === 0 && <div className="py-12 text-center text-sm text-muted">Событий пока нет</div>}
+        {!loading && page.items.length === 0 && <div className="py-12 text-center text-sm text-muted">{error ? 'События не загрузились' : 'Событий пока нет'}</div>}
       </div>
 
       <div className="flex items-center justify-between text-sm text-muted">

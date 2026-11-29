@@ -35,8 +35,12 @@
    `AWG_PORT`, `AWG_NETWORK` (адрес сети для NAT), `AWG_IMAGE` (`amneziavpn/amneziawg-go:latest`),
    `REPLACE_CONTAINER` (имя чужого контейнера, который нужно удалить), `PANEL_IP` (из `SSH_CLIENT`, для `ignoreip`).
 3. Скрипт передаётся **через stdin** (`bash -c 'script=$(cat); exec bash -c "$script"'`) и не сохраняется на диске.
-4. Скрипт: проверка x86_64 → Docker (apt / репозиторий Docker CE для EL / get.docker.com) → `ip_forward` →
-   `docker pull` → `awg0.conf` и `demension.env` → `start.sh` (POSIX sh, идемпотентные правила iptables, NAT по
+4. Скрипт: проверка x86_64 → защита от чужого контейнера (существующий `amnezia-awg` без метки `demension.env` и
+   монтирования каталога хоста ровно в `/opt/amnezia/awg` — чужой, установка отменяется; вторая линия после
+   `findForeignContainer` на случай запуска скрипта в обход панели) → Docker (apt / репозиторий Docker CE для EL /
+   get.docker.com; на хостах без systemd — проверка работающего `docker info` вместо `systemctl enable`) → `ip_forward` →
+   `docker pull` (с таймаутом, чтобы зависший реестр не держал процесс бесхозным) → `awg0.conf` и `demension.env` →
+   `start.sh` (POSIX sh, идемпотентные правила iptables, NAT по
    `AWG_NETWORK`, корректная обработка SIGTERM) → контейнер с `--cap-add NET_ADMIN --device /dev/net/tun` →
    открытие UDP-порта в ufw/firewalld → fail2ban (порт из `sshd -T`, backend auto/systemd, `ignoreip` с IP панели) →
    ожидание интерфейса до 20 с.
@@ -163,7 +167,8 @@ AmneziaWG он не трогает. Мосты в странах пользов�
 Ноды с `protocol = 'vless'` ([vless.md](vless.md)) обслуживаются теми же методами `ProvisionService` и той же очередью; ветвление — по `nodeProtocol(server)`.
 
 - **Установка** (`doInstallVless`): до изменений проверяется, что контейнер `dementia-xray` без метки `/opt/dementia-xray/dementia.env` не существует и TCP-порт
-  не занят чужой службой. `deploy-xray.sh` (через stdin): Docker, `docker pull ghcr.io/xtls/xray-core:latest`, проверка конфига `xray run -test` до замены
+  не занят чужой службой. `deploy-xray.sh` (через stdin): Docker (на хостах без systemd — проверка работающего `docker info` вместо `systemctl enable`),
+  `docker pull ghcr.io/xtls/xray-core:latest` с таймаутом, проверка конфига `xray run -test` до замены
   контейнера (временный файл `config.new.json`: формат Xray определяет по расширению, `config.json.new` он не читает), контейнер `--restart always --network host --user 0:0` с каталогом `/opt/dementia-xray` в `/etc/xray`, открытие TCP-порта, fail2ban, ожидание
   работающего контейнера и порта. Успех — маркер `---DEMENTIA_OK---`, затем `deployed_port = awg_port`.
 - **Синхронизация и применение**: config.json пишется на хост (`umask 077`, атомарный `mv`), затем `docker restart`. Смена порта — переустановка.

@@ -302,7 +302,7 @@ describe('каскад XHTTP', () => {
     expect((await api(endpoint, 'PUT', { port: 'auto' })).status).toBe(502);
   });
 
-  it('скрипт подбора на ноде пропускает слушающие порты (ss) и не доверяет пустому списку', () => {
+  it.skipIf(!POSIX)('скрипт подбора на ноде пропускает слушающие порты (ss) и не доверяет пустому списку' + POSIX_ONLY, () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cascade-ss-'));
     try {
       const run = (listing: string, ports: number[]) => {
@@ -855,6 +855,21 @@ describe('кому нужен мост', () => {
       db.prepare('UPDATE clients SET last_handshake = NULL WHERE id IN (?, ?)').run(clients[2], clients[3]);
       db.prepare('UPDATE clients SET last_handshake = ? WHERE id = ?').run(ago(1), clients[4]);
       expect(BridgeService.passiveSuspect(node, 'ru')).toBe(false);
+    });
+
+    it('клиенты без подписчика (импортированные, партнёрские) доказывают живость ноды', () => {
+      // Клиент без подписчика (external/партнёр): страны нет — «своим» не считается, но «чужим живым» — да.
+      // До LEFT JOIN такие клиенты отбрасывались: на партнёрской ноде сигнал не работал никогда
+      const external = insertClient(node, { ip: '10.8.0.130' }).id;
+      db.prepare('UPDATE clients SET subscriber_id = NULL, last_handshake = ? WHERE id = ?').run(ago(1), external);
+      handshakes([20, 21, 22, 24], 30); // kz-клиент молчит — живость только от «бесхозного» клиента
+      db.prepare('UPDATE clients SET last_handshake = NULL WHERE id = ?').run(clients[4]);
+      expect(BridgeService.passiveSuspect(node, 'ru')).toBe(true);
+      // А сам по себе (без своих молчащих клиентов) «бесхозный» клиент мост не включает
+      db.prepare('UPDATE clients SET last_handshake = NULL WHERE id IN (?, ?)').run(clients[0], clients[1]);
+      db.prepare('UPDATE clients SET last_handshake = NULL WHERE id IN (?, ?)').run(clients[2], clients[3]);
+      expect(BridgeService.passiveSuspect(node, 'ru')).toBe(false);
+      db.prepare('DELETE FROM clients WHERE id = ?').run(external);
     });
   });
 });

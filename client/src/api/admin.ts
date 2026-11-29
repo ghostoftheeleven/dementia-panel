@@ -349,8 +349,12 @@ export const adminApi = {
     if (!res.ok) throw new Error(await errorMessage(res, 'Ошибка скачивания копии'));
     const url = URL.createObjectURL(await res.blob());
     const link = document.createElement('a');
-    link.href = url; link.download = name; link.click();
-    URL.revokeObjectURL(url);
+    link.href = url;
+    link.download = name;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
   },
   async deleteBackup(id: string): Promise<void> {
     await request(`${API_BASE}/backups/${encodeURIComponent(id)}`, { method: 'DELETE' }, 'Ошибка удаления копии');

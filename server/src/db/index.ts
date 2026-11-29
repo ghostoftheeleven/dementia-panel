@@ -1,6 +1,5 @@
 import crypto from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
-import path from 'node:path';
 import { dbFile } from '../config.js';
 import { allocateIp } from '../utils/net.js';
 import { encryptSecret } from '../services/secrets.service.js';
@@ -12,11 +11,20 @@ db.exec('PRAGMA journal_mode = WAL;');
 db.exec('PRAGMA foreign_keys = ON;');
 db.exec('PRAGMA busy_timeout = 5000;');
 
+// Глубина активной транзакции: SQLite (node:sqlite) синхронен, поэтому счётчик на процесс достаточен.
+// Вложенный вызов на «голом» BEGIN бросил бы «cannot start a transaction», а catch внешней функции откатил бы
+// ВНЕШНЮЮ транзакцию, хотя её код ещё выполняется, — ловушка для любого хелпера внутри транзакции.
+let transactionDepth = 0;
+
 /**
  * Выполняет функцию в транзакции; при исключении изменения откатываются.
+ * Вложенный вызов внутри активной транзакции не открывает новую, а просто выполняет функцию:
+ * семантика «всё или ничего» остаётся у самой внешней транзакции.
  */
 export function transaction<T>(fn: () => T): T {
+  if (transactionDepth > 0) return fn();
   db.exec('BEGIN IMMEDIATE');
+  transactionDepth++;
   try {
     const result = fn();
     db.exec('COMMIT');
@@ -24,6 +32,8 @@ export function transaction<T>(fn: () => T): T {
   } catch (err) {
     db.exec('ROLLBACK');
     throw err;
+  } finally {
+    transactionDepth--;
   }
 }
 
@@ -557,6 +567,12 @@ const migrations: Array<() => void> = [
   // v22: удаление избыточного индекса idx_events_id (id уже INTEGER PRIMARY KEY)
   () => {
     db.exec('DROP INDEX IF EXISTS idx_events_id;');
+  },
+  // v23: servers.applied_baseline — JSON с колонками порта/подсети/параметров, которые заведомо работают на ноде
+  // (последнее успешное применение). Держался в памяти процесса и терялся при перезапуске панели: откат неудачной
+  // правки мог вернуть в БД значения, которых на ноде никогда не было (инвариант 28)
+  () => {
+    addColumn('servers', 'applied_baseline TEXT');
   },
 ];
 

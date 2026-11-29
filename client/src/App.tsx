@@ -30,7 +30,7 @@ const DocumentationView = React.lazy(() => import('./components/DocumentationVie
 
 type Session = { kind: 'user'; user: AdminUser } | { kind: 'lost' } | { kind: 'anonymous' };
 
-/** Проверка сессии: 401 стирает токен (api/index.ts), поэтому «токен остался» значит, что запрос не дошёл до панели (сеть, перезапуск) */
+/** Проверка сессии: 401 стирает токен (api/client.ts), поэтому «токен остался» значит, что запрос не дошёл до панели (сеть, перезапуск) */
 async function resolveSession(): Promise<Session> {
   try {
     const res = await api.me();
@@ -194,9 +194,13 @@ export const App: React.FC = () => {
   };
 
   const handleServerDeleted = (id: number) => {
-    const remaining = servers.filter((s) => s.id !== id);
-    setServers(remaining);
-    setSelectedServerId(remaining.length > 0 ? remaining[0].id : null);
+    setServers((prev) => prev.filter((s) => s.id !== id));
+    // Выбранную ноду меняем, только если удалили именно её — иначе выбор пользователя не трогаем
+    setSelectedServerId((current) => {
+      if (current === null || current !== id) return current;
+      const remaining = servers.filter((s) => s.id !== id);
+      return remaining.length > 0 ? remaining[0].id : null;
+    });
     // Клиенты удалённого сервера пропали и из подписок
     loadData();
   };

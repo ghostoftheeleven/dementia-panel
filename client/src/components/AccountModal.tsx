@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { X, Lock, Check, User, ShieldCheck } from 'lucide-react';
 import { api } from '../api';
 import type { AdminUser } from '../types';
@@ -19,7 +19,16 @@ const inputClass =
   'w-full bg-paper border border-line rounded-xl px-3.5 py-2 text-ink focus:outline-none focus:border-brand text-sm';
 const labelClass = 'block text-xs font-medium text-muted mb-1';
 
+/**
+ * Окно открывается и закрывается через `isOpen`. Тело вынесено внутрь и монтируется только у открытого окна:
+ * при закрытии оно размонтируется, поэтому введённые пароли не доживают до следующего открытия.
+ */
 export const AccountModal: React.FC<AccountModalProps> = ({ isOpen, user, onClose, onUsernameChanged }) => {
+  if (!isOpen) return null;
+  return <AccountModalBody user={user} onClose={onClose} onUsernameChanged={onUsernameChanged} />;
+};
+
+const AccountModalBody: React.FC<Omit<AccountModalProps, 'isOpen'>> = ({ user, onClose, onUsernameChanged }) => {
   const [tab, setTab] = useState<AccountTab>('password');
 
   const [oldPassword, setOldPassword] = useState('');
@@ -32,8 +41,14 @@ export const AccountModal: React.FC<AccountModalProps> = ({ isOpen, user, onClos
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
+  // Отложенное закрытие после успешной смены пароля/логина: таймер чистится при размонтировании
+  const closeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  if (!isOpen) return null;
+  useEffect(() => {
+    return () => {
+      if (closeTimerRef.current) clearTimeout(closeTimerRef.current);
+    };
+  }, []);
 
   const switchTab = (next: AccountTab) => {
     setTab(next);
@@ -43,7 +58,9 @@ export const AccountModal: React.FC<AccountModalProps> = ({ isOpen, user, onClos
 
   const finish = (message: string) => {
     setSuccess(message);
-    setTimeout(() => {
+    if (closeTimerRef.current) clearTimeout(closeTimerRef.current);
+    closeTimerRef.current = setTimeout(() => {
+      closeTimerRef.current = null;
       setSuccess(null);
       onClose();
     }, 1500);

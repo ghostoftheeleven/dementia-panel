@@ -381,11 +381,11 @@ export const BridgesView: React.FC<{ servers: Server[]; onSubscriptionUrlChange?
                     <button onClick={() => handleTest(b)} disabled={busy !== null} className="flex items-center gap-1.5 text-xs px-3 py-1.5 rounded-full border border-line bg-soft hover:bg-soft-2 text-ink disabled:opacity-40">
                       <Terminal className="w-3.5 h-3.5" /> Тест SSH
                     </button>
-                    <button onClick={() => setModal({ open: true, bridge: b })} className="p-2 rounded-full border border-line bg-soft hover:bg-soft-2 text-muted" title="Настройки">
-                      <Pencil className="w-3.5 h-3.5" />
+                    <button onClick={() => setModal({ open: true, bridge: b })} className="p-2.5 rounded-full border border-line bg-soft hover:bg-soft-2 text-muted" title="Настройки">
+                      <Pencil className="w-4 h-4" />
                     </button>
-                    <button onClick={() => handleDelete(b)} disabled={busy !== null} className="p-2 rounded-full border border-line bg-soft hover:bg-bad-soft text-bad disabled:opacity-40" title="Удалить">
-                      <Trash2 className="w-3.5 h-3.5" />
+                    <button onClick={() => handleDelete(b)} disabled={busy !== null} className="p-2.5 rounded-full border border-line bg-soft hover:bg-bad-soft text-bad disabled:opacity-40" title="Удалить">
+                      <Trash2 className="w-4 h-4" />
                     </button>
                   </div>
                 </div>

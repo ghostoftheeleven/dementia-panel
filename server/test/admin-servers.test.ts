@@ -261,6 +261,30 @@ describe('действия над сервером', () => {
       }
     });
 
+    it('после «перезапуска панели» откат идёт к значениям с ноды, а не к промежуточным (baseline в БД)', async () => {
+      // Сценарий инварианта 28: на ноде A, правка A→B не применилась (needs_apply), панель перезапустилась
+      // (in-memory база потеряна), правка B→C тоже не применилась — в БД должен вернуться A, а не B
+      const id = await installedServer();
+      const original = getServer(id).jc;
+      const [mid, next] = [3, 4, 5, 6].filter((v) => v !== original);
+      stubSsh(() => ({ code: 1, stderr: 'docker restart failed' }));
+
+      const first = await admin.api(`/api/servers/${id}`, 'PUT', { jc: mid });
+      expect(first.status).toBe(502);
+      // Первая правка уже откатилась к исходному: имитируем неприменённое состояние «правка записана, нода молчит»
+      const baseline = db.prepare('SELECT applied_baseline FROM servers WHERE id = ?').get(id) as { applied_baseline: string | null };
+      expect(baseline.applied_baseline).toBeTruthy();
+      expect(JSON.parse(baseline.applied_baseline!).jc).toBe(original);
+      db.prepare('UPDATE servers SET jc = ?, needs_apply = 1 WHERE id = ?').run(mid, id);
+
+      // «Перезапуск»: новые процессы не имеют in-memory базы — читается только колонка БД
+      const second = await admin.api(`/api/servers/${id}`, 'PUT', { jc: next });
+
+      expect(second.status).toBe(502);
+      expect(second.body.error).toContain('возвращены к прежним');
+      expect(getServer(id)).toMatchObject({ jc: original, needs_apply: 1 });
+    });
+
     it('две правки до применения: при неудаче в БД возвращается значение с ноды, а не промежуточное (#58)', async () => {
       const id = await installedServer();
       const original = getServer(id).jc;
@@ -385,7 +409,9 @@ describe('удаление сервера', () => {
     const second = (await admin.api('/api/servers', 'POST', newServer())).body.id;
     db.prepare("UPDATE servers SET status = 'online' WHERE id = ?").run(second);
     expect((await admin.api(`/api/servers/${second}?teardown=1`, 'DELETE')).status).toBe(200);
-    expect(ok.calls[0].command).toContain('docker rm -f amnezia-awg');
+    // Имя контейнера — недоверенное значение из вывода docker ps ноды: подставляется с shellQuote (инвариант 25);
+    // внутри внешнего sh -c кавычки перекрываются повторно — проверяем структуру, а не точное экранирование
+    expect(ok.calls[0].command).toMatch(/docker rm -f '\\?''amnezia-awg'\\?''/);
   });
 
   it('у неустановленного сервера teardown пропускается', async () => {

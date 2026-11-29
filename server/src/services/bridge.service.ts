@@ -836,8 +836,11 @@ export class BridgeService {
    * Одновременность отличает сетевой сбой на маршруте от того, что пользователи по одному отключились (например, на ночь).
    */
   static passiveSuspect(serverId: number, country: string, now = Date.now()): boolean {
+    // LEFT JOIN: клиенты без подписчика (импортированные с ноды, клиенты партнёров) — полноценные активные клиенты
+    // (инвариант 13), их рукопожатия — такой же сигнал живости. Страны у них нет, поэтому «своими» они не считаются,
+    // но доказывают, что нода жива для остального мира — иначе на партнёрской ноде сигнал не срабатывал бы никогда
     const rows = db.prepare(`
-      SELECT c.last_handshake, sub.country FROM clients c JOIN subscribers sub ON sub.id = c.subscriber_id
+      SELECT c.last_handshake, sub.country FROM clients c LEFT JOIN subscribers sub ON sub.id = c.subscriber_id
       WHERE c.server_id = ? AND c.enabled = 1 AND c.last_handshake IS NOT NULL
     `).all(serverId) as { last_handshake: string; country: string | null }[];
     const own: number[] = [];

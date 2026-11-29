@@ -88,7 +88,15 @@ function readStoredStatus(): StoredStatus {
   if (status.state === 'running') {
     const started = status.started_at ? Date.parse(status.started_at) : 0;
     if (Date.now() - started > STALE_MS) {
-      return { ...status, state: 'failed', message: 'Обновление прервано (сервер перезагружен или процесс остановлен). Проверьте журнал' };
+      // «Прервано» записывается на диск: иначе файл навсегда остаётся running, а повторное чтение в start() снова
+      // вернуло бы failed и позволило запустить второе обновление, пока первое ещё живо (зависший npm может
+      // работать дольше STALE_MS) — два процесса писали бы один status.json и один update.log
+      const stale: StoredStatus = {
+        ...status, state: 'failed', finished_at: new Date().toISOString(),
+        message: 'Обновление прервано (сервер перезагружен или процесс остановлен). Проверьте журнал',
+      };
+      writeStoredStatus(stale);
+      return stale;
     }
   }
   return status;
@@ -148,6 +156,9 @@ export class UpdateService {
     return { available: !reason, reason, current: PANEL_VERSION, ...readStoredStatus(), log: readLogTail() };
   }
 
+  /** Два одновременных POST не должны пройти проверку «не running» до записи running — запуски сериализуются */
+  private static startInProgress = false;
+
   /**
    * Запускает обновление до последнего релиза GitHub. Версия из запроса должна совпасть с последним релизом, который видит
    * панель: обновиться можно только на опубликованный релиз и только вперёд.
@@ -155,7 +166,26 @@ export class UpdateService {
   static async start(version: unknown): Promise<UpdateStatus> {
     const reason = this.environmentProblem();
     if (reason) throw new HttpError(409, reason);
+    if (this.startInProgress) throw new HttpError(409, 'Обновление уже выполняется');
+    this.startInProgress = true;
+    try {
+      return await this.startLocked(version);
+    } finally {
+      this.startInProgress = false;
+    }
+  }
+
+  private static async startLocked(version: unknown): Promise<UpdateStatus> {
     if (readStoredStatus().state === 'running') throw new HttpError(409, 'Обновление уже выполняется');
+    // Служба обновления может быть жива, пока статус уже «прерван»: два процесса писали бы один status.json.
+    // Проверка — лучшее усилие: systemctl не найден/не ответил — не мешает запуску
+    try {
+      await execFileAsync('systemctl', ['is-active', '--quiet', UPDATE_UNIT], { timeout: 5000 });
+      throw new HttpError(409, 'Процесс прошлого обновления ещё работает — дождитесь его завершения или перезапустите сервер');
+    } catch (err: any) {
+      if (err instanceof HttpError) throw err;
+      // systemctl завершился с кодом «не активна» или недоступен — препятствия нет
+    }
 
     const info = await VersionService.getInfo();
     if (!info.check_enabled) throw new HttpError(409, 'Проверка обновлений отключена (DEMENTIA_UPDATE_CHECK=0) — обновите панель из терминала');

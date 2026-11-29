@@ -76,7 +76,8 @@ rollback() {
       for _ in {1..10}; do
         if restored=$(snapshot "$AWG_CONTAINER" 2>/dev/null) && [[ "$restored" = "$before" ]]; then
           echo '---DEMENTIA_ROLLED_BACK---'
-          exit "${rc:-1}"
+          # rc=0 теоретически возможен при ошибке внутри самой ловушки: откат — это всегда неуспех операции
+          exit "$(( rc == 0 ? 1 : rc ))"
         fi
         sleep 2
       done
@@ -85,7 +86,7 @@ rollback() {
   else
     docker update --restart always "$AWG_CONTAINER" >/dev/null 2>&1 || true
   fi
-  exit "${rc:-1}"
+  exit "$(( rc == 0 ? 1 : rc ))"
 }
 trap rollback EXIT
 trap 'exit 1' HUP INT TERM

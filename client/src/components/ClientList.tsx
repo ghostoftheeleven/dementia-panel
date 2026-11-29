@@ -234,21 +234,23 @@ export const ClientList: React.FC<ClientListProps> = ({
     </>
   );
 
-  const actions = (client: Client) => {
+  /** Кнопки действий; touch — в карточной раскладке крупнее (не меньше 40 px для пальца) */
+  const actions = (client: Client, touch = false) => {
     const keyless = client.external || Boolean(client.partner_name) || client.pending;
     const disabled = !client.enabled || client.owner_blocked;
     const toggleTitle = !disabled
       ? client.partner_name ? 'Заблокировать клиента партнёра' : 'Отключить пира'
       : client.partner_name ? 'Разблокировать' : 'Включить пира';
     const keylessTitle = 'Конфигурация недоступна для этого клиента';
+    const icon = touch ? 'p-2.5' : 'p-1.5';
     return (
-      <div className="flex items-center justify-end gap-1.5">
+      <div className={`flex items-center gap-1.5 ${touch ? 'flex-wrap' : 'justify-end'}`}>
         <button
           onClick={() => onShowQr(client.id)}
           disabled={keyless}
           title={keyless ? keylessTitle : 'Показать QR-код'}
           aria-label={`QR-код клиента ${client.name}`}
-          className="p-1.5 text-muted hover:text-brand hover:bg-soft rounded-lg transition border border-line disabled:opacity-40"
+          className={`${icon} text-muted hover:text-brand hover:bg-soft rounded-lg transition border border-line disabled:opacity-40`}
         >
           <QrCode className="w-4 h-4" />
         </button>
@@ -257,7 +259,7 @@ export const ClientList: React.FC<ClientListProps> = ({
           disabled={keyless}
           title={keyless ? keylessTitle : vless ? 'Скачать ссылку VLESS (.txt)' : 'Скачать .conf'}
           aria-label={`Скачать конфигурацию клиента ${client.name}`}
-          className="p-1.5 text-muted hover:text-info hover:bg-soft rounded-lg transition border border-line disabled:opacity-40"
+          className={`${icon} text-muted hover:text-info hover:bg-soft rounded-lg transition border border-line disabled:opacity-40`}
         >
           <Download className="w-4 h-4" />
         </button>
@@ -265,7 +267,7 @@ export const ClientList: React.FC<ClientListProps> = ({
           onClick={() => handleToggle(client)}
           title={toggleTitle}
           aria-label={`${toggleTitle}: ${client.name}`}
-          className={`p-1.5 rounded-lg transition border border-line ${!disabled ? 'text-muted hover:text-warn hover:bg-soft' : 'text-warn hover:text-ok hover:bg-soft'}`}
+          className={`${icon} rounded-lg transition border border-line ${!disabled ? 'text-muted hover:text-warn hover:bg-soft' : 'text-warn hover:text-ok hover:bg-soft'}`}
         >
           <Power className="w-4 h-4" />
         </button>
@@ -274,7 +276,7 @@ export const ClientList: React.FC<ClientListProps> = ({
             onClick={() => handleDelete(client)}
             title="Удалить пира"
             aria-label={`Удалить клиента ${client.name}`}
-            className="p-1.5 text-muted hover:text-bad hover:bg-soft rounded-lg transition border border-line"
+            className={`${icon} text-muted hover:text-bad hover:bg-soft rounded-lg transition border border-line`}
           >
             <Trash2 className="w-4 h-4" />
           </button>
@@ -484,7 +486,7 @@ export const ClientList: React.FC<ClientListProps> = ({
                     {formatLastHandshake(client.last_handshake)}
                   </span>
                 </div>
-                <div className="pl-6">{actions(client)}</div>
+                <div className="pl-6">{actions(client, true)}</div>
               </li>
             ))}
           </ul>

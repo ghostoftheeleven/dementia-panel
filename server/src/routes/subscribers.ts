@@ -37,8 +37,10 @@ function validateServerIds(value: unknown): number[] {
 
 function validateTrafficLimit(value: unknown): number {
   const limit = Number(value);
-  if (!Number.isFinite(limit) || limit < 0 || !Number.isInteger(limit)) {
-    throw new HttpError(400, 'Лимит трафика должен быть целым неотрицательным числом байт');
+  // Без верхней границы значения > 2^53 не точны в JS, а > 2^63-1 node:sqlite молча хранит как REAL —
+  // пользователь получил бы не тот лимит, что ввёл. Практические лимиты далеки от 2^53 байт (8 ПиБ)
+  if (!Number.isSafeInteger(limit) || limit < 0) {
+    throw new HttpError(400, 'Лимит трафика должен быть целым неотрицательным числом байт не более 2^53-1');
   }
   return limit;
 }

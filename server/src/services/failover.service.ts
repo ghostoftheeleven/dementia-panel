@@ -210,16 +210,33 @@ export class FailoverService {
             throw new HttpError(502, 'Не удалось выпустить сертификат с резервным именем. Проверьте email и право токена DNS:Edit; прежний HTTPS восстановлен.');
           }
         }
+        // Смена домена: прежние A-записи удаляются ДО смены настроек (deleteAll читает старые failover_domain/zone/records),
+        // иначе старое имя навсегда резолвилось бы в IP мостов и прямой IP панели, а само осталось бы в сертификате.
+        // Сбой удаления не отменяет настройку нового домена: старые записи всё равно можно убрать вручную
+        const previous = settings.failover_domain;
+        let cleanupWarning: string | null = null;
+        if (previous && previous !== domain) {
+          try {
+            await this.deleteAll(token);
+          } catch {
+            cleanupWarning = `Записи прежнего домена ${previous} не удалось удалить — уберите их в Cloudflare вручную.`;
+          }
+          setSetting('ssl_alt_names', JSON.stringify(SslService.altNames().filter((n) => n !== previous)));
+        }
         transaction(() => {
           setSetting('failover_domain', domain);
           setSetting('failover_zone', zone.id);
           if (input.include_panel !== undefined) setSetting('failover_include_panel', input.include_panel ? '1' : '0');
-          if (settings.failover_domain !== domain) setSetting('failover_records', '{}');
+          if (previous !== domain) setSetting('failover_records', '{}');
           setSetting('cf_token', encryptSecret(token));
           if (email) setSetting('ssl_email', email);
-          setSetting('failover_error', null);
+          // Предупреждение о недоудалённых записях прежнего домена важнее устаревшей ошибки: записи по-прежнему требуют ручной чистки
+          setSetting('failover_error', cleanupWarning);
         });
         await this.reconcileLocked(token, true);
+        // Успешная сверка нового домена очистила failover_error; предупреждение о прежних записях остаётся актуальным —
+        // возвращаем его, чтобы администратор не забыл про ручную чистку
+        if (cleanupWarning) setSetting('failover_error', cleanupWarning);
       } catch (error) {
         // Откат: наши новые записи удаляются, настройки и сертификат — прежние
         await this.deleteAll(token).catch(() => {});
