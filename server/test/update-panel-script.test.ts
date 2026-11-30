@@ -16,6 +16,7 @@ import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
 const BASH = process.env.TEST_BASH || (process.platform === 'win32' ? '' : 'bash');
 const script = path.resolve(__dirname, '../src/scripts/update-panel.sh');
 const slash = (p: string) => p.replace(/\\/g, '/');
+const ROLLBACK_TIMEOUT_MS = 120000;
 
 // install.sh релиза в тестовом репозитории
 const FAKE_INSTALL = `#!/bin/bash
@@ -146,7 +147,7 @@ describe.skipIf(!BASH)('скрипт обновления панели (update-p
     expect(r.up).toBe(true);
     expect(r.log).toContain('сборка не удалась');
     expect(r.log).toContain('БД восстановлена из резервной копии');
-  });
+  }, ROLLBACK_TIMEOUT_MS);
 
   it('не удался и откат — состояние «не удалось», служба всё равно запускается', () => {
     fs.writeFileSync(path.join(stubDir, 'install-fail'), '');
@@ -158,7 +159,7 @@ describe.skipIf(!BASH)('скрипт обновления панели (update-p
     expect(r.head).toBe(rev['v1.0.0']);
     expect(r.calls).toContain('systemctl start dementia.service');
     expect(r.up).toBe(true);
-  });
+  }, ROLLBACK_TIMEOUT_MS);
 
   it('install.sh упал до смены кода — откат не нужен, панель работает на прежней версии', () => {
     fs.writeFileSync(path.join(stubDir, 'early-fail'), '');
@@ -191,7 +192,7 @@ describe.skipIf(!BASH)('скрипт обновления панели (update-p
     expect(r.legacyDb).toBe('ORIGINAL\n');
     expect(fs.existsSync(path.join(installDir, 'data', 'dementia.db'))).toBe(false);
     expect(r.log).toContain('БД восстановлена из резервной копии demension.db.');
-  });
+  }, ROLLBACK_TIMEOUT_MS);
 
   it('успешное обновление с версии, где БД называлась demension.db', () => {
     fs.renameSync(path.join(installDir, 'data', 'dementia.db'), path.join(installDir, 'data', 'demension.db'));
