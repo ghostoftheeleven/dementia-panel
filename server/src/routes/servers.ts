@@ -564,34 +564,43 @@ serversRouter.put('/:id/extra-ports', asyncHandler(async (req, res) => {
 // DELETE server (?teardown=1 — остановить и удалить контейнер на ноде; ?force=1 — удалить из панели даже при ошибке)
 serversRouter.delete('/:id', asyncHandler(async (req, res) => {
   const id = parseId(req.params.id);
-  const server = getLocalServerOr404(id);
+  getLocalServerOr404(id);
   if (ProvisionService.isInstalling(id)) throw new HttpError(409, 'Дождитесь окончания установки');
   BridgeService.requireNoCascade('server_id', id);
 
-  if (req.query.teardown === '1') {
-    if (server.rustdesk_public_key) {
-      try {
-        await RustdeskService.remove(id);
-      } catch (err) {
-        if (req.query.force !== '1') throw err;
-      }
-    }
-    if (server.status !== 'uninstalled') {
-      const result = await ProvisionService.teardown(id);
-      if (!result.success && req.query.force !== '1') {
-        throw new HttpError(
-          502,
-          `Не удалось остановить AmneziaWG на ноде: ${result.error}. VPN на сервере продолжит работать — удалите принудительно или остановите контейнер вручную.`
-        );
-      }
-    }
-  }
+  const deletion = RustdeskService.acquireNodeDeletion(id);
+  try {
+    await deletion.ready;
+    const server = getLocalServerOr404(id);
+    if (ProvisionService.isInstalling(id)) throw new HttpError(409, 'Дождитесь окончания установки');
 
-  BridgeService.requireNoCascade('server_id', id);
-  db.prepare('DELETE FROM servers WHERE id = ?').run(id);
-  await CdnService.forget(server);
-  EventService.log('info', 'server.deleted', `Удалена нода «${server.name}»`, { kind: 'server', id });
-  res.json({ success: true, message: 'Сервер удален из панели' });
+    if (req.query.teardown === '1') {
+      if (server.rustdesk_public_key) {
+        try {
+          await RustdeskService.removeForNodeDeletion(id);
+        } catch (err) {
+          if (req.query.force !== '1') throw err;
+        }
+      }
+      if (server.status !== 'uninstalled') {
+        const result = await ProvisionService.teardown(id);
+        if (!result.success && req.query.force !== '1') {
+          throw new HttpError(
+            502,
+            `Не удалось остановить AmneziaWG на ноде: ${result.error}. VPN на сервере продолжит работать — удалите принудительно или остановите контейнер вручную.`
+          );
+        }
+      }
+    }
+
+    BridgeService.requireNoCascade('server_id', id);
+    db.prepare('DELETE FROM servers WHERE id = ?').run(id);
+    await CdnService.forget(server);
+    EventService.log('info', 'server.deleted', `Удалена нода «${server.name}»`, { kind: 'server', id });
+    res.json({ success: true, message: 'Сервер удален из панели' });
+  } finally {
+    deletion.release();
+  }
 }));
 
 // POST /:id/cdn { domain, port?, address?, origin_ip?, token?, email? } — вход через CDN Cloudflare для ноды VLESS

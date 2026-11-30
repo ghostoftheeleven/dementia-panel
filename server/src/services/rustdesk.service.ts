@@ -15,6 +15,7 @@ import { SshService } from './ssh.service.js';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const PORT = 21117;
+const deletingNodes = new Set<number>();
 
 type ContainerState = 'running' | 'stopped' | 'missing';
 
@@ -117,6 +118,10 @@ function ensureNotMigrating(): void {
   if (MigrationService.isBackgroundPaused()) throw new HttpError(423, 'Операции с нодами приостановлены на время переноса панели');
 }
 
+function ensureNodeNotDeleting(serverId: number): void {
+  if (deletingNodes.has(serverId)) throw new HttpError(409, 'Нода удаляется из панели');
+}
+
 function response(server: ServerRow, status: Omit<RustdeskStatus, 'id_server' | 'relay_server'>): RustdeskStatus {
   return {
     ...status,
@@ -125,9 +130,18 @@ function response(server: ServerRow, status: Omit<RustdeskStatus, 'id_server' | 
   };
 }
 
+async function removeRustdesk(serverId: number, server: ServerRow): Promise<void> {
+  const result = await runScript(server, 'remove');
+  if (!result.stdout.includes('---DEMENTIA_RUSTDESK_REMOVED---')) throw new HttpError(502, 'Скрипт не подтвердил удаление RustDesk');
+  savePublicKey(serverId, null);
+  EventService.log('info', 'rustdesk.removed', `RustDesk Server удалён с ноды «${server.name}»`, { kind: 'server', id: serverId });
+}
+
 export class RustdeskService {
-  static status(serverId: number): Promise<RustdeskStatus> {
+  static async status(serverId: number): Promise<RustdeskStatus> {
+    ensureNodeNotDeleting(serverId);
     return runExclusive(serverId, async () => {
+      ensureNodeNotDeleting(serverId);
       ensureNotMigrating();
       const server = loadServer(serverId);
       const result = await runScript(server, 'status');
@@ -137,11 +151,24 @@ export class RustdeskService {
     });
   }
 
-  static install(serverId: number): Promise<RustdeskStatus> {
+  static async install(serverId: number): Promise<RustdeskStatus> {
+    ensureNodeNotDeleting(serverId);
     return runExclusive(serverId, async () => {
+      ensureNodeNotDeleting(serverId);
       ensureNotMigrating();
       const server = loadServer(serverId);
-      const result = await runScript(server, 'install');
+      let result: Awaited<ReturnType<typeof runScript>>;
+      try {
+        result = await runScript(server, 'install');
+      } catch (error) {
+        try {
+          const current = parseStatus((await runScript(server, 'status')).stdout, server);
+          savePublicKey(serverId, current.public_key);
+        } catch {
+          // Keep the persisted key when SSH cannot confirm the remote state.
+        }
+        throw error;
+      }
       const lines = result.stdout.split(/\r?\n/);
       const markerIndex = lines.indexOf('---DEMENTIA_RUSTDESK_OK---');
       const publicKey = markerIndex >= 0 ? validatePublicKey(lines[markerIndex + 1]?.trim() ?? '') : null;
@@ -152,14 +179,31 @@ export class RustdeskService {
     });
   }
 
-  static remove(serverId: number): Promise<void> {
+  static async remove(serverId: number): Promise<void> {
+    ensureNodeNotDeleting(serverId);
+    return runExclusive(serverId, async () => {
+      ensureNodeNotDeleting(serverId);
+      ensureNotMigrating();
+      const server = loadServer(serverId);
+      await removeRustdesk(serverId, server);
+    });
+  }
+
+  static acquireNodeDeletion(serverId: number): { ready: Promise<void>; release: () => void } {
+    if (deletingNodes.has(serverId)) throw new HttpError(409, 'Удаление ноды уже выполняется');
+    deletingNodes.add(serverId);
+    return {
+      ready: runExclusive(serverId, async () => {}),
+      release: () => deletingNodes.delete(serverId),
+    };
+  }
+
+  static removeForNodeDeletion(serverId: number): Promise<void> {
+    if (!deletingNodes.has(serverId)) throw new HttpError(409, 'Нода не находится в процессе удаления');
     return runExclusive(serverId, async () => {
       ensureNotMigrating();
       const server = loadServer(serverId);
-      const result = await runScript(server, 'remove');
-      if (!result.stdout.includes('---DEMENTIA_RUSTDESK_REMOVED---')) throw new HttpError(502, 'Скрипт не подтвердил удаление RustDesk');
-      savePublicKey(serverId, null);
-      EventService.log('info', 'rustdesk.removed', `RustDesk Server удалён с ноды «${server.name}»`, { kind: 'server', id: serverId });
+      await removeRustdesk(serverId, server);
     });
   }
 }

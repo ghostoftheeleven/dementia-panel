@@ -1,5 +1,6 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { db, initDatabase } from '../src/db/index.js';
+import { RustdeskService } from '../src/services/rustdesk.service.js';
 import { createAdminApi } from './helpers/api.js';
 import { stubSsh } from './helpers/ssh-stub.js';
 import { startTestServer } from './test-app.js';
@@ -63,6 +64,18 @@ describe('RustDesk Server API', () => {
     expect(db.prepare('SELECT rustdesk_public_key FROM servers WHERE id = ?').get(server.id)).toEqual({ rustdesk_public_key: publicKey });
   });
 
+  it('clears a stale persisted public key when status confirms both containers are missing', async () => {
+    const server = await addServer();
+    db.prepare('UPDATE servers SET rustdesk_public_key = ? WHERE id = ?').run(publicKey, server.id);
+    stubSsh(() => ({ stdout: statusOutput('missing', 'missing', '-') }));
+
+    const response = await admin.api(`/api/servers/${server.id}/rustdesk`);
+
+    expect(response.status).toBe(200);
+    expect(response.body).toMatchObject({ status: 'not_installed', public_key: null });
+    expect(db.prepare('SELECT rustdesk_public_key FROM servers WHERE id = ?').get(server.id)).toEqual({ rustdesk_public_key: null });
+  });
+
   it('rejects malformed keys from the remote node without saving them', async () => {
     const server = await addServer();
     stubSsh(() => ({ stdout: '---DEMENTIA_RUSTDESK_OK---\nnot-a-key\n' }));
@@ -70,6 +83,21 @@ describe('RustDesk Server API', () => {
     const response = await admin.api(`/api/servers/${server.id}/rustdesk`, 'POST');
 
     expect(response.status).toBe(502);
+    expect(db.prepare('SELECT rustdesk_public_key FROM servers WHERE id = ?').get(server.id)).toEqual({ rustdesk_public_key: null });
+  });
+
+  it('reconciles a stale key after a reachable install failure', async () => {
+    const server = await addServer();
+    db.prepare('UPDATE servers SET rustdesk_public_key = ? WHERE id = ?').run(publicKey, server.id);
+    const ssh = stubSsh((call) => call.command.includes("RUSTDESK_MODE='install'")
+      ? { code: 1, stderr: 'TCP-порт 21116 уже занят' }
+      : { stdout: statusOutput('missing', 'missing', '-') });
+
+    const response = await admin.api(`/api/servers/${server.id}/rustdesk`, 'POST');
+
+    expect(response.status).toBe(502);
+    expect(ssh.calls).toHaveLength(2);
+    expect(ssh.calls[1].command).toContain("RUSTDESK_MODE='status'");
     expect(db.prepare('SELECT rustdesk_public_key FROM servers WHERE id = ?').get(server.id)).toEqual({ rustdesk_public_key: null });
   });
 
@@ -96,6 +124,42 @@ describe('RustDesk Server API', () => {
     expect(response.status).toBe(200);
     expect(ssh.calls).toHaveLength(1);
     expect(ssh.calls[0].command).toContain("RUSTDESK_MODE='remove'");
+    expect((await admin.api(`/api/servers/${server.id}`)).status).toBe(404);
+  });
+
+  it('waits for an in-flight RustDesk install before deleting a node with teardown', async () => {
+    const server = await addServer();
+    let finishInstall!: (result: { stdout: string }) => void;
+    let installStarted!: () => void;
+    let deletionLocked!: () => void;
+    const installIsStarted = new Promise<void>((resolve) => { installStarted = resolve; });
+    const deletionIsLocked = new Promise<void>((resolve) => { deletionLocked = resolve; });
+    const acquireDeletion = RustdeskService.acquireNodeDeletion.bind(RustdeskService);
+    vi.spyOn(RustdeskService, 'acquireNodeDeletion').mockImplementation((id) => {
+      const lock = acquireDeletion(id);
+      deletionLocked();
+      return lock;
+    });
+    const ssh = stubSsh((call) => {
+      if (call.command.includes("RUSTDESK_MODE='install'")) {
+        installStarted();
+        return new Promise((resolve) => { finishInstall = resolve; });
+      }
+      return { stdout: '---DEMENTIA_RUSTDESK_REMOVED---\n' };
+    });
+
+    const install = admin.api(`/api/servers/${server.id}/rustdesk`, 'POST');
+    await installIsStarted;
+    const deletion = admin.api(`/api/servers/${server.id}?teardown=1`, 'DELETE');
+    await deletionIsLocked;
+
+    const concurrentInstall = await admin.api(`/api/servers/${server.id}/rustdesk`, 'POST');
+    expect(concurrentInstall.status).toBe(409);
+    finishInstall({ stdout: `---DEMENTIA_RUSTDESK_OK---\n${publicKey}\n` });
+
+    expect((await install).status).toBe(200);
+    expect((await deletion).status).toBe(200);
+    expect(ssh.calls.map((call) => call.command.match(/RUSTDESK_MODE='(\w+)'/)?.[1])).toEqual(['install', 'remove']);
     expect((await admin.api(`/api/servers/${server.id}`)).status).toBe(404);
   });
 
