@@ -30,7 +30,11 @@ for f in data/dementia.db* data/demension.db*; do [ -f "$f" ] || continue; cp -a
 # Новая версия при запуске переименовывает файл БД версий до v0.1.4
 if [ -f data/demension.db ]; then mv data/demension.db data/dementia.db; fi
 echo "migrated by $PANEL_UPDATE_REF" > data/dementia.db
-if [ -f "$STUB_DIR/install-fail" ]; then printf '\\033[0;31mсборка не удалась\\033[0m\\n'; exit 1; fi
+if [ -f "$STUB_DIR/install-fail" ]; then
+  printf '\\033[0;31mсборка не удалась\\033[0m\\n'
+  if [ -f "$STUB_DIR/restart-after-failure" ]; then systemctl start dementia.service; fi
+  exit 1
+fi
 systemctl restart dementia.service
 `;
 
@@ -160,6 +164,20 @@ describe.skipIf(!BASH)('скрипт обновления панели (update-p
     expect(r.calls).toContain('systemctl start dementia.service');
     expect(r.up).toBe(true);
   }, ROLLBACK_TIMEOUT_MS);
+
+  it('откатывает несобираемый релиз, даже если установщик снова запустил службу', () => {
+    fs.writeFileSync(path.join(stubDir, 'install-fail'), '');
+    fs.writeFileSync(path.join(stubDir, 'restart-after-failure'), '');
+
+    const r = update('v1.1.0');
+
+    expect(r.code).toBe(1);
+    expect(r.status).toMatchObject({ state: 'rolled_back', from: 'v1.0.0', to: 'v1.1.0' });
+    expect(r.head).toBe(rev['v1.0.0']);
+    expect(r.db).toBe('ORIGINAL\n');
+    expect(r.calls).toContain('systemctl start dementia.service');
+    expect(r.up).toBe(true);
+  });
 
   it('install.sh упал до смены кода — откат не нужен, панель работает на прежней версии', () => {
     fs.writeFileSync(path.join(stubDir, 'early-fail'), '');

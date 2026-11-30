@@ -13,12 +13,19 @@ echo "systemctl $*" >> /var/log/systemctl-shim.log
 # Служба называется dementia.service; у версий до v0.1.4 — demension.service (новая создаёт её как псевдоним)
 UNIT=/etc/systemd/system/dementia.service
 [ -f "$UNIT" ] || UNIT=/etc/systemd/system/demension.service
+stop_panel() {
+  pkill -f "dist/index.js" 2>/dev/null || true
+  for _ in {1..100}; do
+    if ! pgrep -f "dist/index.js" >/dev/null; then return 0; fi
+    sleep 0.1
+  done
+  return 1
+}
 case "$1" in
-  stop) pkill -f "dist/index.js" 2>/dev/null || true ;;
+  stop) stop_panel || exit 1 ;;
   restart|start)
     if { [ "${2:-}" = "dementia.service" ] || [ "${2:-}" = "demension.service" ]; } && [ -f "$UNIT" ]; then
-      pkill -f "dist/index.js" 2>/dev/null || true
-      sleep 1
+      stop_panel || exit 1
       WD=$(sed -n 's/^WorkingDirectory=//p' "$UNIT")
       ENVF=$(sed -n 's/^EnvironmentFile=//p' "$UNIT")
       EXEC=$(sed -n 's/^ExecStart=//p' "$UNIT")

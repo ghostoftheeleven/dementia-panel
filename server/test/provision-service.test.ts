@@ -182,7 +182,7 @@ describe('установка (doInstall)', () => {
     expect(script).toContain("export AWG_PORT='51850'");
     expect(script).toContain("export AWG_NETWORK='10.7.0.0/24'");
     expect(script).toContain("export AWG_IMAGE='amneziavpn/amneziawg-go:latest'");
-    expect(script).toContain("export REPLACE_CONTAINER=''");
+    expect(script).toContain("export REPLACE_CONTAINER_ID=''");
     const encoded = /export AWG_CONF_B64='([^']+)'/.exec(script)![1];
     const conf = Buffer.from(encoded, 'base64').toString('utf-8');
     expect(conf).toContain('ListenPort = 51850');
@@ -194,18 +194,36 @@ describe('установка (doInstall)', () => {
     });
   });
 
-  it('контейнер приложения Amnezia при установке заменяется контейнером панели', async () => {
-    const serverId = insertServer({ managedBy: 'amnezia', containerName: 'amnezia-awg2', iface: 'wg0', awgTool: 'wg' });
+  it('заменяет подключённый контейнер с другим именем по Docker ID', async () => {
+    const containerName = 'amnezia-awg2';
+    const confPath = '/opt/amnezia/awg/wg0.conf';
+    const serverId = insertServer({ managedBy: 'amnezia', containerName, iface: 'wg0', awgTool: 'wg', confPath });
+    const containerId = 'a'.repeat(64);
+    const privateKey = getServer(serverId).server_private_key;
     const ssh = stubSsh((call) =>
       isScan(call.command)
-        ? { stdout: '---CONTAINER amnezia-awg2|amneziavpn/amnezia-awg:latest|true\n---CONF /opt/amnezia/awg/wg0.conf\n[Interface]\nListenPort = 51820\n---ENDCONF\n---TOOL wg' }
+        ? { stdout: `---CONTAINER ${containerName}|amneziavpn/amnezia-awg:latest|true|${containerId}\n---CONF ${confPath}\n[Interface]\nPrivateKey = ${privateKey}\nAddress = 10.8.0.1/24\nListenPort = 51820\n---ENDCONF\n---TOOL wg` }
         : { stdout: '---DEMENTIA_OK---' }
     );
 
     expect((await ProvisionService.requestReinstall(serverId)).success).toBe(true);
 
-    expect(deployed(ssh.calls)[0].input).toContain("export REPLACE_CONTAINER='amnezia-awg2'");
+    expect(deployed(ssh.calls)[0].input).toContain(`export REPLACE_CONTAINER_ID='${containerId}'`);
     expect(getServer(serverId)).toMatchObject({ container_name: 'amnezia-awg', iface: 'awg0', awg_tool: 'awg', managed_by: 'demension' });
+  });
+
+  it('не заменяет одноимённый контейнер с другим ключом вместо подключённого', async () => {
+    const confPath = '/opt/amnezia/awg/wg0.conf';
+    const serverId = insertServer({ managedBy: 'amnezia', containerName: 'amnezia-awg', confPath });
+    const containerId = 'b'.repeat(64);
+    const { privateKey } = AwgService.generateKeyPair();
+    const ssh = stubSsh(() => ({
+      stdout: `---CONTAINER amnezia-awg|amneziavpn/amnezia-awg:latest|true|${containerId}\n---CONF ${confPath}\n[Interface]\nPrivateKey = ${privateKey}\nAddress = 10.8.0.1/24\nListenPort = 51820\n---ENDCONF`,
+    }));
+
+    expect(await ProvisionService.requestReinstall(serverId)).toMatchObject({ success: false, error: expect.stringContaining('приложения Amnezia') });
+    expect(deployed(ssh.calls)).toHaveLength(0);
+    expect(getServer(serverId)).toMatchObject({ status: 'online', managed_by: 'amnezia' });
   });
 
   it('без маркера успеха установка считается неудачной, статус error', async () => {
@@ -572,10 +590,10 @@ describe('подключение установленного AmneziaWG (scanAnd
 });
 
 describe('защита чужого контейнера при установке', () => {
-  const amneziaApp = (name: string, port: number, running = true) =>
+  const amneziaApp = (name: string, port: number, running = true, privateKey = 'KEY') =>
     [
-      `---CONTAINER ${name}|amneziavpn/amnezia-awg:latest|${running}`,
-      ...(running ? ['---CONF /opt/amnezia/awg/wg0.conf', '[Interface]', 'PrivateKey = KEY', 'Address = 10.8.1.0/24', `ListenPort = ${port}`, '---ENDCONF', '---TOOL awg'] : []),
+      `---CONTAINER ${name}|amneziavpn/amnezia-awg:latest|${running}|${'c'.repeat(64)}`,
+      ...(running ? ['---CONF /opt/amnezia/awg/wg0.conf', '[Interface]', `PrivateKey = ${privateKey}`, 'Address = 10.8.1.0/24', `ListenPort = ${port}`, '---ENDCONF', '---TOOL awg'] : []),
     ].join('\n');
   /** Заглушка узла: сканирование отдаёт `scan`, развёртывание успешно */
   const node = (scan: string) => stubSsh((call) => (isScan(call.command) ? { stdout: scan } : { stdout: '---DEMENTIA_OK---' }));
@@ -617,11 +635,12 @@ describe('защита чужого контейнера при установк
   });
 
   it('контейнер, уже подключённый к этому серверу, можно заменить (клиенты хранятся в БД панели)', async () => {
-    const serverId = insertServer({ managedBy: 'amnezia', containerName: 'amnezia-awg', iface: 'wg0', awgPort: 55424 });
-    const ssh = node(amneziaApp('amnezia-awg', 55424));
+    const serverId = insertServer({ managedBy: 'amnezia', containerName: 'amnezia-awg', iface: 'wg0', awgPort: 55424, confPath: '/opt/amnezia/awg/wg0.conf' });
+    const ssh = node(amneziaApp('amnezia-awg', 55424, true, getServer(serverId).server_private_key!));
 
     expect((await ProvisionService.requestReinstall(serverId)).success).toBe(true);
     expect(deployed(ssh.calls)).toHaveLength(1);
+    expect(deployed(ssh.calls)[0].input).toContain(`export REPLACE_CONTAINER_ID='${'c'.repeat(64)}'`);
     expect(getServer(serverId)).toMatchObject({ managed_by: 'demension', container_name: 'amnezia-awg' });
   });
 

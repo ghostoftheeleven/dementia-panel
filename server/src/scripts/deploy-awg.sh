@@ -10,7 +10,7 @@ set -euo pipefail
 #   AWG_CONF_B64  - полный awg0.conf (интерфейс + пиры) в base64
 #   AWG_IMAGE     - Docker-образ AmneziaWG
 #   PANEL_IP      - IP панели (исключается из блокировок fail2ban)
-#   REPLACE_CONTAINER - имя ранее подключённого контейнера, который заменяется контейнером панели
+#   REPLACE_CONTAINER_ID - полный Docker ID проверенного ранее подключённого контейнера
 # ==============================================================================
 
 export DEBIAN_FRONTEND=noninteractive
@@ -24,6 +24,7 @@ CONTAINER_NAME="amnezia-awg"
 IMAGE_NAME="${AWG_IMAGE:-amneziavpn/amneziawg-go:latest}"
 PANEL_IP="${PANEL_IP:-}"
 AWG_DIR="/opt/amnezia/awg"
+REPLACE_CONTAINER_ID="${REPLACE_CONTAINER_ID:-}"
 
 echo "[1/7] Проверка системных требований и окружения..."
 if [ "$EUID" -ne 0 ]; then
@@ -31,11 +32,17 @@ if [ "$EUID" -ne 0 ]; then
   exit 1
 fi
 
-# Контейнер приложения AmneziaVPN тоже называется amnezia-awg, а его конфигурация и клиенты — внутри него (инвариант 26).
-# Панель проверяет это до отправки скрипта, но и сам скрипт не должен удалять чужой контейнер, если его запустят
-# в обход панели: свой контейнер опознаётся по метке demension.env И монтированию каталога хоста ровно в /opt/amnezia/awg
-if command -v docker >/dev/null 2>&1 && docker ps -a --format '{{.Names}}' 2>/dev/null | grep -Fxq "$CONTAINER_NAME"; then
-  MOUNT_SRC="$(docker inspect -f '{{range .Mounts}}{{if eq .Destination "/opt/amnezia/awg"}}{{.Source}}{{end}}{{end}}' "$CONTAINER_NAME" 2>/dev/null || true)"
+# Удаляем только проверенные ID: за время загрузки образа контейнер с этим именем мог смениться (инвариант 26).
+if [ -n "$REPLACE_CONTAINER_ID" ] && ! [[ "$REPLACE_CONTAINER_ID" =~ ^[a-f0-9]{64}$ ]]; then
+  echo "Ошибка: неверный ID заменяемого контейнера." >&2
+  exit 1
+fi
+CURRENT_ID=""
+if command -v docker >/dev/null 2>&1; then
+  CURRENT_ID="$(docker container inspect -f '{{.Id}}' "$CONTAINER_NAME" 2>/dev/null || true)"
+fi
+if [ -n "$CURRENT_ID" ] && [ "$CURRENT_ID" != "$REPLACE_CONTAINER_ID" ]; then
+  MOUNT_SRC="$(docker inspect -f '{{range .Mounts}}{{if eq .Destination "/opt/amnezia/awg"}}{{.Source}}{{end}}{{end}}' "$CURRENT_ID" 2>/dev/null || true)"
   if [ ! -f "$AWG_DIR/demension.env" ] || [ "$MOUNT_SRC" != "$AWG_DIR" ]; then
     echo "Ошибка: контейнер $CONTAINER_NAME уже существует, но не похож на контейнер панели (нет метки $AWG_DIR/demension.env"
     echo "и/или монтирования $AWG_DIR) — это может быть контейнер приложения AmneziaVPN с чужими клиентами внутри."
@@ -160,15 +167,15 @@ while true; do sleep 3600 & wait $!; done
 EOF
 chmod 700 "$AWG_DIR/start.sh"
 
-if docker ps -a --format '{{.Names}}' | grep -Eq "^${CONTAINER_NAME}\$"; then
+if [ -n "$CURRENT_ID" ]; then
   echo "Остановка и удаление старого контейнера $CONTAINER_NAME..."
-  docker rm -f "$CONTAINER_NAME" >/dev/null 2>&1 || true
+  docker rm -f "$CURRENT_ID" >/dev/null
 fi
 
 # Ранее подключённый контейнер другого имени (например, amnezia-awg2 приложения Amnezia) занимает тот же порт
-if [ -n "${REPLACE_CONTAINER:-}" ] && [ "$REPLACE_CONTAINER" != "$CONTAINER_NAME" ]; then
-  echo "Удаление заменяемого контейнера $REPLACE_CONTAINER..."
-  docker rm -f "$REPLACE_CONTAINER" >/dev/null 2>&1 || true
+if [ -n "$REPLACE_CONTAINER_ID" ] && [ "$REPLACE_CONTAINER_ID" != "$CURRENT_ID" ]; then
+  echo "Удаление ранее подключённого контейнера..."
+  docker rm -f "$REPLACE_CONTAINER_ID" >/dev/null
 fi
 
 echo "[6/7] Запуск контейнера $CONTAINER_NAME..."

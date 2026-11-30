@@ -304,11 +304,12 @@ export class ProvisionService {
   static async detectContainers(server: ServerRow): Promise<DetectedContainer[]> {
     const script = [
       'command -v docker >/dev/null 2>&1 || exit 0',
-      'for c in $(docker ps -a --format "{{.Names}}"); do',
+      'for entry in $(docker ps -a --format "{{.Names}}|{{.ID}}" --no-trunc); do',
+      '  name=${entry%%|*}; c=${entry#*|}',
       '  img=$(docker inspect -f "{{.Config.Image}}" "$c" 2>/dev/null)',
-      '  case "$c|$img" in *amnezia-awg*|*amneziawg*) ;; *) continue ;; esac',
+      '  case "$name|$img" in *amnezia-awg*|*amneziawg*) ;; *) continue ;; esac',
       '  running=$(docker inspect -f "{{.State.Running}}" "$c" 2>/dev/null)',
-      '  echo "---CONTAINER $c|$img|$running"',
+      '  echo "---CONTAINER $name|$img|$running|$c"',
       '  [ "$running" = "true" ] || continue',
       `  for f in ${AWG_DIR}/awg0.conf ${AWG_DIR}/wg0.conf; do`,
       '    if docker exec "$c" test -f "$f"; then echo "---CONF $f"; docker exec "$c" cat "$f"; echo; echo "---ENDCONF"; break; fi',
@@ -318,7 +319,7 @@ export class ProvisionService {
       // Свой контейнер — только если каталог хоста смонтирован ровно в ${AWG_DIR} (источник и назначение совпадают), как в
       // update-awg.sh: подстрока пути (/opt/amnezia/awg-extra) чужой контейнер своим не делает (инвариант 26)
       `  mnt=$(docker inspect -f '{{range .Mounts}}{{if eq .Destination "${AWG_DIR}"}}{{.Source}}{{end}}{{end}}' "$c" 2>/dev/null)`,
-      `  if [ "$c" = "${PANEL_CONTAINER}" ] && [ -f ${AWG_DIR}/demension.env ] && [ "$mnt" = "${AWG_DIR}" ]; then echo "---DEMENTIA"; fi`,
+      `  if [ "$name" = "${PANEL_CONTAINER}" ] && [ -f ${AWG_DIR}/demension.env ] && [ "$mnt" = "${AWG_DIR}" ]; then echo "---DEMENTIA"; fi`,
       'done',
     ].join('\n');
 
@@ -477,14 +478,26 @@ export class ProvisionService {
    * Контейнер, уже подключённый к этому серверу (managed_by = amnezia), заменять можно — его клиенты хранятся в БД панели.
    * Занятый тем же UDP-портом контейнер тоже мешает: после удаления своего контейнера docker run упал бы на порту.
    */
-  static async findForeignContainer(server: ServerRow): Promise<DetectedContainer | null> {
-    const adopted = server.managed_by === 'amnezia' ? String(server.container_name) : null;
+  private static async inspectInstallContainers(server: ServerRow): Promise<{ foreign?: DetectedContainer; replace?: DetectedContainer }> {
+    let replace: DetectedContainer | undefined;
     for (const container of await this.detectContainers(server)) {
-      if (container.managedBy !== 'amnezia' || container.name === adopted) continue;
+      if (container.managedBy !== 'amnezia') continue;
+      if (server.managed_by === 'amnezia' && container.name === server.container_name) {
+        if (!container.id || !container.config || container.confPath !== server.conf_path || !server.server_private_key) {
+          return { foreign: container };
+        }
+        try {
+          if (parseServerConfig(container.config).privateKey !== server.server_private_key) return { foreign: container };
+        } catch {
+          return { foreign: container };
+        }
+        replace = container;
+        continue;
+      }
       const port = Number(/^\s*ListenPort\s*=\s*(\d+)/im.exec(container.config ?? '')?.[1]);
-      if (container.name === PANEL_CONTAINER || port === Number(server.awg_port)) return container;
+      if (container.name === PANEL_CONTAINER || port === Number(server.awg_port)) return { foreign: container };
     }
-    return null;
+    return { replace };
   }
 
   private static async doInstall(serverId: number, onLog?: (chunk: string) => void): Promise<OperationResult> {
@@ -495,8 +508,9 @@ export class ProvisionService {
     }
 
     // Проверка до любых изменений: чужой контейнер не трогаем, статус сервера не меняется
+    let replaceContainer: DetectedContainer | undefined;
     try {
-      const foreign = await this.findForeignContainer(server);
+      const { foreign, replace } = await this.inspectInstallContainers(server);
       if (foreign) {
         const error =
           `На сервере уже работает AmneziaWG приложения Amnezia (контейнер ${foreign.name}). Установка удалила бы его вместе с клиентами. ` +
@@ -504,6 +518,7 @@ export class ProvisionService {
         log(`\r\n❌ Ошибка: ${error}\r\n`);
         return { success: false, error };
       }
+      replaceContainer = replace;
     } catch (err) {
       const message = errorMessage(err);
       db.prepare("UPDATE servers SET status = 'error', last_error = ? WHERE id = ?").run(message, serverId);
@@ -528,9 +543,7 @@ export class ProvisionService {
 
       // Ранее подключённый чужой контейнер (например, приложения Amnezia) заменяется контейнером панели —
       // ключи, параметры и клиенты переносятся из БД, поэтому выданные конфигурации продолжают работать
-      const replaceContainer =
-        server.container_name && server.container_name !== PANEL_CONTAINER ? String(server.container_name) : '';
-      if (replaceContainer) log(`Контейнер ${replaceContainer} будет заменён контейнером панели ${PANEL_CONTAINER}\r\n`);
+      if (replaceContainer) log(`Контейнер ${replaceContainer.name} будет заменён контейнером панели ${PANEL_CONTAINER}\r\n`);
 
       const conf = AwgService.generateServerConfig(fullServer, this.getServerClients(serverId));
       const script = [
@@ -538,7 +551,7 @@ export class ProvisionService {
         `export AWG_NETWORK=${shellQuote(AwgService.getTunnelNetwork(server.subnet))}`,
         `export AWG_CONF_B64=${shellQuote(Buffer.from(conf).toString('base64'))}`,
         `export AWG_IMAGE=${shellQuote(AWG_IMAGE)}`,
-        `export REPLACE_CONTAINER=${shellQuote(replaceContainer)}`,
+        `export REPLACE_CONTAINER_ID=${shellQuote(replaceContainer?.id ?? '')}`,
         readDeployScript(),
       ].join('\n');
 

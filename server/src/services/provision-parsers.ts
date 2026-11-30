@@ -5,6 +5,7 @@ export interface OperationResult {
 
 export interface DetectedContainer {
   name: string;
+  id: string | null;
   image: string;
   running: boolean;
   confPath: string | null;
@@ -76,9 +77,10 @@ export function parseScanOutput(output: string): DetectedContainer[] {
     }
 
     if (line.startsWith('---CONTAINER ')) {
-      const [name, image, running] = line.slice('---CONTAINER '.length).split('|');
+      const [name, image, running, id] = line.slice('---CONTAINER '.length).split('|');
       current = {
         name,
+        id: /^[a-f0-9]{64}$/.test(id ?? '') ? id : null,
         image: image || '',
         running: running === 'true',
         confPath: null,

@@ -212,10 +212,14 @@ describe.skipIf(!dockerNodeAvailable)('Сервер с уже установле
 
   it('«Переустановить» после подключения заменяет контейнер приложения контейнером панели с теми же ключами и клиентами', async () => {
     const own = m.db.prepare("SELECT client_public_key FROM clients WHERE name = 'Из панели'").get() as any;
+    const before = tryNodeDocker(['container', 'inspect', '-f', '{{.Id}}', 'amnezia-awg']).trim();
 
     const result = await m.ProvisionService.requestReinstall(serverId);
 
-    expect(result.success).toBe(true);
+    expect(result.success, result.error).toBe(true);
+    const after = tryNodeDocker(['container', 'inspect', '-f', '{{.Id}}', 'amnezia-awg']).trim();
+    expect(after).toMatch(/^[a-f0-9]{64}$/);
+    expect(after).not.toBe(before);
     expect(server()).toMatchObject({ managed_by: 'demension', iface: 'awg0', container_name: 'amnezia-awg', server_public_key: serverPublicKey });
     const shown = tryNodeDocker(['exec', 'amnezia-awg', 'awg', 'show', 'awg0']);
     expect(shown).toContain(serverPublicKey);
@@ -226,7 +230,7 @@ describe.skipIf(!dockerNodeAvailable)('Сервер с уже установле
 
   it('после этого контейнер считается контейнером панели: повторная установка разрешена', async () => {
     const result = await m.ProvisionService.requestReinstall(serverId);
-    expect(result.success).toBe(true);
+    expect(result.success, result.error).toBe(true);
     expect(tryNodeDocker(['exec', 'amnezia-awg', 'awg', 'show', 'awg0'])).toContain(appPeers[0].publicKey);
     expect((await m.ProvisionService.teardown(serverId)).success).toBe(true);
     expect(containerExists('amnezia-awg')).toBe(false);
