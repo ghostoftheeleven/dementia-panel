@@ -13,6 +13,7 @@ import { ProbeBadges } from './ProbeBadges';
 import { NodeUpdatesCard } from './NodeUpdatesCard';
 import { NodeCountry } from './NodeCountry';
 import { NodeExtraPorts } from './NodeExtraPorts';
+import { NodeRustDesk } from './NodeRustDesk';
 
 const TopologyGlobe = lazy(() => import('./TopologyGlobe').then(({ TopologyGlobe }) => ({ default: TopologyGlobe })));
 // Город тянет Three.js — грузится отдельным чанком, только когда выбран этот вид
@@ -189,6 +190,9 @@ export const ServersView: React.FC<ServersViewProps> = (props) => {
                 <div className="mt-2">
                   <NodeExtraPorts key={`ports-${listServer.id}`} server={listServer} readOnly={props.readOnly} onChanged={props.onServerChanged} />
                 </div>
+                <div className="mt-2">
+                  <NodeRustDesk key={`rustdesk-${listServer.id}`} server={listServer} readOnly={props.readOnly} onChanged={props.onServerChanged} />
+                </div>
               </div>
             </div>
             <ClientList
@@ -248,6 +252,7 @@ export const ServersView: React.FC<ServersViewProps> = (props) => {
             <>
               <NodeCountry key={`country-${selectedServer.id}`} server={selectedServer} readOnly={props.readOnly} onChanged={props.onServerChanged} />
               <NodeExtraPorts key={`ports-${selectedServer.id}`} server={selectedServer} readOnly={props.readOnly} onChanged={props.onServerChanged} />
+              <NodeRustDesk key={`rustdesk-${selectedServer.id}`} server={selectedServer} readOnly={props.readOnly} onChanged={props.onServerChanged} />
               <NodeDetails
                 key={selectedServer.id}
                 server={selectedServer}

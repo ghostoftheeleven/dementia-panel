@@ -55,6 +55,8 @@ export interface Server {
   has_ssh_password: boolean;
   has_ssh_key: boolean;
   host_key: string | null;
+  /** Публичный ключ отдельного RustDesk Server; приватный ключ хранится только на ноде */
+  rustdesk_public_key: string | null;
   /** Протокол ноды: AmneziaWG или VLESS + Reality (Xray). Для VLESS awg_port — TCP-порт Xray */
   protocol: NodeProtocol;
   awg_port: number;
@@ -152,6 +154,15 @@ export interface NodeUpdatesOverview {
   running: boolean;
   active_server: number | null;
   nodes: NodeImageState[];
+}
+
+export interface RustDeskStatus {
+  status: 'running' | 'stopped' | 'partial' | 'not_installed';
+  hbbs: 'running' | 'stopped' | 'missing';
+  hbbr: 'running' | 'stopped' | 'missing';
+  id_server: string;
+  relay_server: string;
+  public_key: string | null;
 }
 
 /** Версия панели и последний релиз на GitHub (GET /api/version) */

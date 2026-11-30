@@ -1,8 +1,9 @@
 # AGENTS.md — руководство для ИИ-агентов и разработчиков
 
-Dementia Panel — агентлесс-панель управления нодами **AmneziaWG**: разворачивает AmneziaWG в Docker на удалённых
-серверах по SSH, выдаёт клиентские конфиги и автообновляемые подписки, умеет подключать уже установленные серверы
-(в т.ч. из приложения AmneziaVPN) и делиться нодами между панелями. До v0.1.4 проект назывался **Demension** — см. инвариант 36.
+Dementia Panel — агентлесс-панель управления VPN-нодами **AmneziaWG** и **VLESS**, а также отдельного RustDesk Server:
+разворачивает сервисы в Docker на удалённых серверах по SSH, выдаёт клиентские конфиги и автообновляемые подписки,
+умеет подключать уже установленные серверы (в т.ч. из приложения AmneziaVPN) и делиться нодами между панелями.
+До v0.1.4 проект назывался **Demension** — см. инвариант 36.
 
 Перед любыми изменениями прочитайте этот файл целиком, а затем документ подсистемы, которую трогаете.
 
@@ -10,7 +11,7 @@ Dementia Panel — агентлесс-панель управления нода
 |---|---|
 | [docs/architecture.md](docs/architecture.md) | Компоненты, структура кода, потоки данных, фоновые задачи |
 | [docs/database.md](docs/database.md) | Схема БД, миграции, смысл каждого поля |
-| [docs/node-management.md](docs/node-management.md) | Установка, синхронизация, применение параметров, сканирование и импорт, мониторинг |
+| [docs/node-management.md](docs/node-management.md) | Установка VPN и RustDesk Server, синхронизация, применение параметров, сканирование и импорт, мониторинг |
 | [docs/vless.md](docs/vless.md) | Второй протокол VLESS + Reality (Xray): контракт данных, установка, подписки, ограничения |
 | [docs/awg-protocol.md](docs/awg-protocol.md) | Параметры обфускации AmneziaWG 1.x / 3.x, ограничения, генерация |
 | [docs/direct-routing.md](docs/direct-routing.md) | «Напрямую, мимо VPN»: страны, домены и сети мимо туннеля — правила mihomo и AllowedIPs для AWG, источник сетей стран |
@@ -39,6 +40,7 @@ server/            Node.js 22.13+ / Express 5 / TypeScript, SQLite через no
   src/utils/         чистые функции (сети, параметры AWG, ключи Amnezia, HTTP-утилиты)
   src/scripts/deploy-awg.sh  скрипт развёртывания ноды (передаётся по SSH через stdin)
   src/scripts/deploy-xray.sh   установка ноды VLESS (контейнер Xray dementia-xray, через stdin)
+  src/scripts/deploy-rustdesk.sh  установка RustDesk Server (hbbs + hbbr, через stdin)
   src/scripts/deploy-bridge.sh  установка моста (iptables DNAT, без Docker; тоже через stdin)
   src/scripts/update-panel.sh  обновление панели из интерфейса (systemd-run → install.sh релиза, откат при сбое)
   src/cli/reset-admin.ts     сброс логина/пароля администратора
@@ -65,7 +67,7 @@ npm run dev:server            # бэкенд :3001 (tsx watch)
 npm run dev:client            # фронтенд :3000, прокси /api, /sub, /ws на :3001
 cd server && npx tsc --noEmit && npm test     # проверка типов и тесты сервера (≈ 1–2 мин)
 cd client && npx tsc -b && npm run lint && npx vite build
-npx shellcheck -S error install.sh server/src/scripts/deploy-awg.sh server/src/scripts/deploy-xray.sh server/src/scripts/deploy-bridge.sh server/src/scripts/update-panel.sh server/test/docker/nodes.sh server/test/docker/entrypoint.sh
+npx shellcheck -S error install.sh server/src/scripts/deploy-awg.sh server/src/scripts/deploy-xray.sh server/src/scripts/deploy-rustdesk.sh server/src/scripts/deploy-bridge.sh server/src/scripts/update-panel.sh server/test/docker/nodes.sh server/test/docker/entrypoint.sh
 server/test/docker/nodes.sh up                # реальные ноды в Docker для real-*.test.ts (без них эти тесты пропускаются)
 server/test/install/run.sh                    # install.sh целиком в чистом Ubuntu + перенос панели между двумя контейнерами + обновление с предыдущего релиза (Docker, ≈ 20 мин) — гонять при любой правке install.sh
 ```
@@ -314,12 +316,15 @@ CI на `main`. Подробно — [docs/releases.md](docs/releases.md).
 
 53. **Тело JSON разбирается только через `jsonBody`.** Express 5 оставляет `req.body` неопределённым без разобранного тела;
     middleware подставляет пустой объект. Маршруты используют синтаксис path-to-regexp v8: `/{*splat}`, а не голую `*`.
+54. **RustDesk Server независим от протокола VPN.** Его контейнеры, ключи и порты обслуживаются отдельным `RustdeskService`
+    и `deploy-rustdesk.sh`; приватный ключ остаётся на ноде, в БД и API хранится только публичный. Скрипт удаляет только
+    контейнеры со своей меткой и данные со своим маркером; не запускать его через VPN-провижининг.
 
 ## Чек-лист перед коммитом
 
 - [ ] `cd server && npx tsc --noEmit && npm test` (при правках провижининга, федерации, WebSocket/HTTPS — с поднятыми нодами `nodes.sh up`)
 - [ ] `cd client && npx tsc -b && npm run lint && npm test && npx vite build`
-- [ ] shellcheck, если менялись `install.sh` / `deploy-awg.sh` / `update-panel.sh`; при правках `install.sh` — `server/test/install/run.sh`
+- [ ] shellcheck, если менялись `install.sh` / `deploy-awg.sh` / `deploy-rustdesk.sh` / `update-panel.sh`; при правках `install.sh` — `server/test/install/run.sh`
 - [ ] Новые поля сервера/клиента не утекают в API (п. 1) и, если нужны клиенту, добавлены в `client/src/types`
 - [ ] Изменение схемы — новой миграцией (п. 21)
 - [ ] Обновлён документ в `docs/` для изменённой подсистемы (и `AGENTS.md`, если появилось правило или команда)

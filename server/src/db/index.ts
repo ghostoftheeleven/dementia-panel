@@ -574,6 +574,10 @@ const migrations: Array<() => void> = [
   () => {
     addColumn('servers', 'applied_baseline TEXT');
   },
+  // v24: публичный ключ отдельного RustDesk-сервера на ноде; приватный ключ остаётся только на самой ноде
+  () => {
+    addColumn('servers', 'rustdesk_public_key TEXT');
+  },
 ];
 
 /** Версия схемы, которую умеет эта сборка панели (число миграций) */

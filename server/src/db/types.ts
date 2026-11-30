@@ -91,6 +91,7 @@ export interface ServerRow {
   node_image: string | null;
   node_image_created: string | null;
   node_info_at: string | null;
+  rustdesk_public_key: string | null;
   probe_port: number | null;
   stub_port: number | null;
   stub_token: string | null;

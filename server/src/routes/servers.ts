@@ -5,6 +5,7 @@ import type { RemotePanelRow, ServerRow } from '../db/types.js';
 import { AwgService, AwgParams } from '../services/awg.service.js';
 import { SshService } from '../services/ssh.service.js';
 import { ProvisionService } from '../services/provision.service.js';
+import { RustdeskService } from '../services/rustdesk.service.js';
 import { NodeUpdateService } from '../services/node-update.service.js';
 import { encryptSecret } from '../services/secrets.service.js';
 import { asyncHandler, HttpError, parseId } from '../utils/http.js';
@@ -218,6 +219,20 @@ serversRouter.get('/:id', (req, res) => {
   getServerOr404(id);
   res.json(serializeServer(selectServerWithCounts(id)));
 });
+
+// RustDesk — отдельный сервис на ноде; состояние проверяется по SSH, а не по VPN-протоколу.
+serversRouter.get('/:id/rustdesk', asyncHandler(async (req, res) => {
+  res.json(await RustdeskService.status(parseId(req.params.id)));
+}));
+
+serversRouter.post('/:id/rustdesk', asyncHandler(async (req, res) => {
+  res.json(await RustdeskService.install(parseId(req.params.id)));
+}));
+
+serversRouter.delete('/:id/rustdesk', asyncHandler(async (req, res) => {
+  await RustdeskService.remove(parseId(req.params.id));
+  res.json({ success: true });
+}));
 
 // POST create server
 serversRouter.post('/', (req, res) => {
@@ -553,13 +568,22 @@ serversRouter.delete('/:id', asyncHandler(async (req, res) => {
   if (ProvisionService.isInstalling(id)) throw new HttpError(409, 'Дождитесь окончания установки');
   BridgeService.requireNoCascade('server_id', id);
 
-  if (req.query.teardown === '1' && server.status !== 'uninstalled') {
-    const result = await ProvisionService.teardown(id);
-    if (!result.success && req.query.force !== '1') {
-      throw new HttpError(
-        502,
-        `Не удалось остановить AmneziaWG на ноде: ${result.error}. VPN на сервере продолжит работать — удалите принудительно или остановите контейнер вручную.`
-      );
+  if (req.query.teardown === '1') {
+    if (server.rustdesk_public_key) {
+      try {
+        await RustdeskService.remove(id);
+      } catch (err) {
+        if (req.query.force !== '1') throw err;
+      }
+    }
+    if (server.status !== 'uninstalled') {
+      const result = await ProvisionService.teardown(id);
+      if (!result.success && req.query.force !== '1') {
+        throw new HttpError(
+          502,
+          `Не удалось остановить AmneziaWG на ноде: ${result.error}. VPN на сервере продолжит работать — удалите принудительно или остановите контейнер вручную.`
+        );
+      }
     }
   }
 

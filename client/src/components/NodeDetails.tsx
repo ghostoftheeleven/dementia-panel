@@ -124,18 +124,20 @@ export const NodeDetails: React.FC<NodeDetailsProps> = ({
 
   const handleDelete = async () => {
     if (!(await confirm({ title: 'Удалить сервер?', message: `Удалить сервер "${server.name}" из панели вместе со всеми его клиентами?`, danger: true, confirmLabel: 'Удалить' }))) return;
-    const teardown =
-      server.status !== 'uninstalled' &&
-      (await confirm({
-        title: `Остановить ${protocolName} на сервере?`,
-        message:
-          `Остановить и удалить ${protocolName} на самом сервере?\n\n` +
-          '«Остановить» — VPN на сервере будет отключён.\n' +
-          '«Только из панели» — удалить только из панели (VPN на сервере продолжит работать для всех выданных конфигов).',
-        danger: true,
-        confirmLabel: 'Остановить',
-        cancelLabel: 'Только из панели',
-      }));
+    const managedServices = [
+      ...(server.status !== 'uninstalled' ? [protocolName] : []),
+      ...(server.rustdesk_public_key ? ['RustDesk Server'] : []),
+    ];
+    const teardown = managedServices.length > 0 && (await confirm({
+      title: 'Остановить службы на ноде?',
+      message:
+        `Остановить и удалить ${managedServices.join(' и ')} на самой ноде?\n\n` +
+        '«Остановить» — выбранные службы будут отключены.\n' +
+        '«Только из панели» — удалить ноду из панели, установленные службы продолжат работать.',
+      danger: true,
+      confirmLabel: 'Остановить',
+      cancelLabel: 'Только из панели',
+    }));
     try {
       await api.deleteServer(server.id, { teardown });
       onServerDeleted(server.id);

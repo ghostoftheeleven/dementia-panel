@@ -3,6 +3,26 @@
 Весь код — `server/src/services/provision.service.ts`, SSH — `ssh.service.ts`, скрипт развёртывания —
 `server/src/scripts/deploy-awg.sh`.
 
+<a id="rustdesk"></a>
+
+## RustDesk Server (отдельно от VPN)
+
+Код — `server/src/services/rustdesk.service.ts`, API — `/api/servers/:id/rustdesk`, интерфейс — `NodeRustDesk.tsx` в карточке
+ноды и инспекторе карты; скрипт `server/src/scripts/deploy-rustdesk.sh` передаётся по SSH через stdin. Функция не зависит от
+AWG/VLESS и доступна только локальным нодам с SSH (у партнёрских нод SSH запрещён).
+
+Установка запускает официальный образ `rustdesk/rustdesk-server:latest`: `hbbs` и `hbbr`, с `--network host` и автозапуском.
+Постоянные ключи находятся в `/opt/dementia-rustdesk`; на ноде остаётся приватный ключ, а `id_ed25519.pub` хранится в
+`servers.rustdesk_public_key`. Клиентам показываются ID-сервер (адрес ноды), relay-сервер (`адрес:21117`) и публичный ключ;
+у каждого значения есть кнопка копирования. Администратор может установить/перезапустить, обновить состояние по SSH и удалить
+RustDesk Server. Гость видит публичные данные подключения без кнопок управления.
+
+Нужны входящие TCP `21115–21117` и UDP `21116`. Скрипт открывает их в активном UFW или firewalld, если установлен; при удалении
+закрывает только правила, которые сам добавил. Внешние правила провайдера и NAT/port forwarding панель не меняет. Удаление
+RustDesk Server удаляет только помеченные `dementia-rustdesk-hbbs` / `dementia-rustdesk-hbbr` и каталог с маркером панели;
+чужие контейнеры и данные не затрагиваются. `DELETE /api/servers/:id?teardown=1` также удаляет RustDesk Server, если у ноды
+сохранён его публичный ключ; без `teardown=1` службы на ноде продолжают работать.
+
 ## Модель контейнера
 
 Нода описывается полями сервера `container_name`, `iface`, `conf_path`, `awg_tool`, `managed_by`.
@@ -160,7 +180,8 @@ AmneziaWG он не трогает. Мосты в странах пользов�
 
 `DELETE /servers/:id?teardown=1` удаляет контейнер на ноде (и `/opt/amnezia/awg` для контейнера панели), а также заглушку проверки
 `dementia-probe` с `/opt/dementia-probe` и правила запасных портов (`DEMENTIA-PORTS`, `/etc/dementia-ports`). Привязки ноды к мостам удаляются каскадно, правила мостов перестраиваются фоновым опросом.
-При ошибке — 502, если не передан `force=1`. Без teardown VPN на ноде продолжает работать.
+Если у ноды сохранён публичный ключ RustDesk, teardown также удаляет принадлежащие панели контейнеры RustDesk Server и его каталог.
+При ошибке — 502, если не передан `force=1`. Без teardown VPN и RustDesk Server на ноде продолжают работать.
 
 ## VLESS
 

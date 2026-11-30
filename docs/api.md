@@ -40,8 +40,11 @@ HTTP-кодом. Тела — JSON.
 | POST | `/import-amnezia` | `{keys}` — импорт по ключам AmneziaVPN, см. [amnezia-import.md](amnezia-import.md) |
 | PUT | `/:id` | Изменить: имя/хост/SSH (`auth_type` + секрет), `reset_host_key`, порт, подсеть, параметры AWG. У установленного сервера смена порта/подсети/параметров ждёт применения на ноде; при неудаче — 502 `{success: false, error, server}`, порт и параметры возвращены к прежним (остальные правки сохранены). Смена только `i1`–`i5` ноду не перезапускает |
 | PUT | `/:id/extra-ports` | `{ports: [443, 53]}` — запасные UDP-порты ноды AmneziaWG (до 4, [node-management.md](node-management.md#extra-ports)); на установленной ноде применяются сразу, при неудаче — 502 `{success: false, error, server}` и прежний список. В ответах серверов — `extra_ports`, `extra_ports_active`, `extra_ports_error` |
+| GET | `/:id/rustdesk` | Проверить RustDesk Server по SSH и вернуть `{status, hbbs, hbbr, id_server, relay_server, public_key}`; состояния `not_installed`, `running`, `stopped`, `partial` |
+| POST | `/:id/rustdesk` | Установить или перезапустить RustDesk Server; ответ с теми же данными, что GET |
+| DELETE | `/:id/rustdesk` | Удалить принадлежащие панели контейнеры RustDesk Server и данные с ноды; `{success: true}` |
 | PUT | `/:id/country` | Локальная метка для глобуса: `{country: "FI"}` или `{country: null}`. Возвращает сервер, поддерживает партнёрские ноды |
-| DELETE | `/:id?teardown=1&force=1` | Удалить (опционально с контейнером на ноде) |
+| DELETE | `/:id?teardown=1&force=1` | Удалить из панели (опционально с управляемыми VPN/RustDesk-сервисами на локальной ноде) |
 | POST | `/:id/test-ssh` | Проверка SSH |
 | POST | `/:id/scan` | Найти и подключить установленный AmneziaWG |
 | POST | `/:id/sync` | Синхронизировать пиры |
@@ -51,6 +54,10 @@ HTTP-кодом. Тела — JSON.
 | POST | `/:id/upgrade-protocol` | Переход на AWG 3.x + переустановка |
 
 Для нод партнёра доступны GET, sync и изменение локальной метки через `PUT /:id/country`.
+
+Маршруты `/:id/rustdesk` доступны только для локальных нод с SSH; гостю они закрыты. Публичный `rustdesk_public_key` также
+входит в объекты серверов (`GET /api/servers` и `GET /api/servers/:id`) и доступен гостю. Приватный ключ никогда не покидает ноду.
+Подробности портов, хранилища ключа и удаления — [node-management.md#rustdesk](node-management.md#rustdesk).
 
 Для VLESS укажите `protocol: "vless"` при создании ноды. Порт `awg_port` используется по TCP (по умолчанию 443),
 подсеть не требуется. `PUT /:id` принимает `reality_sni`, `reality_dest`, `reality_short_ids` (массив строк),
