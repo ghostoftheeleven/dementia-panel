@@ -40,7 +40,7 @@ HTTP-кодом. Тела — JSON.
 | POST | `/import-amnezia` | `{keys}` — импорт по ключам AmneziaVPN, см. [amnezia-import.md](amnezia-import.md) |
 | PUT | `/:id` | Изменить: имя/хост/SSH (`auth_type` + секрет), `reset_host_key`, порт, подсеть, параметры AWG. У установленного сервера смена порта/подсети/параметров ждёт применения на ноде; при неудаче — 502 `{success: false, error, server}`, порт и параметры возвращены к прежним (остальные правки сохранены). Смена только `i1`–`i5` ноду не перезапускает |
 | PUT | `/:id/extra-ports` | `{ports: [443, 53]}` — запасные UDP-порты ноды AmneziaWG (до 4, [node-management.md](node-management.md#extra-ports)); на установленной ноде применяются сразу, при неудаче — 502 `{success: false, error, server}` и прежний список. В ответах серверов — `extra_ports`, `extra_ports_active`, `extra_ports_error` |
-| GET | `/:id/rustdesk` | Проверить RustDesk Server по SSH и вернуть `{status, hbbs, hbbr, id_server, relay_server, public_key}`; состояния `not_installed`, `running`, `stopped`, `partial` |
+| GET | `/:id/rustdesk` | Проверить RustDesk Server по SSH и вернуть `{status, hbbs, hbbr, id_server, relay_server, public_key}` (и `relay_mismatch`/`configured_relay_server`, если `hbbs` настроен на прежний адрес ноды); состояния `not_installed`, `running`, `stopped`, `partial` |
 | POST | `/:id/rustdesk` | Установить или перезапустить RustDesk Server; ответ с теми же данными, что GET |
 | DELETE | `/:id/rustdesk` | Удалить принадлежащие панели контейнеры RustDesk Server и данные с ноды; `{success: true}` |
 | PUT | `/:id/country` | Локальная метка для глобуса: `{country: "FI"}` или `{country: null}`. Возвращает сервер, поддерживает партнёрские ноды |

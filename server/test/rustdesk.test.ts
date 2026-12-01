@@ -173,4 +173,37 @@ describe('RustDesk Server API', () => {
     expect(response.status).toBe(502);
     expect(db.prepare('SELECT rustdesk_public_key FROM servers WHERE id = ?').get(server.id)).toEqual({ rustdesk_public_key: publicKey });
   });
+
+  it('reports relay_mismatch when hbbs is configured for a previous host and ignores invalid relay_host values', async () => {
+    const server = await addServer('new-node.example.com');
+    stubSsh(() => ({
+      stdout: `---DEMENTIA_RUSTDESK_STATUS---\r\nhbbs=running\r\nhbbr=running\r\npublic_key=${publicKey}\r\nrelay_host=old-node.example.com\r\n---END_DEMENTIA_RUSTDESK_STATUS---\r\n`,
+    }));
+
+    const mismatch = await admin.api(`/api/servers/${server.id}/rustdesk`);
+    expect(mismatch.status).toBe(200);
+    expect(mismatch.body).toMatchObject({
+      relay_server: 'new-node.example.com:21117',
+      relay_mismatch: true,
+      configured_relay_server: 'old-node.example.com:21117',
+    });
+
+    stubSsh(() => ({
+      stdout: `---DEMENTIA_RUSTDESK_STATUS---\nhbbs=running\nhbbr=running\npublic_key=${publicKey}\nrelay_host=bad host!\n---END_DEMENTIA_RUSTDESK_STATUS---\n`,
+    }));
+    const invalid = await admin.api(`/api/servers/${server.id}/rustdesk`);
+    expect(invalid.status).toBe(200);
+    expect(invalid.body.relay_mismatch).toBeUndefined();
+    expect(invalid.body.configured_relay_server).toBeUndefined();
+  });
+
+  it('sends diagnostic container logs to stderr on startup timeout in deploy-rustdesk.sh', async () => {
+    const server = await addServer();
+    const ssh = stubSsh(() => ({ stdout: statusOutput() }));
+
+    await admin.api(`/api/servers/${server.id}/rustdesk`);
+
+    expect(ssh.calls[0].input).toContain('docker logs --tail 30 "$HBBS" >&2 || true');
+    expect(ssh.calls[0].input).toContain('docker logs --tail 30 "$HBBR" >&2 || true');
+  });
 });

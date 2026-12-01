@@ -163,6 +163,8 @@ export interface RustDeskStatus {
   id_server: string;
   relay_server: string;
   public_key: string | null;
+  relay_mismatch?: boolean;
+  configured_relay_server?: string;
 }
 
 /** Версия панели и последний релиз на GitHub (GET /api/version) */

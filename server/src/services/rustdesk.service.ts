@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { db } from '../db/index.js';
 import type { ServerRow } from '../db/types.js';
 import { HttpError } from '../utils/http.js';
-import { formatEndpointHost, shellQuote } from '../utils/net.js';
+import { formatEndpointHost, isValidHost, shellQuote } from '../utils/net.js';
 import { EventService } from './event.service.js';
 import { LiveService } from './live.service.js';
 import { MigrationService } from './migration.service.js';
@@ -15,6 +15,8 @@ import { SshService } from './ssh.service.js';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const PORT = 21117;
+const STATUS_START = '---DEMENTIA_RUSTDESK_STATUS---';
+const STATUS_END = '---END_DEMENTIA_RUSTDESK_STATUS---';
 const deletingNodes = new Set<number>();
 
 type ContainerState = 'running' | 'stopped' | 'missing';
@@ -26,6 +28,8 @@ export interface RustdeskStatus {
   id_server: string;
   relay_server: string;
   public_key: string | null;
+  relay_mismatch?: boolean;
+  configured_relay_server?: string;
 }
 
 function loadServer(serverId: number): ServerRow {
@@ -53,11 +57,17 @@ function validatePublicKey(value: string): string | null {
   return decoded.length === 32 && decoded.toString('base64') === value ? value : null;
 }
 
+function parseConfiguredRelayHost(value: string | undefined): string | null {
+  if (!value || value === '-') return null;
+  const raw = value.startsWith('[') && value.endsWith(']') ? value.slice(1, -1) : value;
+  return isValidHost(raw) ? formatEndpointHost(raw) : null;
+}
+
 function parseStatus(output: string, server: ServerRow): RustdeskStatus {
-  const start = output.indexOf('---DEMENTIA_RUSTDESK_STATUS---');
-  const end = output.indexOf('---END_DEMENTIA_RUSTDESK_STATUS---', start + 1);
+  const start = output.indexOf(STATUS_START);
+  const end = output.indexOf(STATUS_END, start + STATUS_START.length);
   if (start < 0 || end < 0) throw new HttpError(502, 'Скрипт не вернул состояние RustDesk');
-  const values = new Map(output.slice(start + 31, end).trim().split(/\r?\n/).map((line) => {
+  const values = new Map(output.slice(start + STATUS_START.length, end).trim().split(/\r?\n/).map((line) => {
     const separator = line.indexOf('=');
     return separator < 0 ? ['', ''] : [line.slice(0, separator), line.slice(separator + 1)];
   }));
@@ -77,13 +87,17 @@ function parseStatus(output: string, server: ServerRow): RustdeskStatus {
       : hbbs === 'stopped' && hbbr === 'stopped'
         ? 'stopped'
         : 'partial';
+  const expectedRelayHost = formatEndpointHost(server.host);
+  const configuredRelayHost = installed ? parseConfiguredRelayHost(values.get('relay_host')) : null;
+  const relayMismatch = Boolean(configuredRelayHost && configuredRelayHost !== expectedRelayHost);
   return {
     status,
     hbbs: hbbs as ContainerState,
     hbbr: hbbr as ContainerState,
     id_server: server.host,
-    relay_server: `${formatEndpointHost(server.host)}:${PORT}`,
+    relay_server: `${expectedRelayHost}:${PORT}`,
     public_key: publicKey,
+    ...(relayMismatch ? { relay_mismatch: true, configured_relay_server: `${configuredRelayHost}:${PORT}` } : {}),
   };
 }
 

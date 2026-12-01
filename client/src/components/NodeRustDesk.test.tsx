@@ -93,4 +93,39 @@ describe('карточка RustDesk Server', () => {
     expect(screen.queryByRole('button', { name: 'Установить RustDesk' })).not.toBeInTheDocument();
     expect(api.getRustDeskStatus).not.toHaveBeenCalled();
   });
+
+  it('предупреждает о несовпадении адреса relay-сервера после смены хоста ноды', async () => {
+    vi.mocked(api.getRustDeskStatus).mockResolvedValue(status({
+      status: 'running',
+      hbbs: 'running',
+      hbbr: 'running',
+      id_server: 'new.example.com',
+      relay_server: 'new.example.com:21117',
+      public_key: publicKey,
+      relay_mismatch: true,
+      configured_relay_server: 'old.example.com:21117',
+    }));
+    setup({ node: server({ host: 'new.example.com' }) });
+
+    expect(await screen.findByText(/Адрес ноды изменился/)).toHaveTextContent('old.example.com:21117');
+  });
+
+  it('показывает статус проверки и сбрасывает прежнюю ошибку при смене адреса ноды', async () => {
+    let finishSecond!: (value: RustDeskStatus) => void;
+    vi.mocked(api.getRustDeskStatus)
+      .mockRejectedValueOnce(new Error('SSH timeout'))
+      .mockImplementationOnce(() => new Promise((resolve) => { finishSecond = resolve; }));
+    const onChanged = vi.fn();
+    const view = render(<FeedbackProvider><NodeRustDesk server={server({ host: 'old.example.com' })} onChanged={onChanged} /></FeedbackProvider>);
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('SSH timeout');
+
+    view.rerender(<FeedbackProvider><NodeRustDesk server={server({ host: 'new.example.com' })} onChanged={onChanged} /></FeedbackProvider>);
+
+    expect(screen.queryByText('SSH timeout')).not.toBeInTheDocument();
+    expect(screen.getByRole('status')).toHaveTextContent('Проверка RustDesk по SSH…');
+
+    finishSecond(status({ id_server: 'new.example.com', relay_server: 'new.example.com:21117' }));
+    expect(await screen.findByText('new.example.com:21117')).toBeInTheDocument();
+  });
 });

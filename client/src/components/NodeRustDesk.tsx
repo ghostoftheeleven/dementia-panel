@@ -32,6 +32,13 @@ export function NodeRustDesk({ server, readOnly = false, onChanged }: NodeRustDe
   const [state, setState] = useState<RustDeskStatus | null>(null);
   const [busy, setBusy] = useState<'refresh' | 'install' | 'remove' | null>(readOnly || server.remote_panel_id ? null : 'refresh');
   const [error, setError] = useState('');
+  const target = `${server.id}:${server.host}:${readOnly}:${server.remote_panel_id ?? ''}`;
+  const [lastTarget, setLastTarget] = useState(target);
+  if (lastTarget !== target) {
+    setLastTarget(target);
+    setBusy(readOnly || server.remote_panel_id ? null : 'refresh');
+    setError('');
+  }
   const { confirm, toast } = useFeedback();
   const latest = useRef({ onChanged, publicKey: server.rustdesk_public_key });
 
@@ -199,6 +206,12 @@ export function NodeRustDesk({ server, readOnly = false, onChanged }: NodeRustDe
               </div>
             ))}
           </div>
+          {state?.relay_mismatch && (
+            <p role="alert" className="rounded-lg border border-line bg-warn-soft px-3 py-2 text-xs text-warn">
+              Адрес ноды изменился: контейнер hbbs настроен на{' '}
+              <span className="font-mono">{state.configured_relay_server}</span>. Нажмите «Перезапустить», чтобы обновить адрес relay-сервера.
+            </p>
+          )}
           {error && <p role="alert" className="text-xs text-bad">{error}</p>}
           {busy && <p role="status" className="text-xs text-muted">{busy === 'refresh' ? 'Проверка RustDesk по SSH…' : busy === 'install' ? 'Установка RustDesk…' : 'Удаление RustDesk…'}</p>}
         </>

@@ -180,6 +180,18 @@ public_key() {
   fi
 }
 
+configured_relay_host() {
+  local host=''
+  if [ -f "$MARKER" ] && grep -Fxq 'managed_by=dementia-panel-rustdesk' "$MARKER"; then
+    host=$(sed -n 's/^relay_host=//p' "$MARKER" 2>/dev/null | head -n 1 || true)
+  fi
+  if [ -z "$host" ] && container_managed "$HBBS"; then
+    host=$(docker inspect -f '{{range .Args}}{{.}}{{"\n"}}{{end}}' "$HBBS" 2>/dev/null \
+      | awk '$0 == "-r" { getline; sub(/:21117$/, ""); print; exit }' || true)
+  fi
+  if [ -n "$host" ]; then printf '%s' "$host"; else printf '%s' '-'; fi
+}
+
 case "$MODE" in
   install)
     [ -n "$RELAY_HOST" ] || { echo "Ошибка: адрес relay-сервера не задан." >&2; exit 1; }
@@ -230,7 +242,7 @@ case "$MODE" in
     DATA_TOUCHED=1
     mkdir -p "$RUSTDESK_DIR"
     chmod 700 "$RUSTDESK_DIR"
-    printf 'managed_by=dementia-panel-rustdesk\nimage=%s\n' "$IMAGE" > "$MARKER.new"
+    printf 'managed_by=dementia-panel-rustdesk\nimage=%s\nrelay_host=%s\n' "$IMAGE" "$RELAY_HOST" > "$MARKER.new"
     chmod 600 "$MARKER.new"
     mv -f "$MARKER.new" "$MARKER"
     [ -f "$RUSTDESK_DIR/firewall-state" ] || printf 'ufw_tcp_added=0\nufw_udp_added=0\nfirewalld_tcp_added=0\nfirewalld_udp_added=0\n' > "$RUSTDESK_DIR/firewall-state"
@@ -256,8 +268,8 @@ case "$MODE" in
       sleep 1
     done
     echo "Ошибка: RustDesk не запустился или не слушает нужные порты. Журналы контейнеров:" >&2
-    docker logs --tail 30 "$HBBS" 2>&1 || true
-    docker logs --tail 30 "$HBBR" 2>&1 || true
+    docker logs --tail 30 "$HBBS" >&2 || true
+    docker logs --tail 30 "$HBBR" >&2 || true
     exit 1
     ;;
   status)
@@ -275,8 +287,14 @@ case "$MODE" in
       fi
       if [ "$name" = "$HBBS" ]; then hbbs_state=$state; else hbbr_state=$state; fi
     done
-    if [ "$hbbs_state" = missing ] && [ "$hbbr_state" = missing ]; then key=-; else key=$(public_key); fi
-    printf '%s\n' '---DEMENTIA_RUSTDESK_STATUS---' "hbbs=$hbbs_state" "hbbr=$hbbr_state" "public_key=$key" '---END_DEMENTIA_RUSTDESK_STATUS---'
+    if [ "$hbbs_state" = missing ] && [ "$hbbr_state" = missing ]; then
+      key=-
+      configured_relay=-
+    else
+      key=$(public_key)
+      configured_relay=$(configured_relay_host)
+    fi
+    printf '%s\n' '---DEMENTIA_RUSTDESK_STATUS---' "hbbs=$hbbs_state" "hbbr=$hbbr_state" "public_key=$key" "relay_host=$configured_relay" '---END_DEMENTIA_RUSTDESK_STATUS---'
     ;;
   remove)
     if command -v docker >/dev/null 2>&1; then
