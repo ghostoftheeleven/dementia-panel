@@ -33,7 +33,7 @@ describe('Navbar: боковое меню разделов на телефоне
     const drawer = screen.getByRole('dialog', { name: 'Меню разделов' });
     const nav = within(drawer).getByRole('navigation', { name: 'Разделы панели (меню)' });
     expect(within(nav).getAllByRole('button').map((b) => b.textContent)).toEqual([
-      'Серверы', 'Мосты', 'Провайдеры', 'Пользователи и подписки', 'Оформление подписки', 'Партнёры', 'События', 'Безопасность', 'Документация',
+      'Серверы', 'Мосты', 'Провайдеры', 'Пользователи и подписки', 'Оформление подписки', 'Партнёры', 'Плагины', 'События', 'Безопасность', 'Документация',
     ]);
     expect(within(nav).getByRole('button', { name: 'Серверы' })).toHaveAttribute('aria-current', 'page');
     // Сводка сети и учётная запись — тоже в меню
@@ -113,6 +113,30 @@ describe('Navbar: боковое меню разделов на телефоне
     fireEvent.click(within(subtabs).getByRole('button', { name: 'de-fra-01' }));
     expect(onSelectTab).toHaveBeenCalledWith('servers');
     expect(onSelectServer).toHaveBeenCalledWith(10);
+  });
+
+  it('без VPN-плагинов скрывает VPN-разделы, оставляя Серверы и Плагины', () => {
+    render(
+      <Navbar
+        servers={[]}
+        bridges={[]}
+        subscribers={[]}
+        live="ws"
+        user={admin}
+        activeTab="servers"
+        installedPlugins={[]}
+        onSelectTab={vi.fn()}
+        onAddServer={vi.fn()}
+        onAddSubscriber={vi.fn()}
+        onOpenAccount={vi.fn()}
+        onLogout={vi.fn()}
+      />,
+    );
+    expect(screen.getByRole('button', { name: 'Серверы' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Плагины' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Мосты' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Пользователи и подписки' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Партнёры' })).toBeNull();
   });
 });
 

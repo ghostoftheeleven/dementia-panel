@@ -68,6 +68,68 @@ export interface ServerMetricsHistory {
   points: ServerMetricsPoint[];
 }
 
+export type PluginCategory = 'vpn' | 'service' | 'network' | 'utility';
+export type PluginKind = 'builtin' | 'docker-service';
+
+export interface PluginChangelogEntry {
+  version: string;
+  date: string;
+  changes: string[];
+}
+
+export interface CatalogPluginItem {
+  id: string;
+  name: string;
+  short_description: string;
+  description: string;
+  author: string;
+  category: PluginCategory;
+  version: string;
+  kind: PluginKind;
+  provides?: string[];
+  docker?: {
+    image: string;
+    ports?: { host: number; container: number; protocol?: 'tcp' | 'udp' }[];
+    network_mode?: 'bridge' | 'host';
+  };
+  changelog: PluginChangelogEntry[];
+  repo_id: string;
+  repo_name: string;
+  repo_builtin: boolean;
+  installed: boolean;
+  enabled: boolean;
+  installed_version: string | null;
+  update_available: boolean;
+}
+
+export interface PluginRepoInfo {
+  id: string;
+  name: string;
+  url: string | null;
+  description: string | null;
+  builtin: boolean;
+  plugin_count: number;
+  last_synced_at: string | null;
+  last_error: string | null;
+}
+
+export interface PluginsOverview {
+  catalog: CatalogPluginItem[];
+  repos: PluginRepoInfo[];
+  installed_ids: string[];
+}
+
+export interface ServerPluginInstanceInfo {
+  plugin_id: string;
+  name: string;
+  short_description: string;
+  version: string;
+  container_name: string;
+  status: 'not_installed' | 'running' | 'stopped' | 'missing' | 'error';
+  last_error: string | null;
+  outputs: { label: string; value: string }[];
+}
+
 export interface Server {
   country?: string | null;
   id: number;

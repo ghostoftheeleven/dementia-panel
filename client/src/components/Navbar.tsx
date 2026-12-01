@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Plus, Server as ServerIcon, Users, LogOut, KeyRound, Lock, Palette, Handshake, Waypoints, ScrollText, BookOpen, Eye, Menu, X, CreditCard } from 'lucide-react';
+import { Plus, Server as ServerIcon, Users, LogOut, KeyRound, Lock, Palette, Handshake, Waypoints, ScrollText, BookOpen, Eye, Menu, X, CreditCard, Puzzle } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import type { Server, Bridge, Subscriber, AdminUser } from '../types';
 import { PanelVersion } from './PanelVersion';
@@ -8,7 +8,7 @@ import { formatBytes } from '../utils';
 import { InstallAppButton } from './InstallAppButton';
 import { ModalShell } from './ui/Modal';
 
-export type AppTab = 'servers' | 'bridges' | 'providers' | 'subscribers' | 'subscription' | 'partners' | 'events' | 'security' | 'docs';
+export type AppTab = 'servers' | 'bridges' | 'providers' | 'subscribers' | 'subscription' | 'partners' | 'plugins' | 'events' | 'security' | 'docs';
 
 /** ws — статусы приходят по WebSocket, poll — панель опрашивает сервер раз в 15 секунд */
 export type LiveMode = 'ws' | 'poll';
@@ -23,6 +23,8 @@ interface NavbarProps {
   live: LiveMode;
   activeTab: AppTab;
   selectedServerId?: number | null;
+  /** Список активных плагинов; если не передан, видны все разделы */
+  installedPlugins?: string[];
   onSelectTab: (tab: AppTab) => void;
   onSelectServer?: (id: number | null) => void;
   onAddServer: () => void;
@@ -35,13 +37,14 @@ interface NavbarProps {
 
 type NavGroup = 'Сеть' | 'Доступ' | 'Система';
 
-const TABS: { id: AppTab; label: string; group: NavGroup; icon: LucideIcon }[] = [
+const TABS: { id: AppTab; label: string; group: NavGroup; icon: LucideIcon; requiresVpn?: boolean }[] = [
   { id: 'servers', label: 'Серверы', group: 'Сеть', icon: ServerIcon },
-  { id: 'bridges', label: 'Мосты', group: 'Сеть', icon: Waypoints },
+  { id: 'bridges', label: 'Мосты', group: 'Сеть', icon: Waypoints, requiresVpn: true },
   { id: 'providers', label: 'Провайдеры', group: 'Сеть', icon: CreditCard },
-  { id: 'subscribers', label: 'Пользователи и подписки', group: 'Доступ', icon: Users },
-  { id: 'subscription', label: 'Оформление подписки', group: 'Доступ', icon: Palette },
-  { id: 'partners', label: 'Партнёры', group: 'Доступ', icon: Handshake },
+  { id: 'subscribers', label: 'Пользователи и подписки', group: 'Доступ', icon: Users, requiresVpn: true },
+  { id: 'subscription', label: 'Оформление подписки', group: 'Доступ', icon: Palette, requiresVpn: true },
+  { id: 'partners', label: 'Партнёры', group: 'Доступ', icon: Handshake, requiresVpn: true },
+  { id: 'plugins', label: 'Плагины', group: 'Система', icon: Puzzle },
   { id: 'events', label: 'События', group: 'Система', icon: ScrollText },
   { id: 'security', label: 'Безопасность', group: 'Система', icon: Lock },
   { id: 'docs', label: 'Документация', group: 'Система', icon: BookOpen },
@@ -50,7 +53,7 @@ const TABS: { id: AppTab; label: string; group: NavGroup; icon: LucideIcon }[] =
 const NAV_GROUPS: NavGroup[] = ['Сеть', 'Доступ', 'Система'];
 
 /** Разделы, доступные гостю (настройки подписки и безопасности скрыты) */
-const GUEST_TABS: AppTab[] = ['servers', 'bridges', 'subscribers', 'partners', 'events', 'docs'];
+const GUEST_TABS: AppTab[] = ['servers', 'bridges', 'subscribers', 'partners', 'plugins', 'events', 'docs'];
 
 const serverStatusDot = (status: Server['status']): string => {
   if (status === 'online') return 'bg-ok';
@@ -68,6 +71,7 @@ export const Navbar: React.FC<NavbarProps> = ({
   live,
   activeTab,
   selectedServerId = null,
+  installedPlugins,
   onSelectTab,
   onSelectServer,
   onAddServer,
@@ -81,7 +85,11 @@ export const Navbar: React.FC<NavbarProps> = ({
   const bridgesOnline = bridges.filter((b) => b.status === 'online').length;
   const traffic = subscribers.reduce((acc, s) => acc + (s.traffic_used || 0), 0);
 
-  const tabs = TABS.filter(({ id }) => !readOnly || GUEST_TABS.includes(id));
+  const hasVpn =
+    installedPlugins === undefined ||
+    installedPlugins.includes('amneziawg') ||
+    installedPlugins.includes('vless-reality');
+  const tabs = TABS.filter(({ id, requiresVpn }) => (!readOnly || GUEST_TABS.includes(id)) && (!requiresVpn || hasVpn));
   const current = TABS.find((t) => t.id === activeTab) ?? TABS[0];
   const selectedServer = activeTab === 'servers' && selectedServerId !== null
     ? servers.find((s) => s.id === selectedServerId) ?? null

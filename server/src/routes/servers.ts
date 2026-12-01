@@ -6,6 +6,7 @@ import { AwgService, AwgParams } from '../services/awg.service.js';
 import { SshService } from '../services/ssh.service.js';
 import { ProvisionService } from '../services/provision.service.js';
 import { ServerMetricsService } from '../services/server-metrics.service.js';
+import { PluginService } from '../services/plugin.service.js';
 import { RustdeskService } from '../services/rustdesk.service.js';
 import { NodeUpdateService } from '../services/node-update.service.js';
 import { encryptSecret } from '../services/secrets.service.js';
@@ -248,6 +249,31 @@ serversRouter.post('/:id/rustdesk', asyncHandler(async (req, res) => {
 
 serversRouter.delete('/:id/rustdesk', asyncHandler(async (req, res) => {
   await RustdeskService.remove(parseId(req.params.id));
+  res.json({ success: true });
+}));
+
+// Декларативные Docker-плагины на ноде (из официального или сторонних репозиториев)
+serversRouter.get('/:id/plugins', (req, res) => {
+  const server = getServerOr404(parseId(req.params.id));
+  res.json(PluginService.listServerPlugins(server.id));
+});
+
+serversRouter.post('/:id/plugins/:pluginId', asyncHandler(async (req, res) => {
+  const id = parseId(req.params.id);
+  getLocalServerOr404(id);
+  res.json(await PluginService.installOnServer(id, String(req.params.pluginId)));
+}));
+
+serversRouter.post('/:id/plugins/:pluginId/check', asyncHandler(async (req, res) => {
+  const id = parseId(req.params.id);
+  getLocalServerOr404(id);
+  res.json(await PluginService.checkOnServer(id, String(req.params.pluginId)));
+}));
+
+serversRouter.delete('/:id/plugins/:pluginId', asyncHandler(async (req, res) => {
+  const id = parseId(req.params.id);
+  getLocalServerOr404(id);
+  await PluginService.removeFromServer(id, String(req.params.pluginId));
   res.json({ success: true });
 }));
 

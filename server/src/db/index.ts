@@ -601,6 +601,67 @@ const migrations: Array<() => void> = [
         ON server_metrics(server_id, recorded_at, id);
     `);
   },
+  // v26: система плагинов (официальный и сторонние репозитории, установленные плагины и их инстансы на нодах).
+  // Для уже работающих панелей автоматически активируются плагины используемых протоколов/сервисов, ничего не ломая.
+  () => {
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS plugin_repos (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        url TEXT,
+        description TEXT,
+        builtin INTEGER NOT NULL DEFAULT 0,
+        cached_catalog TEXT,
+        last_synced_at TEXT,
+        last_error TEXT,
+        created_at TEXT NOT NULL DEFAULT (datetime('now'))
+      );
+
+      CREATE TABLE IF NOT EXISTS installed_plugins (
+        id TEXT PRIMARY KEY,
+        repo_id TEXT NOT NULL,
+        version TEXT NOT NULL,
+        enabled INTEGER NOT NULL DEFAULT 1,
+        manifest_json TEXT NOT NULL,
+        installed_at TEXT NOT NULL DEFAULT (datetime('now')),
+        updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+      );
+
+      CREATE TABLE IF NOT EXISTS server_plugin_instances (
+        server_id INTEGER NOT NULL REFERENCES servers(id) ON DELETE CASCADE,
+        plugin_id TEXT NOT NULL,
+        container_name TEXT NOT NULL,
+        config_json TEXT NOT NULL DEFAULT '{}',
+        status TEXT NOT NULL DEFAULT 'installed',
+        last_error TEXT,
+        installed_at TEXT NOT NULL DEFAULT (datetime('now')),
+        updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+        PRIMARY KEY (server_id, plugin_id)
+      );
+    `);
+
+    db.prepare(`
+      INSERT OR IGNORE INTO plugin_repos (id, name, url, description, builtin)
+      VALUES ('official', 'Официальный каталог Dementia', NULL, 'Встроенные официальные плагины панели', 1)
+    `).run();
+
+    // Автоматическая миграция уже существующих установок: если в БД есть ноды/подписчики — активируем нужные плагины
+    const hasAwg = Boolean(
+      (db.prepare("SELECT 1 FROM servers WHERE protocol IS NULL OR protocol = 'awg' LIMIT 1").get()) ||
+      (db.prepare('SELECT 1 FROM subscribers LIMIT 1').get()) ||
+      (db.prepare('SELECT 1 FROM bridges LIMIT 1').get())
+    );
+    const hasVless = Boolean(db.prepare("SELECT 1 FROM servers WHERE protocol = 'vless' LIMIT 1").get());
+    const hasRustdesk = Boolean(db.prepare('SELECT 1 FROM servers WHERE rustdesk_public_key IS NOT NULL LIMIT 1').get());
+
+    const activate = db.prepare(`
+      INSERT OR IGNORE INTO installed_plugins (id, repo_id, version, enabled, manifest_json)
+      VALUES (?, 'official', ?, 1, '{}')
+    `);
+    if (hasAwg) activate.run('amneziawg', '1.0.0');
+    if (hasVless) activate.run('vless-reality', '1.0.0');
+    if (hasRustdesk) activate.run('rustdesk', '1.0.0');
+  },
 ];
 
 /** Версия схемы, которую умеет эта сборка панели (число миграций) */

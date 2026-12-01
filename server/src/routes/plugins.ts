@@ -1,0 +1,45 @@
+import { Router } from 'express';
+import { PluginService } from '../services/plugin.service.js';
+import { asyncHandler } from '../utils/http.js';
+
+export const pluginsRouter = Router();
+
+// Каталог плагинов, список репозиториев и активные ID (доступен и гостю — секретов нет)
+pluginsRouter.get('/', (_req, res) => {
+  res.json({
+    catalog: PluginService.getCatalog(),
+    repos: PluginService.listRepos(),
+    installed_ids: PluginService.getInstalledIds(),
+  });
+});
+
+// Страничка одного плагина с полной историей версий
+pluginsRouter.get('/:id', (req, res) => {
+  res.json(PluginService.getPlugin(String(req.params.id)));
+});
+
+// Установить или обновить плагин из каталога
+pluginsRouter.post('/:id/install', (req, res) => {
+  res.json(PluginService.installPlugin(String(req.params.id)));
+});
+
+// Отключить/удалить плагин из панели
+pluginsRouter.delete('/:id', (req, res) => {
+  PluginService.uninstallPlugin(String(req.params.id));
+  res.json({ success: true });
+});
+
+// Сторонние репозитории плагинов
+pluginsRouter.post('/repos', asyncHandler(async (req, res) => {
+  const repo = await PluginService.addRepo(req.body?.url);
+  res.status(201).json(repo);
+}));
+
+pluginsRouter.post('/repos/:repoId/sync', asyncHandler(async (req, res) => {
+  res.json(await PluginService.syncRepo(String(req.params.repoId)));
+}));
+
+pluginsRouter.delete('/repos/:repoId', (req, res) => {
+  PluginService.deleteRepo(String(req.params.repoId));
+  res.json({ success: true });
+});

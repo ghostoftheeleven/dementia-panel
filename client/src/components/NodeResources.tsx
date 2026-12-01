@@ -93,7 +93,7 @@ export const NodeResources: React.FC<NodeResourcesProps> = ({ server }) => {
   });
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
 
-  const isLocal = server.remote_panel_id === null && server.status !== 'uninstalled';
+  const isLocal = server.remote_panel_id === null;
   const requestKey = `${server.id}:${range}:${server.metrics?.recorded_at ?? ''}`;
 
   useEffect(() => {

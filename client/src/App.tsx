@@ -26,6 +26,7 @@ const SubscribersList = React.lazy(() => import('./components/SubscribersList').
 const SecurityView = React.lazy(() => import('./components/SecurityView').then((m) => ({ default: m.SecurityView })));
 const ProvidersView = React.lazy(() => import('./components/ProvidersView').then((m) => ({ default: m.ProvidersView })));
 const EventsView = React.lazy(() => import('./components/EventsView').then((m) => ({ default: m.EventsView })));
+const PluginsView = React.lazy(() => import('./components/PluginsView').then((m) => ({ default: m.PluginsView })));
 const DocumentationView = React.lazy(() => import('./components/DocumentationView').then((m) => ({ default: m.DocumentationView })));
 
 type Session = { kind: 'user'; user: AdminUser } | { kind: 'lost' } | { kind: 'anonymous' };
@@ -75,6 +76,7 @@ export const App: React.FC = () => {
     subscribers,
     setSubscribers,
     bridges,
+    installedPlugins,
     loading,
     offline,
     publicUrl,
@@ -215,6 +217,7 @@ export const App: React.FC = () => {
       live={live ? 'ws' : 'poll'}
       activeTab={activeTab}
       selectedServerId={selectedServerId}
+      installedPlugins={installedPlugins}
       onSelectTab={(tab) => setActiveTab(tab)}
       onSelectServer={(id) => {
         if (id !== selectedServerId) setClients([]);
@@ -295,6 +298,8 @@ export const App: React.FC = () => {
           <PartnersView servers={servers} publicUrl={publicUrl} onChanged={loadData} />
         ) : activeTab === 'subscription' ? (
           <SubscriptionSettingsView subscribers={subscribers} publicUrl={subscriptionBase} />
+        ) : activeTab === 'plugins' ? (
+          <PluginsView readOnly={isGuest} onChanged={() => loadData()} />
         ) : activeTab === 'events' ? (
           <EventsView />
         ) : activeTab === 'security' ? (
@@ -377,6 +382,7 @@ export const App: React.FC = () => {
           /* Карта сети с инспектором (или список) */
           <ServersView
             readOnly={isGuest}
+            installedPlugins={installedPlugins}
             servers={servers}
             bridges={bridges}
             subscribers={subscribers}

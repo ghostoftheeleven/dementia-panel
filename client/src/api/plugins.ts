@@ -1,0 +1,61 @@
+import type { CatalogPluginItem, PluginRepoInfo, PluginsOverview, ServerPluginInstanceInfo } from '../types';
+import { API_BASE, json, request } from './client';
+
+export const pluginsApi = {
+  getPlugins(): Promise<PluginsOverview> {
+    return request(`${API_BASE}/plugins`, {}, 'Ошибка загрузки каталога плагинов');
+  },
+
+  getPlugin(id: string): Promise<CatalogPluginItem> {
+    return request(`${API_BASE}/plugins/${encodeURIComponent(id)}`, {}, 'Ошибка загрузки плагина');
+  },
+
+  installPlugin(id: string): Promise<CatalogPluginItem> {
+    return request(`${API_BASE}/plugins/${encodeURIComponent(id)}/install`, { method: 'POST' }, 'Ошибка установки плагина');
+  },
+
+  async uninstallPlugin(id: string): Promise<void> {
+    await request(`${API_BASE}/plugins/${encodeURIComponent(id)}`, { method: 'DELETE' }, 'Ошибка отключения плагина');
+  },
+
+  addPluginRepo(url: string): Promise<PluginRepoInfo> {
+    return request(`${API_BASE}/plugins/repos`, { method: 'POST', ...json({ url }) }, 'Не удалось добавить репозиторий плагинов');
+  },
+
+  syncPluginRepo(repoId: string): Promise<PluginRepoInfo> {
+    return request(`${API_BASE}/plugins/repos/${encodeURIComponent(repoId)}/sync`, { method: 'POST' }, 'Не удалось обновить репозиторий плагинов');
+  },
+
+  async deletePluginRepo(repoId: string): Promise<void> {
+    await request(`${API_BASE}/plugins/repos/${encodeURIComponent(repoId)}`, { method: 'DELETE' }, 'Не удалось удалить репозиторий');
+  },
+
+  // Декларативные Docker-плагины на конкретной ноде
+  getServerPlugins(serverId: number): Promise<ServerPluginInstanceInfo[]> {
+    return request(`${API_BASE}/servers/${serverId}/plugins`, {}, 'Ошибка загрузки плагинов сервера');
+  },
+
+  installServerPlugin(serverId: number, pluginId: string): Promise<ServerPluginInstanceInfo> {
+    return request(
+      `${API_BASE}/servers/${serverId}/plugins/${encodeURIComponent(pluginId)}`,
+      { method: 'POST' },
+      'Не удалось установить плагин на сервер',
+    );
+  },
+
+  checkServerPlugin(serverId: number, pluginId: string): Promise<ServerPluginInstanceInfo> {
+    return request(
+      `${API_BASE}/servers/${serverId}/plugins/${encodeURIComponent(pluginId)}/check`,
+      { method: 'POST' },
+      'Не удалось проверить статус плагина',
+    );
+  },
+
+  async removeServerPlugin(serverId: number, pluginId: string): Promise<void> {
+    await request(
+      `${API_BASE}/servers/${serverId}/plugins/${encodeURIComponent(pluginId)}`,
+      { method: 'DELETE' },
+      'Не удалось удалить плагин с сервера',
+    );
+  },
+};

@@ -31,6 +31,7 @@ import { telegramRouter } from './routes/telegram.js';
 import { backupsRouter } from './routes/backups.js';
 import { nodeUpdatesRouter } from './routes/node-updates.js';
 import { providersRouter } from './routes/providers.js';
+import { pluginsRouter } from './routes/plugins.js';
 import { NodeUpdateService } from './services/node-update.service.js';
 import { ProviderService } from './services/provider.service.js';
 import { BackupService } from './services/backup.service.js';
@@ -150,6 +151,7 @@ protectedApi.use('/backups', backupsRouter);
 protectedApi.use('/node-updates', nodeUpdatesRouter);
 protectedApi.use('/providers', providersRouter);
 protectedApi.use('/version', versionRouter);
+protectedApi.use('/plugins', pluginsRouter);
 protectedApi.use('/', clientsRouter);
 app.use('/api', protectedApi);
 
@@ -355,7 +357,7 @@ async function statsLoop() {
   try {
     // Пока ноды переходят к новой панели, эта не должна ни синхронизировать их, ни менять статусы
     if (MigrationService.isBackgroundPaused() || shuttingDown) return;
-    const servers = db.prepare("SELECT id FROM servers WHERE status IN ('online', 'offline', 'error')").all() as { id: number }[];
+    const servers = db.prepare("SELECT id FROM servers WHERE status IN ('online', 'offline', 'error', 'uninstalled') AND remote_panel_id IS NULL").all() as { id: number }[];
     await mapLimit(servers, 5, async (s) => {
       if (shuttingDown) return;
       await ProvisionService.fetchServerStats(s.id);

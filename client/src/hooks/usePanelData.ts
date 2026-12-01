@@ -14,6 +14,7 @@ export function usePanelData({ user, isGuest }: UsePanelDataOptions) {
   const [clients, setClients] = useState<Client[]>([]);
   const [subscribers, setSubscribers] = useState<Subscriber[]>([]);
   const [bridges, setBridges] = useState<Bridge[]>([]);
+  const [installedPlugins, setInstalledPlugins] = useState<string[]>([]);
   const [loading, setLoading] = useState(true);
   const [offline, setOffline] = useState(false);
   const [publicUrl, setPublicUrl] = useState<string | null>(null);
@@ -50,14 +51,16 @@ export function usePanelData({ user, isGuest }: UsePanelDataOptions) {
       const needMigration = !isGuest && (needFull || scopes.has('migration'));
       const needPanelIp = !isGuest && (needFull || scopes.has('security'));
 
-      const [serversData, subscribersData, bridgesData, settings, migration, panelIp] = await Promise.all([
+      const [serversData, subscribersData, bridgesData, settings, migration, panelIp, pluginsData] = await Promise.all([
         needServers ? api.getServers() : Promise.resolve(null),
         needSubscribers ? api.getSubscribers() : Promise.resolve(null),
         needBridges ? api.getBridges().catch(() => null) : Promise.resolve(null),
         needSettings ? api.getSettings().catch(() => null) : Promise.resolve(null),
         needMigration ? api.getMigrationStatus().catch(() => null) : Promise.resolve(null),
         needPanelIp ? api.getPanelIp().catch(() => null) : Promise.resolve(null),
+        needFull || scopes?.has('plugins') ? api.getPlugins().catch(() => null) : Promise.resolve(null),
       ]);
+      if (pluginsData) setInstalledPlugins(pluginsData.installed_ids);
       if (migration) setMigrationState(migration.state);
       if (needPanelIp) setPanelIpChange(panelIp?.changed ? { known: panelIp.known, detected: panelIp.detected } : null);
       if (serversData) {
@@ -159,6 +162,7 @@ export function usePanelData({ user, isGuest }: UsePanelDataOptions) {
     subscribers,
     setSubscribers,
     bridges,
+    installedPlugins,
     loading,
     offline,
     publicUrl,

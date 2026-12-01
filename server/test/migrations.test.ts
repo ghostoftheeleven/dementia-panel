@@ -55,6 +55,9 @@ describe('новая БД', () => {
     expect(hasTable(db, 'trusted_login_ips')).toBe(true);
     expect(hasTable(db, 'server_metrics')).toBe(true);
     expect(hasIndex(db, 'idx_server_metrics_server_time')).toBe(true);
+    expect(hasTable(db, 'plugin_repos')).toBe(true);
+    expect(hasTable(db, 'installed_plugins')).toBe(true);
+    expect(hasTable(db, 'server_plugin_instances')).toBe(true);
     expect(columns(db, 'servers')).toContain('rustdesk_public_key');
     expect(db.prepare('PRAGMA foreign_keys').get()).toEqual({ foreign_keys: 1 });
     expect(db.prepare('PRAGMA journal_mode').get()).toEqual({ journal_mode: 'wal' });
@@ -72,6 +75,29 @@ describe('миграция RustDesk', () => {
 
     expect(version(db)).toBe(24);
     expect(db.prepare('SELECT name, rustdesk_public_key FROM servers').get()).toEqual({ name: 'legacy', rustdesk_public_key: null });
+  });
+});
+
+describe('миграция v26: бесшовный переход на плагины', () => {
+  it('автоматически активирует amneziawg, vless-reality и rustdesk для уже существующих нод', async () => {
+    const { db, initDatabase } = await openFresh();
+    initDatabase(25);
+    db.prepare("INSERT INTO servers (name, host, awg_port, subnet, protocol, rustdesk_public_key) VALUES ('old-awg', '198.51.100.11', 51820, '10.8.0.1/24', 'awg', 'pub-key')").run();
+    db.prepare("INSERT INTO servers (name, host, awg_port, subnet, protocol) VALUES ('old-vless', '198.51.100.12', 443, '', 'vless')").run();
+
+    initDatabase();
+
+    const ids = (db.prepare('SELECT id FROM installed_plugins WHERE enabled = 1 ORDER BY id').all() as { id: string }[]).map((r) => r.id);
+    expect(ids).toEqual(['amneziawg', 'rustdesk', 'vless-reality']);
+    expect(db.prepare('SELECT COUNT(*) AS c FROM servers').get()).toEqual({ c: 2 });
+  });
+
+  it('на новой пустой базе не активирует лишние плагины по умолчанию', async () => {
+    const { db, initDatabase } = await openFresh();
+    initDatabase();
+    const ids = db.prepare('SELECT id FROM installed_plugins').all();
+    expect(ids).toEqual([]);
+    expect(db.prepare("SELECT id, builtin FROM plugin_repos WHERE id = 'official'").get()).toEqual({ id: 'official', builtin: 1 });
   });
 });
 

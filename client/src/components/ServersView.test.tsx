@@ -17,6 +17,7 @@ vi.mock('../api', () => ({
     getNodeUpdates: vi.fn().mockResolvedValue({ settings: { auto_update: false, hour_utc: 3 }, running: false, active_server: null, nodes: [] }),
     getRustDeskStatus: vi.fn().mockResolvedValue({ status: 'not_installed', hbbs: 'missing', hbbr: 'missing', id_server: '10.0.0.1', relay_server: '10.0.0.1:21117', public_key: null }),
     getServerMetrics: vi.fn().mockResolvedValue({ range: '24h', latest: null, points: [] }),
+    getServerPlugins: vi.fn().mockResolvedValue([]),
     getProbes: vi.fn().mockResolvedValue({
       settings: { enabled: false, countries: [], interval_minutes: 30, show_in_name: false, show_in_description: false },
       status: { running: false, last_run: null, error: null, next_run: null },

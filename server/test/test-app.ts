@@ -20,6 +20,7 @@ import { telegramRouter } from '../src/routes/telegram.js';
 import { backupsRouter } from '../src/routes/backups.js';
 import { nodeUpdatesRouter } from '../src/routes/node-updates.js';
 import { providersRouter } from '../src/routes/providers.js';
+import { pluginsRouter } from '../src/routes/plugins.js';
 import { migrationGuard, subscriptionFreeze } from '../src/middleware/migration-guard.js';
 import { requireAuth } from '../src/middleware/auth.middleware.js';
 import { errorHandler } from '../src/middleware/error-handler.js';
@@ -66,6 +67,7 @@ export function createTestApp() {
   protectedApi.use('/node-updates', nodeUpdatesRouter);
   protectedApi.use('/providers', providersRouter);
   protectedApi.use('/version', versionRouter);
+  protectedApi.use('/plugins', pluginsRouter);
   protectedApi.use('/', clientsRouter);
   app.use('/api', protectedApi);
 

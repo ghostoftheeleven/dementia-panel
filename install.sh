@@ -36,7 +36,7 @@ BOLD='\033[1m'
 NC='\033[0m' # No Color
 
 INSTALL_DIR="/opt/dementia-panel"
-REPO_URL="https://github.com/team-ph4r0s/dementia-panel.git"
+REPO_URL="https://github.com/ghostoftheeleven/dementia-panel.git"
 SERVICE="dementia.service"
 # Прежнее имя проекта (до v0.1.4)
 LEGACY_DIR="/opt/demension-panel"

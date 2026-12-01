@@ -1,5 +1,6 @@
 import { adminApi } from './admin';
 import { bridgesApi } from './bridges';
+import { pluginsApi } from './plugins';
 import { serversApi } from './servers';
 import { subscribersApi } from './subscribers';
 
@@ -10,4 +11,5 @@ export const api = {
   ...subscribersApi,
   ...bridgesApi,
   ...adminApi,
+  ...pluginsApi,
 };
