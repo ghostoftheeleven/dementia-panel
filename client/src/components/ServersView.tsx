@@ -64,6 +64,7 @@ export const ServersView: React.FC<ServersViewProps> = (props) => {
   const { servers, bridges, subscribers, clients, selectedServerId, onSelectServer } = props;
   const [mode, setMode] = useState<ViewMode>(readMode);
   const [selection, setSelection] = useState<Selection | null>(null);
+  const [inspectorTab, setInspectorTab] = useState<'overview' | 'clients' | 'services'>('overview');
   const inspectorRef = useRef<HTMLDivElement>(null);
 
   const changeMode = (next: ViewMode) => {
@@ -88,7 +89,10 @@ export const ServersView: React.FC<ServersViewProps> = (props) => {
 
   const select = (next: Selection | null) => {
     setSelection(next);
-    if (next?.kind === 'server') onSelectServer(next.id as number);
+    if (next?.kind === 'server') {
+      onSelectServer(next.id as number);
+      setInspectorTab('overview');
+    }
     // На узком экране инспектор лежит под картой: прокручиваем к нему
     if (next && window.matchMedia('(max-width: 1023px)').matches) {
       requestAnimationFrame(() => inspectorRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }));
@@ -238,44 +242,84 @@ export const ServersView: React.FC<ServersViewProps> = (props) => {
             subscribers={subscribers}
             selected={valid}
             onSelect={select}
-            className="hud-cut h-[58dvh] min-h-[380px] lg:h-[calc(100dvh-11.5rem)] lg:min-h-[520px] rounded-2xl border border-line bg-page/60"
+            className="h-[58dvh] min-h-[380px] lg:h-[calc(100dvh-8.5rem)] lg:min-h-[520px] rounded-2xl border border-line bg-paper"
           />
         )}
 
         <div
           ref={inspectorRef}
-          className="lg:h-[calc(100dvh-11.5rem)] lg:min-h-[520px] lg:overflow-y-auto rounded-2xl border border-line bg-card/90 p-5 space-y-5 scroll-mt-32"
+          className="lg:h-[calc(100dvh-8.5rem)] lg:min-h-[520px] lg:overflow-y-auto rounded-2xl border border-line bg-card p-5 space-y-4 scroll-mt-20"
           aria-live="polite"
           data-testid="inspector"
         >
           {valid?.kind === 'server' && selectedServer ? (
             <>
-              <NodeCountry key={`country-${selectedServer.id}`} server={selectedServer} readOnly={props.readOnly} onChanged={props.onServerChanged} />
-              <NodeExtraPorts key={`ports-${selectedServer.id}`} server={selectedServer} readOnly={props.readOnly} onChanged={props.onServerChanged} />
-              <NodeRustDesk key={`rustdesk-${selectedServer.id}`} server={selectedServer} readOnly={props.readOnly} onChanged={props.onServerChanged} />
-              <NodeDetails
-                key={selectedServer.id}
-                server={selectedServer}
-                onInstallServer={props.onInstallServer}
-                onEditParams={props.onEditParams}
-                onServerDeleted={(id) => {
-                  setSelection(null);
-                  props.onServerDeleted(id);
-                }}
-                onEditServer={props.onEditServer}
-                onServerChanged={props.onServerChanged}
-              />
-              <ClientList
-                clients={clients}
-                serverName={selectedServer.name}
-                protocol={selectedServer.protocol}
-                serverOnline={selectedServer.status === 'online'}
-                layout="cards"
-                onAddClient={props.onAddClient}
-                onShowQr={props.onShowQr}
-                onClientUpdated={props.onClientUpdated}
-                onClientDeleted={props.onClientDeleted}
-              />
+              <div className="flex items-center justify-between gap-2 border-b border-line pb-2.5">
+                <div className="flex items-center gap-4 text-xs font-medium" role="tablist" aria-label="Разделы ноды" data-guest-ok>
+                  {(
+                    [
+                      ['overview', 'Обзор'],
+                      ['clients', `Клиенты (${clients.length})`],
+                      ['services', 'Сервисы'],
+                    ] as const
+                  ).map(([id, label]) => (
+                    <button
+                      key={id}
+                      role="tab"
+                      aria-selected={inspectorTab === id}
+                      onClick={() => setInspectorTab(id)}
+                      className={`pb-2.5 -mb-2.5 border-b-2 transition ${
+                        inspectorTab === id
+                          ? 'border-brand text-ink'
+                          : 'border-transparent text-muted hover:text-ink'
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+                <button
+                  data-guest-ok
+                  onClick={() => setSelection(null)}
+                  className="text-xs text-faint hover:text-ink transition shrink-0"
+                  data-key={nodeKey(valid.kind, valid.id)}
+                >
+                  ← Сводка
+                </button>
+              </div>
+
+              {inspectorTab === 'overview' ? (
+                <NodeDetails
+                  key={selectedServer.id}
+                  server={selectedServer}
+                  onInstallServer={props.onInstallServer}
+                  onEditParams={props.onEditParams}
+                  onServerDeleted={(id) => {
+                    setSelection(null);
+                    props.onServerDeleted(id);
+                  }}
+                  onEditServer={props.onEditServer}
+                  onServerChanged={props.onServerChanged}
+                />
+              ) : inspectorTab === 'clients' ? (
+                <ClientList
+                  clients={clients}
+                  serverName={selectedServer.name}
+                  protocol={selectedServer.protocol}
+                  serverOnline={selectedServer.status === 'online'}
+                  layout="cards"
+                  onAddClient={props.onAddClient}
+                  onShowQr={props.onShowQr}
+                  onClientUpdated={props.onClientUpdated}
+                  onClientDeleted={props.onClientDeleted}
+                />
+              ) : (
+                <div className="space-y-3">
+                  <NodeCountry key={`country-${selectedServer.id}`} server={selectedServer} readOnly={props.readOnly} onChanged={props.onServerChanged} />
+                  <NodeExtraPorts key={`ports-${selectedServer.id}`} server={selectedServer} readOnly={props.readOnly} onChanged={props.onServerChanged} />
+                  <NodeRustDesk key={`rustdesk-${selectedServer.id}`} server={selectedServer} readOnly={props.readOnly} onChanged={props.onServerChanged} />
+                </div>
+              )}
             </>
           ) : valid?.kind === 'bridge' ? (
             <BridgeInspector bridge={bridges.find((b) => b.id === valid.id)!} servers={servers} onOpenBridges={props.onOpenBridges} />
@@ -287,7 +331,7 @@ export const ServersView: React.FC<ServersViewProps> = (props) => {
               <ProbesCard onChanged={props.onServerChanged} />
             </>
           )}
-          {valid && (
+          {valid && valid.kind !== 'server' && (
             <button
               data-guest-ok
               onClick={() => setSelection(null)}

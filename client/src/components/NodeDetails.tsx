@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Server as ServerIcon,
   Play,
@@ -12,6 +12,7 @@ import {
   Zap,
   ScanSearch,
   ArrowUpCircle,
+  MoreHorizontal,
 } from 'lucide-react';
 import type { Server } from '../types';
 import { api } from '../api';
@@ -47,8 +48,11 @@ const STATUS_CLASS: Record<Server['status'], string> = {
 const actionButton =
   'flex items-center gap-1.5 bg-soft hover:bg-soft-2 text-ink text-xs font-medium px-3 py-2 rounded-lg border border-line transition disabled:opacity-50';
 
+const menuItemClass =
+  'w-full flex items-center gap-2.5 px-3 py-2 text-xs text-ink hover:bg-soft rounded-md transition text-left disabled:opacity-50';
+
 /**
- * Карточка выбранной ноды: состояние, действия (установка, SSH, синхронизация, настройки, удаление), предупреждения и параметры
+ * Карточка выбранной ноды: состояние, основные действия (+ меню второстепенных), предупреждения и параметры
  * обфускации. Живёт в инспекторе справа от карты и в режиме «Список».
  */
 export const NodeDetails: React.FC<NodeDetailsProps> = ({
@@ -63,6 +67,27 @@ export const NodeDetails: React.FC<NodeDetailsProps> = ({
   const protocolName = vless ? 'VLESS Reality' : 'AmneziaWG';
   const { toast, confirm, alert: showAlert } = useFeedback();
   const [busy, setBusy] = useState<'ssh' | 'sync' | 'scan' | 'apply' | 'upgrade' | null>(null);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const menuRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!menuOpen) return;
+    const onPointer = (e: MouseEvent) => {
+      if (menuRef.current && !menuRef.current.contains(e.target as Node)) setMenuOpen(false);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        setMenuOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', onPointer);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('mousedown', onPointer);
+      document.removeEventListener('keydown', onKey);
+    };
+  }, [menuOpen]);
 
   const run = async (kind: NonNullable<typeof busy>, task: () => Promise<void>, refresh = true) => {
     setBusy(kind);
@@ -156,19 +181,20 @@ export const NodeDetails: React.FC<NodeDetailsProps> = ({
   };
 
   const partner = server.remote_panel_id !== null;
+  const isInstalled = server.status !== 'uninstalled';
 
   return (
     <div className="space-y-4">
       {/* Заголовок */}
       <div className="flex items-start gap-3">
-        <div className="w-11 h-11 rounded-xl bg-soft border border-line flex items-center justify-center flex-shrink-0">
-          <ServerIcon className="w-5 h-5 text-brand" />
+        <div className="w-10 h-10 rounded-xl bg-soft border border-line flex items-center justify-center flex-shrink-0">
+          <ServerIcon className="w-4 h-4 text-muted" />
         </div>
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-2 flex-wrap">
-            <h2 className="text-lg font-bold text-ink tracking-tight break-all">{server.name}</h2>
+            <h2 className="text-base font-semibold text-ink tracking-tight break-all">{server.name}</h2>
             <ProtocolBadge protocol={server.protocol} />
-            <span className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-semibold ${STATUS_CLASS[server.status]}`}>
+            <span className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-xs font-medium ${STATUS_CLASS[server.status]}`}>
               <span className="w-1.5 h-1.5 rounded-full bg-current" />
               {vless && server.status === 'online' ? 'VLESS активен' : STATUS_LABELS[server.status]}
             </span>
@@ -177,6 +203,103 @@ export const NodeDetails: React.FC<NodeDetailsProps> = ({
         </div>
       </div>
 
+      {/* Основные действия + выпадающее меню второстепенных */}
+      <div className="flex flex-wrap items-center gap-2">
+        {partner ? (
+          <span className="text-xs text-warn bg-warn-soft border border-line px-3 py-1.5 rounded-lg">Нода партнёра · {server.remote_panel_name}</span>
+        ) : !isInstalled ? (
+          <button onClick={() => onInstallServer(server)} className="flex items-center gap-1.5 bg-brand text-on-accent font-semibold text-xs px-3.5 py-2 rounded-lg transition btn-press">
+            <Play className="w-3.5 h-3.5 fill-current" />
+            <span>Установить {protocolName}</span>
+          </button>
+        ) : null}
+
+        {isInstalled && server.status !== 'installing' && (
+          <button onClick={handleSync} disabled={busy === 'sync'} className={partner ? actionButton : 'flex items-center gap-1.5 bg-brand text-on-accent font-semibold text-xs px-3.5 py-2 rounded-lg transition btn-press disabled:opacity-50'} title="Синхронизировать конфигурацию на сервере">
+            <RefreshCw className={`w-3.5 h-3.5 ${busy === 'sync' ? 'animate-spin' : ''}`} />
+            <span>Синхронизация</span>
+          </button>
+        )}
+
+        {!partner && (
+          <button onClick={() => onEditParams(server)} className={actionButton} title={vless ? 'Настроить маскировку Reality' : 'Настроить заголовки и мусорные пакеты'}>
+            <Settings2 className="w-3.5 h-3.5 text-muted" />
+            <span>{vless ? 'Параметры Reality' : 'Параметры AWG'}</span>
+          </button>
+        )}
+
+        {!partner && (
+          <div ref={menuRef} className="relative">
+            <button
+              onClick={() => setMenuOpen((v) => !v)}
+              aria-label="Дополнительные действия"
+              aria-expanded={menuOpen}
+              aria-haspopup="menu"
+              title="Дополнительные действия"
+              className="p-2 text-muted hover:text-ink bg-soft hover:bg-soft-2 border border-line rounded-lg transition"
+            >
+              <MoreHorizontal className="w-4 h-4" />
+            </button>
+
+            {menuOpen && (
+              <div
+                role="menu"
+                className="absolute right-0 mt-1.5 w-52 bg-card border border-line rounded-xl shadow-pop p-1 z-20 animate-in fade-in"
+              >
+                <button
+                  role="menuitem"
+                  onClick={() => { setMenuOpen(false); onEditServer(server); }}
+                  className={menuItemClass}
+                >
+                  <Pencil className="w-3.5 h-3.5 text-muted" />
+                  <span>Настройки сервера</span>
+                </button>
+                <button
+                  role="menuitem"
+                  disabled={busy === 'ssh'}
+                  onClick={() => { setMenuOpen(false); handleTestSsh(); }}
+                  className={menuItemClass}
+                >
+                  <KeyRound className="w-3.5 h-3.5 text-muted" />
+                  <span>{busy === 'ssh' ? 'Проверка SSH...' : 'Тест SSH'}</span>
+                </button>
+                {!vless && (server.status === 'uninstalled' || server.status === 'error') && (
+                  <button
+                    role="menuitem"
+                    disabled={busy === 'scan'}
+                    onClick={() => { setMenuOpen(false); handleScan(); }}
+                    className={menuItemClass}
+                  >
+                    <ScanSearch className="w-3.5 h-3.5 text-muted" />
+                    <span>{busy === 'scan' ? 'Сканирование...' : 'Сканировать ноду'}</span>
+                  </button>
+                )}
+                {isInstalled && (
+                  <button
+                    role="menuitem"
+                    onClick={() => { setMenuOpen(false); onInstallServer(server); }}
+                    className={menuItemClass}
+                  >
+                    <Play className="w-3.5 h-3.5 text-muted" />
+                    <span>Переустановить</span>
+                  </button>
+                )}
+                <div className="my-1 border-t border-line" />
+                <button
+                  role="menuitem"
+                  onClick={() => { setMenuOpen(false); handleDelete(); }}
+                  className="w-full flex items-center gap-2.5 px-3 py-2 text-xs text-bad hover:bg-bad-soft rounded-md transition text-left"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  <span>Удалить сервер</span>
+                </button>
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+
+      {/* Ключевые реквизиты */}
       <dl className="grid grid-cols-2 gap-2 text-xs">
         {[
           ['SSH', String(server.ssh_port)],
@@ -188,7 +311,7 @@ export const NodeDetails: React.FC<NodeDetailsProps> = ({
         ].map(([label, value]) => (
           <div key={label} className="bg-paper border border-line rounded-lg px-3 py-2">
             <dt className="text-faint">{label}</dt>
-            <dd className="font-mono text-ink">{value}</dd>
+            <dd className="font-mono text-ink mt-0.5">{value}</dd>
           </div>
         ))}
       </dl>
@@ -199,51 +322,6 @@ export const NodeDetails: React.FC<NodeDetailsProps> = ({
           <ProbeBadges probes={server.probes} showRtt />
         </div>
       )}
-
-      {/* Действия */}
-      <div className="flex flex-wrap items-center gap-2">
-        {partner ? (
-          <span className="text-xs text-warn bg-warn-soft border border-line px-3 py-2 rounded-lg">Нода партнёра · {server.remote_panel_name}</span>
-        ) : (
-          <>
-            <button onClick={() => onInstallServer(server)} className="flex items-center gap-2 bg-brand text-on-accent font-bold text-xs px-3.5 py-2 rounded-lg transition btn-press">
-              <Play className="w-3.5 h-3.5 fill-current" />
-              <span>{server.status === 'uninstalled' ? `Установить ${protocolName}` : 'Переустановить'}</span>
-            </button>
-            <button onClick={() => onEditParams(server)} className={actionButton} title={vless ? 'Настроить маскировку Reality' : 'Настроить заголовки и мусорные пакеты'}>
-              <Settings2 className="w-3.5 h-3.5 text-brand" />
-              <span>{vless ? 'Параметры Reality' : 'Параметры AWG'}</span>
-            </button>
-            <button onClick={handleTestSsh} disabled={busy === 'ssh'} className={actionButton} title="Проверить SSH-соединение">
-              <KeyRound className="w-3.5 h-3.5 text-info" />
-              <span>{busy === 'ssh' ? 'Тест...' : 'Тест SSH'}</span>
-            </button>
-            {!vless && (server.status === 'uninstalled' || server.status === 'error') && (
-              <button onClick={handleScan} disabled={busy === 'scan'} className={actionButton} title="Найти уже установленный AmneziaWG и подключить без переустановки">
-                <ScanSearch className="w-3.5 h-3.5 text-info" />
-                <span>{busy === 'scan' ? 'Сканирование...' : 'Сканировать'}</span>
-              </button>
-            )}
-            <button onClick={() => onEditServer(server)} className={actionButton} title="Хост, SSH-доступ, порт">
-              <Pencil className="w-3.5 h-3.5" />
-              <span>Настройки</span>
-            </button>
-          </>
-        )}
-
-        {server.status !== 'uninstalled' && server.status !== 'installing' && (
-          <button onClick={handleSync} disabled={busy === 'sync'} className={actionButton} title="Синхронизировать конфигурацию на сервере">
-            <RefreshCw className={`w-3.5 h-3.5 text-ok ${busy === 'sync' ? 'animate-spin' : ''}`} />
-            <span>Синхронизация</span>
-          </button>
-        )}
-
-        {!partner && (
-          <button onClick={handleDelete} className="p-2 text-faint hover:text-bad hover:bg-soft rounded-lg transition border border-line" title="Удалить сервер" aria-label="Удалить сервер">
-            <Trash2 className="w-4 h-4" />
-          </button>
-        )}
-      </div>
 
       {/* Предупреждения и заметки */}
       {(server.needs_apply || server.needs_sync || server.last_error) && server.status !== 'uninstalled' && (
@@ -324,19 +402,19 @@ export const NodeDetails: React.FC<NodeDetailsProps> = ({
         <dl className="grid grid-cols-2 gap-2 text-xs">
           <div className="bg-paper border border-line rounded-lg px-3 py-2">
             <dt className="text-faint">SNI</dt>
-            <dd className="font-mono text-ink break-all">{server.reality_sni || '—'}</dd>
+            <dd className="font-mono text-ink break-all mt-0.5">{server.reality_sni || '—'}</dd>
           </div>
           <div className="bg-paper border border-line rounded-lg px-3 py-2">
             <dt className="text-faint">Адрес маскировки</dt>
-            <dd className="font-mono text-ink break-all">{server.reality_dest || '—'}</dd>
+            <dd className="font-mono text-ink break-all mt-0.5">{server.reality_dest || '—'}</dd>
           </div>
           <div className="bg-paper border border-line rounded-lg px-3 py-2">
             <dt className="text-faint">Транспорт</dt>
-            <dd className="font-mono text-ink break-all">{server.xray_transport === 'xhttp' ? `XHTTP ${server.xhttp_mode ?? 'auto'}` : 'TCP'}</dd>
+            <dd className="font-mono text-ink break-all mt-0.5">{server.xray_transport === 'xhttp' ? `XHTTP ${server.xhttp_mode ?? 'auto'}` : 'TCP'}</dd>
           </div>
           <div className="bg-paper border border-line rounded-lg px-3 py-2">
             <dt className="text-faint">Вход через CDN</dt>
-            <dd className={`font-mono break-all ${server.cdn_error ? 'text-bad' : 'text-ink'}`}>
+            <dd className={`font-mono break-all mt-0.5 ${server.cdn_error ? 'text-bad' : 'text-ink'}`}>
               {server.cdn_enabled && server.cdn_domain ? `${server.cdn_domain}:${server.cdn_port}` : 'выключен'}
             </dd>
           </div>
@@ -344,26 +422,26 @@ export const NodeDetails: React.FC<NodeDetailsProps> = ({
       ) : (
         <div className="bg-paper border border-line rounded-xl p-3 space-y-2 text-xs">
           <div className="flex items-center gap-2 text-muted">
-            <Shield className="w-4 h-4 text-brand" />
+            <Shield className="w-3.5 h-3.5 text-muted" />
             <span className="font-medium text-ink">Параметры AmneziaWG</span>
           </div>
-          <div className="flex flex-wrap items-center gap-2 font-mono">
-            <span className="px-2 py-0.5 rounded bg-card border border-line text-ink">
-              Jc: <strong className="text-brand">{server.jc}</strong>
+          <div className="flex flex-wrap items-center gap-1.5 font-mono">
+            <span className="px-2 py-0.5 rounded bg-card border border-line text-muted">
+              Jc: <strong className="text-ink font-medium">{server.jc}</strong>
             </span>
-            <span className="px-2 py-0.5 rounded bg-card border border-line text-ink">
-              Junk: <strong className="text-brand">{server.jmin}-{server.jmax}B</strong>
+            <span className="px-2 py-0.5 rounded bg-card border border-line text-muted">
+              Junk: <strong className="text-ink font-medium">{server.jmin}-{server.jmax}B</strong>
             </span>
-            <span className="px-2 py-0.5 rounded bg-card border border-line text-ink">
+            <span className="px-2 py-0.5 rounded bg-card border border-line text-muted">
               S1–S{server.s3 !== null ? 4 : 2}:{' '}
-              <strong className="text-info">{[server.s1, server.s2, server.s3, server.s4].filter((v) => v !== null).join('/')}B</strong>
+              <strong className="text-ink font-medium">{[server.s1, server.s2, server.s3, server.s4].filter((v) => v !== null).join('/')}B</strong>
             </span>
-            <span className="px-2 py-0.5 rounded bg-card border border-line text-ink">
-              H1-H4: <strong className="text-accent">{server.h1.includes('-') ? 'диапазоны' : 'значения'}</strong>
+            <span className="px-2 py-0.5 rounded bg-card border border-line text-muted">
+              H1-H4: <strong className="text-ink font-medium">{server.h1.includes('-') ? 'диапазоны' : 'значения'}</strong>
             </span>
             {server.header_protection_key && (
               <span className="px-2 py-0.5 rounded bg-card border border-line text-ink">
-                <strong className="text-warn">Защита заголовков</strong>
+                Защита заголовков
               </span>
             )}
           </div>

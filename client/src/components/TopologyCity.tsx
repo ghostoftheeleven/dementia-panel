@@ -181,7 +181,7 @@ export function TopologyCity({ servers, bridges, subscribers, selected, onSelect
     <section
       ref={hostRef}
       aria-label="Город сети"
-      className="hud-cut relative overflow-hidden h-[58dvh] min-h-[380px] lg:h-[calc(100dvh-11.5rem)] lg:min-h-[520px] rounded-2xl border border-line bg-page"
+      className="relative overflow-hidden h-[58dvh] min-h-[380px] lg:h-[calc(100dvh-8.5rem)] lg:min-h-[520px] rounded-2xl border border-line bg-paper"
     >
       <div className="absolute inset-0 pointer-events-none [&>button]:pointer-events-auto">{labels}</div>
       {empty && <div className="absolute inset-x-4 top-4 bg-page/85 border border-line rounded-lg px-4 py-3 pointer-events-none">{emptyHint}</div>}

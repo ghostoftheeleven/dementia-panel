@@ -210,31 +210,29 @@ export const App: React.FC = () => {
   };
 
   return (
-    <div className="min-h-dvh bg-page text-ink flex flex-col font-sans selection:bg-ok-soft selection:text-ok">
-      <Navbar
-        servers={servers}
-        bridges={bridges}
-        subscribers={subscribers}
-        user={user}
-        readOnly={isGuest}
-        live={live ? 'ws' : 'poll'}
-        activeTab={activeTab}
-        onSelectTab={(tab) => setActiveTab(tab)}
-        onAddServer={() => setIsAddServerOpen(true)}
-        onAddSubscriber={() => {
-          setEditingSubscriber(null);
-          setIsAddSubscriberOpen(true);
-        }}
-        onOpenAccount={() => setIsAccountOpen(true)}
-        onLogout={async () => {
-          await api.logout();
-          setUser(null);
-        }}
-      />
-
+    <Navbar
+      servers={servers}
+      bridges={bridges}
+      subscribers={subscribers}
+      user={user}
+      readOnly={isGuest}
+      live={live ? 'ws' : 'poll'}
+      activeTab={activeTab}
+      onSelectTab={(tab) => setActiveTab(tab)}
+      onAddServer={() => setIsAddServerOpen(true)}
+      onAddSubscriber={() => {
+        setEditingSubscriber(null);
+        setIsAddSubscriberOpen(true);
+      }}
+      onOpenAccount={() => setIsAccountOpen(true)}
+      onLogout={async () => {
+        await api.logout();
+        setUser(null);
+      }}
+    >
       {offline && (
         <div role="status" className="bg-warn-soft border-b border-line text-warn text-xs">
-          <div className="max-w-[1600px] mx-auto px-4 sm:px-6 py-2.5 flex flex-wrap items-center gap-2">
+          <div className="max-w-[1440px] mx-auto px-4 sm:px-6 py-2.5 flex flex-wrap items-center gap-2">
             <WifiOff className="w-4 h-4 flex-shrink-0" />
             <span>Нет связи с панелью: показаны последние полученные данные, панель переподключится сама.</span>
           </div>
@@ -243,7 +241,7 @@ export const App: React.FC = () => {
 
       {isGuest && (
         <div className="bg-info-soft border-b border-line text-info text-xs">
-          <div className="max-w-[1600px] mx-auto px-4 sm:px-6 py-2.5 flex flex-wrap items-center gap-2">
+          <div className="max-w-[1440px] mx-auto px-4 sm:px-6 py-2.5 flex flex-wrap items-center gap-2">
             <Eye className="w-4 h-4 flex-shrink-0" />
             <span>Гостевой режим: панель открыта только для просмотра. Ссылки подписок, ключи и доступы к серверам скрыты.</span>
           </div>
@@ -252,7 +250,7 @@ export const App: React.FC = () => {
 
       {panelIpChange && (
         <div role="status" className="bg-warn-soft border-b border-line text-warn text-xs">
-          <div className="max-w-[1600px] mx-auto px-4 sm:px-6 py-2.5 flex flex-wrap items-center gap-2">
+          <div className="max-w-[1440px] mx-auto px-4 sm:px-6 py-2.5 flex flex-wrap items-center gap-2">
             <AlertTriangle className="w-4 h-4 flex-shrink-0" />
             <span>
               IP панели изменился: <span className="font-mono">{panelIpChange.known}</span> → <span className="font-mono">{panelIpChange.detected}</span>.
@@ -267,7 +265,7 @@ export const App: React.FC = () => {
 
       {migrationState === 'exporting' && (
         <div className="bg-warn-soft border-b border-line text-warn text-xs">
-          <div className="max-w-[1600px] mx-auto px-4 sm:px-6 py-2.5 flex flex-wrap items-center gap-2">
+          <div className="max-w-[1440px] mx-auto px-4 sm:px-6 py-2.5 flex flex-wrap items-center gap-2">
             <AlertTriangle className="w-4 h-4 flex-shrink-0" />
             <span>
               Идёт перенос панели на другой сервер: изменения сейчас не сохраняются, опрос нод приостановлен.
@@ -279,7 +277,7 @@ export const App: React.FC = () => {
         </div>
       )}
 
-      <main ref={mainRef} className="flex-1 max-w-[1600px] w-full mx-auto px-4 sm:px-6 pt-5 pb-[max(1.25rem,env(safe-area-inset-bottom))]">
+      <main ref={mainRef} className="flex-1 max-w-[1440px] w-full mx-auto px-4 sm:px-6 pt-5 pb-[max(1.25rem,env(safe-area-inset-bottom))]">
         <React.Suspense fallback={<div className="flex items-center justify-center py-24 text-faint text-sm">Загрузка раздела...</div>}>
         <div className={activeTab === 'servers' && servers.length > 0 ? '' : 'max-w-7xl mx-auto space-y-8'}>
         {activeTab === 'docs' ? (
@@ -482,7 +480,7 @@ export const App: React.FC = () => {
           setQrData(null);
         }}
       />
-    </div>
+    </Navbar>
   );
 };
 

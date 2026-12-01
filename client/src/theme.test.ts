@@ -21,7 +21,7 @@ const contrast = (a: string, b: string) => {
   return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05);
 };
 
-describe('контраст темы Data City', () => {
+describe('контраст темы Obsidian Linear', () => {
   it('второстепенный текст и подписи — не меньше 4.5:1 на карточках и вторичных фонах', () => {
     for (const text of ['ink', 'muted', 'faint']) {
       for (const surface of ['page', 'card', 'soft', 'soft-2']) {
@@ -30,7 +30,7 @@ describe('контраст темы Data City', () => {
     }
   });
 
-  it('текст на яркой заливке (on-accent) читается на жёлтом, циане и мадженте', () => {
+  it('текст на яркой заливке (on-accent) читается на акценте, успехе и ошибке', () => {
     for (const fill of ['brand', 'ok', 'bad']) expect(contrast('on-accent', fill), fill).toBeGreaterThanOrEqual(4.5);
   });
 });

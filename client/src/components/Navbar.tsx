@@ -27,29 +27,28 @@ interface NavbarProps {
   onAddSubscriber: () => void;
   onOpenAccount: () => void;
   onLogout: () => void;
+  /** Основное содержимое справа от сайдбара (баннеры + <main>) */
+  children?: React.ReactNode;
 }
 
-const TABS: { id: AppTab; label: string; icon: LucideIcon }[] = [
-  { id: 'servers', label: 'Серверы', icon: ServerIcon },
-  { id: 'bridges', label: 'Мосты', icon: Waypoints },
-  { id: 'providers', label: 'Провайдеры', icon: CreditCard },
-  { id: 'subscribers', label: 'Пользователи и подписки', icon: Users },
-  { id: 'subscription', label: 'Оформление подписки', icon: Palette },
-  { id: 'partners', label: 'Партнёры', icon: Handshake },
-  { id: 'events', label: 'События', icon: ScrollText },
-  { id: 'security', label: 'Безопасность', icon: Lock },
-  { id: 'docs', label: 'Документация', icon: BookOpen },
+type NavGroup = 'Сеть' | 'Доступ' | 'Система';
+
+const TABS: { id: AppTab; label: string; group: NavGroup; icon: LucideIcon }[] = [
+  { id: 'servers', label: 'Серверы', group: 'Сеть', icon: ServerIcon },
+  { id: 'bridges', label: 'Мосты', group: 'Сеть', icon: Waypoints },
+  { id: 'providers', label: 'Провайдеры', group: 'Сеть', icon: CreditCard },
+  { id: 'subscribers', label: 'Пользователи и подписки', group: 'Доступ', icon: Users },
+  { id: 'subscription', label: 'Оформление подписки', group: 'Доступ', icon: Palette },
+  { id: 'partners', label: 'Партнёры', group: 'Доступ', icon: Handshake },
+  { id: 'events', label: 'События', group: 'Система', icon: ScrollText },
+  { id: 'security', label: 'Безопасность', group: 'Система', icon: Lock },
+  { id: 'docs', label: 'Документация', group: 'Система', icon: BookOpen },
 ];
+
+const NAV_GROUPS: NavGroup[] = ['Сеть', 'Доступ', 'Система'];
 
 /** Разделы, доступные гостю (настройки подписки и безопасности скрыты) */
 const GUEST_TABS: AppTab[] = ['servers', 'bridges', 'subscribers', 'partners', 'events', 'docs'];
-
-const Kpi: React.FC<{ label: string; value: React.ReactNode }> = ({ label, value }) => (
-  <div className="text-right">
-    <div className="text-xs font-mono uppercase tracking-wide text-faint">{label}</div>
-    <div className="font-mono font-semibold text-lg leading-tight text-ink">{value}</div>
-  </div>
-);
 
 export const Navbar: React.FC<NavbarProps> = ({
   servers,
@@ -64,6 +63,7 @@ export const Navbar: React.FC<NavbarProps> = ({
   onAddSubscriber,
   onOpenAccount,
   onLogout,
+  children,
 }) => {
   const onlineCount = servers.filter((s) => s.status === 'online').length;
   const activeClients = servers.reduce((acc, s) => acc + (s.active_client_count || 0), 0);
@@ -80,10 +80,127 @@ export const Navbar: React.FC<NavbarProps> = ({
       : null;
   const liveTitle = live === 'ws' ? 'Статусы приходят по WebSocket мгновенно' : 'Статусы обновляются опросом раз в 15 секунд';
 
-  return (
-    <header className="bg-page/85 backdrop-blur-md sticky top-0 z-30 border-b-2 border-brand pt-safe">
-      <div className="max-w-[1600px] mx-auto px-4 sm:px-6 py-2.5 lg:pb-0 lg:pt-3 flex items-center gap-3 lg:gap-4">
-        {/* Телефон и планшет: разделы — в боковом меню */}
+  const countBadge = (id: AppTab): number | null => {
+    if (id === 'servers' && servers.length > 0) return servers.length;
+    if (id === 'bridges' && bridges.length > 0) return bridges.length;
+    if (id === 'subscribers' && subscribers.length > 0) return subscribers.length;
+    return null;
+  };
+
+  const sidebar = (
+    <aside className="hidden lg:flex lg:w-60 shrink-0 flex-col bg-paper border-r border-line h-dvh sticky top-0 select-none">
+      {/* Бренд и статус подключения */}
+      <div className="px-4 pt-4 pb-3 flex items-center justify-between gap-2">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <BrandMark className="w-7 h-7" />
+          <div className="min-w-0">
+            <div className="font-display font-semibold text-sm tracking-tight text-ink leading-none">
+              Dementia
+            </div>
+            {user && (
+              <div className="mt-0.5">
+                <PanelVersion canUpdate={!readOnly} />
+              </div>
+            )}
+          </div>
+        </div>
+        <div className="flex items-center gap-1.5 text-xs font-mono text-ok shrink-0" title={liveTitle}>
+          <span className="w-1.5 h-1.5 rounded-full bg-ok" />
+          <span>{live === 'ws' ? 'live' : '15с'}</span>
+        </div>
+      </div>
+
+      {/* Сгруппированная навигация */}
+      <nav aria-label="Разделы панели" className="flex-1 overflow-y-auto px-3 py-2 space-y-5">
+        {NAV_GROUPS.map((group) => {
+          const items = tabs.filter((t) => t.group === group);
+          if (items.length === 0) return null;
+          return (
+            <div key={group}>
+              <div className="px-2.5 mb-1.5 text-xs font-medium text-faint">
+                {group}
+              </div>
+              <div className="space-y-0.5">
+                {items.map(({ id, label, icon: Icon }) => {
+                  const active = activeTab === id;
+                  const badge = countBadge(id);
+                  return (
+                    <button
+                      key={id}
+                      onClick={() => onSelectTab(id)}
+                      aria-current={active ? 'page' : undefined}
+                      className={`w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg text-[13px] transition text-left ${
+                        active
+                          ? 'bg-soft text-ink font-medium'
+                          : 'text-muted hover:text-ink hover:bg-soft/60'
+                      }`}
+                    >
+                      <span className="flex items-center gap-2.5 min-w-0">
+                        <Icon className={`w-4 h-4 shrink-0 ${active ? 'text-ink' : 'text-faint'}`} />
+                        <span className="truncate">{label}</span>
+                      </span>
+                      {badge !== null && (
+                        <span className="text-xs font-mono text-faint shrink-0">{badge}</span>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          );
+        })}
+      </nav>
+
+      {/* Компактная сводка сети + учётная запись */}
+      <div className="p-3 border-t border-line space-y-3">
+        <div className="grid grid-cols-2 gap-1.5" aria-label="Сводка сети">
+          {([
+            ['Ноды', `${onlineCount}/${servers.length}`],
+            ['Пиры', String(activeClients)],
+            ['Мосты', `${bridgesOnline}/${bridges.length}`],
+            ['Трафик', formatBytes(traffic)],
+          ] as const).map(([label, value]) => (
+            <div key={label} className="bg-card/70 border border-line/70 rounded-lg px-2.5 py-1.5 min-w-0">
+              <div className="text-xs text-faint truncate">{label}</div>
+              <div className="font-mono font-medium text-xs text-ink truncate mt-0.5">{value}</div>
+            </div>
+          ))}
+        </div>
+
+        {user && (
+          <div className="space-y-1.5">
+            <InstallAppButton wide />
+            <div className="flex items-center gap-1.5">
+              {!readOnly && (
+                <button
+                  onClick={onOpenAccount}
+                  title={`Учётная запись «${user.username}»: сменить логин или пароль`}
+                  className="flex-1 min-w-0 flex items-center gap-2 px-2.5 py-1.5 text-muted hover:text-ink bg-card/60 hover:bg-soft border border-line rounded-lg transition text-left"
+                >
+                  <KeyRound className="w-3.5 h-3.5 shrink-0 text-faint" />
+                  <span className="truncate text-xs font-mono">{user.username}</span>
+                </button>
+              )}
+              <button
+                onClick={onLogout}
+                aria-label="Выйти из панели"
+                title="Выйти из панели"
+                className={`${readOnly ? 'flex-1 justify-center gap-2 px-2.5 py-1.5 text-xs' : 'p-1.5'} flex items-center text-muted hover:text-bad bg-card/60 hover:bg-soft border border-line rounded-lg transition shrink-0`}
+              >
+                <LogOut className="w-4 h-4" />
+                {readOnly && <span>Выйти</span>}
+              </button>
+            </div>
+          </div>
+        )}
+      </div>
+    </aside>
+  );
+
+  const header = (
+    <header className="bg-page/85 backdrop-blur-md sticky top-0 z-30 border-b border-line pt-safe">
+      <div className="max-w-[1440px] mx-auto px-4 sm:px-6 h-14 flex items-center gap-3">
+        {/* Телефон и планшет: кнопка бокового меню */}
         {user && (
           <button
             onClick={() => setMenuOpen(true)}
@@ -96,189 +213,158 @@ export const Navbar: React.FC<NavbarProps> = ({
           </button>
         )}
 
-        {/* Логотип и версия; на узком экране под логотипом — текущий раздел */}
-        <div className="flex items-center gap-3 min-w-0">
-          <BrandMark className="w-8 h-8 hidden lg:block" />
+        {/* Узкий экран: бренд и текущий раздел */}
+        <div className="flex lg:hidden items-center gap-2.5 min-w-0">
+          <BrandMark className="w-6 h-6" />
           <div className="min-w-0">
-            <div className="brand-plate font-display font-bold text-base leading-none">
-              dementia<span className="opacity-60">//</span>
-            </div>
-            {user && (
-              <>
-                <div className="hidden lg:block"><PanelVersion canUpdate={!readOnly} /></div>
-                <div className="lg:hidden text-xs text-muted truncate mt-0.5">{current.label}</div>
-              </>
-            )}
+            <div className="text-sm font-semibold text-ink truncate leading-tight">{current.label}</div>
           </div>
         </div>
 
-        <div className="hidden sm:flex items-center gap-1.5 text-xs font-mono text-ok" title={liveTitle}>
-          <span className="w-2 h-2 rounded-full bg-ok animate-pulse" />
-          {live === 'ws' ? 'LIVE' : 'LIVE · 15 с'}
+        {/* Широкий экран: название раздела и тихая строка статуса */}
+        <div className="hidden lg:flex items-center gap-3 min-w-0">
+          <h1 className="text-sm font-semibold text-ink tracking-tight truncate">{current.label}</h1>
+          {servers.length > 0 && (
+            <span className="text-xs font-mono text-faint">
+              {onlineCount}/{servers.length} нод · {activeClients} пиров
+            </span>
+          )}
         </div>
 
         <div className="flex-1" />
 
-        {/* Сводка */}
-        <div className="hidden xl:flex items-center gap-6">
-          <Kpi label="Ноды" value={`${onlineCount}/${servers.length}`} />
-          <Kpi label="Пиры онлайн" value={activeClients} />
-          <Kpi label="Мосты" value={`${bridgesOnline}/${bridges.length}`} />
-          <Kpi label="Трафик" value={formatBytes(traffic)} />
-        </div>
-
-        {/* Действия и учётная запись; на узком экране остаётся только главное действие раздела */}
+        {/* Главное действие раздела */}
         <div className="flex items-center gap-2 shrink-0">
+          {user && readOnly && (
+            <span title="Гостевой доступ: только просмотр" className="flex items-center gap-1.5 px-2.5 py-1.5 text-info bg-info-soft rounded-lg text-xs font-medium">
+              <Eye className="w-4 h-4" />
+              <span className="hidden sm:inline">Гость</span>
+            </span>
+          )}
+
           {addAction && (
             <button
               onClick={addAction.onClick}
               aria-label={`Добавить: ${addAction.label}`}
-              className="hud-cut hud-cut-sm flex items-center gap-1.5 bg-brand text-on-accent font-bold text-sm px-3 sm:px-4 py-2 rounded-lg btn-press"
+              className="flex items-center gap-1.5 bg-brand text-on-accent font-semibold text-xs sm:text-sm px-3 sm:px-3.5 py-2 rounded-lg btn-press"
             >
               <Plus className="w-4 h-4" />
               <span className="hidden sm:inline">{addAction.label}</span>
             </button>
           )}
-
-          {user && readOnly && (
-            <span title="Гостевой доступ: только просмотр" className="flex items-center gap-1.5 px-3 py-2 text-info bg-info-soft rounded-lg text-xs font-semibold">
-              <Eye className="w-4 h-4" />
-              <span className="hidden md:inline">Гость</span>
-            </span>
-          )}
-
-          {user && (
-            <div className="hidden lg:flex items-center gap-2">
-              <InstallAppButton />
-              {!readOnly && (
-                <button
-                  onClick={onOpenAccount}
-                  title={`Учётная запись «${user.username}»: сменить логин или пароль`}
-                  className="flex items-center gap-1.5 px-3 py-2 text-ink bg-card border border-line rounded-lg hover:bg-soft transition"
-                >
-                  <KeyRound className="w-4 h-4" />
-                  <span className="max-w-28 truncate text-xs font-mono">{user.username}</span>
-                </button>
-              )}
-              <button
-                onClick={onLogout}
-                aria-label="Выйти из панели"
-                title="Выйти из панели"
-                className="p-2 text-ink bg-card border border-line rounded-lg hover:bg-pink hover:text-on-accent transition"
-              >
-                <LogOut className="w-4 h-4" />
-              </button>
-            </div>
-          )}
         </div>
       </div>
-
-      {/* Разделы на широком экране */}
-      <nav aria-label="Разделы панели" className="hidden lg:flex max-w-[1600px] mx-auto px-4 sm:px-6 py-2.5 items-center gap-1 overflow-x-auto">
-        {tabs.map(({ id, label, icon: Icon }) => {
-          const active = activeTab === id;
-          return (
-            <button
-              key={id}
-              onClick={() => onSelectTab(id)}
-              aria-current={active ? 'page' : undefined}
-              className={`shrink-0 flex items-center gap-2 px-3.5 py-1.5 rounded-lg text-sm font-medium transition whitespace-nowrap ${
-                active ? 'bg-soft text-brand shadow-[inset_0_-2px_0_var(--color-brand)]' : 'text-muted hover:text-ink hover:bg-soft'
-              }`}
-            >
-              <Icon className="w-4 h-4" />
-              <span>{label}</span>
-            </button>
-          );
-        })}
-      </nav>
-
-      {menuOpen && user && (
-        <ModalShell label="Меню разделов" variant="drawer" onClose={() => setMenuOpen(false)}>
-          <div className="w-[min(20rem,86vw)] h-full bg-card border-r border-line flex flex-col pt-safe animate-in slide-in-from-left duration-200">
-            <div className="flex items-center gap-3 px-4 py-3 border-b border-line">
-              <BrandMark className="w-8 h-8" />
-              <div className="min-w-0 flex-1">
-                <div className="brand-plate font-display font-bold text-base leading-none">
-                  dementia<span className="opacity-60">//</span>
-                </div>
-                <PanelVersion canUpdate={!readOnly} />
-              </div>
-              <button onClick={() => setMenuOpen(false)} aria-label="Закрыть меню" data-guest-ok className="p-2 rounded-lg text-muted hover:text-ink hover:bg-soft border border-line">
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-
-            <div className="flex-1 overflow-y-auto px-3 py-3 space-y-3">
-              <div className="grid grid-cols-4 gap-1.5" aria-label="Сводка сети">
-                {([
-                  ['Ноды', `${onlineCount}/${servers.length}`, 'Ноды в сети'],
-                  ['Пиры', activeClients, 'Пиры онлайн'],
-                  ['Мосты', `${bridgesOnline}/${bridges.length}`, 'Мосты в работе'],
-                  ['Трафик', formatBytes(traffic), 'Трафик пользователей'],
-                ] as const).map(([label, value, title]) => (
-                  <div key={label} title={title} className="bg-paper border border-line rounded-lg px-2 py-1.5 min-w-0">
-                    <div className="text-xs font-mono text-faint truncate">{label}</div>
-                    <div className="font-mono font-semibold text-sm text-ink truncate">{value}</div>
-                  </div>
-                ))}
-              </div>
-
-              <nav aria-label="Разделы панели (меню)" className="space-y-1">
-                {tabs.map(({ id, label, icon: Icon }) => {
-                  const active = activeTab === id;
-                  return (
-                    <button
-                      key={id}
-                      data-guest-ok
-                      onClick={() => {
-                        onSelectTab(id);
-                        setMenuOpen(false);
-                      }}
-                      aria-current={active ? 'page' : undefined}
-                      className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium text-left transition ${
-                        active ? 'bg-soft text-brand shadow-[inset_3px_0_0_var(--color-brand)]' : 'text-ink hover:bg-soft'
-                      }`}
-                    >
-                      <Icon className={`w-5 h-5 ${active ? 'text-brand' : 'text-muted'}`} />
-                      <span>{label}</span>
-                    </button>
-                  );
-                })}
-              </nav>
-
-              <div className="flex items-center gap-1.5 px-3 text-xs font-mono text-ok" title={liveTitle}>
-                <span className="w-2 h-2 rounded-full bg-ok animate-pulse" />
-                {live === 'ws' ? 'LIVE — статусы в реальном времени' : 'LIVE · опрос раз в 15 с'}
-              </div>
-            </div>
-
-            <div className="border-t border-line px-3 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] space-y-2">
-              <InstallAppButton wide />
-              {!readOnly && (
-                <button
-                  onClick={() => {
-                    setMenuOpen(false);
-                    onOpenAccount();
-                  }}
-                  className="w-full flex items-center gap-3 px-3 py-2 rounded-xl text-sm text-ink hover:bg-soft border border-line"
-                >
-                  <KeyRound className="w-4 h-4 text-muted" />
-                  <span className="truncate">Учётная запись <span className="font-mono text-muted">{user.username}</span></span>
-                </button>
-              )}
-              <button
-                onClick={onLogout}
-                data-guest-ok
-                className="w-full flex items-center gap-3 px-3 py-2 rounded-xl text-sm text-ink hover:bg-pink hover:text-on-accent border border-line transition"
-              >
-                <LogOut className="w-4 h-4" />
-                Выйти
-              </button>
-            </div>
-          </div>
-        </ModalShell>
-      )}
     </header>
+  );
+
+  const drawer = menuOpen && user && (
+    <ModalShell label="Меню разделов" variant="drawer" onClose={() => setMenuOpen(false)}>
+      <div className="w-[min(20rem,86vw)] h-full bg-paper border-r border-line flex flex-col pt-safe animate-in slide-in-from-left duration-200">
+        <div className="flex items-center gap-3 px-4 py-3 border-b border-line">
+          <BrandMark className="w-7 h-7" />
+          <div className="min-w-0 flex-1">
+            <div className="font-display font-semibold text-sm text-ink leading-none">
+              Dementia
+            </div>
+            <PanelVersion canUpdate={!readOnly} />
+          </div>
+          <button onClick={() => setMenuOpen(false)} aria-label="Закрыть меню" data-guest-ok className="p-2 rounded-lg text-muted hover:text-ink hover:bg-soft border border-line">
+            <X className="w-5 h-5" />
+          </button>
+        </div>
+
+        <div className="flex-1 overflow-y-auto px-3 py-3 space-y-3">
+          <div className="grid grid-cols-4 gap-1.5" aria-label="Сводка сети">
+            {([
+              ['Ноды', `${onlineCount}/${servers.length}`, 'Ноды в сети'],
+              ['Пиры', activeClients, 'Пиры онлайн'],
+              ['Мосты', `${bridgesOnline}/${bridges.length}`, 'Мосты в работе'],
+              ['Трафик', formatBytes(traffic), 'Трафик пользователей'],
+            ] as const).map(([label, value, title]) => (
+              <div key={label} title={title} className="bg-card border border-line rounded-lg px-2 py-1.5 min-w-0">
+                <div className="text-xs font-mono text-faint truncate">{label}</div>
+                <div className="font-mono font-semibold text-sm text-ink truncate">{value}</div>
+              </div>
+            ))}
+          </div>
+
+          <nav aria-label="Разделы панели (меню)" className="space-y-1">
+            {tabs.map(({ id, label, icon: Icon }) => {
+              const active = activeTab === id;
+              return (
+                <button
+                  key={id}
+                  data-guest-ok
+                  onClick={() => {
+                    onSelectTab(id);
+                    setMenuOpen(false);
+                  }}
+                  aria-current={active ? 'page' : undefined}
+                  className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium text-left transition ${
+                    active ? 'bg-soft text-ink' : 'text-muted hover:text-ink hover:bg-soft/60'
+                  }`}
+                >
+                  <Icon className={`w-4 h-4 ${active ? 'text-ink' : 'text-faint'}`} />
+                  <span>{label}</span>
+                </button>
+              );
+            })}
+          </nav>
+
+          <div className="flex items-center gap-1.5 px-3 text-xs font-mono text-ok" title={liveTitle}>
+            <span className="w-1.5 h-1.5 rounded-full bg-ok" />
+            {live === 'ws' ? 'LIVE' : 'LIVE · 15 с'}
+          </div>
+        </div>
+
+        <div className="border-t border-line p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] space-y-2">
+          <InstallAppButton wide />
+          {!readOnly && (
+            <button
+              onClick={() => {
+                setMenuOpen(false);
+                onOpenAccount();
+              }}
+              className="w-full flex items-center gap-2.5 px-3 py-2.5 text-ink bg-card border border-line rounded-lg hover:bg-soft transition text-sm"
+            >
+              <KeyRound className="w-4 h-4 text-muted" />
+              <span className="truncate font-mono">Учётная запись {user.username}</span>
+            </button>
+          )}
+          <button
+            data-guest-ok
+            onClick={() => {
+              setMenuOpen(false);
+              onLogout();
+            }}
+            className="w-full flex items-center justify-center gap-2 px-3 py-2.5 text-bad bg-bad-soft border border-line rounded-lg hover:bg-bad hover:text-on-accent transition text-sm font-medium"
+          >
+            <LogOut className="w-4 h-4" />
+            <span>Выйти</span>
+          </button>
+        </div>
+      </div>
+    </ModalShell>
+  );
+
+  if (children !== undefined) {
+    return (
+      <div className="min-h-dvh bg-page text-ink flex flex-col lg:flex-row font-sans">
+        {sidebar}
+        <div className="flex-1 min-w-0 flex flex-col">
+          {header}
+          {children}
+        </div>
+        {drawer}
+      </div>
+    );
+  }
+
+  return (
+    <>
+      {sidebar}
+      {header}
+      {drawer}
+    </>
   );
 };

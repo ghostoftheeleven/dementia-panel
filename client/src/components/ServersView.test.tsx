@@ -166,6 +166,25 @@ describe('ServersView', () => {
     expect(screen.queryByRole('button', { name: /Страна RU/ })).toBeNull();
     expect(screen.getByRole('button', { name: /Нода node-1/ })).toBeInTheDocument();
   });
+
+  it('инспектор ноды переключает вкладки «Обзор», «Клиенты» и «Сервисы», а второстепенные действия открываются в меню', () => {
+    window.localStorage.clear();
+    setup();
+    click(screen.getByRole('button', { name: /Нода node-1/ }));
+    const inspector = within(screen.getByTestId('inspector'));
+
+    expect(inspector.getByRole('tab', { name: 'Обзор' })).toHaveAttribute('aria-selected', 'true');
+    fireEvent.click(inspector.getByRole('button', { name: 'Дополнительные действия' }));
+    expect(inspector.getByRole('menuitem', { name: 'Настройки сервера' })).toBeInTheDocument();
+    expect(inspector.getByRole('menuitem', { name: 'Тест SSH' })).toBeInTheDocument();
+    expect(inspector.getByRole('menuitem', { name: 'Удалить сервер' })).toBeInTheDocument();
+
+    fireEvent.click(inspector.getByRole('tab', { name: /Клиенты/ }));
+    expect(inspector.getByRole('tab', { name: /Клиенты/ })).toHaveAttribute('aria-selected', 'true');
+
+    fireEvent.click(inspector.getByRole('tab', { name: 'Сервисы' }));
+    expect(inspector.getByRole('tab', { name: 'Сервисы' })).toHaveAttribute('aria-selected', 'true');
+  });
 });
 
 describe('VLESS Reality', () => {
