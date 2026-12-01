@@ -1116,13 +1116,7 @@ export class ProvisionService {
    */
   static async fetchServerStats(serverId: number): Promise<void> {
     const server = db.prepare('SELECT * FROM servers WHERE id = ?').get(serverId) as ServerRow | undefined;
-    if (!server || server.remote_panel_id || server.status === 'installing' || installing.has(serverId)) return;
-
-    // Базовый мониторинг (без установленного VPN-протокола): снимаем только ЦП/ОЗУ/диск, не меняя статус
-    if (server.status === 'uninstalled') {
-      await ServerMetricsService.collect(serverId, server.name, this.getCredentials(server));
-      return;
-    }
+    if (!server || server.remote_panel_id || server.status === 'uninstalled' || server.status === 'installing' || installing.has(serverId)) return;
 
     try {
       const credentials = this.getCredentials(server);
