@@ -133,6 +133,12 @@ PUT и randomize ждут результата (`applyOrRollback` в routes/serv
 
 ## Мониторинг (`fetchServerStats`, `applyDump`)
 
+При каждом успешном опросе локальной ноды дополнительно снимаются системные метрики (`ServerMetricsService.collect`):
+ЦП (`/proc/stat`, `loadavg`, `nproc`), ОЗУ (`/proc/meminfo` по `MemAvailable`) и корневой диск (`df -B1 -P /`).
+Точки сохраняются в `server_metrics` (с автоочисткой старше 7 дней) и отдаются в `GET /api/servers/:id/metrics`.
+При загрузке ресурса ≥ 90% (для ЦП — 2 опроса подряд) создаётся предупреждение `server.resource.*`, которое уходит в Telegram;
+повторное уведомление подавляется гистерезисом до возвращения ниже 80% (или на 6 часов).
+
 `docker exec <container> <tool> show <iface> dump` раз в 30 с. Ненулевой код или ошибка SSH → `fail_count + 1`,
 после 3 подряд — `offline`. Несовпадение ключа хоста → `error` без повторов. При успехе — `online`, и если были
 `needs_sync`/`needs_apply` или нода вернулась из offline, запускается досинхронизация. Трафик накапливается дельтами;

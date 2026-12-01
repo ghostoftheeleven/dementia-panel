@@ -578,6 +578,29 @@ const migrations: Array<() => void> = [
   () => {
     addColumn('servers', 'rustdesk_public_key TEXT');
   },
+  // v25: история системных метрик нод (ЦП, ОЗУ, диск) для графиков и уведомлений о перегрузке
+  () => {
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS server_metrics (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        server_id INTEGER NOT NULL REFERENCES servers(id) ON DELETE CASCADE,
+        cpu_percent REAL,
+        load_1m REAL,
+        cpu_cores INTEGER,
+        ram_total INTEGER,
+        ram_used INTEGER,
+        ram_free INTEGER,
+        ram_percent REAL,
+        disk_total INTEGER,
+        disk_used INTEGER,
+        disk_free INTEGER,
+        disk_percent REAL,
+        recorded_at TEXT NOT NULL DEFAULT (datetime('now'))
+      );
+      CREATE INDEX IF NOT EXISTS idx_server_metrics_server_time
+        ON server_metrics(server_id, recorded_at, id);
+    `);
+  },
 ];
 
 /** Версия схемы, которую умеет эта сборка панели (число миграций) */

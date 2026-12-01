@@ -39,6 +39,7 @@ SQLite (`node:sqlite`, Node ≥ 22.13), файл `data/dementia.db`, режим 
 | v22 | Удаление избыточного индекса `idx_events_id` (`id` уже `INTEGER PRIMARY KEY`) |
 | v23 | `servers.applied_baseline` — JSON колонок порта/подсети/параметров, заведомо работающих на ноде: база отката неудачных правок переживает перезапуск панели (инвариант 28) |
 | v24 | `servers.rustdesk_public_key` — публичный ключ `hbbs` RustDesk Server; приватный ключ остаётся на ноде |
+| v25 | Таблица `server_metrics` (ЦП, ОЗУ, диск нод с хранением истории за 7 дней и индексом `(server_id, recorded_at, id)`) |
 
 ## Таблицы
 

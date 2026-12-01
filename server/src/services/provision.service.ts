@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { db, transaction } from '../db/index.js';
 import type { ClientRow, ServerRow } from '../db/types.js';
 import { SshService, SshCredentials, HostKeyMismatchError } from './ssh.service.js';
+import { ServerMetricsService } from './server-metrics.service.js';
 import { runExclusive, waitForActiveOperations } from './provision-queue.js';
 import {
   type OperationResult,
@@ -1152,6 +1153,8 @@ export class ProvisionService {
         WHERE id = ?
       `).run(serverId);
       if (!wasOnline) EventService.log('info', 'server.online', `Нода «${server.name}» снова доступна`, { kind: 'server', id: serverId });
+
+      await ServerMetricsService.collect(serverId, server.name, credentials);
 
       const infoAge = server.node_info_at ? Date.now() - Date.parse(server.node_info_at) : Infinity;
       if (!(infoAge < NODE_INFO_TTL_MS)) await this.fetchNodeInfo(server);

@@ -45,6 +45,29 @@ export type ServerStatus = 'uninstalled' | 'installing' | 'online' | 'offline' |
 
 export type NodeProtocol = 'awg' | 'vless';
 
+export type MetricsRange = '1h' | '6h' | '24h' | '7d';
+
+export interface ServerMetricsPoint {
+  cpu_percent: number | null;
+  load_1m: number | null;
+  cpu_cores: number | null;
+  ram_total: number | null;
+  ram_used: number | null;
+  ram_free: number | null;
+  ram_percent: number | null;
+  disk_total: number | null;
+  disk_used: number | null;
+  disk_free: number | null;
+  disk_percent: number | null;
+  recorded_at: string;
+}
+
+export interface ServerMetricsHistory {
+  range: MetricsRange;
+  latest: ServerMetricsPoint | null;
+  points: ServerMetricsPoint[];
+}
+
 export interface Server {
   country?: string | null;
   id: number;
@@ -118,6 +141,8 @@ export interface Server {
   needs_apply: boolean;
   installing: boolean;
   last_error: string | null;
+  /** Последний снимок ресурсов сервера (ЦП, ОЗУ, диск); для партнёрских нод — null */
+  metrics?: ServerMetricsPoint | null;
   client_count?: number;
   active_client_count?: number;
   last_seen?: string;

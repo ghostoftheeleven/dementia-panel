@@ -34,7 +34,8 @@ HTTP-кодом. Тела — JSON.
 ## Серверы `/api/servers`
 | Метод | Путь | Описание |
 |---|---|---|
-| GET | `/`, `/:id` | Серверы (без секретов; `has_ssh_password`, `has_ssh_key`, параметры AWG, `remote_panel_name`…) |
+| GET | `/`, `/:id` | Серверы (без секретов; `has_ssh_password`, `has_ssh_key`, параметры AWG, `remote_panel_name`, `metrics`…) |
+| GET | `/:id/metrics?range=1h\|6h\|24h\|7d` | История системных ресурсов ноды (ЦП, ОЗУ, диск): `{range, latest, points}` (до 120 точек после прореживания) |
 | POST | `/` | Создать: `name, host, ssh_port, ssh_user, ssh_password \| ssh_key, awg_port, subnet`. 409, если сервер с таким хостом и портом AmneziaWG уже есть (то же при смене хоста/порта в PUT) |
 | POST | `/awg-signature` | `{preset: "quic" \| "dns" \| "stun", domain?}` → `{preset, i1}` — готовый сигнатурный пакет I1 ([awg-protocol.md](awg-protocol.md)); ничего не сохраняет |
 | POST | `/import-amnezia` | `{keys}` — импорт по ключам AmneziaVPN, см. [amnezia-import.md](amnezia-import.md) |

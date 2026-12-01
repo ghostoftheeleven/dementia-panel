@@ -53,6 +53,8 @@ describe('новая БД', () => {
     expect(hasIndex(db, 'idx_clients_server_ip')).toBe(true);
     expect(hasIndex(db, 'idx_clients_server_pubkey')).toBe(true);
     expect(hasTable(db, 'trusted_login_ips')).toBe(true);
+    expect(hasTable(db, 'server_metrics')).toBe(true);
+    expect(hasIndex(db, 'idx_server_metrics_server_time')).toBe(true);
     expect(columns(db, 'servers')).toContain('rustdesk_public_key');
     expect(db.prepare('PRAGMA foreign_keys').get()).toEqual({ foreign_keys: 1 });
     expect(db.prepare('PRAGMA journal_mode').get()).toEqual({ journal_mode: 'wal' });
@@ -66,7 +68,7 @@ describe('миграция RustDesk', () => {
     db.prepare("INSERT INTO servers (name, host, awg_port, subnet) VALUES ('legacy', '198.51.100.9', 51820, '10.8.0.1/24')").run();
     expect(columns(db, 'servers')).not.toContain('rustdesk_public_key');
 
-    initDatabase();
+    initDatabase(24);
 
     expect(version(db)).toBe(24);
     expect(db.prepare('SELECT name, rustdesk_public_key FROM servers').get()).toEqual({ name: 'legacy', rustdesk_public_key: null });

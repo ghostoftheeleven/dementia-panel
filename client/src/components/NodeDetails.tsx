@@ -18,6 +18,7 @@ import type { Server } from '../types';
 import { api } from '../api';
 import { ProtocolBadge } from './ProtocolBadge';
 import { ProbeBadges } from './ProbeBadges';
+import { NodeResources } from './NodeResources';
 import { useFeedback } from './ui/feedback-context';
 
 interface NodeDetailsProps {
@@ -322,6 +323,9 @@ export const NodeDetails: React.FC<NodeDetailsProps> = ({
           <ProbeBadges probes={server.probes} showRtt />
         </div>
       )}
+
+      {/* Системные ресурсы и графики истории */}
+      <NodeResources server={server} />
 
       {/* Предупреждения и заметки */}
       {(server.needs_apply || server.needs_sync || server.last_error) && server.status !== 'uninstalled' && (

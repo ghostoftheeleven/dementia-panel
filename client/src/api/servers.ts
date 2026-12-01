@@ -2,6 +2,7 @@ import type {
   AmneziaImportResult,
   CdnInput,
   Client,
+  MetricsRange,
   NodeProtocol,
   NodeUpdateSettings,
   NodeUpdatesOverview,
@@ -9,6 +10,7 @@ import type {
   RustDeskStatus,
   ScanResult,
   Server,
+  ServerMetricsHistory,
   ServerUpdate,
 } from '../types';
 import { API_BASE, errorMessage, fetchWithAuth, json, request } from './client';
@@ -31,6 +33,10 @@ export const serversApi = {
 
   getServer(id: number): Promise<Server> {
     return request(`${API_BASE}/servers/${id}`, {}, 'Ошибка загрузки сервера');
+  },
+
+  getServerMetrics(id: number, range: MetricsRange = '24h'): Promise<ServerMetricsHistory> {
+    return request(`${API_BASE}/servers/${id}/metrics?range=${encodeURIComponent(range)}`, {}, 'Ошибка загрузки статистики сервера');
   },
 
   getRustDeskStatus(id: number): Promise<RustDeskStatus> {

@@ -5,6 +5,7 @@ import type { RemotePanelRow, ServerRow } from '../db/types.js';
 import { AwgService, AwgParams } from '../services/awg.service.js';
 import { SshService } from '../services/ssh.service.js';
 import { ProvisionService } from '../services/provision.service.js';
+import { ServerMetricsService } from '../services/server-metrics.service.js';
 import { RustdeskService } from '../services/rustdesk.service.js';
 import { NodeUpdateService } from '../services/node-update.service.js';
 import { encryptSecret } from '../services/secrets.service.js';
@@ -80,6 +81,8 @@ export function serializeServer(s: ServerRow & { client_count?: number; active_c
     node_update: s.remote_panel_id ? null : NodeUpdateService.state(s.id),
     // Доступность из выбранных стран (пусто, пока проверка выключена)
     probes: ProbeService.resultsFor(s.id),
+    // Последний снимок системных ресурсов ноды (ЦП, ОЗУ, диск); для партнёрских нод без SSH — null
+    metrics: s.remote_panel_id ? null : ServerMetricsService.latest(s.id),
   };
 }
 
@@ -218,6 +221,20 @@ serversRouter.get('/:id', (req, res) => {
   const id = parseId(req.params.id);
   getServerOr404(id);
   res.json(serializeServer(selectServerWithCounts(id)));
+});
+
+// GET server resource metrics history (CPU, RAM, disk)
+serversRouter.get('/:id/metrics', (req, res) => {
+  const server = getServerOr404(parseId(req.params.id));
+  const rangeParam = typeof req.query.range === 'string' ? req.query.range : '24h';
+  if (!ServerMetricsService.isValidRange(rangeParam)) {
+    throw new HttpError(400, 'Недопустимый период: используйте 1h, 6h, 24h или 7d');
+  }
+  if (server.remote_panel_id) {
+    res.json({ range: rangeParam, latest: null, points: [] });
+    return;
+  }
+  res.json(ServerMetricsService.history(server.id, rangeParam));
 });
 
 // RustDesk — отдельный сервис на ноде; состояние проверяется по SSH, а не по VPN-протоколу.
