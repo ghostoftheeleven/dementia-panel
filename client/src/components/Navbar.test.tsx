@@ -88,6 +88,32 @@ describe('Navbar: боковое меню разделов на телефоне
     fireEvent.click(screen.getByRole('button', { name: 'Добавить: Нода' }));
     expect(props.onAddServer).toHaveBeenCalled();
   });
+
+  it('показывает подвкладки серверов в сайдбаре и переключает выбранный сервер', () => {
+    const onSelectTab = vi.fn();
+    const onSelectServer = vi.fn();
+    render(
+      <Navbar
+        servers={[{ id: 10, name: 'de-fra-01', status: 'online' } as any]}
+        bridges={[]}
+        subscribers={[]}
+        live="ws"
+        user={admin}
+        activeTab="servers"
+        selectedServerId={null}
+        onSelectTab={onSelectTab}
+        onSelectServer={onSelectServer}
+        onAddServer={vi.fn()}
+        onAddSubscriber={vi.fn()}
+        onOpenAccount={vi.fn()}
+        onLogout={vi.fn()}
+      />,
+    );
+    const subtabs = screen.getByLabelText('Подвкладки серверов');
+    fireEvent.click(within(subtabs).getByRole('button', { name: 'de-fra-01' }));
+    expect(onSelectTab).toHaveBeenCalledWith('servers');
+    expect(onSelectServer).toHaveBeenCalledWith(10);
+  });
 });
 
 describe('SubscribersList на телефоне', () => {

@@ -37,7 +37,10 @@ const server = (id: number, patch: Partial<Server> = {}): Server =>
 const bridge = { id: 1, name: 'bridge-ru', host: '1.2.3.4', country: 'ru', status: 'online', needs_apply: false, last_error: null, links: [{ server_id: 1, server_name: 'node-1', mode: 'auto', active: true, check_ok: true, listen_port: 30001, awg_port: 51820 }] } as unknown as Bridge;
 const subscribers = [{ id: 1, name: 'Маша', country: 'ru', server_ids: [1], peer_count: 1, enabled: 1, suspended: false }] as unknown as Subscriber[];
 
-function setup(servers = [server(1), server(2, { status: 'offline', last_error: 'timeout' })]) {
+function setup(
+  servers = [server(1), server(2, { status: 'offline', last_error: 'timeout' })],
+  selectedServerId: number | null = null,
+) {
   const onSelectServer = vi.fn();
   const onEditParams = vi.fn();
   render(
@@ -47,7 +50,7 @@ function setup(servers = [server(1), server(2, { status: 'offline', last_error: 
         bridges={[bridge]}
         subscribers={subscribers}
         clients={[]}
-        selectedServerId={servers[0]?.id ?? null}
+        selectedServerId={selectedServerId}
         onSelectServer={onSelectServer}
         onInstallServer={vi.fn()}
         onEditParams={onEditParams}
@@ -71,52 +74,76 @@ const click = (el: Element) => {
 };
 
 describe('ServersView', () => {
-  it('по умолчанию показывает карту со всеми объектами и сводку сети справа', () => {
+  it('по умолчанию открывает страницу «Обзор» с карточками серверов; клик по карточке открывает страницу сервера', () => {
     window.localStorage.clear();
-    setup();
+    const { onSelectServer } = setup();
+    const list = screen.getByRole('list', { name: 'Список серверов' });
+    expect(within(list).getByText('node-1')).toBeInTheDocument();
+    expect(within(list).getByText('node-2')).toBeInTheDocument();
+    expect(within(list).getByText('timeout')).toBeInTheDocument();
+
+    fireEvent.click(within(list).getByText('node-2'));
+    expect(onSelectServer).toHaveBeenCalledWith(2);
+  });
+
+  it('страница выбранного сервера показывает детали, доп. сервисы и меню действий без списка пользователей', () => {
+    window.localStorage.clear();
+    const { onSelectServer } = setup([server(1), server(2, { status: 'offline', last_error: 'timeout' })], 2);
+
+    expect(screen.getByRole('heading', { name: 'node-2' })).toBeInTheDocument();
+    expect(screen.getByText(/Последняя ошибка: timeout/)).toBeInTheDocument();
+    expect(screen.getByText('Дополнительные сервисы и расположение')).toBeInTheDocument();
+    // Списка клиентов/пользователей на странице сервера нет
+    expect(screen.queryByPlaceholderText(/Поиск клиента/i)).toBeNull();
+
+    // Второстепенные действия доступны в компактном меню
+    fireEvent.click(screen.getByRole('button', { name: 'Дополнительные действия' }));
+    expect(screen.getByRole('menuitem', { name: 'Настройки сервера' })).toBeInTheDocument();
+    expect(screen.getByRole('menuitem', { name: 'Тест SSH' })).toBeInTheDocument();
+    expect(screen.getByRole('menuitem', { name: 'Удалить сервер' })).toBeInTheDocument();
+
+    // Мобильные чипы подвкладок и кнопка возврата к обзору переключают сервер
+    const tabs = screen.getByRole('tablist', { name: 'Переключение серверов' });
+    expect(within(tabs).getByRole('tab', { name: 'node-2' })).toHaveAttribute('aria-selected', 'true');
+    fireEvent.click(within(tabs).getByRole('tab', { name: 'Обзор' }));
+    expect(onSelectServer).toHaveBeenCalledWith(null);
+  });
+
+  it('переключатель «Карта» открывает карту сети и запоминает выбор; Esc возвращает сводку', () => {
+    window.localStorage.clear();
+    const { onSelectServer } = setup();
+    fireEvent.click(screen.getByRole('button', { name: 'Карта' }));
+    expect(window.localStorage.getItem('dementia.servers.view.v2')).toBe('map');
     expect(screen.getByLabelText(/^Карта сети/)).toBeInTheDocument();
     for (const name of [/Нода node-1/, /Нода node-2/, /Мост bridge-ru/, /Страна RU/]) {
       expect(screen.getByRole('button', { name })).toBeInTheDocument();
     }
     expect(screen.getByTestId('inspector')).toHaveTextContent('Состояние сети');
-    expect(screen.getByTestId('inspector')).toHaveTextContent('node-2: нет связи');
-  });
 
-  it('клик по ноде открывает её карточку и сообщает App о выборе; Esc возвращает сводку', () => {
-    const { onSelectServer } = setup();
     click(screen.getByRole('button', { name: /Нода node-2/ }));
-    expect(onSelectServer).toHaveBeenCalledWith(2);
     const inspector = screen.getByTestId('inspector');
     expect(within(inspector).getByRole('heading', { name: 'node-2' })).toBeInTheDocument();
-    expect(inspector).toHaveTextContent('Последняя ошибка: timeout');
+    fireEvent.click(within(inspector).getByRole('button', { name: /Открыть страницу сервера/ }));
+    expect(onSelectServer).toHaveBeenCalledWith(2);
+
     fireEvent.keyDown(document, { key: 'Escape' });
     expect(screen.getByTestId('inspector')).toHaveTextContent('Состояние сети');
   });
 
-  it('мост и страна открывают свои инспекторы', () => {
+  it('мост, страна и клавиатура работают на карте', () => {
+    window.localStorage.setItem('dementia.servers.view.v2', 'map');
     setup();
     click(screen.getByRole('button', { name: /Мост bridge-ru/ }));
     expect(within(screen.getByTestId('inspector')).getByRole('heading', { name: 'bridge-ru' })).toBeInTheDocument();
     expect(screen.getByTestId('inspector')).toHaveTextContent('выдаётся пользователям');
     click(screen.getByRole('button', { name: /Страна RU/ }));
     expect(screen.getByTestId('inspector')).toHaveTextContent('Маша');
-  });
 
-  it('узлы доступны с клавиатуры: Enter выбирает', () => {
-    setup();
     const node = screen.getByRole('button', { name: /Нода node-1/ });
     node.focus();
     fireEvent.keyDown(node, { key: 'Enter' });
     expect(within(screen.getByTestId('inspector')).getByRole('heading', { name: 'node-1' })).toBeInTheDocument();
-  });
-
-  it('переключатель переводит в режим «Список» и запоминает выбор', () => {
     window.localStorage.clear();
-    setup();
-    fireEvent.click(screen.getByRole('button', { name: 'Список' }));
-    expect(screen.queryByLabelText(/^Карта сети/)).toBeNull();
-    expect(screen.getByRole('button', { name: /node-1/ })).toBeInTheDocument();
-    expect(window.localStorage.getItem('dementia.servers.view.v1')).toBe('list');
   });
 
   it('кнопка «Город» открывает 3D-город и запоминает выбор', async () => {
@@ -125,16 +152,15 @@ describe('ServersView', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Город' }));
     expect(await screen.findByRole('region', { name: 'Город сети' })).toBeInTheDocument();
     expect(screen.queryByLabelText(/^Карта сети/)).toBeNull();
-    expect(window.localStorage.getItem('dementia.servers.view.v1')).toBe('city');
+    expect(window.localStorage.getItem('dementia.servers.view.v2')).toBe('city');
     expect(screen.getByRole('button', { name: 'Город' })).toHaveAttribute('aria-pressed', 'true');
   });
 
   it('сохранённый режим «Город» восстанавливается; выбор в городе открывает инспектор', async () => {
-    window.localStorage.setItem('dementia.servers.view.v1', 'city');
-    const { onSelectServer } = setup();
+    window.localStorage.setItem('dementia.servers.view.v2', 'city');
+    setup();
     const city = await screen.findByRole('region', { name: 'Город сети' });
     fireEvent.click(within(city).getByRole('button', { name: /node-2/ }));
-    expect(onSelectServer).toHaveBeenCalledWith(2);
     expect(within(screen.getByTestId('inspector')).getByRole('heading', { name: 'node-2' })).toBeInTheDocument();
     // Без WebGL город предлагает 2D-карту
     fireEvent.click(within(city).getByRole('button', { name: 'Открыть карту' }));
@@ -143,9 +169,9 @@ describe('ServersView', () => {
   });
 
   it('выбранная в городе нода удалена — инспектор показывает сводку', async () => {
-    window.localStorage.setItem('dementia.servers.view.v1', 'city');
+    window.localStorage.setItem('dementia.servers.view.v2', 'city');
     const props = {
-      bridges: [bridge], subscribers, clients: [], selectedServerId: 2, onSelectServer: vi.fn(), onInstallServer: vi.fn(), onEditParams: vi.fn(),
+      bridges: [bridge], subscribers, clients: [], selectedServerId: null, onSelectServer: vi.fn(), onInstallServer: vi.fn(), onEditParams: vi.fn(),
       onServerDeleted: vi.fn(), onEditServer: vi.fn(), onServerChanged: vi.fn(), onAddClient: vi.fn(), onShowQr: vi.fn(),
       onClientUpdated: vi.fn(), onClientDeleted: vi.fn(), onOpenBridges: vi.fn(),
     };
@@ -158,33 +184,15 @@ describe('ServersView', () => {
     window.localStorage.clear();
   });
 
-  it('слои «мосты» и «страны» скрывают соответствующие узлы', () => {
-    window.localStorage.clear();
+  it('слои «мосты» и «страны» скрывают соответствующие узлы на карте', () => {
+    window.localStorage.setItem('dementia.servers.view.v2', 'map');
     setup();
     fireEvent.click(screen.getByLabelText('мосты'));
     expect(screen.queryByRole('button', { name: /Мост bridge-ru/ })).toBeNull();
     fireEvent.click(screen.getByLabelText('страны'));
     expect(screen.queryByRole('button', { name: /Страна RU/ })).toBeNull();
     expect(screen.getByRole('button', { name: /Нода node-1/ })).toBeInTheDocument();
-  });
-
-  it('инспектор ноды переключает вкладки «Обзор», «Клиенты» и «Сервисы», а второстепенные действия открываются в меню', () => {
     window.localStorage.clear();
-    setup();
-    click(screen.getByRole('button', { name: /Нода node-1/ }));
-    const inspector = within(screen.getByTestId('inspector'));
-
-    expect(inspector.getByRole('tab', { name: 'Обзор' })).toHaveAttribute('aria-selected', 'true');
-    fireEvent.click(inspector.getByRole('button', { name: 'Дополнительные действия' }));
-    expect(inspector.getByRole('menuitem', { name: 'Настройки сервера' })).toBeInTheDocument();
-    expect(inspector.getByRole('menuitem', { name: 'Тест SSH' })).toBeInTheDocument();
-    expect(inspector.getByRole('menuitem', { name: 'Удалить сервер' })).toBeInTheDocument();
-
-    fireEvent.click(inspector.getByRole('tab', { name: /Клиенты/ }));
-    expect(inspector.getByRole('tab', { name: /Клиенты/ })).toHaveAttribute('aria-selected', 'true');
-
-    fireEvent.click(inspector.getByRole('tab', { name: 'Сервисы' }));
-    expect(inspector.getByRole('tab', { name: 'Сервисы' })).toHaveAttribute('aria-selected', 'true');
   });
 });
 
@@ -220,19 +228,17 @@ describe('VLESS Reality', () => {
     await waitFor(() => expect(onServerAdded).toHaveBeenCalledWith(node));
   });
 
-  it('показывает Reality и TCP в инспекторе ноды, скрывает действия AmneziaWG', () => {
+  it('показывает Reality и TCP на странице ноды, скрывает действия AmneziaWG', () => {
     window.localStorage.clear();
-    const { onEditParams } = setup([node]);
-    click(screen.getByRole('button', { name: /Нода node-1/ }));
-    const inspector = within(screen.getByTestId('inspector'));
-    expect(inspector.getByText('VLESS', { exact: true })).toBeInTheDocument();
-    expect(inspector.getByText('443/tcp')).toBeInTheDocument();
-    expect(inspector.getByText('www.microsoft.com')).toBeInTheDocument();
-    expect(inspector.getByRole('button', { name: 'Установить VLESS Reality' })).toBeInTheDocument();
+    const { onEditParams } = setup([node], node.id);
+    expect(screen.getByText('VLESS', { exact: true })).toBeInTheDocument();
+    expect(screen.getByText('443/tcp')).toBeInTheDocument();
+    expect(screen.getByText('www.microsoft.com')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Установить VLESS Reality' })).toBeInTheDocument();
     for (const name of [/Перейти на/, /Сканировать/, /Параметры AWG/]) {
-      expect(inspector.queryByRole('button', { name })).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name })).not.toBeInTheDocument();
     }
-    fireEvent.click(inspector.getByRole('button', { name: 'Параметры Reality' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Параметры Reality' }));
     expect(onEditParams).toHaveBeenCalledWith(node);
   });
 

@@ -195,12 +195,8 @@ export const App: React.FC = () => {
 
   const handleServerDeleted = (id: number) => {
     setServers((prev) => prev.filter((s) => s.id !== id));
-    // Выбранную ноду меняем, только если удалили именно её — иначе выбор пользователя не трогаем
-    setSelectedServerId((current) => {
-      if (current === null || current !== id) return current;
-      const remaining = servers.filter((s) => s.id !== id);
-      return remaining.length > 0 ? remaining[0].id : null;
-    });
+    // Если удалили открытую ноду — возвращаемся к обзору серверов
+    setSelectedServerId((current) => (current === id ? null : current));
     // Клиенты удалённого сервера пропали и из подписок
     loadData();
   };
@@ -218,7 +214,12 @@ export const App: React.FC = () => {
       readOnly={isGuest}
       live={live ? 'ws' : 'poll'}
       activeTab={activeTab}
+      selectedServerId={selectedServerId}
       onSelectTab={(tab) => setActiveTab(tab)}
+      onSelectServer={(id) => {
+        if (id !== selectedServerId) setClients([]);
+        setSelectedServerId(id);
+      }}
       onAddServer={() => setIsAddServerOpen(true)}
       onAddSubscriber={() => {
         setEditingSubscriber(null);

@@ -63,7 +63,7 @@ export function usePanelData({ user, isGuest }: UsePanelDataOptions) {
       if (serversData) {
         setServers(serversData);
         setSelectedServerId((current) =>
-          current !== null && serversData.some((s) => s.id === current) ? current : serversData[0]?.id ?? null
+          current !== null && serversData.some((s) => s.id === current) ? current : null
         );
       }
       if (subscribersData) setSubscribers(subscribersData);

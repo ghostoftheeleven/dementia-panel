@@ -23,6 +23,8 @@ import { useFeedback } from './ui/feedback-context';
 
 interface NodeDetailsProps {
   server: Server;
+  /** Показывать блок ресурсов внутри карточки (false — когда NodeResources вынесен в отдельную колонку) */
+  showResources?: boolean;
   onInstallServer: (server: Server) => void;
   onEditParams: (server: Server) => void;
   onServerDeleted: (id: number) => void;
@@ -58,6 +60,7 @@ const menuItemClass =
  */
 export const NodeDetails: React.FC<NodeDetailsProps> = ({
   server,
+  showResources = true,
   onInstallServer,
   onEditParams,
   onServerDeleted,
@@ -325,7 +328,7 @@ export const NodeDetails: React.FC<NodeDetailsProps> = ({
       )}
 
       {/* Системные ресурсы и графики истории */}
-      <NodeResources server={server} />
+      {showResources && <NodeResources server={server} />}
 
       {/* Предупреждения и заметки */}
       {(server.needs_apply || server.needs_sync || server.last_error) && server.status !== 'uninstalled' && (

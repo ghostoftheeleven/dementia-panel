@@ -63,21 +63,21 @@ export const PanelVersion: React.FC<{ canUpdate?: boolean }> = ({ canUpdate = tr
   if (!info) return null;
 
   return (
-    <div className="flex items-center gap-1.5 text-xs leading-4 whitespace-nowrap min-w-0">
+    <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-xs leading-4 min-w-0">
       <button
         type="button"
         onClick={check}
         disabled={checking || !info.check_enabled}
         title={describe(info)}
-        className="group flex items-center gap-1.5 text-faint hover:text-ink disabled:cursor-default transition"
+        className="group flex items-center gap-1.5 text-faint hover:text-ink disabled:cursor-default transition min-w-0 max-w-full"
       >
-        <span className="font-mono">{info.current}</span>
-        {info.latest && !info.update_available && <span className="text-ok hidden sm:inline">актуальная (GitHub: {info.latest})</span>}
-        {!info.latest && info.check_enabled && <span className={info.error ? 'text-bad' : ''}>GitHub: {info.error ? 'нет ответа' : '—'}</span>}
-        {info.check_enabled && <RefreshCw className={`w-3 h-3 ${checking ? 'animate-spin' : 'opacity-0 group-hover:opacity-100'}`} />}
+        <span className="font-mono shrink-0">{info.current}</span>
+        {info.latest && !info.update_available && <span className="text-ok truncate">актуальная</span>}
+        {!info.latest && info.check_enabled && <span className={`truncate ${info.error ? 'text-bad' : ''}`}>{info.error ? 'нет ответа' : '…'}</span>}
+        {info.check_enabled && <RefreshCw className={`w-3 h-3 shrink-0 ${checking ? 'animate-spin' : 'opacity-0 group-hover:opacity-100'}`} />}
       </button>
       {result && (
-        <span className={`max-w-[260px] truncate ${result.ok ? 'text-ok' : 'text-bad'}`} title={result.text}>
+        <span className={`max-w-full truncate ${result.ok ? 'text-ok' : 'text-bad'}`} title={result.text}>
           {result.text}
         </span>
       )}
@@ -86,10 +86,10 @@ export const PanelVersion: React.FC<{ canUpdate?: boolean }> = ({ canUpdate = tr
           type="button"
           onClick={() => setUpdateOpen(true)}
           title="Что нового и обновление панели"
-          className="flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-warn-soft text-warn border border-line hover:bg-warn-soft transition"
+          className="flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-warn-soft text-warn border border-line hover:bg-warn-soft transition shrink-0"
         >
           <ArrowUpCircle className="w-3 h-3" />
-          <span>Доступна {info.latest}</span>
+          <span>Обновить {info.latest}</span>
         </button>
       )}
       {updateOpen && <PanelUpdateModal info={info} onClose={() => setUpdateOpen(false)} />}

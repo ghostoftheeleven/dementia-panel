@@ -1,13 +1,13 @@
 import React, { lazy, Suspense, useEffect, useRef, useState } from 'react';
-import { Building2, Globe2, Map as MapIcon, List } from 'lucide-react';
+import { Building2, Globe2, Map as MapIcon, LayoutGrid, ArrowRight, ArrowLeft } from 'lucide-react';
 import type { Bridge, Client, Server, Subscriber } from '../types';
 import { nodeKey, type Selection } from '../topology/model';
 import { TopologyMap } from './TopologyMap';
 import { ProtocolBadge } from './ProtocolBadge';
 import { NodeDetails } from './NodeDetails';
+import { NodeResources } from './NodeResources';
 import { NetworkOverview } from './NetworkOverview';
 import { BridgeInspector, CountryInspector } from './TopologyInspectors';
-import { ClientList } from './ClientList';
 import { ProbesCard } from './ProbesCard';
 import { ProbeBadges } from './ProbeBadges';
 import { NodeUpdatesCard } from './NodeUpdatesCard';
@@ -18,11 +18,8 @@ import { NodeRustDesk } from './NodeRustDesk';
 const TopologyGlobe = lazy(() => import('./TopologyGlobe').then(({ TopologyGlobe }) => ({ default: TopologyGlobe })));
 // Город тянет Three.js — грузится отдельным чанком, только когда выбран этот вид
 const TopologyCity = lazy(() => import('./TopologyCity').then(({ TopologyCity }) => ({ default: TopologyCity })));
-type ViewMode = 'map' | 'globe' | 'city' | 'list';
-const VIEW_KEY = 'dementia.servers.view.v1';
-
-/** Узкий экран (телефон, планшет): карта там тесная, поэтому по умолчанию — список */
-const isNarrow = () => typeof window !== 'undefined' && Boolean(window.matchMedia?.('(max-width: 1023px)').matches);
+type ViewMode = 'overview' | 'map' | 'globe' | 'city';
+const VIEW_KEY = 'dementia.servers.view.v2';
 
 function readMode(): ViewMode {
   let stored: string | null = null;
@@ -31,8 +28,8 @@ function readMode(): ViewMode {
   } catch {
     // без localStorage — значение по умолчанию
   }
-  if (stored === 'list' || stored === 'globe' || stored === 'city' || stored === 'map') return stored;
-  return isNarrow() ? 'list' : 'map';
+  if (stored === 'overview' || stored === 'map' || stored === 'globe' || stored === 'city') return stored;
+  return 'overview';
 }
 
 interface ServersViewProps {
@@ -55,16 +52,54 @@ interface ServersViewProps {
   onOpenBridges: () => void;
 }
 
+const statusDot = (status: Server['status']): string => {
+  if (status === 'online') return 'bg-ok';
+  if (status === 'installing') return 'bg-warn animate-pulse';
+  if (status === 'error' || status === 'offline') return 'bg-bad';
+  return 'bg-faint';
+};
+
+const pctTone = (pct: number | null | undefined): string => {
+  if (pct === null || pct === undefined) return 'text-faint';
+  if (pct >= 90) return 'text-bad';
+  if (pct >= 80) return 'text-warn';
+  return 'text-ink';
+};
+
+const barTone = (pct: number | null | undefined): string => {
+  if (pct === null || pct === undefined) return 'bg-faint/30';
+  if (pct >= 90) return 'bg-bad';
+  if (pct >= 80) return 'bg-warn';
+  return 'bg-ink/75';
+};
+
+const MiniBar: React.FC<{ label: string; percent: number | null | undefined }> = ({ label, percent }) => (
+  <div className="space-y-1 min-w-0">
+    <div className="flex items-baseline justify-between gap-1 text-xs">
+      <span className="text-faint">{label}</span>
+      <span className={`font-mono ${pctTone(percent)}`}>
+        {percent !== null && percent !== undefined ? `${Math.round(percent)}%` : '—'}
+      </span>
+    </div>
+    <div className="h-1 w-full rounded-full bg-soft overflow-hidden">
+      <div
+        className={`h-full rounded-full transition-all ${barTone(percent)}`}
+        style={{ width: `${Math.min(100, Math.max(0, percent ?? 0))}%` }}
+      />
+    </div>
+  </div>
+);
+
 /**
- * Раздел «Серверы»: интерактивная карта сети и инспектор справа (нода с клиентами, мост, страна или сводка сети).
- * Режим «Список» оставляет прежнее представление — переключатель нод и карточка с таблицей клиентов: удобно с телефона,
- * для десятков нод и тем, кому карта не нужна.
+ * Раздел «Серверы» (Вариант A):
+ * - selectedServerId === null → страница «Обзор серверов» (сетка карточек с ресурсами или Карта / Глобус / Город);
+ * - selectedServerId !== null → отдельная просторная страница выбранного сервера (ресурсы + графики, протокол, доп. сервисы).
+ * Список пользователей/клиентов вынесен в отдельный раздел «Пользователи и подписки».
  */
 export const ServersView: React.FC<ServersViewProps> = (props) => {
-  const { servers, bridges, subscribers, clients, selectedServerId, onSelectServer } = props;
+  const { servers, bridges, subscribers, selectedServerId, onSelectServer } = props;
   const [mode, setMode] = useState<ViewMode>(readMode);
   const [selection, setSelection] = useState<Selection | null>(null);
-  const [inspectorTab, setInspectorTab] = useState<'overview' | 'clients' | 'services'>('overview');
   const inspectorRef = useRef<HTMLDivElement>(null);
 
   const changeMode = (next: ViewMode) => {
@@ -76,7 +111,121 @@ export const ServersView: React.FC<ServersViewProps> = (props) => {
     }
   };
 
-  // Выбранный на карте объект мог исчезнуть (нода удалена, мост снят): тогда показываем сводку
+  // Esc снимает выделение на карте, пока не открыто модальное окно
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !document.querySelector('[role="dialog"]')) setSelection(null);
+    };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, []);
+
+  const activeServer = selectedServerId !== null ? servers.find((s) => s.id === selectedServerId) ?? null : null;
+
+  // Мобильные чипы подвкладок («Обзор» + каждый сервер) — на десктопе они в левом сайдбаре
+  const mobileSubtabs = (
+    <div
+      data-guest-ok
+      role="tablist"
+      aria-label="Переключение серверов"
+      className="lg:hidden flex items-center gap-1.5 overflow-x-auto pb-1 -mx-1 px-1"
+    >
+      <button
+        type="button"
+        role="tab"
+        aria-selected={activeServer === null}
+        onClick={() => onSelectServer(null)}
+        className={`shrink-0 px-3 py-1.5 rounded-lg text-xs font-medium border transition ${
+          activeServer === null
+            ? 'bg-soft-2 border-line text-ink'
+            : 'bg-card border-line text-muted hover:text-ink'
+        }`}
+      >
+        Обзор
+      </button>
+      {servers.map((s) => {
+        const isCurrent = activeServer?.id === s.id;
+        return (
+          <button
+            key={s.id}
+            type="button"
+            role="tab"
+            aria-selected={isCurrent}
+            onClick={() => onSelectServer(s.id)}
+            className={`shrink-0 flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs border transition ${
+              isCurrent
+                ? 'bg-soft-2 border-line text-ink font-medium'
+                : 'bg-card border-line text-muted hover:text-ink'
+            }`}
+          >
+            <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${statusDot(s.status)}`} />
+            <span className="max-w-36 truncate">{s.name}</span>
+          </button>
+        );
+      })}
+    </div>
+  );
+
+  // ===== Отдельная страница выбранного сервера =====
+  if (activeServer) {
+    const hasLocalResources = activeServer.remote_panel_id === null && activeServer.status !== 'uninstalled';
+    return (
+      <div className="space-y-4">
+        {mobileSubtabs}
+
+        <div className="hidden lg:flex items-center justify-between gap-3">
+          <button
+            type="button"
+            data-guest-ok
+            onClick={() => onSelectServer(null)}
+            className="inline-flex items-center gap-1.5 text-xs text-muted hover:text-ink transition"
+          >
+            <ArrowLeft className="w-3.5 h-3.5" />
+            <span>Ко всем серверам</span>
+          </button>
+        </div>
+
+        <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start">
+          {/* Левая колонка: управление нодой, параметры протокола и ресурсы */}
+          <div className="xl:col-span-7 space-y-4">
+            <div className="bg-card border border-line rounded-2xl p-4 sm:p-5">
+              <NodeDetails
+                key={activeServer.id}
+                server={activeServer}
+                showResources={false}
+                onInstallServer={props.onInstallServer}
+                onEditParams={props.onEditParams}
+                onServerDeleted={(id) => {
+                  onSelectServer(null);
+                  props.onServerDeleted(id);
+                }}
+                onEditServer={props.onEditServer}
+                onServerChanged={props.onServerChanged}
+              />
+            </div>
+
+            {hasLocalResources && (
+              <div className="bg-card border border-line rounded-2xl p-4 sm:p-5">
+                <NodeResources key={`res-${activeServer.id}`} server={activeServer} />
+              </div>
+            )}
+          </div>
+
+          {/* Правая колонка: страна, запасные порты, RustDesk */}
+          <div className="xl:col-span-5 space-y-4">
+            <div className="bg-card border border-line rounded-2xl p-4 sm:p-5 space-y-3">
+              <h3 className="text-xs font-medium text-muted">Дополнительные сервисы и расположение</h3>
+              <NodeCountry key={`country-${activeServer.id}`} server={activeServer} readOnly={props.readOnly} onChanged={props.onServerChanged} />
+              <NodeExtraPorts key={`ports-${activeServer.id}`} server={activeServer} readOnly={props.readOnly} onChanged={props.onServerChanged} />
+              <NodeRustDesk key={`rustdesk-${activeServer.id}`} server={activeServer} readOnly={props.readOnly} onChanged={props.onServerChanged} />
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  // ===== Страница «Обзор серверов» =====
   const valid =
     selection &&
     (selection.kind === 'server'
@@ -87,45 +236,33 @@ export const ServersView: React.FC<ServersViewProps> = (props) => {
       ? selection
       : null;
 
-  const select = (next: Selection | null) => {
+  const selectOnMap = (next: Selection | null) => {
     setSelection(next);
-    if (next?.kind === 'server') {
-      onSelectServer(next.id as number);
-      setInspectorTab('overview');
-    }
-    // На узком экране инспектор лежит под картой: прокручиваем к нему
     if (next && window.matchMedia('(max-width: 1023px)').matches) {
       requestAnimationFrame(() => inspectorRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }));
     }
   };
 
-  // Esc снимает выделение, пока не открыто модальное окно
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !document.querySelector('[role="dialog"]')) setSelection(null);
-    };
-    document.addEventListener('keydown', onKey);
-    return () => document.removeEventListener('keydown', onKey);
-  }, []);
-
-  const selectedServer = valid?.kind === 'server' ? servers.find((s) => s.id === valid.id) ?? null : null;
-  const listServer = servers.find((s) => s.id === selectedServerId) ?? servers[0] ?? null;
+  const mapSelectedServer = valid?.kind === 'server' ? servers.find((s) => s.id === valid.id) ?? null : null;
 
   const toggle = (
-    <div className="inline-flex rounded-lg bg-card border border-line p-0.5" role="group" aria-label="Режим раздела" data-guest-ok>
+    <div className="inline-flex rounded-lg bg-card border border-line p-0.5 overflow-x-auto max-w-full" role="group" aria-label="Режим раздела" data-guest-ok>
       {(
         [
+          ['overview', 'Обзор', LayoutGrid],
           ['map', 'Карта', MapIcon],
           ['globe', 'Глобус', Globe2],
           ['city', 'Город', Building2],
-          ['list', 'Список', List],
         ] as const
       ).map(([id, label, Icon]) => (
         <button
           key={id}
+          type="button"
           onClick={() => changeMode(id)}
           aria-pressed={mode === id}
-          className={`flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-semibold transition ${mode === id ? 'bg-soft-2 text-brand' : 'text-muted hover:text-ink'}`}
+          className={`flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium transition shrink-0 ${
+            mode === id ? 'bg-soft-2 text-ink' : 'text-muted hover:text-ink'
+          }`}
         >
           <Icon className="w-3.5 h-3.5" />
           {label}
@@ -134,92 +271,140 @@ export const ServersView: React.FC<ServersViewProps> = (props) => {
     </div>
   );
 
-  if (mode === 'list') {
+  // Сводные метрики для обзора
+  const onlineCount = servers.filter((s) => s.status === 'online').length;
+  const offlineCount = servers.filter((s) => s.status === 'offline' || s.status === 'error').length;
+  const cpuValues = servers.map((s) => s.metrics?.cpu_percent).filter((v): v is number => v !== null && v !== undefined);
+  const avgCpu = cpuValues.length > 0 ? Math.round(cpuValues.reduce((a, b) => a + b, 0) / cpuValues.length) : null;
+  const maxDiskServer = servers.reduce<Server | null>((best, s) => {
+    const pct = s.metrics?.disk_percent;
+    if (pct === null || pct === undefined) return best;
+    const bestPct = best?.metrics?.disk_percent ?? -1;
+    return pct > bestPct ? s : best;
+  }, null);
+  const bridgesOnline = bridges.filter((b) => b.status === 'online').length;
+
+  if (mode === 'overview') {
     return (
-      <div className="space-y-4">
+      <div className="space-y-5">
+        {mobileSubtabs}
         {!props.readOnly && <NodeUpdatesCard onChanged={props.onServerChanged} />}
+
         <div className="flex items-center justify-between gap-3 flex-wrap">
           {toggle}
         </div>
-        <div className="bg-card border border-line rounded-2xl p-5">
-          <NetworkOverview
-            servers={servers}
-            bridges={bridges}
-            showMapHint={false}
-            onSelect={(s) => s.kind === 'server' && onSelectServer(s.id as number)}
-          />
-        </div>
-        <ProbesCard onChanged={props.onServerChanged} />
 
-        {/* Переключатель нод */}
-        <div data-guest-ok className="flex items-center gap-2 overflow-x-auto pb-1">
-          {servers.map((s) => {
-            const isSelected = s.id === listServer?.id;
-            return (
-              <button
-                key={s.id}
-                onClick={() => onSelectServer(s.id)}
-                aria-pressed={isSelected}
-                className={`flex items-center gap-2.5 px-4 py-2.5 rounded-lg border text-xs font-medium transition flex-shrink-0 ${
-                  isSelected ? 'bg-soft-2 border-brand/40 text-ink' : 'bg-card border-line text-muted hover:text-ink hover:bg-soft'
-                }`}
-              >
-                <span
-                  className={`w-2 h-2 rounded-full ${
-                    s.status === 'online' ? 'bg-ok' : s.status === 'installing' ? 'bg-warn animate-ping' : s.status === 'error' ? 'bg-danger' : s.status === 'offline' ? 'bg-orange' : 'bg-faint'
-                  }`}
-                />
-                <span className="font-semibold">{s.name}</span>
-                <ProtocolBadge protocol={s.protocol} />
-                <span className="text-xs font-mono text-faint">{s.host}</span>
-                <ProbeBadges probes={s.probes} />
-              </button>
-            );
-          })}
-        </div>
-
-        {listServer && (
-          <>
-            <div className="bg-card border border-line rounded-2xl p-5 shadow-pop">
-              <NodeDetails
-                server={listServer}
-                onInstallServer={props.onInstallServer}
-                onEditParams={props.onEditParams}
-                onServerDeleted={props.onServerDeleted}
-                onEditServer={props.onEditServer}
-                onServerChanged={props.onServerChanged}
-              />
-              <div className="mt-4">
-                <NodeCountry key={listServer.id} server={listServer} readOnly={props.readOnly} onChanged={props.onServerChanged} />
-                <div className="mt-2">
-                  <NodeExtraPorts key={`ports-${listServer.id}`} server={listServer} readOnly={props.readOnly} onChanged={props.onServerChanged} />
-                </div>
-                <div className="mt-2">
-                  <NodeRustDesk key={`rustdesk-${listServer.id}`} server={listServer} readOnly={props.readOnly} onChanged={props.onServerChanged} />
-                </div>
-              </div>
+        {/* Компактная сводка */}
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+          <div className="bg-card border border-line rounded-2xl px-4 py-3">
+            <div className="text-xs text-faint">Ноды в сети</div>
+            <div className="flex items-baseline justify-between gap-2 mt-1">
+              <span className="text-lg font-semibold font-mono text-ink">{onlineCount}/{servers.length}</span>
+              <span className={`text-xs truncate ${offlineCount > 0 ? 'text-bad' : 'text-faint'}`}>
+                {offlineCount > 0 ? `${offlineCount} сбой` : 'все в норме'}
+              </span>
             </div>
-            <ClientList
-              clients={clients}
-              serverName={listServer.name}
-              protocol={listServer.protocol}
-              serverOnline={listServer.status === 'online'}
-              onAddClient={props.onAddClient}
-              onShowQr={props.onShowQr}
-              onClientUpdated={props.onClientUpdated}
-              onClientDeleted={props.onClientDeleted}
-            />
-          </>
-        )}
+          </div>
+          <div className="bg-card border border-line rounded-2xl px-4 py-3">
+            <div className="text-xs text-faint">Средний ЦП</div>
+            <div className="flex items-baseline justify-between gap-2 mt-1">
+              <span className={`text-lg font-semibold font-mono ${pctTone(avgCpu)}`}>
+                {avgCpu !== null ? `${avgCpu}%` : '—'}
+              </span>
+              <span className="text-xs text-faint truncate">по активным</span>
+            </div>
+          </div>
+          <div className="bg-card border border-line rounded-2xl px-4 py-3">
+            <div className="text-xs text-faint">Диск (макс.)</div>
+            <div className="flex items-baseline justify-between gap-2 mt-1">
+              <span className={`text-lg font-semibold font-mono ${pctTone(maxDiskServer?.metrics?.disk_percent)}`}>
+                {maxDiskServer?.metrics?.disk_percent !== null && maxDiskServer?.metrics?.disk_percent !== undefined
+                  ? `${Math.round(maxDiskServer.metrics.disk_percent)}%`
+                  : '—'}
+              </span>
+              <span className="text-xs text-faint truncate">{maxDiskServer?.name ?? 'нет данных'}</span>
+            </div>
+          </div>
+          <div className="bg-card border border-line rounded-2xl px-4 py-3">
+            <div className="text-xs text-faint">Мосты</div>
+            <div className="flex items-baseline justify-between gap-2 mt-1">
+              <span className="text-lg font-semibold font-mono text-ink">{bridgesOnline}/{bridges.length}</span>
+              <button type="button" data-guest-ok onClick={props.onOpenBridges} className="text-xs text-muted hover:text-ink transition truncate">
+                Открыть →
+              </button>
+            </div>
+          </div>
+        </div>
+
+        {/* Карточки серверов */}
+        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4" role="list" aria-label="Список серверов">
+          {servers.map((s) => (
+            <button
+              key={s.id}
+              type="button"
+              role="listitem"
+              data-guest-ok
+              onClick={() => onSelectServer(s.id)}
+              className="group text-left bg-card border border-line hover:border-muted/50 rounded-2xl p-4 space-y-3.5 transition cursor-pointer"
+            >
+              <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2">
+                    <span className={`w-2 h-2 rounded-full shrink-0 ${statusDot(s.status)}`} />
+                    <span className="text-sm font-semibold text-ink truncate">{s.name}</span>
+                  </div>
+                  <div className="text-xs font-mono text-faint mt-0.5 pl-4 truncate">{s.host}</div>
+                </div>
+                <ProtocolBadge protocol={s.protocol} />
+              </div>
+
+              {s.remote_panel_id === null ? (
+                <div className="grid grid-cols-3 gap-3">
+                  <MiniBar label="ЦП" percent={s.metrics?.cpu_percent} />
+                  <MiniBar label="ОЗУ" percent={s.metrics?.ram_percent} />
+                  <MiniBar label="Диск" percent={s.metrics?.disk_percent} />
+                </div>
+              ) : (
+                <div className="text-xs text-muted bg-paper border border-line rounded-lg px-3 py-2 truncate">
+                  Нода партнёра · {s.remote_panel_name}
+                </div>
+              )}
+
+              {s.last_error && s.status !== 'uninstalled' && (
+                <div className="text-xs text-bad truncate">{s.last_error}</div>
+              )}
+
+              <div className="pt-2.5 border-t border-line/70 flex items-center justify-between gap-2 text-xs">
+                <div className="min-w-0 flex items-center gap-1.5 overflow-hidden">
+                  {s.probes && s.probes.length > 0 ? (
+                    <ProbeBadges probes={s.probes} showRtt />
+                  ) : (
+                    <span className="text-faint font-mono">
+                      {s.protocol === 'vless' ? `${s.awg_port}/tcp` : `${s.awg_port}/udp`}
+                    </span>
+                  )}
+                </div>
+                <span className="inline-flex items-center gap-1 text-muted group-hover:text-ink transition shrink-0">
+                  <span>Открыть</span>
+                  <ArrowRight className="w-3.5 h-3.5" />
+                </span>
+              </div>
+            </button>
+          ))}
+        </div>
+
+        <ProbesCard onChanged={props.onServerChanged} />
       </div>
     );
   }
 
+  // ===== Режимы визуализации: Карта / Глобус / Город =====
   return (
     <div className="space-y-3">
+      {mobileSubtabs}
       {!props.readOnly && <NodeUpdatesCard onChanged={props.onServerChanged} />}
       <div className="flex items-center justify-between gap-3 flex-wrap">{toggle}</div>
-      <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_440px] gap-4 items-start">
+      <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_420px] gap-4 items-start">
         {mode === 'city' ? (
           <Suspense fallback={<p className="rounded-2xl border border-line bg-card p-5 text-xs text-muted">Загружается город…</p>}>
             <TopologyCity
@@ -227,13 +412,13 @@ export const ServersView: React.FC<ServersViewProps> = (props) => {
               bridges={bridges}
               subscribers={subscribers}
               selected={valid}
-              onSelect={select}
+              onSelect={selectOnMap}
               onOpenMap={() => changeMode('map')}
             />
           </Suspense>
         ) : mode === 'globe' ? (
           <Suspense fallback={<p className="rounded-2xl border border-line bg-card p-5 text-xs text-muted">Загружается глобус…</p>}>
-            <TopologyGlobe servers={servers} bridges={bridges} subscribers={subscribers} selected={valid} onSelect={select} />
+            <TopologyGlobe servers={servers} bridges={bridges} subscribers={subscribers} selected={valid} onSelect={selectOnMap} />
           </Suspense>
         ) : (
           <TopologyMap
@@ -241,7 +426,7 @@ export const ServersView: React.FC<ServersViewProps> = (props) => {
             bridges={bridges}
             subscribers={subscribers}
             selected={valid}
-            onSelect={select}
+            onSelect={selectOnMap}
             className="h-[58dvh] min-h-[380px] lg:h-[calc(100dvh-8.5rem)] lg:min-h-[520px] rounded-2xl border border-line bg-paper"
           />
         )}
@@ -252,33 +437,20 @@ export const ServersView: React.FC<ServersViewProps> = (props) => {
           aria-live="polite"
           data-testid="inspector"
         >
-          {valid?.kind === 'server' && selectedServer ? (
+          {valid?.kind === 'server' && mapSelectedServer ? (
             <>
-              <div className="flex items-center justify-between gap-2 border-b border-line pb-2.5">
-                <div className="flex items-center gap-4 text-xs font-medium" role="tablist" aria-label="Разделы ноды" data-guest-ok>
-                  {(
-                    [
-                      ['overview', 'Обзор'],
-                      ['clients', `Клиенты (${clients.length})`],
-                      ['services', 'Сервисы'],
-                    ] as const
-                  ).map(([id, label]) => (
-                    <button
-                      key={id}
-                      role="tab"
-                      aria-selected={inspectorTab === id}
-                      onClick={() => setInspectorTab(id)}
-                      className={`pb-2.5 -mb-2.5 border-b-2 transition ${
-                        inspectorTab === id
-                          ? 'border-brand text-ink'
-                          : 'border-transparent text-muted hover:text-ink'
-                      }`}
-                    >
-                      {label}
-                    </button>
-                  ))}
-                </div>
+              <div className="flex items-center justify-between gap-2 pb-2 border-b border-line">
                 <button
+                  type="button"
+                  data-guest-ok
+                  onClick={() => onSelectServer(mapSelectedServer.id)}
+                  className="inline-flex items-center gap-1.5 text-xs font-medium text-ink hover:underline"
+                >
+                  <span>Открыть страницу сервера</span>
+                  <ArrowRight className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
                   data-guest-ok
                   onClick={() => setSelection(null)}
                   className="text-xs text-faint hover:text-ink transition shrink-0"
@@ -287,39 +459,18 @@ export const ServersView: React.FC<ServersViewProps> = (props) => {
                   ← Сводка
                 </button>
               </div>
-
-              {inspectorTab === 'overview' ? (
-                <NodeDetails
-                  key={selectedServer.id}
-                  server={selectedServer}
-                  onInstallServer={props.onInstallServer}
-                  onEditParams={props.onEditParams}
-                  onServerDeleted={(id) => {
-                    setSelection(null);
-                    props.onServerDeleted(id);
-                  }}
-                  onEditServer={props.onEditServer}
-                  onServerChanged={props.onServerChanged}
-                />
-              ) : inspectorTab === 'clients' ? (
-                <ClientList
-                  clients={clients}
-                  serverName={selectedServer.name}
-                  protocol={selectedServer.protocol}
-                  serverOnline={selectedServer.status === 'online'}
-                  layout="cards"
-                  onAddClient={props.onAddClient}
-                  onShowQr={props.onShowQr}
-                  onClientUpdated={props.onClientUpdated}
-                  onClientDeleted={props.onClientDeleted}
-                />
-              ) : (
-                <div className="space-y-3">
-                  <NodeCountry key={`country-${selectedServer.id}`} server={selectedServer} readOnly={props.readOnly} onChanged={props.onServerChanged} />
-                  <NodeExtraPorts key={`ports-${selectedServer.id}`} server={selectedServer} readOnly={props.readOnly} onChanged={props.onServerChanged} />
-                  <NodeRustDesk key={`rustdesk-${selectedServer.id}`} server={selectedServer} readOnly={props.readOnly} onChanged={props.onServerChanged} />
-                </div>
-              )}
+              <NodeDetails
+                key={mapSelectedServer.id}
+                server={mapSelectedServer}
+                onInstallServer={props.onInstallServer}
+                onEditParams={props.onEditParams}
+                onServerDeleted={(id) => {
+                  setSelection(null);
+                  props.onServerDeleted(id);
+                }}
+                onEditServer={props.onEditServer}
+                onServerChanged={props.onServerChanged}
+              />
             </>
           ) : valid?.kind === 'bridge' ? (
             <BridgeInspector bridge={bridges.find((b) => b.id === valid.id)!} servers={servers} onOpenBridges={props.onOpenBridges} />
@@ -327,12 +478,13 @@ export const ServersView: React.FC<ServersViewProps> = (props) => {
             <CountryInspector code={String(valid.id)} servers={servers} bridges={bridges} subscribers={subscribers} />
           ) : (
             <>
-              <NetworkOverview servers={servers} bridges={bridges} onSelect={select} />
+              <NetworkOverview servers={servers} bridges={bridges} onSelect={selectOnMap} />
               <ProbesCard onChanged={props.onServerChanged} />
             </>
           )}
           {valid && valid.kind !== 'server' && (
             <button
+              type="button"
               data-guest-ok
               onClick={() => setSelection(null)}
               className="text-xs text-muted hover:text-ink transition"

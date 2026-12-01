@@ -22,7 +22,9 @@ interface NavbarProps {
   readOnly?: boolean;
   live: LiveMode;
   activeTab: AppTab;
+  selectedServerId?: number | null;
   onSelectTab: (tab: AppTab) => void;
+  onSelectServer?: (id: number | null) => void;
   onAddServer: () => void;
   onAddSubscriber: () => void;
   onOpenAccount: () => void;
@@ -50,6 +52,13 @@ const NAV_GROUPS: NavGroup[] = ['Сеть', 'Доступ', 'Система'];
 /** Разделы, доступные гостю (настройки подписки и безопасности скрыты) */
 const GUEST_TABS: AppTab[] = ['servers', 'bridges', 'subscribers', 'partners', 'events', 'docs'];
 
+const serverStatusDot = (status: Server['status']): string => {
+  if (status === 'online') return 'bg-ok';
+  if (status === 'installing') return 'bg-warn animate-pulse';
+  if (status === 'error' || status === 'offline') return 'bg-bad';
+  return 'bg-faint';
+};
+
 export const Navbar: React.FC<NavbarProps> = ({
   servers,
   bridges,
@@ -58,7 +67,9 @@ export const Navbar: React.FC<NavbarProps> = ({
   readOnly = false,
   live,
   activeTab,
+  selectedServerId = null,
   onSelectTab,
+  onSelectServer,
   onAddServer,
   onAddSubscriber,
   onOpenAccount,
@@ -72,6 +83,9 @@ export const Navbar: React.FC<NavbarProps> = ({
 
   const tabs = TABS.filter(({ id }) => !readOnly || GUEST_TABS.includes(id));
   const current = TABS.find((t) => t.id === activeTab) ?? TABS[0];
+  const selectedServer = activeTab === 'servers' && selectedServerId !== null
+    ? servers.find((s) => s.id === selectedServerId) ?? null
+    : null;
   const [menuOpen, setMenuOpen] = useState(false);
   const addAction = !readOnly && activeTab === 'servers'
     ? { label: 'Нода', onClick: onAddServer }
@@ -90,24 +104,24 @@ export const Navbar: React.FC<NavbarProps> = ({
   const sidebar = (
     <aside className="hidden lg:flex lg:w-60 shrink-0 flex-col bg-paper border-r border-line h-dvh sticky top-0 select-none">
       {/* Бренд и статус подключения */}
-      <div className="px-4 pt-4 pb-3 flex items-center justify-between gap-2">
-        <div className="flex items-center gap-2.5 min-w-0">
-          <BrandMark className="w-7 h-7" />
-          <div className="min-w-0">
-            <div className="font-display font-semibold text-sm tracking-tight text-ink leading-none">
+      <div className="px-4 pt-4 pb-3 space-y-1.5">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <BrandMark className="w-7 h-7" />
+            <div className="font-display font-semibold text-sm tracking-tight text-ink leading-none truncate">
               Dementia
             </div>
-            {user && (
-              <div className="mt-0.5">
-                <PanelVersion canUpdate={!readOnly} />
-              </div>
-            )}
+          </div>
+          <div className="flex items-center gap-1.5 text-xs font-mono text-ok shrink-0" title={liveTitle}>
+            <span className="w-1.5 h-1.5 rounded-full bg-ok" />
+            <span>{live === 'ws' ? 'live' : '15с'}</span>
           </div>
         </div>
-        <div className="flex items-center gap-1.5 text-xs font-mono text-ok shrink-0" title={liveTitle}>
-          <span className="w-1.5 h-1.5 rounded-full bg-ok" />
-          <span>{live === 'ws' ? 'live' : '15с'}</span>
-        </div>
+        {user && (
+          <div className="pl-9 min-w-0">
+            <PanelVersion canUpdate={!readOnly} />
+          </div>
+        )}
       </div>
 
       {/* Сгруппированная навигация */}
@@ -122,27 +136,64 @@ export const Navbar: React.FC<NavbarProps> = ({
               </div>
               <div className="space-y-0.5">
                 {items.map(({ id, label, icon: Icon }) => {
-                  const active = activeTab === id;
+                  const active = activeTab === id && (id !== 'servers' || selectedServer === null);
                   const badge = countBadge(id);
                   return (
-                    <button
-                      key={id}
-                      onClick={() => onSelectTab(id)}
-                      aria-current={active ? 'page' : undefined}
-                      className={`w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg text-[13px] transition text-left ${
-                        active
-                          ? 'bg-soft text-ink font-medium'
-                          : 'text-muted hover:text-ink hover:bg-soft/60'
-                      }`}
-                    >
-                      <span className="flex items-center gap-2.5 min-w-0">
-                        <Icon className={`w-4 h-4 shrink-0 ${active ? 'text-ink' : 'text-faint'}`} />
-                        <span className="truncate">{label}</span>
-                      </span>
-                      {badge !== null && (
-                        <span className="text-xs font-mono text-faint shrink-0">{badge}</span>
+                    <React.Fragment key={id}>
+                      <button
+                        onClick={() => {
+                          onSelectTab(id);
+                          if (id === 'servers') onSelectServer?.(null);
+                        }}
+                        aria-current={active ? 'page' : undefined}
+                        className={`w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg text-[13px] transition text-left ${
+                          active
+                            ? 'bg-soft text-ink font-medium'
+                            : 'text-muted hover:text-ink hover:bg-soft/60'
+                        }`}
+                      >
+                        <span className="flex items-center gap-2.5 min-w-0">
+                          <Icon className={`w-4 h-4 shrink-0 ${active ? 'text-ink' : 'text-faint'}`} />
+                          <span className="truncate">{label}</span>
+                        </span>
+                        {badge !== null && (
+                          <span className="text-xs font-mono text-faint shrink-0">{badge}</span>
+                        )}
+                      </button>
+
+                      {id === 'servers' && servers.length > 0 && (
+                        <div className="ml-3.5 pl-2.5 border-l border-line space-y-0.5 my-1" aria-label="Подвкладки серверов">
+                          {servers.map((s) => {
+                            const srvActive = activeTab === 'servers' && selectedServerId === s.id;
+                            const maxLoad = Math.max(s.metrics?.disk_percent ?? 0, s.metrics?.ram_percent ?? 0);
+                            return (
+                              <button
+                                key={s.id}
+                                data-guest-ok
+                                onClick={() => {
+                                  onSelectTab('servers');
+                                  onSelectServer?.(s.id);
+                                }}
+                                aria-current={srvActive ? 'page' : undefined}
+                                className={`w-full flex items-center justify-between gap-2 px-2 py-1 rounded-md text-xs transition text-left ${
+                                  srvActive
+                                    ? 'bg-soft text-ink font-medium'
+                                    : 'text-muted hover:text-ink hover:bg-soft/60'
+                                }`}
+                              >
+                                <span className="flex items-center gap-2 min-w-0">
+                                  <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${serverStatusDot(s.status)}`} />
+                                  <span className="truncate">{s.name}</span>
+                                </span>
+                                {maxLoad >= 90 && (
+                                  <span className="font-mono text-bad shrink-0">{Math.round(maxLoad)}%</span>
+                                )}
+                              </button>
+                            );
+                          })}
+                        </div>
                       )}
-                    </button>
+                    </React.Fragment>
                   );
                 })}
               </div>
@@ -213,21 +264,53 @@ export const Navbar: React.FC<NavbarProps> = ({
           </button>
         )}
 
-        {/* Узкий экран: бренд и текущий раздел */}
-        <div className="flex lg:hidden items-center gap-2.5 min-w-0">
+        {/* Узкий экран: бренд и текущий раздел / хлебные крошки сервера */}
+        <div className="flex lg:hidden items-center gap-2 min-w-0">
           <BrandMark className="w-6 h-6" />
-          <div className="min-w-0">
-            <div className="text-sm font-semibold text-ink truncate leading-tight">{current.label}</div>
+          <div className="min-w-0 flex items-center gap-1.5">
+            {selectedServer ? (
+              <>
+                <button
+                  type="button"
+                  data-guest-ok
+                  onClick={() => onSelectServer?.(null)}
+                  className="text-xs text-muted hover:text-ink shrink-0"
+                >
+                  Серверы
+                </button>
+                <span className="text-xs text-faint">/</span>
+                <span className="text-sm font-semibold text-ink truncate">{selectedServer.name}</span>
+              </>
+            ) : (
+              <div className="text-sm font-semibold text-ink truncate leading-tight">{current.label}</div>
+            )}
           </div>
         </div>
 
-        {/* Широкий экран: название раздела и тихая строка статуса */}
-        <div className="hidden lg:flex items-center gap-3 min-w-0">
-          <h1 className="text-sm font-semibold text-ink tracking-tight truncate">{current.label}</h1>
-          {servers.length > 0 && (
-            <span className="text-xs font-mono text-faint">
-              {onlineCount}/{servers.length} нод · {activeClients} пиров
-            </span>
+        {/* Широкий экран: название раздела или хлебные крошки сервера */}
+        <div className="hidden lg:flex items-center gap-2.5 min-w-0">
+          {selectedServer ? (
+            <>
+              <button
+                type="button"
+                data-guest-ok
+                onClick={() => onSelectServer?.(null)}
+                className="text-sm text-muted hover:text-ink transition shrink-0"
+              >
+                Серверы
+              </button>
+              <span className="text-sm text-faint">/</span>
+              <h1 className="text-sm font-semibold text-ink tracking-tight truncate">{selectedServer.name}</h1>
+            </>
+          ) : (
+            <>
+              <h1 className="text-sm font-semibold text-ink tracking-tight truncate">{current.label}</h1>
+              {servers.length > 0 && (
+                <span className="text-xs font-mono text-faint">
+                  {onlineCount}/{servers.length} нод · {activeClients} пиров
+                </span>
+              )}
+            </>
           )}
         </div>
 
@@ -290,13 +373,14 @@ export const Navbar: React.FC<NavbarProps> = ({
 
           <nav aria-label="Разделы панели (меню)" className="space-y-1">
             {tabs.map(({ id, label, icon: Icon }) => {
-              const active = activeTab === id;
+              const active = activeTab === id && (id !== 'servers' || selectedServer === null);
               return (
                 <button
                   key={id}
                   data-guest-ok
                   onClick={() => {
                     onSelectTab(id);
+                    if (id === 'servers') onSelectServer?.(null);
                     setMenuOpen(false);
                   }}
                   aria-current={active ? 'page' : undefined}
@@ -310,6 +394,33 @@ export const Navbar: React.FC<NavbarProps> = ({
               );
             })}
           </nav>
+
+          {servers.length > 0 && (
+            <div className="pt-2 border-t border-line space-y-1">
+              <div className="px-3 text-xs font-medium text-faint">Ноды</div>
+              {servers.map((s) => {
+                const srvActive = activeTab === 'servers' && selectedServerId === s.id;
+                return (
+                  <button
+                    key={s.id}
+                    data-guest-ok
+                    onClick={() => {
+                      onSelectTab('servers');
+                      onSelectServer?.(s.id);
+                      setMenuOpen(false);
+                    }}
+                    aria-current={srvActive ? 'page' : undefined}
+                    className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-xs text-left transition ${
+                      srvActive ? 'bg-soft text-ink font-medium' : 'text-muted hover:text-ink hover:bg-soft/60'
+                    }`}
+                  >
+                    <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${serverStatusDot(s.status)}`} />
+                    <span className="truncate">{s.name}</span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
 
           <div className="flex items-center gap-1.5 px-3 text-xs font-mono text-ok" title={liveTitle}>
             <span className="w-1.5 h-1.5 rounded-full bg-ok" />
