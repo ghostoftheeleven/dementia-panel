@@ -25,7 +25,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "$env:TEMP\dementia-install.
 
 ## Что делает установщик
 
-1. **Инструменты** (детерминированно, без winget): Node.js 22 LTS — MSI с nodejs.org с проверкой SHA-256 по `SHASUMS256.txt`; Git — портативный MinGit из последнего релиза git-for-windows с проверкой SHA-256 по полю `digest` GitHub (без контрольной суммы файл не устанавливается).
+1. **Инструменты.** Установщик использует доступные Node.js ≥ 22.13 и npm из одного каталога. При необходимости он загружает ZIP Node.js 22 LTS с nodejs.org, проверяет SHA-256 по `SHASUMS256.txt` и распаковывает его в `%ProgramFiles%\Dementia Panel Runtime\nodejs`. Служба использует полный путь к `node.exe`. Git при необходимости устанавливается из портативного архива MinGit с проверкой SHA-256 по полю `digest` GitHub.
 2. Копирует/клонирует код в `C:\dementia-panel` (переопределяется `DEMENTIA_INSTALL_DIR`). Каталог сразу закрывается по ACL: доступ только у SYSTEM и Administrators — это же покрывает `data`, `server\.env` и журналы.
 3. `npm ci` и сборка; перед обновлением — резервная копия БД в `data\backups\` (хранятся 5 наборов, как на Linux).
 4. Служба Windows через **WinSW**: `service\dementia.exe` + `service\dementia.xml` (id `dementia`, автозапуск, перезапуск при сбое, журналы в `service\logs` с ротацией). Исполняемый файл WinSW проверяется по закреплённому в скрипте SHA-256.

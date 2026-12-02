@@ -79,7 +79,9 @@ $env:PANEL_PORT = '3001'
 function Run-Install($label) {
   Write-Host "--- install.ps1 ($label)"
   $out = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$Work\install.ps1" 2>&1 | Out-String
-  Write-Host $out
+  $rc = $LASTEXITCODE
+  Write-Host ($out -replace '(?m)^([ \t]*(?:Логин|Пароль)(?: администратора)?:)[^\r\n]*', '$1 [скрыто]')
+  if ($rc -ne 0) { Print-ServiceLogs; throw "install.ps1 ($label) завершился с кодом $rc" }
   return $out
 }
 
@@ -90,15 +92,18 @@ $env:PANEL_CERT_IP = '127.0.0.1'
 Push-Location $Work
 $out = Run-Install 'fresh'
 Pop-Location
-if ($LASTEXITCODE -ne 0) { Print-ServiceLogs }
 Remove-Item Env:DEMENTIA_FORCE_BOOTSTRAP
-$env:Path = "$env:ProgramFiles\nodejs;$env:ProgramFiles\MinGit\cmd;$env:Path"
+$portableNodeDir = Join-Path $env:ProgramFiles 'Dementia Panel Runtime\nodejs'
+$env:Path = "$portableNodeDir;$env:ProgramFiles\MinGit\cmd;$env:Path"
 
 if ($out -match 'Логин администратора: (\S+)') { $adminUser = $Matches[1] } else { $adminUser = $null }
 if ($out -match 'Пароль администратора: (\S+)') { $adminPass = $Matches[1] } else { $adminPass = $null }
 Assert-True ($null -ne $adminUser) 'логин администратора показан в выводе'
 Assert-True ($null -ne $adminPass) 'пароль администратора показан в выводе'
 Assert-True ((Get-Service dementia -ErrorAction SilentlyContinue).Status -eq 'Running') 'служба dementia запущена'
+$serviceConfig = [xml][IO.File]::ReadAllText("$InstallDir\service\dementia.xml")
+Assert-True ($serviceConfig.service.executable -eq (Join-Path $portableNodeDir 'node.exe')) 'WinSW использует портативный Node.js'
+Assert-True ($serviceConfig.service.arguments -eq '--env-file=server\.env server\dist\index.js') 'WinSW передаёт Node.js путь к панели и .env'
 
 $health = $null
 try { $health = Invoke-WebRequest -UseBasicParsing -Uri 'http://127.0.0.1:3001/api/health' -TimeoutSec 5 } catch {}
@@ -264,6 +269,7 @@ Assert-True ($null -ne $health2 -and $health2.StatusCode -eq 200) 'панель 
 if (-not $health2) { Print-ServiceLogs }
 $logText = [IO.File]::ReadAllText("$stateDir\update.log", [Text.Encoding]::UTF8)
 Assert-True ($logText -match 'Откат') 'update.log читается как UTF-8 и содержит кириллицу («Откат»)'
+if ($status.state -ne 'rolled_back') { Write-Host ((Get-Content "$stateDir\update.log" -Encoding UTF8 -Tail 40) -join "`n") }
 
 # Успешное обновление на чинящий v9.9.11
 Push-Location $scratch
@@ -280,7 +286,8 @@ $updOut2 = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $runner $In
 Write-Host $updOut2
 $status2 = $null
 if (Test-Path "$stateDir\status.json") { $status2 = [IO.File]::ReadAllText("$stateDir\status.json") | ConvertFrom-Json }
-if ($status2) { Assert-True ($status2.state -eq 'success') "состояние success после исправленного релиза (есть: $($status2.state))" }
+Assert-True ($status2.state -eq 'success') "состояние success после исправленного релиза (есть: $($status2.state))"
+if ($status2.state -ne 'success') { Write-Host ((Get-Content "$stateDir\update.log" -Encoding UTF8 -Tail 40) -join "`n") }
 $installedVersion2 = (& node.exe -p "require('$($InstallDir -replace '\\','/')/package.json').version")
 Assert-True ($installedVersion2 -eq '9.9.11') "версия после успешного обновления 9.9.11 (есть: $installedVersion2)"
 

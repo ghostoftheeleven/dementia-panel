@@ -80,7 +80,7 @@ function Print-PendingCredentials {
     Write-Warn2 "`nУстановка прервана. Учётные данные, переданные для настройки администратора:"
     Write-Host "  Логин:  $script:PanelUser"
     if ($script:GeneratedPasswordValue) { Write-Host "  Пароль: $script:GeneratedPasswordValue" }
-    Write-Host "  Новый пароль при необходимости: cd $InstallDir; node server\dist\cli\reset-admin.js"
+    Write-Host "  Новый пароль при необходимости: $resetPasswordCommand"
   }
 }
 
@@ -173,47 +173,65 @@ function Get-MigValue($key) { if ($script:MigOut.ContainsKey($key)) { return $sc
 # ============================ [1/7] Инструменты ============================
 Write-Info "`n[1/7] Проверка Node.js и Git..."
 
-function Update-ProcessPath {
-  $machine = [Environment]::GetEnvironmentVariable('Path', 'Machine')
-  $user = [Environment]::GetEnvironmentVariable('Path', 'User')
-  $env:Path = "$machine;$user"
+$runtimeDir = Join-Path $env:ProgramFiles 'Dementia Panel Runtime'
+$portableNodeDir = Join-Path $runtimeDir 'nodejs'
+$nodeDir = $portableNodeDir
+if (-not (Test-Path (Join-Path $portableNodeDir 'node.exe')) -and -not $env:DEMENTIA_FORCE_BOOTSTRAP) {
+  $nodeCmd = Get-Command node.exe -ErrorAction SilentlyContinue
+  if ($nodeCmd) { $nodeDir = Split-Path $nodeCmd.Source -Parent }
 }
-
-$needNode = $true
-$nodeCmd = Get-Command node.exe -ErrorAction SilentlyContinue
-if ($nodeCmd -and -not $env:DEMENTIA_FORCE_BOOTSTRAP) {
-  $nodeVer = (& node.exe -v) -replace '^v', ''
-  if (Compare-VersionGE $nodeVer $MinNode) { $needNode = $false }
-}
-if ($needNode) {
+$NodeExe = Join-Path $nodeDir 'node.exe'
+$npmCmd = Join-Path $nodeDir 'npm.cmd'
+if (-not (Test-Path $NodeExe) -or -not (Test-Path $npmCmd) -or -not (Compare-VersionGE ((& $NodeExe -v) -replace '^v', '') $MinNode)) {
   Write-Warn2 "Установка Node.js 22 LTS (требуется ≥ $MinNode)..."
   $index = (Invoke-WebRequest -UseBasicParsing -Uri 'https://nodejs.org/dist/index.json' -TimeoutSec 30).Content | ConvertFrom-Json
   $lts = $index | Where-Object { $_.version -like 'v22.*' -and $_.lts } | Select-Object -First 1
   if (-not $lts) { Write-Err 'Не удалось найти выпуск Node.js 22 LTS на nodejs.org.'; exit 1 }
   $ver = $lts.version
-  $msi = Join-Path $env:TEMP "node-$ver-x64.msi"
+  $archiveRoot = "node-$ver-win-x64"
+  $archiveName = "$archiveRoot.zip"
   $sums = (Invoke-WebRequest -UseBasicParsing -Uri "https://nodejs.org/dist/$ver/SHASUMS256.txt" -TimeoutSec 30).Content
-  Invoke-WebRequest -UseBasicParsing -Uri "https://nodejs.org/dist/$ver/node-$ver-x64.msi" -OutFile $msi -TimeoutSec 600
-  $expected = ''
-  foreach ($line in ($sums -split "`n")) {
-    if ($line -match "^([0-9a-f]{64})\s+node-$ver-x64\.msi") { $expected = $Matches[1]; break }
+  $checksum = [regex]::Match($sums, "(?m)^([0-9a-f]{64})[ \t]+$([regex]::Escape($archiveName))\r?$")
+  if (-not $checksum.Success) { throw "В SHASUMS256.txt нет строки для $archiveName." }
+  $stagingDir = Join-Path $runtimeDir ([guid]::NewGuid().ToString())
+  $previousNodeDir = Join-Path $stagingDir 'previous'
+  $keepStaging = $false
+  New-Item -ItemType Directory -Path $stagingDir -Force | Out-Null
+  try {
+    $archive = Join-Path $stagingDir $archiveName
+    Invoke-WebRequest -UseBasicParsing -Uri "https://nodejs.org/dist/$ver/$archiveName" -OutFile $archive -TimeoutSec 600
+    if ((Get-FileHash $archive -Algorithm SHA256).Hash -ne $checksum.Groups[1].Value) {
+      throw "SHA-256 архива Node.js не совпал — установка прервана."
+    }
+    Expand-Archive -LiteralPath $archive -DestinationPath $stagingDir
+    $extracted = Join-Path $stagingDir $archiveRoot
+    if (-not (Test-Path (Join-Path $extracted 'node.exe')) -or -not (Test-Path (Join-Path $extracted 'npm.cmd'))) {
+      throw "В архиве Node.js отсутствует node.exe или npm.cmd."
+    }
+    if (Test-Path $portableNodeDir) {
+      # Сохраняем прежний runtime до успешной замены.
+      Move-Item -LiteralPath $portableNodeDir -Destination $previousNodeDir
+      try { Move-Item -LiteralPath $extracted -Destination $portableNodeDir } catch {
+        $keepStaging = $true
+        Move-Item -LiteralPath $previousNodeDir -Destination $portableNodeDir
+        $keepStaging = $false
+        throw
+      }
+    } else {
+      Move-Item -LiteralPath $extracted -Destination $portableNodeDir
+    }
+  } finally {
+    if (-not $keepStaging) { Remove-Item -LiteralPath $stagingDir -Recurse -Force -ErrorAction SilentlyContinue }
   }
-  if (-not $expected) { Write-Err "В SHASUMS256.txt нет строки для node-$ver-x64.msi — установка прервана."; exit 1 }
-  $actual = (Get-FileHash $msi -Algorithm SHA256).Hash.ToLower()
-  if ($actual -ne $expected) { Write-Err "SHA-256 установщика Node.js не совпал ($actual ≠ $expected) — установка прервана."; exit 1 }
-  $proc = Start-Process msiexec.exe -ArgumentList '/i', "`"$msi`"", '/qn', '/norestart' -Wait -PassThru
-  if ($proc.ExitCode -ne 0 -and $proc.ExitCode -ne 3010) { Write-Err "Установка Node.js завершилась с кодом $($proc.ExitCode)."; exit 1 }
-  Remove-Item $msi -Force -ErrorAction SilentlyContinue
-  Update-ProcessPath
+  $nodeDir = $portableNodeDir
+  $NodeExe = Join-Path $nodeDir 'node.exe'
+  $npmCmd = Join-Path $nodeDir 'npm.cmd'
 }
-$nodeCmd = Get-Command node.exe -ErrorAction SilentlyContinue
-if (-not $nodeCmd) { Write-Err 'node.exe не найден после установки — перезапустите PowerShell и повторите.'; exit 1 }
-$NodeExe = $nodeCmd.Source
+$env:Path = "$nodeDir;$env:Path"
 $nodeVer = (& $NodeExe -v) -replace '^v', ''
 if (-not (Compare-VersionGE $nodeVer $MinNode)) { Write-Err "Установлен Node.js $nodeVer, требуется ≥ $MinNode."; exit 1 }
-$npmCmd = (Get-Command npm.cmd -ErrorAction SilentlyContinue).Source
-if (-not $npmCmd) { Write-Err 'npm.cmd не найден рядом с Node.js.'; exit 1 }
-Write-Ok "✓ Node.js $(& $NodeExe -v) и npm готовы к работе."
+Write-Ok "✓ Node.js v$nodeVer и npm готовы к работе."
+$resetPasswordCommand = "Set-Location -LiteralPath '$($InstallDir.Replace("'", "''"))'; & '$($NodeExe.Replace("'", "''"))' --env-file=server\.env server\dist\cli\reset-admin.js"
 
 $needGit = $true
 $gitCmd = Get-Command git.exe -ErrorAction SilentlyContinue
@@ -239,7 +257,7 @@ if ($needGit) {
   if (($machinePath -split ';') -notcontains $gitBin) {
     [Environment]::SetEnvironmentVariable('Path', "$machinePath;$gitBin", 'Machine')
   }
-  Update-ProcessPath
+  $env:Path = "$gitBin;$env:Path"
 }
 $gitCmd = Get-Command git.exe -ErrorAction SilentlyContinue
 if (-not $gitCmd) { Write-Err 'git.exe не найден после установки.'; exit 1 }
@@ -666,7 +684,7 @@ $xmlLines = @(
   '  <name>Dementia Panel</name>',
   '  <description>Dementia Panel — управление серверами AmneziaWG и VLESS</description>',
   "  <executable>$(Xml-Escape $NodeExe)</executable>",
-  "  <arguments>$(Xml-Escape "`"--env-file=$InstallDir\server\.env`" `"$InstallDir\server\dist\index.js`"")</arguments>",
+  '  <arguments>--env-file=server\.env server\dist\index.js</arguments>',
   "  <workingdirectory>$(Xml-Escape $InstallDir)</workingdirectory>",
   '  <env name="DEMENTIA_SERVICE" value="winsw"/>',
   '  <startmode>Automatic</startmode>',
@@ -791,7 +809,7 @@ if ($MigrateMode -and -not $SetCredentials) {
 }
 Write-Host "Служба Windows:       Get-Service dementia  (перезапуск: Restart-Service dementia)"
 Write-Host "Журналы:              $LogDir"
-Write-Host "Новый пароль:         cd $InstallDir; node server\dist\cli\reset-admin.js  (выдаст случайный)"
+Write-Host "Новый пароль:         $resetPasswordCommand"
 Write-Host "Директория:           $InstallDir (данные и ключ шифрования — $InstallDir\data, делайте его резервную копию)"
 Write-Host '======================================================================'
 $script:CredsPending = $false

@@ -145,7 +145,8 @@ if ($newRev -eq $oldRev) {
 Write-Log "--- Откат на прежнюю версию ($oldRev)"
 Write-Status 'running' "Обновление не удалось, откат на $From"
 try {
-  Stop-Service dementia -ErrorAction Stop
+  $service = Get-Service dementia -ErrorAction SilentlyContinue
+  if ($service -and $service.Status -ne 'Stopped') { $service | Stop-Service -ErrorAction Stop }
 } catch {
   Write-Log ([string]$_)
   Write-Status 'failed' 'Не удалось остановить службу для отката'
@@ -185,6 +186,8 @@ if ($backupStamp) {
 }
 
 $rollbackOk = $false
+$portableNodeDir = Join-Path $env:ProgramFiles 'Dementia Panel Runtime\nodejs'
+if (Test-Path (Join-Path $portableNodeDir 'npm.cmd')) { $env:Path = "$portableNodeDir;$env:Path" }
 $npmCmd = (Get-Command npm.cmd -ErrorAction SilentlyContinue).Source
 if (-not $npmCmd) { $npmCmd = 'npm.cmd' }
 Push-Location $InstallDir
