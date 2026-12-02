@@ -13,7 +13,7 @@ export const bridgesRouter = Router();
 bridgesRouter.use(requireAuth);
 
 // GET /api/bridges — мосты с привязанными нодами и состоянием «нужен мост»
-bridgesRouter.get('/', (req, res) => {
+bridgesRouter.get('/', (_req, res) => {
   res.json(BridgeService.list());
 });
 
@@ -32,7 +32,7 @@ bridgesRouter.post('/', asyncHandler(async (req, res) => {
 
 // Резервный домен подписок (docs/bridges.md#failover): GET — состояние, POST — {domain, include_panel?, origin_ip?, token?, email?},
 // DELETE — выключить. Маршруты объявлены до /:id
-bridgesRouter.get('/failover', (req, res) => {
+bridgesRouter.get('/failover', (_req, res) => {
   res.json(FailoverService.status());
 });
 
@@ -40,12 +40,12 @@ bridgesRouter.post('/failover', asyncHandler(async (req, res) => {
   res.json(await FailoverService.configure(req.body ?? {}));
 }));
 
-bridgesRouter.delete('/failover', asyncHandler(async (req, res) => {
+bridgesRouter.delete('/failover', asyncHandler(async (_req, res) => {
   res.json(await FailoverService.disable());
 }));
 
 // POST /api/bridges/failover/check-dns — что публичный DNS отвечает на резервный домен
-bridgesRouter.post('/failover/check-dns', asyncHandler(async (req, res) => {
+bridgesRouter.post('/failover/check-dns', asyncHandler(async (_req, res) => {
   res.json(await FailoverService.checkDns());
 }));
 

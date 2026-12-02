@@ -119,7 +119,7 @@ app.use('/api', migrationGuard);
 app.use('/api', LiveService.middleware);
 
 // Public Health Check
-app.get('/api/health', (req, res) => {
+app.get('/api/health', (_req, res) => {
   res.json({
     status: 'ok',
     uptime: process.uptime(),
@@ -169,7 +169,7 @@ protectedApi.use('/', clientsRouter);
 app.use('/api', protectedApi);
 
 // Unknown API routes must not fall through to the SPA
-app.use('/api', (req, res) => {
+app.use('/api', (_req, res) => {
   res.status(404).json({ error: 'Метод API не найден' });
 });
 

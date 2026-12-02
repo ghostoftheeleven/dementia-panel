@@ -14,7 +14,7 @@ versionRouter.get('/', asyncHandler(async (req, res) => {
 }));
 
 // GET /api/version/update — можно ли обновить панель из интерфейса, состояние последнего обновления и журнал
-versionRouter.get('/update', (req, res) => {
+versionRouter.get('/update', (_req, res) => {
   res.json(UpdateService.getStatus());
 });
 

@@ -26,7 +26,7 @@ function readSettings(): PanelSettings {
   };
 }
 
-settingsRouter.get('/', (req, res) => {
+settingsRouter.get('/', (_req, res) => {
   res.json(readSettings());
 });
 

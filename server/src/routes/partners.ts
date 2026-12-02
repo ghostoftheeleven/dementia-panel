@@ -88,7 +88,7 @@ function setNodes(partnerId: number, nodeIds: number[]) {
   for (const id of nodeIds) insert.run(partnerId, id);
 }
 
-partnersRouter.get('/', (req, res) => {
+partnersRouter.get('/', (_req, res) => {
   const partners = db.prepare('SELECT * FROM partners ORDER BY id DESC').all() as unknown as PartnerRow[];
   res.json(partners.map(serializePartner));
 });

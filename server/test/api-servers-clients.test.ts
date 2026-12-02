@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { initDatabase } from '../src/db/index.js';
+import { db, initDatabase } from '../src/db/index.js';
 import { AuthService } from '../src/services/auth.service.js';
 import { startTestServer } from './test-app.js';
 
@@ -267,5 +267,43 @@ describe('API: Серверы и клиенты (интеграционное т
       headers: authHeaders(),
     });
     expect(get404.status).toBe(404);
+  });
+
+  it('переключение протокола vless → awg сбрасывает поля контейнера на значения AmneziaWG', async () => {
+    const createdRes = await testEnv.request('/api/servers', {
+      method: 'POST',
+      headers: authHeaders(),
+      body: JSON.stringify({
+        name: 'vless-to-awg',
+        host: '203.0.113.120',
+        ssh_password: 'test-password',
+        protocol: 'vless',
+      }),
+    });
+    expect(createdRes.status).toBe(201);
+    const created = await createdRes.json();
+    const id = created.id as number;
+    const before = db.prepare('SELECT container_name, protocol FROM servers WHERE id = ?').get(id) as { container_name: string; protocol: string };
+    expect(before.protocol).toBe('vless');
+    expect(before.container_name).toBe('dementia-xray');
+
+    const put = await testEnv.request(`/api/servers/${id}`, {
+      method: 'PUT',
+      headers: authHeaders(),
+      body: JSON.stringify({ protocol: 'awg' }),
+    });
+    expect(put.status).toBe(200);
+
+    const row = db.prepare('SELECT protocol, container_name, conf_path, iface, awg_tool, managed_by FROM servers WHERE id = ?').get(id) as {
+      protocol: string; container_name: string; conf_path: string; iface: string; awg_tool: string; managed_by: string;
+    };
+    expect(row).toEqual({
+      protocol: 'awg',
+      container_name: 'amnezia-awg',
+      conf_path: '/opt/amnezia/awg/awg0.conf',
+      iface: 'awg0',
+      awg_tool: 'awg',
+      managed_by: 'demension',
+    });
   });
 });

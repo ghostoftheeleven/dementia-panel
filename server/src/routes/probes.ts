@@ -25,12 +25,12 @@ function overview() {
 }
 
 // GET /api/probes — настройки, состояние и свежие результаты
-probesRouter.get('/', (req, res) => {
+probesRouter.get('/', (_req, res) => {
   res.json(overview());
 });
 
 // GET /api/probes/countries — страны, где у check-host.net есть проверяющие узлы
-probesRouter.get('/countries', asyncHandler(async (req, res) => {
+probesRouter.get('/countries', asyncHandler(async (_req, res) => {
   res.json(await ProbeService.listCountries());
 }));
 
@@ -51,7 +51,7 @@ probesRouter.put('/', (req, res) => {
 });
 
 // POST /api/probes/run — проверить сейчас (в фоне, не чаще раза в минуту)
-probesRouter.post('/run', (req, res) => {
+probesRouter.post('/run', (_req, res) => {
   ProbeService.startManualRun();
   res.status(202).json({ started: true });
 });

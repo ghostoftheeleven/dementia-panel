@@ -41,6 +41,8 @@ SQLite (`node:sqlite`, Node ≥ 22.13), файл `data/dementia.db`, режим 
 | v24 | `servers.rustdesk_public_key` — публичный ключ `hbbs` RustDesk Server; приватный ключ остаётся на ноде |
 | v25 | Таблица `server_metrics` (ЦП, ОЗУ, диск нод с хранением истории за 7 дней и индексом `(server_id, recorded_at, id)`) |
 | v26 | Система плагинов: таблицы `plugin_repos`, `installed_plugins`, `server_plugin_instances` + автоактивация `amneziawg`/`vless-reality`/`rustdesk` для существующих нод |
+| v27 | Постоянная ссылка на публичный репозиторий официального каталога плагинов (`plugin_repos.url` для `official`) |
+| v28 | Таблица `plugin_bundles` — проверенные по SHA-256 runtime-бандлы плагинов (`server.mjs`/`client.mjs`) в БД: переживают перенос панели и потерю `data/plugins`, см. [plugins.md](plugins.md) |
 
 ## Таблицы
 

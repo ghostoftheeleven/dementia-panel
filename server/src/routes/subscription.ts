@@ -354,7 +354,7 @@ subscriptionRouter.get('/:token', (req, res) => {
           s.extra_ports, s.extra_ports_hash, s.container_name, s.deployed_port, s.remote_panel_id
         FROM clients c
         JOIN servers s ON c.server_id = s.id
-        WHERE c.subscriber_id = ? AND c.enabled = 1 AND c.external = 0 AND s.status != 'uninstalled'
+        WHERE c.subscriber_id = ? AND c.enabled = 1 AND c.external = 0 AND c.owner_blocked = 0 AND s.status != 'uninstalled'
           AND c.client_ip NOT LIKE 'pending:%' AND COALESCE(c.remote_state, '') != 'blocked' AND s.server_public_key IS NOT NULL
         ORDER BY s.sub_order, s.id
       `).all(subscriber.id) as unknown as SubscriptionPeer[])

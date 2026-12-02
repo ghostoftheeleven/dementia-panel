@@ -75,7 +75,9 @@ export const AddServerModal: React.FC<AddServerModalProps> = ({
           host,
           ssh_port: parseInt(sshPort, 10),
           ssh_user: sshUser,
-          ...(hasDeployedVpn ? { awg_port: parseInt(awgPort, 10), ...(!vless && { subnet }) } : {}),
+          // Порт и подсеть редактируются и у неразвёрнутого сервера: подтверждение о пересоздании контейнера нужно только развёрнутому
+          awg_port: parseInt(awgPort, 10),
+          ...(!vless && { subnet }),
         };
         const secret = authType === 'password' ? sshPassword : sshKey;
         if (secret || authType !== currentAuth) {
@@ -253,7 +255,7 @@ export const AddServerModal: React.FC<AddServerModalProps> = ({
             </p>
           )}
 
-          {editing && hasDeployedVpn && (
+          {editing && (
             <div className="pt-2 border-t border-line">
               <div className="flex items-center gap-1.5 text-xs font-medium text-ok mb-2">
                 <Shield className="w-3.5 h-3.5" />

@@ -138,7 +138,7 @@ function loadServers(ids: number[]): ServerRow[] {
 }
 
 // GET /api/subscribers
-subscribersRouter.get('/', (req, res) => {
+subscribersRouter.get('/', (_req, res) => {
   const subscribers = db.prepare('SELECT * FROM subscribers ORDER BY id DESC').all() as unknown as SubscriberRow[];
   const usageRows = db.prepare(`
     SELECT subscriber_id, COALESCE(SUM(total_rx), 0) AS rx, COALESCE(SUM(total_tx), 0) AS tx

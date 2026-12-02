@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { requireAuth } from '../middleware/auth.middleware.js';
-import { asyncHandler, parseId } from '../utils/http.js';
+import { parseId } from '../utils/http.js';
 import { ProviderService, parseTargetType } from '../services/provider.service.js';
 import { TelegramService } from '../services/telegram.service.js';
 
@@ -10,7 +10,7 @@ import { TelegramService } from '../services/telegram.service.js';
 export const providersRouter = Router();
 providersRouter.use(requireAuth);
 
-providersRouter.get('/', (req, res) => {
+providersRouter.get('/', (_req, res) => {
   const telegram = TelegramService.getSettings();
   res.json({
     items: ProviderService.list(),

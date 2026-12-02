@@ -39,7 +39,7 @@ function getPanelOr404(id: number): RemotePanelRow {
   return panel;
 }
 
-remotePanelsRouter.get('/', (req, res) => {
+remotePanelsRouter.get('/', (_req, res) => {
   const panels = db.prepare('SELECT * FROM remote_panels ORDER BY id DESC').all() as unknown as RemotePanelRow[];
   res.json(panels.map(serializePanel));
 });

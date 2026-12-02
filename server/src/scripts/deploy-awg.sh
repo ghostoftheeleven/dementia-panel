@@ -240,7 +240,7 @@ EOF
 fi
 
 # Ожидание поднятия интерфейса
-for i in 1 2 3 4 5 6 7 8 9 10; do
+for _ in 1 2 3 4 5 6 7 8 9 10; do
   if docker exec "$CONTAINER_NAME" awg show awg0 >/dev/null 2>&1; then
     echo "================================================================="
     echo "🎉 УСПЕХ: AmneziaWG успешно запущен и работает!"

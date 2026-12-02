@@ -167,7 +167,7 @@ authRouter.post('/change-username', requireAuth, asyncHandler(async (req: Authen
 // ========== Гостевой доступ ==========
 
 // GET /api/auth/guest — настройки гостевого доступа (пароль не возвращается)
-authRouter.get('/guest', requireAuth, (req: AuthenticatedRequest, res) => {
+authRouter.get('/guest', requireAuth, (_req: AuthenticatedRequest, res) => {
   res.json(AuthService.getGuestSettings());
 });
 

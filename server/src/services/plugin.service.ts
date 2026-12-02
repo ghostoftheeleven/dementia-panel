@@ -16,7 +16,9 @@ import {
   type PluginManifest,
   type PluginRuntimeSpec,
 } from '../plugins/official-catalog.js';
-import { HttpError } from '../utils/http.js';
+import { HttpError, readBodyLimited } from '../utils/http.js';
+import { parseExtraPorts } from '../utils/extra-ports.js';
+import { nodeProtocol } from '../utils/vless-params.js';
 import { shellQuote } from '../utils/net.js';
 import { SshService } from './ssh.service.js';
 import { ProvisionService, runExclusive } from './provision.service.js';
@@ -182,9 +184,16 @@ function validateDockerSpec(raw: unknown): DockerServiceSpec {
     : undefined;
 
   const script_url = d.script_url !== undefined ? validateRepoUrl(d.script_url) : undefined;
+  let script_sha256: string | undefined;
+  if (d.script_sha256 !== undefined) {
+    if (typeof d.script_sha256 !== 'string' || !/^[0-9a-f]{64}$/i.test(d.script_sha256)) {
+      throw new HttpError(400, 'docker.script_sha256 должен быть SHA-256 в hex (64 символа)');
+    }
+    script_sha256 = d.script_sha256.toLowerCase();
+  }
   const read_only = d.read_only === true ? true : undefined;
 
-  return { image: d.image.trim(), ports, env, volumes, network_mode, command, script_url, read_only, output };
+  return { image: d.image.trim(), ports, env, volumes, network_mode, command, script_url, script_sha256, read_only, output };
 }
 
 export function validateManifest(raw: unknown, allowBuiltin = false): PluginManifest {
@@ -292,6 +301,15 @@ export function validateCatalog(raw: unknown, allowBuiltin = false): PluginCatal
   return { schema_version: 1, name: c.name.trim(), description, plugins };
 }
 
+function isLoopbackHost(hostname: string): boolean {
+  const host = hostname.replace(/^\[|\]$/g, '').toLowerCase();
+  if (host === 'localhost' || host === '::1') return true;
+  if (/^127\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.test(host)) {
+    return host.split('.').every((part) => Number(part) <= 255);
+  }
+  return false;
+}
+
 function validateRepoUrl(raw: unknown): string {
   if (typeof raw !== 'string' || !raw.trim()) throw new HttpError(400, 'Укажите URL каталога плагинов (catalog.json)');
   let parsed: URL;
@@ -300,8 +318,11 @@ function validateRepoUrl(raw: unknown): string {
   } catch {
     throw new HttpError(400, 'Некорректный URL репозитория плагинов');
   }
+  if (parsed.protocol === 'http:' && !isLoopbackHost(parsed.hostname)) {
+    throw new HttpError(400, 'URL репозитория должен использовать https:// (http:// разрешён только для loopback-адресов)');
+  }
   if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
-    throw new HttpError(400, 'URL репозитория должен начинаться с https:// или http://');
+    throw new HttpError(400, 'URL репозитория должен начинаться с https://');
   }
   return parsed.toString();
 }
@@ -313,9 +334,19 @@ function renderTemplate(template: string, vars: { host: string; port: string; en
     .replace(/\{\{env\.([A-Z0-9_]+)\}\}/g, (_, key: string) => vars.env[key] ?? '');
 }
 
-function resolveEnv(specEnv: Record<string, string> | undefined, host: string, port: string): Record<string, string> {
+function resolveEnv(
+  specEnv: Record<string, string> | undefined,
+  host: string,
+  port: string,
+  previousEnv?: Record<string, string>,
+): Record<string, string> {
   const resolved: Record<string, string> = {};
   for (const [key, rawVal] of Object.entries(specEnv ?? {})) {
+    // Секреты не перевыпускаются при переустановке: токены в уже выданных ссылках продолжают работать
+    if (previousEnv && previousEnv[key] !== undefined && /\{\{secret:\d+\}\}/.test(rawVal)) {
+      resolved[key] = previousEnv[key];
+      continue;
+    }
     let val = rawVal.replaceAll('{{host}}', host).replaceAll('{{port}}', port);
     val = val.replace(/\{\{secret:(\d+)\}\}/g, (_, lenStr: string) => {
       const len = Math.min(64, Math.max(8, Number.parseInt(lenStr, 10) || 16));
@@ -352,6 +383,60 @@ function pluginHostDir(pluginId: string): string {
   return `/opt/dementia-plugins/${pluginId.replace(/[^a-z0-9._-]/g, '-')}`;
 }
 
+/**
+ * Занятые на ноде порты: SSH, VPN (AmneziaWG udp / VLESS tcp), запасные UDP-порты, вход CDN,
+ * RustDesk Server и порты других плагинов. Декларируемый порт проверяется даже при network_mode host.
+ */
+function assertPluginPortsFree(
+  server: ServerRow,
+  spec: DockerServiceSpec,
+  pluginId: string,
+  installedManifestFor: (id: string) => PluginManifest | null,
+): void {
+  const declared = spec.ports ?? [];
+  if (declared.length === 0) return;
+
+  const taken = new Map<string, string>();
+  const key = (port: number, proto: string) => `${port}/${proto}`;
+  taken.set(key(server.ssh_port, 'tcp'), 'SSH-порт ноды');
+  if (server.status !== 'uninstalled') {
+    const vpnProto = nodeProtocol(server) === 'vless' ? 'tcp' : 'udp';
+    taken.set(key(server.awg_port, vpnProto), nodeProtocol(server) === 'vless' ? 'VLESS Reality' : 'AmneziaWG');
+  }
+  for (const port of parseExtraPorts(server.extra_ports)) {
+    taken.set(key(port, 'udp'), 'запасной порт ноды');
+  }
+  if (server.cdn_enabled && server.cdn_port) {
+    taken.set(key(server.cdn_port, 'tcp'), 'вход через CDN');
+  }
+  if (server.rustdesk_public_key) {
+    for (const port of [21115, 21116, 21117]) taken.set(key(port, 'tcp'), 'RustDesk Server');
+    taken.set(key(21116, 'udp'), 'RustDesk Server');
+  }
+
+  const instances = db
+    .prepare('SELECT plugin_id FROM server_plugin_instances WHERE server_id = ? AND plugin_id != ?')
+    .all(server.id, pluginId) as unknown as { plugin_id: string }[];
+  for (const inst of instances) {
+    const manifest = installedManifestFor(inst.plugin_id);
+    const otherSpec = manifest?.docker;
+    if (!otherSpec) continue;
+    for (const op of otherSpec.ports ?? []) {
+      const proto = op.protocol ?? 'tcp';
+      const label = `плагин «${manifest?.name ?? inst.plugin_id}»`;
+      if (!taken.has(key(op.host, proto))) taken.set(key(op.host, proto), label);
+    }
+  }
+
+  for (const p of declared) {
+    const proto = p.protocol ?? 'tcp';
+    const occupant = taken.get(key(p.host, proto));
+    if (occupant) {
+      throw new HttpError(409, `Порт ${p.host}/${proto} на ноде уже занят: ${occupant}`);
+    }
+  }
+}
+
 export class PluginService {
   /** Загружает и валидирует JSON-каталог по URL (builtin разрешён только для официального репозитория) */
   static async fetchRemoteCatalog(url: string, allowBuiltin = false): Promise<PluginCatalogDocument> {
@@ -367,10 +452,7 @@ export class PluginService {
     if (!response.ok) {
       throw new HttpError(502, `Репозиторий ответил ошибкой HTTP ${response.status}`);
     }
-    const text = await response.text();
-    if (Buffer.byteLength(text, 'utf8') > MAX_CATALOG_BYTES) {
-      throw new HttpError(400, 'Файл каталога слишком большой (максимум 2 МБ)');
-    }
+    const text = (await readBodyLimited(response, MAX_CATALOG_BYTES, 'Файл каталога')).toString('utf8');
     let parsed: unknown;
     try {
       parsed = JSON.parse(text);
@@ -446,7 +528,7 @@ export class PluginService {
     }
 
     try {
-      const catalog = await this.fetchRemoteCatalog(targetUrl, isOfficial);
+      const catalog = await this.fetchRemoteCatalog(validateRepoUrl(targetUrl), isOfficial);
       const now = new Date().toISOString();
       db.prepare(`
         UPDATE plugin_repos
@@ -608,6 +690,44 @@ export class PluginService {
   static async uninstallPlugin(id: string): Promise<void> {
     const inst = db.prepare('SELECT * FROM installed_plugins WHERE id = ?').get(id) as InstalledPluginRow | undefined;
     if (!inst) throw new HttpError(404, 'Плагин не установлен');
+
+    // Плагин нельзя отключить, пока он используется нодами: сервисы на них остались бы без управления
+    const namesOf = (rows: { name: string }[]) => rows.map((r) => `«${r.name}»`).join(', ');
+    if (id === 'amneziawg' || id === 'vless-reality' || id === 'rustdesk') {
+      let rows: { name: string }[] = [];
+      let label = '';
+      if (id === 'amneziawg') {
+        rows = db
+          .prepare("SELECT name FROM servers WHERE (protocol IS NULL OR protocol = 'awg') AND status != 'uninstalled' AND remote_panel_id IS NULL ORDER BY id LIMIT 5")
+          .all() as unknown as { name: string }[];
+        label = 'Сначала удалите ноды AmneziaWG';
+      } else if (id === 'vless-reality') {
+        rows = db
+          .prepare("SELECT name FROM servers WHERE protocol = 'vless' AND status != 'uninstalled' AND remote_panel_id IS NULL ORDER BY id LIMIT 5")
+          .all() as unknown as { name: string }[];
+        label = 'Сначала удалите ноды VLESS';
+      } else {
+        rows = db
+          .prepare('SELECT name FROM servers WHERE rustdesk_public_key IS NOT NULL AND remote_panel_id IS NULL ORDER BY id LIMIT 5')
+          .all() as unknown as { name: string }[];
+        label = 'Сначала удалите RustDesk Server с нод';
+      }
+      if (rows.length > 0) {
+        throw new HttpError(409, `${label}: ${namesOf(rows)}`);
+      }
+    } else {
+      const rows = db
+        .prepare(`
+          SELECT srv.name FROM server_plugin_instances spi
+          JOIN servers srv ON srv.id = spi.server_id
+          WHERE spi.plugin_id = ? ORDER BY srv.id LIMIT 5
+        `)
+        .all(id) as unknown as { name: string }[];
+      if (rows.length > 0) {
+        throw new HttpError(409, `Сначала удалите плагин с нод: ${namesOf(rows)}`);
+      }
+    }
+
     await PluginRuntime.removeBundles(id);
     db.prepare('DELETE FROM installed_plugins WHERE id = ?').run(id);
     EventService.log('info', 'plugin.uninstalled', `Отключён плагин «${id}»`);
@@ -616,6 +736,33 @@ export class PluginService {
   // ============================================================================
   // Движок декларативных docker-service плагинов на удалённых нодах по SSH
   // ============================================================================
+
+  /**
+   * Манифест установленной версии плагина из installed_plugins.manifest_json.
+   * Устаревшие строки '{}' (миграция v26) не содержат docker — тогда берётся элемент каталога.
+   */
+  private static installedManifest(pluginId: string): PluginManifest | null {
+    const row = db.prepare('SELECT manifest_json FROM installed_plugins WHERE id = ?').get(pluginId) as
+      | { manifest_json: string }
+      | undefined;
+    let parsed: Partial<PluginManifest> | null = null;
+    if (row) {
+      try {
+        parsed = JSON.parse(row.manifest_json) as Partial<PluginManifest>;
+      } catch {
+        parsed = null;
+      }
+    }
+    if (parsed && parsed.id && (parsed.kind !== 'docker-service' || parsed.docker)) {
+      return parsed as PluginManifest;
+    }
+    const catalogItem = this.getCatalog().find((item) => item.id === pluginId);
+    if (catalogItem) {
+      const { id, name, short_description, description, author, category, version, kind, provides, docker, runtime, changelog } = catalogItem;
+      return { id, name, short_description, description, author, category, version, kind, provides, docker, runtime, changelog };
+    }
+    return parsed && parsed.id ? (parsed as PluginManifest) : null;
+  }
 
   static listServerPlugins(serverId: number): ServerPluginInstanceInfo[] {
     const server = db.prepare('SELECT * FROM servers WHERE id = ?').get(serverId) as ServerRow | undefined;
@@ -627,7 +774,7 @@ export class PluginService {
 
     return installedDocker.map((plugin) => {
       const row = instMap.get(plugin.id);
-      const spec = plugin.docker!;
+      const spec = this.installedManifest(plugin.id)?.docker ?? plugin.docker!;
       const primaryPort = String(spec.ports?.[0]?.host ?? '');
       let env: Record<string, string> = {};
       if (row) {
@@ -675,10 +822,22 @@ export class PluginService {
       throw new HttpError(400, 'Этот плагин управляется встроенным модулем панели');
     }
 
-    const spec = plugin.docker;
+    const spec = this.installedManifest(plugin.id)?.docker ?? plugin.docker;
     const container = containerNameFor(plugin.id);
     const primaryPort = String(spec.ports?.[0]?.host ?? '');
-    const env = resolveEnv(spec.env, server.host, primaryPort);
+    const existingRow = db
+      .prepare('SELECT config_json FROM server_plugin_instances WHERE server_id = ? AND plugin_id = ?')
+      .get(serverId, plugin.id) as { config_json: string } | undefined;
+    let previousEnv: Record<string, string> | undefined;
+    if (existingRow) {
+      try {
+        previousEnv = (JSON.parse(existingRow.config_json) as { env?: Record<string, string> }).env ?? undefined;
+      } catch {
+        previousEnv = undefined;
+      }
+    }
+    const env = resolveEnv(spec.env, server.host, primaryPort, previousEnv);
+    assertPluginPortsFree(server, spec, plugin.id, (id) => this.installedManifest(id));
     const bundled = BUNDLED_PLUGIN_SCRIPTS[plugin.id];
     const hasScript = Boolean(spec.script_url || bundled);
     const hostDir = bundled?.hostDir ?? pluginHostDir(plugin.id);
@@ -716,23 +875,38 @@ export class PluginService {
       runArgs.push(shellQuote(arg));
     }
 
+    // Источник скрипта: скачанный по script_url допускается только с закреплённым SHA-256;
+    // подмена содержимого — жёсткая ошибка без отката на встроенную копию, сбой сети — откат, если копия есть
+    const readBundledScript = () => fs.readFileSync(path.resolve(__dirname, '../scripts', bundled!.scriptFile), 'utf8');
     let scriptContent: string | null = null;
-    if (spec.script_url) {
+    if (spec.script_url && spec.script_sha256) {
+      let buf: Buffer | null = null;
+      let networkError: string | null = null;
       try {
         const resp = await fetch(spec.script_url, { signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) });
         if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-        const text = await resp.text();
-        if (Buffer.byteLength(text, 'utf8') > MAX_SCRIPT_BYTES) throw new Error('Скрипт слишком большой');
-        scriptContent = text;
+        buf = await readBodyLimited(resp, MAX_SCRIPT_BYTES, 'Скрипт плагина');
       } catch (err) {
-        if (bundled) {
-          scriptContent = fs.readFileSync(path.resolve(__dirname, '../scripts', bundled.scriptFile), 'utf8');
-        } else {
-          throw new HttpError(502, `Не удалось загрузить скрипт плагина: ${err instanceof Error ? err.message : 'ошибка сети'}`);
-        }
+        networkError = err instanceof Error ? err.message : 'ошибка сети';
       }
+      if (buf) {
+        const actualSha = crypto.createHash('sha256').update(buf).digest('hex');
+        if (actualSha !== spec.script_sha256.toLowerCase()) {
+          throw new HttpError(502, `Контрольная сумма SHA-256 скрипта «${plugin.name}» не совпала — установка запрещена`);
+        }
+        scriptContent = buf.toString('utf8');
+      } else if (bundled) {
+        scriptContent = readBundledScript();
+      } else {
+        throw new HttpError(502, `Не удалось загрузить скрипт плагина: ${networkError ?? 'ошибка сети'}`);
+      }
+    } else if (spec.script_url) {
+      if (!bundled) {
+        throw new HttpError(400, 'Скрипт плагина не закреплён SHA-256 (script_sha256) — установка запрещена');
+      }
+      scriptContent = readBundledScript();
     } else if (bundled) {
-      scriptContent = fs.readFileSync(path.resolve(__dirname, '../scripts', bundled.scriptFile), 'utf8');
+      scriptContent = readBundledScript();
     }
 
     const credentials = ProvisionService.getCredentials(server);
@@ -813,8 +987,8 @@ export class PluginService {
 
     const container = containerNameFor(pluginId);
     const bundled = BUNDLED_PLUGIN_SCRIPTS[pluginId];
-    const catalogPlugin = this.getCatalog().find((p) => p.id === pluginId);
-    const hostDir = bundled?.hostDir ?? (catalogPlugin?.docker?.script_url ? pluginHostDir(pluginId) : null);
+    const installedSpec = this.installedManifest(pluginId)?.docker;
+    const hostDir = bundled?.hostDir ?? (installedSpec?.script_url ? pluginHostDir(pluginId) : null);
     const credentials = ProvisionService.getCredentials(server);
     const sudo = SshService.sudo(credentials);
 

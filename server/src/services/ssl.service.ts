@@ -375,7 +375,7 @@ export class SslService {
         // Wait for DNS propagation across Cloudflare authoritative servers
         await new Promise((r) => setTimeout(r, 15000));
       },
-      challengeRemoveFn: async (authz, challenge) => {
+      challengeRemoveFn: async (_authz, challenge) => {
         const recId = createdRecordIds.get(challenge.token);
         if (recId) {
           await cfFetch(cfToken, `/zones/${zonesByToken.get(challenge.token) ?? zoneId}/dns_records/${recId}`, { method: 'DELETE' }).catch(() => {});
@@ -440,10 +440,10 @@ export class SslService {
         email: cleanEmail,
         termsOfServiceAgreed: true,
         challengePriority: ['http-01'],
-        challengeCreateFn: async (authz, challenge, keyAuthorization) => {
+        challengeCreateFn: async (_authz, challenge, keyAuthorization) => {
           if (challenge.type === 'http-01') http01Challenges.set(challenge.token, keyAuthorization);
         },
-        challengeRemoveFn: async (authz, challenge) => {
+        challengeRemoveFn: async (_authz, challenge) => {
           if (challenge.type === 'http-01') http01Challenges.delete(challenge.token);
         },
       });

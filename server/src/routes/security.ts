@@ -33,7 +33,7 @@ function wrap<T>(fn: () => Promise<T> | T) {
 // ==============================================================================
 
 // GET SSL status
-securityRouter.get('/ssl', (req, res) => {
+securityRouter.get('/ssl', (_req, res) => {
   res.json(SslService.getStatus());
 });
 
@@ -108,7 +108,7 @@ securityRouter.post('/ssl/toggle', asyncHandler(async (req, res) => {
 // ==============================================================================
 
 // GET Fail2ban status
-securityRouter.get('/fail2ban', asyncHandler(async (req, res) => {
+securityRouter.get('/fail2ban', asyncHandler(async (_req, res) => {
   res.json(await Fail2banService.getStatus());
 }));
 
@@ -123,6 +123,6 @@ securityRouter.post('/fail2ban/ban', asyncHandler(async (req, res) => {
 }));
 
 // Setup local Fail2ban
-securityRouter.post('/fail2ban/setup', asyncHandler(async (req, res) => {
+securityRouter.post('/fail2ban/setup', asyncHandler(async (_req, res) => {
   res.json(await wrap(() => Fail2banService.setupLocal()));
 }));

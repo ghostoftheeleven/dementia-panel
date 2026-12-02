@@ -33,6 +33,7 @@ const GUEST_READABLE: RegExp[] = [
   /^\/api\/partners\/\d+\/clients$/,
   /^\/api\/remote-panels$/,
   /^\/api\/version$/,
+  /^\/api\/plugins$/,
 ];
 
 /** Поля, которые гость не видит ни в одном ответе (токены подписок дают рабочие конфиги с приватными ключами) */

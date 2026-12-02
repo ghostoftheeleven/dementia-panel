@@ -7,7 +7,7 @@ import { normalizeBotToken, normalizeChatId, validateBotToken, validateChatId } 
 export const telegramRouter = Router();
 telegramRouter.use(requireAuth);
 
-telegramRouter.get('/', (req, res) => {
+telegramRouter.get('/', (_req, res) => {
   res.json({ settings: TelegramService.getSettings() });
 });
 

@@ -34,6 +34,8 @@ export interface DockerServiceSpec {
   command?: string[];
   /** HTTPS-ссылка на скрипт приложения (загружается на ноду в /opt/dementia-plugins/<id>/app.py и монтируется :ro в /app/app.py) */
   script_url?: string;
+  /** SHA-256 хэш скрипта в hex: без него script_url не скачивается (используется встроенная копия панели, либо установка запрещена) */
+  script_sha256?: string;
   /** Запуск контейнера в режиме --read-only с --tmpfs /tmp */
   read_only?: boolean;
   output?: DockerOutputSpec[];

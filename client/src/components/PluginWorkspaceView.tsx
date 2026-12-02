@@ -282,6 +282,22 @@ const ExternalPluginMount: React.FC<{
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
 
+  // Свежие значения — через ref: обновление данных панели (servers, колбэки) не должно перемонтировать плагин
+  const serversRef = React.useRef(servers);
+  const toastRef = React.useRef(toast);
+  const confirmRef = React.useRef(confirm);
+  const alertRef = React.useRef(alert);
+  const onOpenServerRef = React.useRef(onOpenServer);
+  const onChangedRef = React.useRef(onChanged);
+  useEffect(() => {
+    serversRef.current = servers;
+    toastRef.current = toast;
+    confirmRef.current = confirm;
+    alertRef.current = alert;
+    onOpenServerRef.current = onOpenServer;
+    onChangedRef.current = onChanged;
+  });
+
   useEffect(() => {
     const el = hostRef.current;
     if (!el) return;
@@ -314,13 +330,14 @@ const ExternalPluginMount: React.FC<{
           version: plugin.installed_version || plugin.version,
           apiBase: `/api/p/${encodeURIComponent(plugin.id)}`,
           apiFetch,
-          servers,
+          servers: serversRef.current,
+          getServers: () => serversRef.current,
           readOnly,
-          toast,
-          confirm,
-          alert,
-          onOpenServer,
-          onChanged,
+          toast: (...args: unknown[]) => (toastRef.current as (...a: unknown[]) => void)(...args),
+          confirm: (...args: unknown[]) => (confirmRef.current as (...a: unknown[]) => unknown)(...args),
+          alert: (...args: unknown[]) => (alertRef.current as (...a: unknown[]) => unknown)(...args),
+          onOpenServer: (id: number) => onOpenServerRef.current(id),
+          onChanged: () => onChangedRef.current(),
         });
         if (typeof cleanup === 'function') unmount = cleanup;
         setLoading(false);
@@ -340,7 +357,7 @@ const ExternalPluginMount: React.FC<{
       }
       if (el) el.innerHTML = '';
     };
-  }, [plugin.id, plugin.installed_version, plugin.version, servers, readOnly, toast, confirm, alert, onOpenServer, onChanged]);
+  }, [plugin.id, plugin.installed_version, plugin.version, readOnly]);
 
   return (
     <div className="space-y-3">
@@ -408,10 +425,31 @@ export const PluginWorkspaceView: React.FC<PluginWorkspaceViewProps> = ({
     }
   };
 
+  // Нода добавлена как VLESS, но ещё не развёрнута: перед установкой/сканированием AWG протокол переключается в панели
+  const switchToAwgIfVless = async (s: Server): Promise<Server> => {
+    if (s.protocol !== 'vless') return s;
+    const updated = await api.updateServer(s.id, { protocol: 'awg' });
+    onChanged();
+    return updated;
+  };
+
+  const handleInstallAwgOn = async (s: Server) => {
+    setBusyNodeId(s.id);
+    try {
+      const updated = await switchToAwgIfVless(s);
+      onInstallServer?.(updated);
+    } catch (err: any) {
+      toast(err.message, 'error');
+    } finally {
+      setBusyNodeId(null);
+    }
+  };
+
   const handleScanAwg = async (s: Server) => {
     setBusyNodeId(s.id);
     try {
-      const scan = await api.scanServer(s.id);
+      const target = await switchToAwgIfVless(s);
+      const scan = await api.scanServer(target.id);
       toast(scan.found ? scan.message : 'Существующий контейнер AmneziaWG не найден — можно установить новый.', scan.found ? 'success' : 'info');
       onChanged();
     } catch (err: any) {
@@ -587,11 +625,11 @@ export const PluginWorkspaceView: React.FC<PluginWorkspaceViewProps> = ({
                       <button
                         type="button"
                         disabled={busyNodeId === s.id}
-                        onClick={() => onInstallServer?.(s)}
+                        onClick={() => void handleInstallAwgOn(s)}
                         className="inline-flex items-center gap-1 bg-brand text-on-accent font-semibold px-3 py-1.5 rounded-lg btn-press disabled:opacity-50"
                       >
                         <Play className="w-3 h-3 fill-current" />
-                        <span>Установить AmneziaWG</span>
+                        <span>{busyNodeId === s.id ? 'Подготовка…' : 'Установить AmneziaWG'}</span>
                       </button>
                       <button
                         type="button"

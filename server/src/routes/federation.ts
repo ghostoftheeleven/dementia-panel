@@ -83,7 +83,7 @@ function allowedNode(partner: PartnerRow, nodeId: number): ServerRow {
   const server = db.prepare(`
     SELECT s.* FROM servers s
     JOIN partner_nodes pn ON pn.server_id = s.id AND pn.partner_id = ?
-    WHERE s.id = ?
+    WHERE s.id = ? AND s.remote_panel_id IS NULL
   `).get(partner.id, nodeId) as unknown as ServerRow | undefined;
   if (!server) throw new HttpError(404, 'Нода недоступна по этому токену');
   if (nodeProtocol(server) === 'vless') throw new HttpError(400, 'Партнёрский доступ недоступен для VLESS');
@@ -126,7 +126,7 @@ federationRouter.get('/nodes', (req: PartnerRequest, res) => {
   const servers = db.prepare(`
     SELECT s.* FROM servers s
     JOIN partner_nodes pn ON pn.server_id = s.id AND pn.partner_id = ?
-    WHERE s.protocol = 'awg'
+    WHERE s.protocol = 'awg' AND s.remote_panel_id IS NULL
     ORDER BY s.sub_order, s.id
   `).all(req.partner!.id) as unknown as ServerRow[];
   res.json({ nodes: servers.map((s) => PartnerService.nodePayload(s)), limits: limitsPayload(req.partner!) });

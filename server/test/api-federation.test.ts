@@ -202,6 +202,44 @@ describe('API: Федерация и партнёрский доступ (инт
     expect(delData.success).toBe(true);
   });
 
+
+  // Нода, привязанная к партнёру, но уже ставшая нодой удалённой панели, не должна отдаваться по federation API
+  it('нода с remote_panel_id не возвращается в /nodes и не принимает пиров (404)', async () => {
+    process.env.ALLOW_INSECURE_FEDERATION = '1';
+    const fedHeaders = {
+      Authorization: `Bearer ${partnerToken}`,
+      'Content-Type': 'application/json',
+    };
+
+    // Нода партнёрской панели: хранится локально без SSH-доступа
+    const panel = Number(db.prepare("INSERT INTO remote_panels (name, base_url, token) VALUES ('p1', 'https://p1.example.com', 't')").run().lastInsertRowid);
+    const remoteNode = Number(db.prepare(`
+      INSERT INTO servers (name, host, ssh_port, awg_port, status, protocol, remote_panel_id)
+      VALUES ('remote-node', '192.0.2.200', 22, 51820, 'online', 'awg', ?)
+    `).run(panel).lastInsertRowid);
+    db.prepare('INSERT INTO partner_nodes (partner_id, server_id) VALUES (?, ?)').run(partnerId, remoteNode);
+
+    const nodesRes = await testEnv.request('/api/federation/v1/nodes', { headers: fedHeaders });
+    expect(nodesRes.status).toBe(200);
+    const { nodes } = await nodesRes.json();
+    expect(nodes.map((n: { id: number }) => n.id)).not.toContain(remoteNode);
+
+    const peerRes = await testEnv.request('/api/federation/v1/peers', {
+      method: 'POST',
+      headers: fedHeaders,
+      body: JSON.stringify({
+        node_id: remoteNode,
+        public_key: 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=',
+        name: 'sneaky-peer',
+      }),
+    });
+    expect(peerRes.status).toBe(404);
+
+    db.prepare('DELETE FROM partner_nodes WHERE server_id = ?').run(remoteNode);
+    db.prepare('DELETE FROM servers WHERE id = ?').run(remoteNode);
+    db.prepare('DELETE FROM remote_panels WHERE id = ?').run(panel);
+  });
+
   it('отключение партнёра блокирует дальнейший доступ к федерации', async () => {
     process.env.ALLOW_INSECURE_FEDERATION = '1';
     // Администратор отключает доступ партнёра

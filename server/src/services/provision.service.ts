@@ -67,11 +67,11 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 /** Контейнер, разворачиваемый панелью */
-const PANEL_CONTAINER = 'amnezia-awg';
+export const PANEL_CONTAINER = 'amnezia-awg';
 /** На ноды всегда ставится актуальный образ AmneziaWG (docker pull при каждой установке/переустановке) */
 export const AWG_IMAGE = 'amneziavpn/amneziawg-go:latest';
 const AWG_DIR = '/opt/amnezia/awg';
-const PANEL_CONF = `${AWG_DIR}/awg0.conf`;
+export const PANEL_CONF = `${AWG_DIR}/awg0.conf`;
 /** Сколько неудачных опросов подряд переводят сервер в offline */
 const OFFLINE_THRESHOLD = 3;
 /** Как часто перечитываются версии ПО AmneziaWG на ноде (после установки и подключения — сразу) */

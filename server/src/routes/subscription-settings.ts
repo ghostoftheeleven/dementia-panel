@@ -21,7 +21,7 @@ function listServers() {
 }
 
 // GET /api/subscription-settings — оформление подписки и отображаемые имена серверов
-subscriptionSettingsRouter.get('/', (req, res) => {
+subscriptionSettingsRouter.get('/', (_req, res) => {
   res.json({ settings: readSubscriptionSettings(), servers: listServers(), direct: directState() });
 });
 

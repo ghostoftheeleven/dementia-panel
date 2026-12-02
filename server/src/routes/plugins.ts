@@ -1,14 +1,17 @@
 import { Router } from 'express';
 import { PluginService } from '../services/plugin.service.js';
 import { asyncHandler } from '../utils/http.js';
+import type { AuthenticatedRequest } from '../middleware/auth.middleware.js';
 
 export const pluginsRouter = Router();
 
-// Каталог плагинов, список репозиториев и активные ID (доступен и гостю — секретов нет)
-pluginsRouter.get('/', (_req, res) => {
+// Каталог плагинов, список репозиториев и активные ID (доступен и гостю — секретов нет;
+// адреса сторонних репозиториев гостю скрываются: в них могут быть токены доступа)
+pluginsRouter.get('/', (req: AuthenticatedRequest, res) => {
+  const repos = PluginService.listRepos();
   res.json({
     catalog: PluginService.getCatalog(),
-    repos: PluginService.listRepos(),
+    repos: req.user?.role === 'guest' ? repos.map((r) => ({ ...r, url: null })) : repos,
     installed_ids: PluginService.getInstalledIds(),
   });
 });

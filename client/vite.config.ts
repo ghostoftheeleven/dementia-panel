@@ -7,6 +7,20 @@ export default defineConfig({
   build: {
     // Шрифты и прочие файлы — только отдельными файлами: CSP панели (font-src 'self') блокирует data:-ссылки
     assetsInlineLimit: 0,
+    // Ленивый чанк Three.js вида «Город» по своей природе весит ~575 КБ — это ожидаемо, предел чуть выше него
+    chunkSizeWarningLimit: 650,
+    rolldownOptions: {
+      output: {
+        codeSplitting: {
+          groups: [
+            {
+              name: 'vendor-react',
+              test: /node_modules[\\/](react|react-dom|scheduler)[\\/]/,
+            },
+          ],
+        },
+      },
+    },
   },
   server: {
     port: 3000,

@@ -7,7 +7,7 @@ import { dataDir } from '../config.js';
 import { db, getSetting, setSetting, transaction } from '../db/index.js';
 import type { PluginManifest, PluginRuntimeSpec } from '../plugins/official-catalog.js';
 import { requireAuth } from '../middleware/auth.middleware.js';
-import { asyncHandler, HttpError, parseId } from '../utils/http.js';
+import { asyncHandler, HttpError, parseId, readBodyLimited } from '../utils/http.js';
 import { shellQuote } from '../utils/net.js';
 import { encryptSecret, decryptSecret } from './secrets.service.js';
 import { SshService } from './ssh.service.js';
@@ -126,8 +126,8 @@ async function downloadVerifiedBundle(url: string, expectedSha256: string, label
   if (!response.ok) {
     throw new HttpError(502, `Не удалось скачать ${label}: HTTP ${response.status}`);
   }
-  const buf = Buffer.from(await response.arrayBuffer());
-  if (buf.length === 0 || buf.length > MAX_BUNDLE_BYTES) {
+  const buf = await readBodyLimited(response, MAX_BUNDLE_BYTES, `Бандл ${label}`);
+  if (buf.length === 0) {
     throw new HttpError(400, `Некорректный размер бандла ${label}`);
   }
   verifySha256(buf, expectedSha256, label);
@@ -145,6 +145,64 @@ function writeAtomic(filePath: string, content: Buffer): void {
   fs.renameSync(tmp, filePath);
 }
 
+type BundleFile = 'server.mjs' | 'client.mjs';
+
+/** Проверенный бандл дополнительно хранится в БД: data/plugins не входит в архив переноса панели */
+function upsertBundleRow(pluginId: string, file: BundleFile, version: string, sha256: string, content: Buffer): void {
+  db.prepare(`
+    INSERT INTO plugin_bundles (plugin_id, file, version, sha256, content)
+    VALUES (?, ?, ?, ?, ?)
+    ON CONFLICT(plugin_id, file) DO UPDATE SET
+      version = excluded.version,
+      sha256 = excluded.sha256,
+      content = excluded.content
+  `).run(pluginId, file, version, sha256, content);
+}
+
+/**
+ * Восстанавливает файл бандла из БД, если сохранённые версия и SHA-256 совпадают с установленным манифестом.
+ * Содержимое проверяется по хэшу до записи на диск.
+ */
+function restoreBundleFromDb(pluginId: string, version: string, file: BundleFile, expectedSha256: string): boolean {
+  const row = db
+    .prepare('SELECT version, sha256, content FROM plugin_bundles WHERE plugin_id = ? AND file = ?')
+    .get(pluginId, file) as { version: string; sha256: string; content: Uint8Array } | undefined;
+  if (!row || row.version !== version || row.sha256.toLowerCase() !== expectedSha256.toLowerCase()) return false;
+  try {
+    const buf = Buffer.from(row.content);
+    verifySha256(buf, expectedSha256, `${pluginId}/${file}`);
+    writeAtomic(path.join(bundleDir(pluginId, version), file), buf);
+    return true;
+  } catch (err) {
+    console.error(`[PLUGIN:${pluginId}] Не удалось восстановить ${file} из БД:`, err);
+    return false;
+  }
+}
+
+/** Кэш проверки SHA-256 клиентского бандла: не хэшируем файл заново на каждый GET /api/plugins */
+const verifiedClientBundles = new Map<string, { mtimeMs: number; size: number; sha256: string }>();
+
+function clientBundleVerified(filePath: string, expectedSha256: string): boolean {
+  let stat: fs.Stats;
+  try {
+    stat = fs.statSync(filePath);
+  } catch {
+    return false;
+  }
+  const cached = verifiedClientBundles.get(filePath);
+  if (cached && cached.mtimeMs === stat.mtimeMs && cached.size === stat.size && cached.sha256 === expectedSha256.toLowerCase()) {
+    return true;
+  }
+  try {
+    verifySha256(fs.readFileSync(filePath), expectedSha256, filePath);
+  } catch {
+    verifiedClientBundles.delete(filePath);
+    return false;
+  }
+  verifiedClientBundles.set(filePath, { mtimeMs: stat.mtimeMs, size: stat.size, sha256: expectedSha256.toLowerCase() });
+  return true;
+}
+
 /**
  * Runtime-движок загружаемых ESM-плагинов Dementia Panel:
  * - скачивает `server.mjs` и `client.mjs` из официального репозитория в `data/plugins/<id>/<version>/`;
@@ -155,18 +213,53 @@ function writeAtomic(filePath: string, content: Buffer): void {
 export class PluginRuntime {
   static async installBundles(pluginId: string, version: string, runtime: PluginRuntimeSpec): Promise<void> {
     const dir = bundleDir(pluginId, version);
+    const verified: { file: BundleFile; sha256: string; buf: Buffer }[] = [];
     if (runtime.server_url) {
       if (!runtime.server_sha256) throw new HttpError(400, `Для server_url плагина ${pluginId} требуется server_sha256`);
       const buf = await downloadVerifiedBundle(runtime.server_url, runtime.server_sha256, `${pluginId}/server.mjs`);
       writeAtomic(path.join(dir, 'server.mjs'), buf);
+      verified.push({ file: 'server.mjs', sha256: runtime.server_sha256, buf });
     }
     if (runtime.client_url) {
       if (!runtime.client_sha256) throw new HttpError(400, `Для client_url плагина ${pluginId} требуется client_sha256`);
       const buf = await downloadVerifiedBundle(runtime.client_url, runtime.client_sha256, `${pluginId}/client.mjs`);
       writeAtomic(path.join(dir, 'client.mjs'), buf);
+      verified.push({ file: 'client.mjs', sha256: runtime.client_sha256, buf });
     }
     if (runtime.server_url) {
-      await this.loadPlugin(pluginId, version, runtime);
+      try {
+        await this.loadPlugin(pluginId, version, runtime);
+      } catch (err) {
+        // Откат: каталог новой версии удаляется, прежняя версия загружается обратно, чтобы плагин не пропал из работы
+        fs.rmSync(dir, { recursive: true, force: true });
+        const row = db
+          .prepare('SELECT version, manifest_json FROM installed_plugins WHERE id = ?')
+          .get(pluginId) as { version: string; manifest_json: string } | undefined;
+        if (row && row.version !== version) {
+          try {
+            const prevManifest = JSON.parse(row.manifest_json) as Partial<PluginManifest>;
+            if (prevManifest.runtime?.server_url) {
+              await this.loadPlugin(pluginId, row.version, prevManifest.runtime);
+            }
+          } catch (rollbackErr) {
+            console.error(`[PLUGIN:${pluginId}] Не удалось вернуть прежнюю версию ${row.version}:`, rollbackErr);
+          }
+        }
+        throw err;
+      }
+    }
+    // В БД — только после успешной загрузки: при откате там остаётся копия прежней версии
+    for (const item of verified) upsertBundleRow(pluginId, item.file, version, item.sha256, item.buf);
+    // Успешная установка: каталоги других версий больше не нужны
+    const parent = path.join(pluginsDir, safeSegment(pluginId));
+    try {
+      for (const entry of fs.readdirSync(parent)) {
+        if (entry !== safeSegment(version)) {
+          fs.rmSync(path.join(parent, entry), { recursive: true, force: true });
+        }
+      }
+    } catch {
+      // каталога могло не быть — не мешает установке
     }
   }
 
@@ -263,6 +356,7 @@ export class PluginRuntime {
     if (fs.existsSync(dir)) {
       fs.rmSync(dir, { recursive: true, force: true });
     }
+    db.prepare('DELETE FROM plugin_bundles WHERE plugin_id = ?').run(pluginId);
   }
 
   static async loadAllInstalled(): Promise<void> {
@@ -273,11 +367,22 @@ export class PluginRuntime {
       try {
         const manifest = JSON.parse(row.manifest_json) as Partial<PluginManifest>;
         if (manifest.runtime?.server_url && manifest.runtime.server_sha256) {
-          const filePath = path.join(bundleDir(row.id, row.version), 'server.mjs');
-          if (!fs.existsSync(filePath)) {
-            await this.installBundles(row.id, row.version, manifest.runtime);
-          } else {
+          const dir = bundleDir(row.id, row.version);
+          const needClient = Boolean(manifest.runtime.client_url && manifest.runtime.client_sha256);
+          // Потерянные файлы сначала восстанавливаются из БД (data/plugins не входит в архив переноса),
+          // и только если подходящей строки нет — скачиваются заново, как раньше
+          if (!fs.existsSync(path.join(dir, 'server.mjs'))) {
+            restoreBundleFromDb(row.id, row.version, 'server.mjs', manifest.runtime.server_sha256);
+          }
+          if (needClient && !fs.existsSync(path.join(dir, 'client.mjs'))) {
+            restoreBundleFromDb(row.id, row.version, 'client.mjs', manifest.runtime.client_sha256!);
+          }
+          const serverOk = fs.existsSync(path.join(dir, 'server.mjs'));
+          const clientOk = !needClient || fs.existsSync(path.join(dir, 'client.mjs'));
+          if (serverOk && clientOk) {
             await this.loadPlugin(row.id, row.version, manifest.runtime);
+          } else {
+            await this.installBundles(row.id, row.version, manifest.runtime);
           }
         }
       } catch (err) {
@@ -314,8 +419,11 @@ export class PluginRuntime {
       const manifest = JSON.parse(row.manifest_json) as Partial<PluginManifest>;
       if (!manifest.runtime?.client_url || !manifest.runtime.client_sha256) return null;
       const filePath = path.join(bundleDir(pluginId, row.version), 'client.mjs');
+      if (!fs.existsSync(filePath)) {
+        restoreBundleFromDb(pluginId, row.version, 'client.mjs', manifest.runtime.client_sha256);
+      }
       if (!fs.existsSync(filePath)) return null;
-      verifySha256(fs.readFileSync(filePath), manifest.runtime.client_sha256, `${pluginId}/client.mjs`);
+      if (!clientBundleVerified(filePath, manifest.runtime.client_sha256)) return null;
       return filePath;
     } catch {
       return null;

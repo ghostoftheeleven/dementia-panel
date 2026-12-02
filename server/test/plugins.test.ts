@@ -1,9 +1,15 @@
 import crypto from 'node:crypto';
+import fs from 'node:fs';
 import http from 'node:http';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { db, initDatabase } from '../src/db/index.js';
 import { validateCatalog } from '../src/services/plugin.service.js';
+import { PluginRuntime, pluginsDir } from '../src/services/plugin-runtime.service.js';
+import { AuthService } from '../src/services/auth.service.js';
 import { createAdminApi } from './helpers/api.js';
+import { insertServer } from './helpers/db.js';
 import { stubSsh } from './helpers/ssh-stub.js';
 import { startTestServer } from './test-app.js';
 
@@ -22,6 +28,7 @@ afterAll(async () => {
 
 afterEach(() => {
   vi.restoreAllMocks();
+  db.prepare('DELETE FROM server_plugin_instances').run();
   db.prepare('DELETE FROM installed_plugins').run();
   db.prepare('DELETE FROM plugin_repos WHERE builtin = 0').run();
   db.prepare("UPDATE plugin_repos SET cached_catalog = NULL, last_error = NULL WHERE id = 'official'").run();
@@ -366,5 +373,372 @@ describe('Система плагинов и сторонние репозито
       else process.env.DEMENTIA_OFFICIAL_PLUGINS_URL = prev;
       await new Promise<void>((resolve) => srv.close(() => resolve()));
     }
+  });
+});
+
+
+function dockerCatalog(plugin: Record<string, unknown>) {
+  return {
+    schema_version: 1,
+    name: 'Community Plugins',
+    description: 'Сторонний каталог для теста',
+    plugins: [plugin],
+  };
+}
+
+function echoPlugin(docker: Record<string, unknown>, version = '1.0.0') {
+  return {
+    id: 'community.echo',
+    name: 'Echo Service',
+    short_description: 'Тестовый HTTP-сервис',
+    description: 'Подробное описание тестового сервиса',
+    author: 'Tester',
+    category: 'utility',
+    version,
+    kind: 'docker-service',
+    docker,
+    changelog: [{ version, date: '2026-12-01', changes: ['Релиз'] }],
+  };
+}
+
+async function createNode(name: string, host: string): Promise<number> {
+  const srv = await admin.api('/api/servers', 'POST', { name, host, ssh_password: 'plugin-password' });
+  expect(srv.status).toBe(201);
+  return srv.body.id as number;
+}
+
+describe('Закреплённый манифест и целостность скриптов docker-service', () => {
+  it('после обновления репозитория установка на ноду использует Docker-образ установленной версии, а не новый из каталога', async () => {
+    let image = 'hashicorp/http-echo:1.0.0';
+    let version = '1.0.0';
+    const remote = await startCatalogServer(() => dockerCatalog(echoPlugin({
+      image,
+      ports: [{ host: 9091, container: 5678, protocol: 'tcp' }],
+      env: { ECHO_TOKEN: '{{secret:16}}' },
+    }, version)));
+
+    try {
+      const added = await admin.api('/api/plugins/repos', 'POST', { url: remote.url });
+      expect(added.status).toBe(201);
+      expect((await admin.api('/api/plugins/community.echo/install', 'POST')).status).toBe(200);
+
+      // В репозитории вышла новая версия с другим образом — установленный манифест меняться не должен
+      image = 'hashicorp/http-echo:2.0.0';
+      version = '1.1.0';
+      expect((await admin.api(`/api/plugins/repos/${added.body.id}/sync`, 'POST')).status).toBe(200);
+
+      const nodeId = await createNode('pin-node', '198.51.100.77');
+      const ssh = stubSsh(() => ({ stdout: 'ok\n' }));
+      const runRes = await admin.api(`/api/servers/${nodeId}/plugins/community.echo`, 'POST');
+      expect(runRes.status).toBe(200);
+      const commands = ssh.calls.map((c) => c.command).join('\n');
+      expect(commands).toContain('hashicorp/http-echo:1.0.0');
+      expect(commands).not.toContain('hashicorp/http-echo:2.0.0');
+    } finally {
+      await remote.close();
+    }
+  });
+
+  it('script_url без script_sha256 и без встроенной копии запрещает установку (400)', async () => {
+    const scriptSrv = http.createServer((_req, res) => res.end('print("hello")\n'));
+    await new Promise<void>((resolve) => scriptSrv.listen(0, '127.0.0.1', resolve));
+    const scriptPort = (scriptSrv.address() as { port: number }).port;
+
+    const remote = await startCatalogServer(() => dockerCatalog(echoPlugin({
+      image: 'python:3.12-alpine',
+      ports: [{ host: 9092, container: 8090, protocol: 'tcp' }],
+      script_url: `http://127.0.0.1:${scriptPort}/app.py`,
+    })));
+
+    try {
+      expect((await admin.api('/api/plugins/repos', 'POST', { url: remote.url })).status).toBe(201);
+      expect((await admin.api('/api/plugins/community.echo/install', 'POST')).status).toBe(200);
+
+      const nodeId = await createNode('noscriptsha-node', '198.51.100.78');
+      stubSsh(() => ({ stdout: 'ok\n' }));
+      const runRes = await admin.api(`/api/servers/${nodeId}/plugins/community.echo`, 'POST');
+      expect(runRes.status).toBe(400);
+      expect(runRes.body.error).toContain('script_sha256');
+    } finally {
+      await remote.close();
+      await new Promise<void>((resolve) => scriptSrv.close(() => resolve()));
+    }
+  });
+
+  it('несовпадение SHA-256 скрипта — 502 без отката на встроенную копию', async () => {
+    const scriptSrv = http.createServer((_req, res) => res.end('print("hello")\n'));
+    await new Promise<void>((resolve) => scriptSrv.listen(0, '127.0.0.1', resolve));
+    const scriptPort = (scriptSrv.address() as { port: number }).port;
+
+    const remote = await startCatalogServer(() => dockerCatalog(echoPlugin({
+      image: 'python:3.12-alpine',
+      ports: [{ host: 9093, container: 8090, protocol: 'tcp' }],
+      script_url: `http://127.0.0.1:${scriptPort}/app.py`,
+      script_sha256: '0'.repeat(64),
+    })));
+
+    try {
+      expect((await admin.api('/api/plugins/repos', 'POST', { url: remote.url })).status).toBe(201);
+      expect((await admin.api('/api/plugins/community.echo/install', 'POST')).status).toBe(200);
+
+      const nodeId = await createNode('shamismatch-node', '198.51.100.79');
+      const ssh = stubSsh(() => ({ stdout: 'ok\n' }));
+      const runRes = await admin.api(`/api/servers/${nodeId}/plugins/community.echo`, 'POST');
+      expect(runRes.status).toBe(502);
+      expect(runRes.body.error).toContain('SHA-256');
+      // До SSH дело не дошло: подменённый скрипт на ноду не загружается
+      expect(ssh.calls.length).toBe(0);
+    } finally {
+      await remote.close();
+      await new Promise<void>((resolve) => scriptSrv.close(() => resolve()));
+    }
+  });
+
+  it('midnight-protocol (script_url без sha) использует встроенный скрипт панели, не скачивая script_url', async () => {
+    expect((await admin.api('/api/plugins/midnight-protocol/install', 'POST')).status).toBe(200);
+    const nodeId = await createNode('mp-pin-node', '198.51.100.80');
+
+    const fetchSpy = vi.spyOn(globalThis, 'fetch');
+    const ssh = stubSsh(() => ({ stdout: 'ok\n' }));
+    const runRes = await admin.api(`/api/servers/${nodeId}/plugins/midnight-protocol`, 'POST');
+    expect(runRes.status).toBe(200);
+
+    const bundled = fs.readFileSync(
+      path.join(path.dirname(fileURLToPath(import.meta.url)), '../src/scripts/midnight-protocol.py'),
+      'utf8',
+    );
+    expect(ssh.calls[0].input).toBe(bundled);
+    // fetch вызывался только для самого API-запроса теста — к script_url обращений не было
+    expect(fetchSpy.mock.calls.filter((c) => String(c[0]).includes('dementia-plugins')).length).toBe(0);
+  });
+
+  it('отклоняет http-репозиторий вне loopback', async () => {
+    const res = await admin.api('/api/plugins/repos', 'POST', { url: 'http://plugins.example.com/catalog.json' });
+    expect(res.status).toBe(400);
+    expect(res.body.error).toContain('https');
+  });
+
+  it('отклоняет потоковый каталог больше 2 МБ без Content-Length', async () => {
+    const srv = http.createServer((_req, res) => {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      const chunk = Buffer.alloc(64 * 1024, 97);
+      let sent = 0;
+      const writeMore = () => {
+        while (sent < 3 * 1024 * 1024) {
+          sent += chunk.length;
+          if (!res.write(chunk)) {
+            res.once('drain', writeMore);
+            return;
+          }
+        }
+        res.end();
+      };
+      writeMore();
+    });
+    await new Promise<void>((resolve) => srv.listen(0, '127.0.0.1', resolve));
+    const port = (srv.address() as { port: number }).port;
+
+    try {
+      const res = await admin.api('/api/plugins/repos', 'POST', { url: `http://127.0.0.1:${port}/catalog.json` });
+      expect(res.status).toBe(400);
+      expect(res.body.error).toContain('слишком большой');
+    } finally {
+      await new Promise<void>((resolve) => srv.close(() => resolve()));
+    }
+  });
+});
+
+describe('Защита отключения плагинов и конфликты портов', () => {
+  it('не даёт отключить docker-service плагин, пока он установлен на нодах (409 с именами)', async () => {
+    expect((await admin.api('/api/plugins/privatebin/install', 'POST')).status).toBe(200);
+    const nodeId = await createNode('pb-node', '198.51.100.81');
+    stubSsh(() => ({ stdout: 'ok\n' }));
+    expect((await admin.api(`/api/servers/${nodeId}/plugins/privatebin`, 'POST')).status).toBe(200);
+
+    const del = await admin.api('/api/plugins/privatebin', 'DELETE');
+    expect(del.status).toBe(409);
+    expect(del.body.error).toContain('Сначала удалите плагин с нод');
+    expect(del.body.error).toContain('pb-node');
+
+    // После удаления с ноды отключение разрешено
+    expect((await admin.api(`/api/servers/${nodeId}/plugins/privatebin`, 'DELETE')).status).toBe(200);
+    expect((await admin.api('/api/plugins/privatebin', 'DELETE')).status).toBe(200);
+  });
+
+  it('не даёт отключить amneziawg, пока есть развёрнутые AWG-ноды', async () => {
+    insertServer({ name: 'awg-guard-node', status: 'online' });
+    expect((await admin.api('/api/plugins/amneziawg/install', 'POST')).status).toBe(200);
+    const del = await admin.api('/api/plugins/amneziawg', 'DELETE');
+    expect(del.status).toBe(409);
+    expect(del.body.error).toContain('awg-guard-node');
+    db.prepare("UPDATE servers SET status = 'uninstalled' WHERE name = 'awg-guard-node'").run();
+    expect((await admin.api('/api/plugins/amneziawg', 'DELETE')).status).toBe(200);
+  });
+
+  it('конфликт порта плагина с SSH-портом ноды — 409', async () => {
+    const remote = await startCatalogServer(() => dockerCatalog(echoPlugin({
+      image: 'hashicorp/http-echo:latest',
+      ports: [{ host: 22, container: 5678, protocol: 'tcp' }],
+    })));
+
+    try {
+      expect((await admin.api('/api/plugins/repos', 'POST', { url: remote.url })).status).toBe(201);
+      expect((await admin.api('/api/plugins/community.echo/install', 'POST')).status).toBe(200);
+      const nodeId = await createNode('portconf-node', '198.51.100.82');
+      stubSsh(() => ({ stdout: 'ok\n' }));
+      const runRes = await admin.api(`/api/servers/${nodeId}/plugins/community.echo`, 'POST');
+      expect(runRes.status).toBe(409);
+      expect(runRes.body.error).toContain('Порт 22/tcp');
+    } finally {
+      await remote.close();
+    }
+  });
+
+  it('секреты env не перевыпускаются при переустановке плагина на ноде', async () => {
+    const remote = await startCatalogServer(() => dockerCatalog(echoPlugin({
+      image: 'hashicorp/http-echo:latest',
+      ports: [{ host: 9091, container: 5678, protocol: 'tcp' }],
+      env: { ECHO_TOKEN: '{{secret:16}}' },
+    })));
+
+    try {
+      expect((await admin.api('/api/plugins/repos', 'POST', { url: remote.url })).status).toBe(201);
+      expect((await admin.api('/api/plugins/community.echo/install', 'POST')).status).toBe(200);
+      const nodeId = await createNode('secret-node', '198.51.100.83');
+      stubSsh(() => ({ stdout: 'ok\n' }));
+
+      expect((await admin.api(`/api/servers/${nodeId}/plugins/community.echo`, 'POST')).status).toBe(200);
+      const first = db.prepare('SELECT config_json FROM server_plugin_instances WHERE server_id = ? AND plugin_id = ?')
+        .get(nodeId, 'community.echo') as { config_json: string };
+      const firstToken = (JSON.parse(first.config_json) as { env: { ECHO_TOKEN: string } }).env.ECHO_TOKEN;
+      expect(firstToken).toMatch(/^[0-9a-f]{16}$/);
+
+      expect((await admin.api(`/api/servers/${nodeId}/plugins/community.echo`, 'POST')).status).toBe(200);
+      const second = db.prepare('SELECT config_json FROM server_plugin_instances WHERE server_id = ? AND plugin_id = ?')
+        .get(nodeId, 'community.echo') as { config_json: string };
+      const secondToken = (JSON.parse(second.config_json) as { env: { ECHO_TOKEN: string } }).env.ECHO_TOKEN;
+      expect(secondToken).toBe(firstToken);
+    } finally {
+      await remote.close();
+    }
+  });
+});
+
+describe('Восстановление runtime-бандлов из БД', () => {
+  it('после потери data/plugins загружает server.mjs из plugin_bundles, даже если репозиторий отдаёт другие байты', async () => {
+    const sha256 = (s: string) => crypto.createHash('sha256').update(s, 'utf8').digest('hex');
+    const serverV1 = `export function register(ctx) {
+  ctx.router.get('/ping', (_req, res) => res.json({ version: '1.0.0', plugin: ctx.pluginId }));
+}\n`;
+    const clientV1 = `export function mount(el) { el.textContent = 'runtime-v1'; }\n`;
+    let serverCode = serverV1;
+
+    const srv = http.createServer((req, res) => {
+      if (req.url === '/server.mjs') {
+        res.end(serverCode);
+        return;
+      }
+      if (req.url === '/client.mjs') {
+        res.end(clientV1);
+        return;
+      }
+      const addr = srv.address() as { port: number };
+      const base = `http://127.0.0.1:${addr.port}`;
+      res.setHeader('content-type', 'application/json');
+      res.end(JSON.stringify({
+        schema_version: 1,
+        name: 'Official Runtime Test',
+        description: 'test',
+        plugins: [
+          {
+            id: 'demo-runtime',
+            name: 'Demo Runtime',
+            short_description: 'Тестовый runtime-плагин',
+            description: 'Описание',
+            author: 'Dementia Team',
+            category: 'utility',
+            version: '1.0.0',
+            kind: 'builtin',
+            runtime: {
+              server_url: `${base}/server.mjs`,
+              server_sha256: sha256(serverV1),
+              client_url: `${base}/client.mjs`,
+              client_sha256: sha256(clientV1),
+            },
+            changelog: [{ version: '1.0.0', date: '2026-12-02', changes: ['test'] }],
+          },
+        ],
+      }));
+    });
+    await new Promise<void>((resolve) => srv.listen(0, '127.0.0.1', resolve));
+    const addr = srv.address() as { port: number };
+    const prev = process.env.DEMENTIA_OFFICIAL_PLUGINS_URL;
+    process.env.DEMENTIA_OFFICIAL_PLUGINS_URL = `http://127.0.0.1:${addr.port}/catalog.json`;
+
+    try {
+      expect((await admin.api('/api/plugins/repos/official/sync', 'POST')).status).toBe(200);
+      expect((await admin.api('/api/plugins/demo-runtime/install', 'POST')).status).toBe(200);
+      expect(PluginRuntime.hasLoadedServer('demo-runtime')).toBe(true);
+
+      // Бандл сохранён в БД
+      const row = db.prepare("SELECT version, sha256 FROM plugin_bundles WHERE plugin_id = 'demo-runtime' AND file = 'server.mjs'")
+        .get() as { version: string; sha256: string } | undefined;
+      expect(row?.sha256).toBe(sha256(serverV1));
+
+      // Каталог data/plugins потерян (перенос/сбой диска), а репозиторий теперь отдаёт другое содержимое
+      await PluginRuntime.unloadPlugin('demo-runtime');
+      fs.rmSync(path.join(pluginsDir, 'demo-runtime'), { recursive: true, force: true });
+      serverCode = 'export function register() {}\n';
+      expect(PluginRuntime.hasLoadedServer('demo-runtime')).toBe(false);
+
+      await PluginRuntime.loadAllInstalled();
+      expect(PluginRuntime.hasLoadedServer('demo-runtime')).toBe(true);
+      const ping = await admin.api('/api/p/demo-runtime/ping');
+      expect(ping.status).toBe(200);
+      expect(ping.body).toEqual({ version: '1.0.0', plugin: 'demo-runtime' });
+    } finally {
+      if (prev === undefined) delete process.env.DEMENTIA_OFFICIAL_PLUGINS_URL;
+      else process.env.DEMENTIA_OFFICIAL_PLUGINS_URL = prev;
+      await PluginRuntime.unloadPlugin('demo-runtime').catch(() => {});
+      await new Promise<void>((resolve) => srv.close(() => resolve()));
+    }
+  });
+});
+
+describe('Гостевой доступ к каталогу плагинов', () => {
+  it('гость читает /api/plugins, адреса репозиториев скрыты', async () => {
+    const GUEST_PASS = 'GuestPass123!';
+    const enable = await admin.api('/api/auth/guest', 'PUT', {
+      enabled: true, username: 'guestplug', password: GUEST_PASS, current_password: 'TestPassword123!',
+    });
+    expect(enable.status).toBe(200);
+
+    const login = await env.request('/api/auth/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username: 'guestplug', password: GUEST_PASS }),
+    });
+    expect(login.status).toBe(200);
+    const guestToken = ((await login.json()) as { token: string }).token;
+
+    const asAdmin = await admin.api('/api/plugins');
+    expect(asAdmin.body.repos[0].url).toBeTruthy();
+
+    const res = await env.request('/api/plugins', { headers: { Authorization: `Bearer ${guestToken}` } });
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as { catalog: unknown[]; repos: { url: string | null }[]; installed_ids: string[] };
+    expect(body.catalog.length).toBeGreaterThan(0);
+    expect(body.repos.length).toBeGreaterThan(0);
+    for (const repo of body.repos) {
+      expect(repo.url).toBeNull();
+    }
+
+    // Страничка одного плагина и изменения гостю по-прежнему закрыты
+    expect((await env.request('/api/plugins/amneziawg', { headers: { Authorization: `Bearer ${guestToken}` } })).status).toBe(403);
+    expect((await env.request('/api/plugins/amneziawg/install', {
+      method: 'POST', headers: { Authorization: `Bearer ${guestToken}` },
+    })).status).toBe(403);
+
+    await admin.api('/api/auth/guest', 'PUT', { enabled: false, current_password: 'TestPassword123!' });
   });
 });

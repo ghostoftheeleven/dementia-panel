@@ -253,4 +253,31 @@ describe('API: Подписчики и подписки (интеграцион�
     const clients = await clientsRes.json();
     expect(clients).toHaveLength(0);
   });
+
+  it('не выдаёт в подписке клиента, заблокированного владельцем (owner_blocked)', async () => {
+    const res = await testEnv.request('/api/subscribers', {
+      method: 'POST',
+      headers: authHeaders(),
+      body: JSON.stringify({ name: 'Блокируемый пользователь', server_ids: [serverId] }),
+    });
+    expect(res.status).toBe(201);
+    const data = await res.json();
+    const token = data.token as string;
+
+    // Пока блокировки нет — конфиг с нодой выдаётся
+    const before = await testEnv.request(`/sub/${token}`);
+    expect(Buffer.from(await before.text(), 'base64').toString('utf-8')).toContain('awg://');
+
+    const client = db.prepare('SELECT id FROM clients WHERE subscriber_id = ?').get(data.id) as { id: number };
+    db.prepare('UPDATE clients SET owner_blocked = 1 WHERE id = ?').run(client.id);
+
+    const after = await testEnv.request(`/sub/${token}`);
+    expect(after.status).toBe(200);
+    expect(Buffer.from(await after.text(), 'base64').toString('utf-8')).not.toContain('awg://');
+
+    // Снятие блокировки возвращает ноду в подписку
+    db.prepare('UPDATE clients SET owner_blocked = 0 WHERE id = ?').run(client.id);
+    const restored = await testEnv.request(`/sub/${token}`);
+    expect(Buffer.from(await restored.text(), 'base64').toString('utf-8')).toContain('awg://');
+  });
 });

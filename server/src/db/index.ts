@@ -672,6 +672,20 @@ const migrations: Array<() => void> = [
       WHERE id = 'official' AND (url IS NULL OR url = '')
     `).run();
   },
+
+  // v28: runtime-бандлы плагинов в БД — переживают перенос панели и потерю data/plugins
+  () => {
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS plugin_bundles (
+        plugin_id TEXT NOT NULL,
+        file TEXT NOT NULL CHECK (file IN ('server.mjs','client.mjs')),
+        version TEXT NOT NULL,
+        sha256 TEXT NOT NULL,
+        content BLOB NOT NULL,
+        PRIMARY KEY (plugin_id, file)
+      );
+    `);
+  },
 ];
 
 /** Версия схемы, которую умеет эта сборка панели (число миграций) */

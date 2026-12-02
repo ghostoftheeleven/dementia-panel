@@ -247,6 +247,22 @@ describe('прежняя панель: выдача кода, архив, бло
     expect(MigrationService.verifyAuth(deriveMigrationKeys(fresh.code).auth)).toBe(false);
   });
 
+
+  it('отклоняет некорректный адрес новой панели (400)', async () => {
+    const fresh = MigrationService.prepare();
+    const freshAuth = deriveMigrationKeys(fresh.code).auth;
+    for (const bad of ['javascript:alert(1)', 'ftp://panel.example.com', 'https://user:pass@panel.example.com/', 'не адрес']) {
+      const res = await env.request('/api/migration/finish', {
+        method: 'POST',
+        headers: { 'X-Migration-Auth': freshAuth, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ newUrl: bad }),
+      });
+      expect(res.status).toBe(400);
+      expect(((await res.json()) as any).error).toContain('Некорректный адрес новой панели');
+    }
+    MigrationService.cancel();
+  });
+
   it('завершение: панель замораживается — вход и API дают 410, ссылки подписок перенаправляются на новый адрес', async () => {
     const fresh = MigrationService.prepare();
     const freshAuth = deriveMigrationKeys(fresh.code).auth;

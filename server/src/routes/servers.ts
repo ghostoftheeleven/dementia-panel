@@ -4,7 +4,7 @@ import { db, transaction, getSetting } from '../db/index.js';
 import type { RemotePanelRow, ServerRow } from '../db/types.js';
 import { AwgService, AwgParams } from '../services/awg.service.js';
 import { SshService } from '../services/ssh.service.js';
-import { ProvisionService } from '../services/provision.service.js';
+import { ProvisionService, PANEL_CONTAINER, PANEL_CONF } from '../services/provision.service.js';
 import { ServerMetricsService } from '../services/server-metrics.service.js';
 import { PluginService } from '../services/plugin.service.js';
 import { RustdeskService } from '../services/rustdesk.service.js';
@@ -206,7 +206,7 @@ function validateKey(value: unknown): string {
 }
 
 // GET all servers
-serversRouter.get('/', (req, res) => {
+serversRouter.get('/', (_req, res) => {
   const servers = db.prepare(`
     SELECT s.*,
       (SELECT COUNT(*) FROM clients WHERE server_id = s.id) as client_count,
@@ -471,6 +471,11 @@ serversRouter.put('/:id', asyncHandler(async (req, res) => {
       updates.preshared_key = AwgService.generatePresharedKey();
       updates.subnet = validateSubnet(body.subnet ?? '10.8.0.1/24');
       updates.awg_port = validateNodePort(body.awg_port ?? 51820, 'awg');
+      updates.container_name = PANEL_CONTAINER;
+      updates.conf_path = PANEL_CONF;
+      updates.iface = 'awg0';
+      updates.awg_tool = 'awg';
+      updates.managed_by = 'demension';
       Object.assign(updates, paramsToColumns(ap));
     }
   }

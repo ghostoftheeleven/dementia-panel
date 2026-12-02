@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { db, getSetting, setSetting } from '../db/index.js';
+import { db, setSetting } from '../db/index.js';
 import { requireAuth, AuthenticatedRequest } from '../middleware/auth.middleware.js';
 import { reauthLimiter } from '../middleware/rate-limit.js';
 import { AuthService } from '../services/auth.service.js';
@@ -10,7 +10,7 @@ import { asyncHandler, contentDisposition, HttpError } from '../utils/http.js';
 export const backupsRouter = Router();
 backupsRouter.use(requireAuth);
 
-backupsRouter.get('/settings', (req, res) => res.json({ settings: BackupService.getSettings() }));
+backupsRouter.get('/settings', (_req, res) => res.json({ settings: BackupService.getSettings() }));
 backupsRouter.put('/settings', (req, res) => {
   const body = req.body ?? {};
   if (typeof body.enabled !== 'boolean' || !['yandex', 'google'].includes(body.provider)) throw new HttpError(400, 'Некорректные настройки копирования');
@@ -38,15 +38,15 @@ backupsRouter.put('/settings', (req, res) => {
   res.json({ settings: BackupService.getSettings() });
 });
 
-backupsRouter.post('/test', asyncHandler(async (req, res) => {
+backupsRouter.post('/test', asyncHandler(async (_req, res) => {
   await BackupService.testStorage();
   res.json({ success: true, message: 'Подключение к хранилищу работает' });
 }));
-backupsRouter.post('/run', asyncHandler(async (req, res) => {
+backupsRouter.post('/run', asyncHandler(async (_req, res) => {
   const result = await BackupService.runNow();
   res.status(result.success ? 200 : 409).json(result);
 }));
-backupsRouter.get('/', asyncHandler(async (req, res) => res.json({ backups: await BackupService.list() })));
+backupsRouter.get('/', asyncHandler(async (_req, res) => res.json({ backups: await BackupService.list() })));
 backupsRouter.get('/:id/download', asyncHandler(async (req, res) => {
   const files = await BackupService.list();
   const file = files.find((item) => item.id === req.params.id);

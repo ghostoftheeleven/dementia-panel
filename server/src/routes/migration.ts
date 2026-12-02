@@ -37,7 +37,18 @@ migrationRouter.get('/archive', requireMigrationAuth, asyncHandler(async (req, r
 
 // POST /api/migration/finish — новая панель запущена: эта замораживается; body: { newUrl }
 migrationRouter.post('/finish', requireMigrationAuth, (req, res) => {
-  const newUrl = typeof req.body?.newUrl === 'string' ? req.body.newUrl.trim().slice(0, 300) : null;
+  let newUrl = typeof req.body?.newUrl === 'string' ? req.body.newUrl.trim().slice(0, 300) : null;
+  if (newUrl) {
+    try {
+      const parsed = new URL(newUrl);
+      if ((parsed.protocol !== 'https:' && parsed.protocol !== 'http:') || parsed.username || parsed.password) {
+        throw new Error('invalid');
+      }
+      newUrl = parsed.toString().replace(/\/+$/, '');
+    } catch {
+      throw new HttpError(400, 'Некорректный адрес новой панели');
+    }
+  }
   MigrationService.finish(newUrl);
   console.log(`[MIGRATION] Перенос завершён, панель заморожена${newUrl ? `; новый адрес ${JSON.stringify(newUrl)}` : ''}`);
   res.json({ success: true });
@@ -47,7 +58,7 @@ migrationRouter.post('/finish', requireMigrationAuth, (req, res) => {
 migrationRouter.use(requireAuth);
 
 // GET /api/migration/status
-migrationRouter.get('/status', (req, res) => {
+migrationRouter.get('/status', (_req, res) => {
   res.json(MigrationService.getStatus());
 });
 
@@ -71,7 +82,7 @@ migrationRouter.post('/prepare', asyncHandler(async (req: AuthenticatedRequest, 
 }));
 
 // GET /api/migration/download — тот же архив файлом (если новому серверу недоступен адрес этой панели)
-migrationRouter.get('/download', asyncHandler(async (req, res) => {
+migrationRouter.get('/download', asyncHandler(async (_req, res) => {
   const archive = MigrationService.buildArchive();
   console.log('[MIGRATION] Архив переноса скачан администратором: изменения в панели заблокированы до завершения переноса');
   res.setHeader('Cache-Control', 'no-store');
@@ -80,7 +91,7 @@ migrationRouter.get('/download', asyncHandler(async (req, res) => {
 }));
 
 // POST /api/migration/cancel — отменить перенос (или снять блокировку изменений)
-migrationRouter.post('/cancel', (req, res) => {
+migrationRouter.post('/cancel', (_req, res) => {
   MigrationService.cancel();
   console.log('[MIGRATION] Перенос отменён администратором');
   res.json({ success: true });
