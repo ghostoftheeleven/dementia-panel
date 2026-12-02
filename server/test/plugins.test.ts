@@ -245,8 +245,22 @@ describe('Система плагинов и сторонние репозито
 
   it('PluginRuntime: скачивает server.mjs и client.mjs с проверкой SHA-256, горячо монтирует /api/p/<id>, обновляет до v2 и выгружает', async () => {
     const sha256 = (s: string) => crypto.createHash('sha256').update(s, 'utf8').digest('hex');
-    const serverV1 = `export function register(ctx) { ctx.router.get('/ping', (_req, res) => res.json({ version: '1.0.0', plugin: ctx.pluginId })); }\n`;
-    const serverV2 = `export function register(ctx) { ctx.router.get('/ping', (_req, res) => res.json({ version: '2.0.0', plugin: ctx.pluginId })); }\n`;
+    const serverV1 = `export function register(ctx) {
+  ctx.router.get('/ping', (_req, res) => res.json({ version: '1.0.0', plugin: ctx.pluginId }));
+  ctx.registerSubscriptionFormatter('customfmt', ({ subscriberName }) => ({
+    contentType: 'application/json; charset=utf-8',
+    ext: 'json',
+    body: JSON.stringify({ from: 'plugin-v1', subscriber: subscriberName }),
+  }));
+}\n`;
+    const serverV2 = `export function register(ctx) {
+  ctx.router.get('/ping', (_req, res) => res.json({ version: '2.0.0', plugin: ctx.pluginId }));
+  ctx.registerSubscriptionFormatter('customfmt', ({ subscriberName }) => ({
+    contentType: 'application/json; charset=utf-8',
+    ext: 'json',
+    body: JSON.stringify({ from: 'plugin-v2', subscriber: subscriberName }),
+  }));
+}\n`;
     const clientV1 = `export function mount(el) { el.textContent = 'runtime-v1'; }\n`;
 
     let version = '1.0.0';
@@ -310,6 +324,13 @@ describe('Система плагинов и сторонние репозито
       expect(ping1.status).toBe(200);
       expect(ping1.body).toEqual({ version: '1.0.0', plugin: 'demo-runtime' });
 
+      // 2b. Зарегистрированный плагином формат подписки работает на /sub/:token?format=customfmt
+      const subRes = await admin.api('/api/subscribers', 'POST', { name: 'RuntimeSub', server_ids: [] });
+      expect(subRes.status).toBe(201);
+      const customSub1 = await env.request(`/sub/${subRes.body.token}?format=customfmt`);
+      expect(customSub1.status).toBe(200);
+      expect(await customSub1.json()).toEqual({ from: 'plugin-v1', subscriber: 'RuntimeSub' });
+
       // 3. Клиентский бандл отдаётся с того же origin
       const clientResp = await env.request('/plugin-assets/demo-runtime/client.mjs');
       expect(clientResp.status).toBe(200);
@@ -331,6 +352,10 @@ describe('Система плагинов и сторонние репозито
       const ping2 = await admin.api('/api/p/demo-runtime/ping');
       expect(ping2.status).toBe(200);
       expect(ping2.body).toEqual({ version: '2.0.0', plugin: 'demo-runtime' });
+
+      const customSub2 = await env.request(`/sub/${subRes.body.token}?format=customfmt`);
+      expect(customSub2.status).toBe(200);
+      expect(await customSub2.json()).toEqual({ from: 'plugin-v2', subscriber: 'RuntimeSub' });
 
       // 6. Выгрузка при удалении
       expect((await admin.api('/api/plugins/demo-runtime', 'DELETE')).status).toBe(200);

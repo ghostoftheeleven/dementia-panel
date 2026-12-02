@@ -14,6 +14,7 @@ import { FailoverService } from '../services/failover.service.js';
 import { ExtraPortsService } from '../services/extra-ports.service.js';
 import { buildClashDirectRules } from '../services/direct-routing.service.js';
 import { subscriptionIpLimiter } from '../middleware/rate-limit.js';
+import { PluginRuntime } from '../services/plugin-runtime.service.js';
 import { renderSubscriptionPage, SUBSCRIPTION_PAGE_SCRIPT } from './subscription-page.js';
 
 /** Названия доп. параметров AWG 3.x в amnezia-wg-option mihomo */
@@ -54,7 +55,7 @@ export function mihomoAmneziaOption(server: Partial<ServerRow>): Record<string, 
 
 export const subscriptionRouter = Router();
 
-type Format = 'awg' | 'json' | 'clash' | 'v2ray' | 'singbox';
+type Format = 'awg' | 'json' | 'clash' | 'v2ray' | 'singbox' | string;
 
 function isBrowserNavigation(req: Request): boolean {
   return req.query.format === undefined
@@ -74,6 +75,7 @@ export function detectFormat(query: unknown, userAgent: string | undefined): For
   if (query === 'singbox' || query === 'hiddify') return 'singbox';
   if (query === 'awg' || query === 'incy') return 'awg';
   if (query === 'v2ray') return 'v2ray';
+  if (typeof query === 'string' && PluginRuntime.getSubscriptionFormatter(query)) return query.toLowerCase();
   if (userAgent && /mihomo|clash[\s.-]?meta|clash[\s-]?verge|flclash|clashmi|clash\.party/i.test(userAgent)) return 'clash';
   if (userAgent && /hiddify/i.test(userAgent)) return 'singbox';
   if (userAgent && /v2rayn|v2rayng|streisand|(?:^|[\s/])happ(?:[\s/;.()-]|$)|nekobox/i.test(userAgent)) return 'v2ray';
@@ -410,6 +412,22 @@ subscriptionRouter.get('/:token', (req, res) => {
       url: `${base}/sub/${encodeURIComponent(token)}`,
       protocols: [...new Set(entries.map((entry) => (entry.server.protocol === 'vless' ? 'vless' : 'awg') as 'vless' | 'awg'))],
     }));
+  }
+
+  // Если загруженный плагин (например, amneziawg из dementia-plugins) зарегистрировал свой генератор формата — используем его
+  const pluginFormatter = PluginRuntime.getSubscriptionFormatter(format);
+  if (pluginFormatter) {
+    const dns = settings.dns.split(',').map((s) => s.trim()).filter(Boolean);
+    const out = pluginFormatter({
+      format,
+      entries,
+      dns,
+      mtu: settings.mtu,
+      auto: subscriptionSettings.clash_auto,
+      subscriberName: subscriber.name,
+    });
+    res.setHeader('Content-Disposition', contentDisposition('inline', `${subscriber.name}.${out.ext || 'txt'}`));
+    return res.type(out.contentType || 'text/plain; charset=utf-8').send(out.body);
   }
 
   res.setHeader('Content-Disposition', contentDisposition('inline', `${subscriber.name}.${format === 'clash' ? 'yaml' : format === 'singbox' ? 'json' : 'txt'}`));

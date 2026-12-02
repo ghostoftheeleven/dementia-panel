@@ -15,6 +15,26 @@ import { ProvisionService, runExclusive } from './provision.service.js';
 import { EventService } from './event.service.js';
 import { LiveService } from './live.service.js';
 import { MigrationService } from './migration.service.js';
+import { paramsFromRow } from '../utils/awg-params.js';
+import { buildClashDirectRules } from './direct-routing.service.js';
+import { XrayService } from './xray.service.js';
+
+export interface SubscriptionFormatterInput {
+  format: string;
+  entries: unknown[];
+  dns: string[];
+  mtu: number;
+  auto: boolean;
+  subscriberName: string;
+}
+
+export interface SubscriptionFormatterOutput {
+  contentType: string;
+  ext: string;
+  body: string;
+}
+
+export type SubscriptionFormatterFn = (input: SubscriptionFormatterInput) => SubscriptionFormatterOutput;
 
 const MAX_BUNDLE_BYTES = 2 * 1024 * 1024;
 const FETCH_TIMEOUT_MS = 20_000;
@@ -52,6 +72,13 @@ export interface PluginServerContext {
   migration: {
     isBackgroundPaused: typeof MigrationService.isBackgroundPaused;
   };
+  helpers: {
+    paramsFromRow: typeof paramsFromRow;
+    buildClashDirectRules: typeof buildClashDirectRules;
+    buildSingboxOutbound: typeof XrayService.buildSingboxOutbound;
+    buildMihomoProxy: typeof XrayService.buildMihomoProxy;
+  };
+  registerSubscriptionFormatter: (format: string, handler: SubscriptionFormatterFn) => void;
   scheduleInterval: (fn: () => void | Promise<void>, ms: number) => void;
 }
 
@@ -64,6 +91,7 @@ interface LoadedPluginState {
   version: string;
   router: Router;
   timers: ReturnType<typeof setInterval>[];
+  formatters: Map<string, SubscriptionFormatterFn>;
   dispose?: () => void | Promise<void>;
 }
 
@@ -159,6 +187,7 @@ export class PluginRuntime {
 
     const pluginRouter = express.Router();
     const timers: ReturnType<typeof setInterval>[] = [];
+    const formatters = new Map<string, SubscriptionFormatterFn>();
     const ctx: PluginServerContext = {
       pluginId,
       version,
@@ -183,6 +212,17 @@ export class PluginRuntime {
       events: { log: EventService.log.bind(EventService) },
       live: { notify: LiveService.notify.bind(LiveService) },
       migration: { isBackgroundPaused: MigrationService.isBackgroundPaused.bind(MigrationService) },
+      helpers: {
+        paramsFromRow,
+        buildClashDirectRules,
+        buildSingboxOutbound: XrayService.buildSingboxOutbound.bind(XrayService),
+        buildMihomoProxy: XrayService.buildMihomoProxy.bind(XrayService),
+      },
+      registerSubscriptionFormatter(format, handler) {
+        if (typeof format === 'string' && /^[a-z0-9_-]{1,32}$/i.test(format) && typeof handler === 'function') {
+          formatters.set(format.toLowerCase(), handler);
+        }
+      },
       scheduleInterval(fn, ms) {
         const handle = setInterval(() => {
           if (MigrationService.isBackgroundPaused()) return;
@@ -198,6 +238,7 @@ export class PluginRuntime {
       version,
       router: pluginRouter,
       timers,
+      formatters,
       dispose: typeof dispose === 'function' ? dispose : undefined,
     });
   }
@@ -253,6 +294,15 @@ export class PluginRuntime {
 
   static hasLoadedServer(pluginId: string): boolean {
     return loaded.has(pluginId);
+  }
+
+  static getSubscriptionFormatter(format: string): SubscriptionFormatterFn | null {
+    const key = format.toLowerCase();
+    for (const state of loaded.values()) {
+      const fn = state.formatters.get(key);
+      if (fn) return fn;
+    }
+    return null;
   }
 
   static getClientBundlePath(pluginId: string): string | null {
