@@ -490,7 +490,7 @@ export const PluginsView: React.FC<PluginsViewProps> = ({ readOnly = false, init
                   <div className="flex items-center gap-2 flex-wrap">
                     <span className="text-sm font-semibold text-ink">{r.name}</span>
                     {r.builtin && (
-                      <span className="text-xs px-2 py-0.5 rounded-full bg-ok-soft text-ok">Встроенный</span>
+                      <span className="text-xs px-2 py-0.5 rounded-full bg-ok-soft text-ok">Официальный</span>
                     )}
                     <span className="text-xs font-mono text-faint">{r.plugin_count} плаг.</span>
                   </div>
@@ -499,7 +499,7 @@ export const PluginsView: React.FC<PluginsViewProps> = ({ readOnly = false, init
                   {r.last_error && <p className="text-xs text-bad">Ошибка обновления: {r.last_error}</p>}
                 </div>
 
-                {!r.builtin && !readOnly && (
+                {!readOnly && (
                   <div className="flex items-center gap-2 shrink-0">
                     <button
                       type="button"
@@ -510,15 +510,17 @@ export const PluginsView: React.FC<PluginsViewProps> = ({ readOnly = false, init
                       <RefreshCw className={`w-3.5 h-3.5 ${busyId === r.id ? 'animate-spin' : ''}`} />
                       <span>Обновить</span>
                     </button>
-                    <button
-                      type="button"
-                      disabled={busyId === r.id}
-                      onClick={() => handleDeleteRepo(r)}
-                      aria-label={`Удалить репозиторий ${r.name}`}
-                      className="p-1.5 text-muted hover:text-bad bg-soft hover:bg-bad-soft border border-line rounded-lg transition disabled:opacity-50"
-                    >
-                      <Trash2 className="w-4 h-4" />
-                    </button>
+                    {!r.builtin && (
+                      <button
+                        type="button"
+                        disabled={busyId === r.id}
+                        onClick={() => handleDeleteRepo(r)}
+                        aria-label={`Удалить репозиторий ${r.name}`}
+                        className="p-1.5 text-muted hover:text-bad bg-soft hover:bg-bad-soft border border-line rounded-lg transition disabled:opacity-50"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    )}
                   </div>
                 )}
               </div>

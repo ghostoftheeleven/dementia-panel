@@ -16,7 +16,13 @@
 
 ## Официальный каталог
 
-Встроен в панель (`repo_id = "official"`, удалить нельзя) и включает:
+Подключён в панели по постоянной ссылке на публичный репозиторий [ghostoftheeleven/dementia-plugins](https://github.com/ghostoftheeleven/dementia-plugins) (`repo_id = "official"`, удалить нельзя, можно обновлять вручную кнопкой **«Обновить»** или автоматически раз в 6 часов):
+
+```
+https://raw.githubusercontent.com/ghostoftheeleven/dementia-plugins/main/catalog.json
+```
+
+При отсутствии сети панель использует последний кэш из БД (или стартовый снимок). В каталог входят:
 - `amneziawg` (`builtin`) — AmneziaWG 1.x / 3.x, подписки, мосты, партнёры, импорт из AmneziaVPN;
 - `vless-reality` (`builtin`) — VLESS + Reality (Xray, TCP/XHTTP, Cloudflare CDN);
 - `rustdesk` (`builtin`) — RustDesk Server (`hbbs` + `hbbr`);

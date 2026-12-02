@@ -23,6 +23,7 @@ afterEach(() => {
   vi.restoreAllMocks();
   db.prepare('DELETE FROM installed_plugins').run();
   db.prepare('DELETE FROM plugin_repos WHERE builtin = 0').run();
+  db.prepare("UPDATE plugin_repos SET cached_catalog = NULL, last_error = NULL WHERE id = 'official'").run();
 });
 
 async function startCatalogServer(getBody: () => unknown) {
@@ -199,5 +200,45 @@ describe('Система плагинов и сторонние репозито
     expect(rmRes.status).toBe(200);
     expect(ssh.calls[2].command).toContain('rm -rf');
     expect(ssh.calls[2].command).toContain('/opt/dementia-plugins/midnight-protocol');
+  });
+
+  it('синхронизирует официальный каталог по постоянной ссылке из внешнего репозитория', async () => {
+    const remote = await startCatalogServer(() => ({
+      schema_version: 1,
+      name: 'Официальный каталог Dementia (remote)',
+      description: 'Загружен из публичного репозитория',
+      plugins: [
+        {
+          id: 'amneziawg',
+          name: 'AmneziaWG',
+          short_description: 'Обновлённое описание из внешнего репозитория',
+          description: 'Описание из GitHub',
+          author: 'Dementia Team',
+          category: 'vpn',
+          version: '9.9.9',
+          kind: 'builtin',
+          changelog: [{ version: '9.9.9', date: '2026-12-02', changes: ['Обновление из внешнего репозитория'] }],
+        },
+      ],
+    }));
+
+    const prev = process.env.DEMENTIA_OFFICIAL_PLUGINS_URL;
+    process.env.DEMENTIA_OFFICIAL_PLUGINS_URL = remote.url;
+    try {
+      const synced = await admin.api('/api/plugins/repos/official/sync', 'POST');
+      expect(synced.status).toBe(200);
+      expect(synced.body.builtin).toBe(true);
+      expect(synced.body.url).toBe(remote.url);
+      expect(synced.body.plugin_count).toBe(1);
+
+      const catalog = await admin.api('/api/plugins');
+      const awg = catalog.body.catalog.find((p: { id: string }) => p.id === 'amneziawg');
+      expect(awg.version).toBe('9.9.9');
+      expect(awg.short_description).toBe('Обновлённое описание из внешнего репозитория');
+    } finally {
+      if (prev === undefined) delete process.env.DEMENTIA_OFFICIAL_PLUGINS_URL;
+      else process.env.DEMENTIA_OFFICIAL_PLUGINS_URL = prev;
+      await remote.close();
+    }
   });
 });

@@ -662,6 +662,16 @@ const migrations: Array<() => void> = [
     if (hasVless) activate.run('vless-reality', '1.0.0');
     if (hasRustdesk) activate.run('rustdesk', '1.0.0');
   },
+
+  // v27: постоянная ссылка на публичный репозиторий официального каталога плагинов
+  () => {
+    db.prepare(`
+      UPDATE plugin_repos
+      SET url = 'https://raw.githubusercontent.com/ghostoftheeleven/dementia-plugins/main/catalog.json',
+          description = 'Официальный публичный репозиторий плагинов Dementia Panel'
+      WHERE id = 'official' AND (url IS NULL OR url = '')
+    `).run();
+  },
 ];
 
 /** Версия схемы, которую умеет эта сборка панели (число миграций) */

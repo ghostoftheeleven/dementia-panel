@@ -6,6 +6,7 @@ import { db } from '../db/index.js';
 import type { ServerRow } from '../db/types.js';
 import {
   OFFICIAL_CATALOG,
+  OFFICIAL_CATALOG_URL,
   OFFICIAL_REPO_ID,
   type DockerServiceSpec,
   type PluginCatalogDocument,
@@ -176,7 +177,10 @@ function validateDockerSpec(raw: unknown): DockerServiceSpec {
       })
     : undefined;
 
-  return { image: d.image.trim(), ports, env, volumes, network_mode, command, output };
+  const script_url = d.script_url !== undefined ? validateRepoUrl(d.script_url) : undefined;
+  const read_only = d.read_only === true ? true : undefined;
+
+  return { image: d.image.trim(), ports, env, volumes, network_mode, command, script_url, read_only, output };
 }
 
 export function validateManifest(raw: unknown, allowBuiltin = false): PluginManifest {
@@ -315,9 +319,19 @@ function containerNameFor(pluginId: string): string {
   return `dementia-plg-${pluginId.replace(/[^a-z0-9-]/g, '-')}`;
 }
 
+const MAX_SCRIPT_BYTES = 512 * 1024;
+
+function officialCatalogUrl(): string {
+  return process.env.DEMENTIA_OFFICIAL_PLUGINS_URL?.trim() || OFFICIAL_CATALOG_URL;
+}
+
+function pluginHostDir(pluginId: string): string {
+  return `/opt/dementia-plugins/${pluginId.replace(/[^a-z0-9._-]/g, '-')}`;
+}
+
 export class PluginService {
-  /** Загружает и валидирует JSON-каталог по URL */
-  static async fetchRemoteCatalog(url: string): Promise<PluginCatalogDocument> {
+  /** Загружает и валидирует JSON-каталог по URL (builtin разрешён только для официального репозитория) */
+  static async fetchRemoteCatalog(url: string, allowBuiltin = false): Promise<PluginCatalogDocument> {
     let response: Response;
     try {
       response = await fetch(url, {
@@ -340,20 +354,22 @@ export class PluginService {
     } catch {
       throw new HttpError(400, 'Репозиторий вернул некорректный JSON');
     }
-    return validateCatalog(parsed, false);
+    return validateCatalog(parsed, allowBuiltin);
   }
 
   private static loadRepoPlugins(repo: PluginRepoRow): PluginManifest[] {
+    if (repo.cached_catalog) {
+      try {
+        const doc = JSON.parse(repo.cached_catalog) as PluginCatalogDocument;
+        if (Array.isArray(doc.plugins)) return doc.plugins;
+      } catch {
+        // при повреждённом кэше ниже сработает резерв для официального каталога
+      }
+    }
     if (repo.id === OFFICIAL_REPO_ID || repo.builtin) {
       return OFFICIAL_CATALOG.plugins;
     }
-    if (!repo.cached_catalog) return [];
-    try {
-      const doc = JSON.parse(repo.cached_catalog) as PluginCatalogDocument;
-      return Array.isArray(doc.plugins) ? doc.plugins : [];
-    } catch {
-      return [];
-    }
+    return [];
   }
 
   static listRepos(): PluginRepoInfo[] {
@@ -361,7 +377,7 @@ export class PluginService {
     return rows.map((r) => ({
       id: r.id,
       name: r.name,
-      url: r.url,
+      url: r.id === OFFICIAL_REPO_ID ? (r.url || officialCatalogUrl()) : r.url,
       description: r.description,
       builtin: Boolean(r.builtin),
       plugin_count: this.loadRepoPlugins(r).length,
@@ -400,34 +416,27 @@ export class PluginService {
   static async syncRepo(repoId: string): Promise<PluginRepoInfo> {
     const repo = db.prepare('SELECT * FROM plugin_repos WHERE id = ?').get(repoId) as PluginRepoRow | undefined;
     if (!repo) throw new HttpError(404, 'Репозиторий не найден');
-    if (repo.builtin || !repo.url) {
-      return {
-        id: repo.id,
-        name: repo.name,
-        url: repo.url,
-        description: repo.description,
-        builtin: true,
-        plugin_count: OFFICIAL_CATALOG.plugins.length,
-        last_synced_at: new Date().toISOString(),
-        last_error: null,
-      };
+    const isOfficial = repo.id === OFFICIAL_REPO_ID || Boolean(repo.builtin);
+    const targetUrl = isOfficial ? officialCatalogUrl() : repo.url;
+    if (!targetUrl) {
+      throw new HttpError(400, 'У репозитория не указан URL');
     }
 
     try {
-      const catalog = await this.fetchRemoteCatalog(repo.url);
+      const catalog = await this.fetchRemoteCatalog(targetUrl, isOfficial);
       const now = new Date().toISOString();
       db.prepare(`
         UPDATE plugin_repos
-        SET name = ?, description = ?, cached_catalog = ?, last_synced_at = ?, last_error = NULL
+        SET name = ?, url = ?, description = ?, cached_catalog = ?, last_synced_at = ?, last_error = NULL
         WHERE id = ?
-      `).run(catalog.name, catalog.description, JSON.stringify(catalog), now, repoId);
+      `).run(catalog.name, targetUrl, catalog.description, JSON.stringify(catalog), now, repoId);
 
       return {
         id: repo.id,
         name: catalog.name,
-        url: repo.url,
+        url: targetUrl,
         description: catalog.description,
-        builtin: false,
+        builtin: isOfficial,
         plugin_count: catalog.plugins.length,
         last_synced_at: now,
         last_error: null,
@@ -436,6 +445,15 @@ export class PluginService {
       const msg = err instanceof Error ? err.message : String(err);
       db.prepare('UPDATE plugin_repos SET last_error = ? WHERE id = ?').run(msg, repoId);
       throw err;
+    }
+  }
+
+  /** Фоновая синхронизация официального каталога из публичного репозитория (ошибки не роняют панель) */
+  static async syncOfficialQuietly(): Promise<void> {
+    try {
+      await this.syncRepo(OFFICIAL_REPO_ID);
+    } catch {
+      // при отсутствии сети панель продолжает работать на кэше/стартовом снимке
     }
   }
 
@@ -632,6 +650,10 @@ export class PluginService {
     const primaryPort = String(spec.ports?.[0]?.host ?? '');
     const env = resolveEnv(spec.env, server.host, primaryPort);
     const bundled = BUNDLED_PLUGIN_SCRIPTS[plugin.id];
+    const hasScript = Boolean(spec.script_url || bundled);
+    const hostDir = bundled?.hostDir ?? pluginHostDir(plugin.id);
+    const containerPath = bundled?.containerPath ?? '/app/app.py';
+    const useReadOnly = Boolean(spec.read_only || bundled?.readOnly);
 
     const runArgs: string[] = [
       'docker run -d --restart unless-stopped',
@@ -639,7 +661,7 @@ export class PluginService {
       `--label ${shellQuote('dementia.managed=1')}`,
       `--label ${shellQuote(`dementia.plugin=${plugin.id}`)}`,
     ];
-    if (bundled?.readOnly) {
+    if (useReadOnly) {
       runArgs.push('--read-only', '--tmpfs /tmp:rw,noexec,nosuid,size=128m');
     }
     if (spec.network_mode === 'host') {
@@ -653,8 +675,8 @@ export class PluginService {
     for (const [k, v] of Object.entries(env)) {
       runArgs.push(`-e ${shellQuote(`${k}=${v}`)}`);
     }
-    if (bundled) {
-      runArgs.push(`-v ${shellQuote(`${bundled.hostDir}/app.py:${bundled.containerPath}:ro`)}`);
+    if (hasScript) {
+      runArgs.push(`-v ${shellQuote(`${hostDir}/app.py:${containerPath}:ro`)}`);
     }
     for (const vol of spec.volumes ?? []) {
       runArgs.push(`-v ${shellQuote(vol)}`);
@@ -664,13 +686,31 @@ export class PluginService {
       runArgs.push(shellQuote(arg));
     }
 
+    let scriptContent: string | null = null;
+    if (spec.script_url) {
+      try {
+        const resp = await fetch(spec.script_url, { signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) });
+        if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+        const text = await resp.text();
+        if (Buffer.byteLength(text, 'utf8') > MAX_SCRIPT_BYTES) throw new Error('Скрипт слишком большой');
+        scriptContent = text;
+      } catch (err) {
+        if (bundled) {
+          scriptContent = fs.readFileSync(path.resolve(__dirname, '../scripts', bundled.scriptFile), 'utf8');
+        } else {
+          throw new HttpError(502, `Не удалось загрузить скрипт плагина: ${err instanceof Error ? err.message : 'ошибка сети'}`);
+        }
+      }
+    } else if (bundled) {
+      scriptContent = fs.readFileSync(path.resolve(__dirname, '../scripts', bundled.scriptFile), 'utf8');
+    }
+
     const credentials = ProvisionService.getCredentials(server);
     const sudo = SshService.sudo(credentials);
 
     await runExclusive(serverId, async () => {
-      if (bundled) {
-        const scriptContent = fs.readFileSync(path.resolve(__dirname, '../scripts', bundled.scriptFile), 'utf8');
-        const uploadCmd = `${sudo}mkdir -p ${shellQuote(bundled.hostDir)} && ${sudo}tee ${shellQuote(`${bundled.hostDir}/app.py`)} >/dev/null && ${sudo}chmod 644 ${shellQuote(`${bundled.hostDir}/app.py`)}`;
+      if (scriptContent !== null) {
+        const uploadCmd = `${sudo}mkdir -p ${shellQuote(hostDir)} && ${sudo}tee ${shellQuote(`${hostDir}/app.py`)} >/dev/null && ${sudo}chmod 644 ${shellQuote(`${hostDir}/app.py`)}`;
         const up = await SshService.executeCommand(credentials, uploadCmd, { input: scriptContent, timeoutMs: 30_000 });
         if (up.code !== 0) {
           const errText = up.stderr.trim() || `код ${up.code}`;
@@ -743,12 +783,14 @@ export class PluginService {
 
     const container = containerNameFor(pluginId);
     const bundled = BUNDLED_PLUGIN_SCRIPTS[pluginId];
+    const catalogPlugin = this.getCatalog().find((p) => p.id === pluginId);
+    const hostDir = bundled?.hostDir ?? (catalogPlugin?.docker?.script_url ? pluginHostDir(pluginId) : null);
     const credentials = ProvisionService.getCredentials(server);
     const sudo = SshService.sudo(credentials);
 
     await runExclusive(serverId, async () => {
-      const cleanup = bundled
-        ? `${sudo}docker rm -f ${shellQuote(container)} >/dev/null 2>&1 || true; ${sudo}rm -rf ${shellQuote(bundled.hostDir)}`
+      const cleanup = hostDir
+        ? `${sudo}docker rm -f ${shellQuote(container)} >/dev/null 2>&1 || true; ${sudo}rm -rf ${shellQuote(hostDir)}`
         : `${sudo}docker rm -f ${shellQuote(container)} >/dev/null 2>&1 || true`;
       await SshService.executeCommand(credentials, cleanup, { timeoutMs: 30_000 });
       db.prepare('DELETE FROM server_plugin_instances WHERE server_id = ? AND plugin_id = ?').run(serverId, pluginId);

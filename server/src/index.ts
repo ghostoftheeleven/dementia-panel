@@ -34,6 +34,7 @@ import { backupsRouter } from './routes/backups.js';
 import { nodeUpdatesRouter } from './routes/node-updates.js';
 import { providersRouter } from './routes/providers.js';
 import { pluginsRouter } from './routes/plugins.js';
+import { PluginService } from './services/plugin.service.js';
 import { NodeUpdateService } from './services/node-update.service.js';
 import { ProviderService } from './services/provider.service.js';
 import { BackupService } from './services/backup.service.js';
@@ -486,6 +487,14 @@ const renew = () => {
 };
 scheduleTimeout(renew, 60 * 1000);
 registerInterval(renew, 12 * 60 * 60 * 1000);
+
+// Синхронизация официального каталога плагинов из внешнего публичного репозитория
+const syncOfficialPlugins = () => {
+  if (MigrationService.isBackgroundPaused() || shuttingDown) return;
+  void PluginService.syncOfficialQuietly();
+};
+scheduleTimeout(syncOfficialPlugins, 15 * 1000);
+registerInterval(syncOfficialPlugins, 6 * 60 * 60 * 1000);
 
 loadTls();
 

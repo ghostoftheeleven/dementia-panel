@@ -32,6 +32,10 @@ export interface DockerServiceSpec {
   network_mode?: 'bridge' | 'host';
   /** Аргументы командной строки контейнера (каждый элемент экранируется отдельно) */
   command?: string[];
+  /** HTTPS-ссылка на скрипт приложения (загружается на ноду в /opt/dementia-plugins/<id>/app.py и монтируется :ro в /app/app.py) */
+  script_url?: string;
+  /** Запуск контейнера в режиме --read-only с --tmpfs /tmp */
+  read_only?: boolean;
   output?: DockerOutputSpec[];
 }
 
@@ -60,6 +64,11 @@ export interface PluginCatalogDocument {
 
 export const OFFICIAL_REPO_ID = 'official';
 
+/** Постоянная ссылка на официальный публичный репозиторий плагинов Dementia Panel */
+export const OFFICIAL_CATALOG_URL =
+  'https://raw.githubusercontent.com/ghostoftheeleven/dementia-plugins/main/catalog.json';
+
+/** Резервный стартовый снимок каталога на случай первого запуска без доступа к GitHub */
 export const OFFICIAL_CATALOG: PluginCatalogDocument = {
   schema_version: 1,
   name: 'Официальный каталог Dementia',
@@ -237,6 +246,8 @@ export const OFFICIAL_CATALOG: PluginCatalogDocument = {
           ACCESS_TOKEN: '{{secret:16}}',
         },
         command: ['python3', '/app/app.py'],
+        script_url: 'https://raw.githubusercontent.com/ghostoftheeleven/dementia-plugins/main/plugins/midnight-protocol/app.py',
+        read_only: true,
         output: [
           { label: 'Веб-анализатор', value: 'http://{{host}}:{{port}}/?token={{env.ACCESS_TOKEN}}' },
           { label: 'Токен доступа', value: '{{env.ACCESS_TOKEN}}' },
