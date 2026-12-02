@@ -71,6 +71,7 @@ describe('PluginWorkspaceView', () => {
 
     const menu = screen.getByRole('navigation', { name: 'Меню плагина AmneziaWG' });
     expect(within(menu).getAllByRole('button').map((b) => b.textContent)).toEqual([
+      'Ноды AmneziaWG',
       'Пользователи и подписки',
       'Оформление подписки',
       'Мосты',

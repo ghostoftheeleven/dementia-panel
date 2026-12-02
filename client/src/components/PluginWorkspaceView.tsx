@@ -7,6 +7,8 @@ import { useFeedback } from './ui/feedback-context';
 import { NodeUpdatesCard } from './NodeUpdatesCard';
 import { NodeRustDesk } from './NodeRustDesk';
 import { ProtocolBadge } from './ProtocolBadge';
+import { AmneziaImportPanel } from './AmneziaImportPanel';
+import { ModalShell } from './ui/Modal';
 
 const SubscribersList = React.lazy(() => import('./SubscribersList').then((m) => ({ default: m.SubscribersList })));
 const SubscriptionSettingsView = React.lazy(() => import('./SubscriptionSettingsView').then((m) => ({ default: m.SubscriptionSettingsView })));
@@ -25,6 +27,8 @@ export interface PluginWorkspaceViewProps {
   onSelectSection: (section: PluginSectionId) => void;
   onOpenCatalog: () => void;
   onOpenServer: (serverId: number) => void;
+  onInstallServer?: (server: Server) => void;
+  onEditParams?: (server: Server) => void;
   onSubscriptionUrlChange: (url: string | null) => void;
   onChanged: () => void;
   onAddSubscriber: () => void;
@@ -367,6 +371,8 @@ export const PluginWorkspaceView: React.FC<PluginWorkspaceViewProps> = ({
   onSelectSection,
   onOpenCatalog,
   onOpenServer,
+  onInstallServer,
+  onEditParams,
   onSubscriptionUrlChange,
   onChanged,
   onAddSubscriber,
@@ -375,16 +381,53 @@ export const PluginWorkspaceView: React.FC<PluginWorkspaceViewProps> = ({
   onSubscriberUpdated,
   onSubscriberDeleted,
 }) => {
+  const { toast } = useFeedback();
+  const [amneziaImportOpen, setAmneziaImportOpen] = useState(false);
+  const [busyNodeId, setBusyNodeId] = useState<number | null>(null);
+
   const menu = getPluginMenu(plugin, readOnly);
   const currentSection = menu.some((m) => m.id === activeSection) ? activeSection : (menu[0]?.id ?? 'instances');
 
-  const vlessServers = servers.filter((s) => s.protocol === 'vless');
+  const vlessServers = servers.filter((s) => s.protocol === 'vless' && s.status !== 'uninstalled');
+  const awgServers = servers.filter((s) => s.protocol !== 'vless' && s.status !== 'uninstalled');
+  const uninstalledLocalServers = servers.filter((s) => s.remote_panel_id === null && s.status === 'uninstalled');
   const localServers = servers.filter((s) => s.remote_panel_id === null);
+
+  const handleInstallVlessOn = async (s: Server) => {
+    setBusyNodeId(s.id);
+    try {
+      const updated = s.protocol === 'vless'
+        ? s
+        : await api.updateServer(s.id, { protocol: 'vless', awg_port: 443 });
+      onChanged();
+      onInstallServer?.(updated);
+    } catch (err: any) {
+      toast(err.message, 'error');
+    } finally {
+      setBusyNodeId(null);
+    }
+  };
+
+  const handleScanAwg = async (s: Server) => {
+    setBusyNodeId(s.id);
+    try {
+      const scan = await api.scanServer(s.id);
+      toast(scan.found ? scan.message : 'Существующий контейнер AmneziaWG не найден — можно установить новый.', scan.found ? 'success' : 'info');
+      onChanged();
+    } catch (err: any) {
+      toast(err.message, 'error');
+    } finally {
+      setBusyNodeId(null);
+    }
+  };
 
   const badgeFor = (id: PluginSectionId): number | null => {
     if (id === 'subscribers' && subscribers.length > 0) return subscribers.length;
     if (id === 'bridges' && bridges.length > 0) return bridges.length;
-    if (id === 'nodes' && vlessServers.length > 0) return vlessServers.length;
+    if (id === 'nodes') {
+      const count = plugin.id === 'vless-reality' ? vlessServers.length : awgServers.length;
+      return count > 0 ? count : null;
+    }
     return null;
   };
 
@@ -478,26 +521,115 @@ export const PluginWorkspaceView: React.FC<PluginWorkspaceViewProps> = ({
           <PartnersView servers={servers} publicUrl={publicUrl} onChanged={onChanged} />
         ) : currentSection === 'updates' ? (
           <NodeUpdatesCard onChanged={onChanged} />
+        ) : currentSection === 'nodes' && plugin.id === 'amneziawg' ? (
+          <div className="space-y-4">
+            {!readOnly && (
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="text-xs text-muted">
+                  Устанавливайте AmneziaWG на добавленные в панель серверы или импортируйте готовый сервер из AmneziaVPN.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => setAmneziaImportOpen(true)}
+                  className="inline-flex items-center gap-1.5 bg-soft hover:bg-soft-2 border border-line text-ink text-xs font-medium px-3 py-1.5 rounded-lg transition"
+                >
+                  Импорт из AmneziaVPN (vpn://)
+                </button>
+              </div>
+            )}
+
+            {awgServers.length === 0 && uninstalledLocalServers.length === 0 ? (
+              <div className="bg-card border border-line rounded-2xl p-8 text-center text-xs text-muted">
+                Нет доступных серверов. Добавьте сервер в разделе «Серверы», затем установите на него AmneziaWG здесь.
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4" role="list" aria-label="Ноды AmneziaWG">
+                {awgServers.map((s) => (
+                  <div key={s.id} role="listitem" className="bg-card border border-line rounded-2xl p-4 space-y-3 text-xs">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <button type="button" data-guest-ok onClick={() => onOpenServer(s.id)} className="text-sm font-semibold text-ink hover:underline truncate block">
+                          {s.name}
+                        </button>
+                        <div className="font-mono text-faint mt-0.5 truncate">{s.host}:{s.awg_port}/udp</div>
+                      </div>
+                      <ProtocolBadge protocol={s.protocol} />
+                    </div>
+                    <div className="flex items-center justify-between gap-2 pt-2 border-t border-line/70">
+                      <span className="text-faint font-mono">{s.active_client_count || 0} активн.</span>
+                      <div className="flex items-center gap-2">
+                        {!readOnly && onEditParams && (
+                          <button type="button" onClick={() => onEditParams(s)} className="text-muted hover:text-ink transition">
+                            Параметры
+                          </button>
+                        )}
+                        <button type="button" data-guest-ok onClick={() => onOpenServer(s.id)} className="inline-flex items-center gap-1 text-muted hover:text-ink transition">
+                          <span>Открыть</span>
+                          <ArrowRight className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                ))}
+
+                {!readOnly && uninstalledLocalServers.map((s) => (
+                  <div key={s.id} role="listitem" className="bg-card border border-line border-dashed rounded-2xl p-4 space-y-3 text-xs">
+                    <div className="min-w-0">
+                      <div className="flex items-center justify-between gap-2">
+                        <button type="button" data-guest-ok onClick={() => onOpenServer(s.id)} className="text-sm font-semibold text-ink hover:underline truncate">
+                          {s.name}
+                        </button>
+                        <span className="px-2 py-0.5 rounded-full bg-soft text-faint shrink-0">Без протокола</span>
+                      </div>
+                      <div className="font-mono text-faint mt-0.5 truncate">{s.host}</div>
+                    </div>
+                    <div className="flex items-center gap-2 pt-2 border-t border-line/70">
+                      <button
+                        type="button"
+                        disabled={busyNodeId === s.id}
+                        onClick={() => onInstallServer?.(s)}
+                        className="inline-flex items-center gap-1 bg-brand text-on-accent font-semibold px-3 py-1.5 rounded-lg btn-press disabled:opacity-50"
+                      >
+                        <Play className="w-3 h-3 fill-current" />
+                        <span>Установить AmneziaWG</span>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={busyNodeId === s.id}
+                        onClick={() => void handleScanAwg(s)}
+                        className="bg-soft hover:bg-soft-2 border border-line text-muted hover:text-ink px-2.5 py-1.5 rounded-lg transition disabled:opacity-50"
+                      >
+                        Сканировать
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {amneziaImportOpen && (
+              <ModalShell label="Импорт из AmneziaVPN" onClose={() => setAmneziaImportOpen(false)}>
+                <div className="bg-card border border-line rounded-2xl w-full max-w-lg shadow-pop overflow-hidden">
+                  <AmneziaImportPanel onImported={() => onChanged()} onClose={() => setAmneziaImportOpen(false)} />
+                </div>
+              </ModalShell>
+            )}
+          </div>
         ) : currentSection === 'nodes' && plugin.id === 'vless-reality' ? (
-          vlessServers.length === 0 ? (
+          vlessServers.length === 0 && uninstalledLocalServers.length === 0 ? (
             <div className="bg-card border border-line rounded-2xl p-8 text-center text-xs text-muted">
-              Нод VLESS Reality пока нет. Добавьте сервер с протоколом VLESS в разделе «Серверы».
+              Нет доступных серверов. Добавьте сервер в разделе «Серверы», затем установите на него VLESS Reality здесь.
             </div>
           ) : (
             <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4" role="list" aria-label="Ноды VLESS">
               {vlessServers.map((s) => (
-                <button
-                  key={s.id}
-                  type="button"
-                  role="listitem"
-                  data-guest-ok
-                  onClick={() => onOpenServer(s.id)}
-                  className="group text-left bg-card border border-line hover:border-muted/50 rounded-2xl p-4 space-y-3 transition cursor-pointer"
-                >
+                <div key={s.id} role="listitem" className="bg-card border border-line rounded-2xl p-4 space-y-3 text-xs">
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">
-                      <div className="text-sm font-semibold text-ink truncate">{s.name}</div>
-                      <div className="text-xs font-mono text-faint mt-0.5 truncate">{s.host}:{s.awg_port}</div>
+                      <button type="button" data-guest-ok onClick={() => onOpenServer(s.id)} className="text-sm font-semibold text-ink hover:underline truncate block">
+                        {s.name}
+                      </button>
+                      <div className="text-xs font-mono text-faint mt-0.5 truncate">{s.host}:{s.awg_port}/tcp</div>
                     </div>
                     <ProtocolBadge protocol={s.protocol} />
                   </div>
@@ -515,12 +647,44 @@ export const PluginWorkspaceView: React.FC<PluginWorkspaceViewProps> = ({
                   </div>
                   <div className="pt-2 border-t border-line/70 flex items-center justify-between text-xs">
                     <span className="text-faint font-mono">{s.active_client_count || 0} активн.</span>
-                    <span className="inline-flex items-center gap-1 text-muted group-hover:text-ink transition">
-                      <span>Открыть сервер</span>
-                      <ArrowRight className="w-3.5 h-3.5" />
-                    </span>
+                    <div className="flex items-center gap-2">
+                      {!readOnly && onEditParams && (
+                        <button type="button" onClick={() => onEditParams(s)} className="text-muted hover:text-ink transition">
+                          Параметры
+                        </button>
+                      )}
+                      <button type="button" data-guest-ok onClick={() => onOpenServer(s.id)} className="inline-flex items-center gap-1 text-muted hover:text-ink transition">
+                        <span>Открыть</span>
+                        <ArrowRight className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
                   </div>
-                </button>
+                </div>
+              ))}
+
+              {!readOnly && uninstalledLocalServers.map((s) => (
+                <div key={s.id} role="listitem" className="bg-card border border-line border-dashed rounded-2xl p-4 space-y-3 text-xs">
+                  <div className="min-w-0">
+                    <div className="flex items-center justify-between gap-2">
+                      <button type="button" data-guest-ok onClick={() => onOpenServer(s.id)} className="text-sm font-semibold text-ink hover:underline truncate">
+                        {s.name}
+                      </button>
+                      <span className="px-2 py-0.5 rounded-full bg-soft text-faint shrink-0">Без протокола</span>
+                    </div>
+                    <div className="font-mono text-faint mt-0.5 truncate">{s.host}</div>
+                  </div>
+                  <div className="pt-2 border-t border-line/70">
+                    <button
+                      type="button"
+                      disabled={busyNodeId === s.id}
+                      onClick={() => void handleInstallVlessOn(s)}
+                      className="inline-flex items-center gap-1 bg-brand text-on-accent font-semibold px-3 py-1.5 rounded-lg btn-press disabled:opacity-50"
+                    >
+                      <Play className="w-3 h-3 fill-current" />
+                      <span>{busyNodeId === s.id ? 'Подготовка…' : 'Установить VLESS Reality'}</span>
+                    </button>
+                  </div>
+                </div>
               ))}
             </div>
           )

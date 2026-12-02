@@ -75,7 +75,7 @@ describe('Navbar: разделение ядра панели и меню пла�
     // Установленный плагин находится в отдельном блоке «Плагины»
     const pluginsBox = within(drawer).getByLabelText('Плагины (меню)');
     fireEvent.click(within(pluginsBox).getByRole('button', { name: 'AmneziaWG' }));
-    expect(props.onSelectPlugin).toHaveBeenCalledWith('amneziawg', 'subscribers');
+    expect(props.onSelectPlugin).toHaveBeenCalledWith('amneziawg', 'nodes');
     expect(screen.queryByRole('dialog')).toBeNull();
 
     // Сводка панели и учётная запись тоже в меню
@@ -180,6 +180,7 @@ describe('Navbar: разделение ядра панели и меню пла�
 
     const submenu = screen.getByLabelText('Подменю плагина AmneziaWG');
     expect(within(submenu).getAllByRole('button').map((b) => b.textContent)).toEqual([
+      'Ноды AmneziaWG',
       'Пользователи и подписки',
       'Оформление подписки',
       'Мосты',

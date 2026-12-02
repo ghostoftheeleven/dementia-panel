@@ -1,8 +1,7 @@
 import React, { useState } from 'react';
 import { X, Server, Key, Lock, Shield } from 'lucide-react';
 import { api } from '../api';
-import { AmneziaImportPanel } from './AmneziaImportPanel';
-import type { NodeProtocol, Server as ServerType, ServerUpdate } from '../types';
+import type { Server as ServerType, ServerUpdate } from '../types';
 import { useFeedback } from './ui/feedback-context';
 import { ModalShell } from './ui/Modal';
 
@@ -13,8 +12,6 @@ interface AddServerModalProps {
   /** Если задан — окно работает в режиме редактирования */
   editingServer?: ServerType | null;
   onServerUpdated?: (server: ServerType) => void;
-  /** Серверы импортированы из AmneziaVPN — список нужно перезагрузить */
-  onImported?: () => void;
 }
 
 export const AddServerModal: React.FC<AddServerModalProps> = ({
@@ -23,11 +20,8 @@ export const AddServerModal: React.FC<AddServerModalProps> = ({
   onServerAdded,
   editingServer = null,
   onServerUpdated,
-  onImported,
 }) => {
   const { confirm } = useFeedback();
-  const [mode, setMode] = useState<'manual' | 'amnezia'>('manual');
-  const [protocol, setProtocol] = useState<NodeProtocol>('awg');
   const [name, setName] = useState('');
   const [host, setHost] = useState('');
   const [sshPort, setSshPort] = useState('22');
@@ -41,19 +35,16 @@ export const AddServerModal: React.FC<AddServerModalProps> = ({
   const [error, setError] = useState<string | null>(null);
   const [resetHostKey, setResetHostKey] = useState(false);
 
-  const vless = protocol === 'vless';
   const editing = Boolean(editingServer);
+  const vless = editingServer?.protocol === 'vless';
+  const hasDeployedVpn = Boolean(editingServer && editingServer.status !== 'uninstalled');
   const hasClients = (editingServer?.client_count || 0) > 0;
 
-  // Заполнение формы при каждом открытии (без устаревших значений от прошлого раза). Сброс — во время рендера при смене
-  // «ключа открытия», а не в эффекте: форма не мигает прежними значениями, а фоновое обновление списка серверов (новый объект
-  // editingServer с тем же id) не затирает ввод пользователя
   const openKey = isOpen ? `open:${editingServer?.id ?? 'new'}` : 'closed';
   const [filledFor, setFilledFor] = useState('closed');
   if (filledFor !== openKey) {
     setFilledFor(openKey);
     if (isOpen) {
-      setProtocol(editingServer?.protocol ?? 'awg');
       setName(editingServer?.name ?? '');
       setHost(editingServer?.host ?? '');
       setSshPort(String(editingServer?.ssh_port ?? 22));
@@ -65,7 +56,6 @@ export const AddServerModal: React.FC<AddServerModalProps> = ({
       setSubnet(editingServer?.subnet ?? '10.8.0.1/24');
       setResetHostKey(false);
       setError(null);
-      setMode('manual');
     }
   }
 
@@ -85,10 +75,8 @@ export const AddServerModal: React.FC<AddServerModalProps> = ({
           host,
           ssh_port: parseInt(sshPort, 10),
           ssh_user: sshUser,
-          awg_port: parseInt(awgPort, 10),
-          ...(!vless && { subnet }),
+          ...(hasDeployedVpn ? { awg_port: parseInt(awgPort, 10), ...(!vless && { subnet }) } : {}),
         };
-        // Пустое поле — оставить текущий секрет; смена способа требует нового значения
         const secret = authType === 'password' ? sshPassword : sshKey;
         if (secret || authType !== currentAuth) {
           update.auth_type = authType;
@@ -96,7 +84,7 @@ export const AddServerModal: React.FC<AddServerModalProps> = ({
           else update.ssh_key = sshKey;
         }
         if (resetHostKey) update.reset_host_key = true;
-        if (update.awg_port !== editingServer.awg_port && editingServer.status !== 'uninstalled') {
+        if (hasDeployedVpn && update.awg_port !== editingServer.awg_port) {
           if (!(await confirm(`Смена порта пересоздаст контейнер ${vless ? 'Xray' : 'AmneziaWG'} на сервере, а клиентам потребуется обновить конфигурацию. Продолжить?`))) {
             setLoading(false);
             return;
@@ -115,15 +103,12 @@ export const AddServerModal: React.FC<AddServerModalProps> = ({
         ssh_user: sshUser,
         ssh_password: authType === 'password' ? sshPassword : undefined,
         ssh_key: authType === 'key' ? sshKey : undefined,
-        protocol,
-        awg_port: parseInt(awgPort, 10) || (vless ? 443 : 51820),
-        ...(!vless && { subnet }),
       });
 
       onServerAdded(server);
       onClose();
     } catch (err: any) {
-      setError(err.message || 'Ошибка создания сервера');
+      setError(err.message || 'Ошибка сохранения сервера');
     } finally {
       setLoading(false);
     }
@@ -132,7 +117,6 @@ export const AddServerModal: React.FC<AddServerModalProps> = ({
   return (
     <ModalShell label="Сервер" onClose={onClose}>
       <div className="bg-card border border-line rounded-2xl w-full max-w-lg shadow-pop overflow-hidden flex flex-col max-h-[90vh]">
-        {/* Header */}
         <div className="flex items-center justify-between px-6 py-4 border-b border-line bg-card">
           <div className="flex items-center gap-2">
             <Server className="w-5 h-5 text-ok" />
@@ -147,46 +131,6 @@ export const AddServerModal: React.FC<AddServerModalProps> = ({
           </button>
         </div>
 
-        {!editing && (
-          <label className="block px-6 pt-4 text-xs font-medium text-muted">
-            Протокол
-            <select
-              value={protocol}
-              onChange={(e) => {
-                const next = e.target.value as NodeProtocol;
-                setProtocol(next);
-                setAwgPort(next === 'vless' ? '443' : '51820');
-                setMode('manual');
-              }}
-              className="mt-1 w-full bg-paper border border-line rounded-lg px-3 py-2 text-sm text-ink"
-            >
-              <option value="awg">AmneziaWG</option>
-              <option value="vless">VLESS Reality</option>
-            </select>
-          </label>
-        )}
-
-        {/* Form */}
-        {!editing && !vless && (
-          <div className="px-6 pt-4">
-            <div className="grid grid-cols-2 gap-2 p-1 bg-paper border border-line rounded-xl">
-              {(['manual', 'amnezia'] as const).map((m) => (
-                <button
-                  key={m}
-                  type="button"
-                  onClick={() => setMode(m)}
-                  className={`py-1.5 text-xs font-medium rounded-lg transition ${mode === m ? 'bg-soft text-ink' : 'text-muted hover:text-ink'}`}
-                >
-                  {m === 'manual' ? 'Вручную (SSH)' : 'Из AmneziaVPN (ключ)'}
-                </button>
-              ))}
-            </div>
-          </div>
-        )}
-
-        {!editing && mode === 'amnezia' ? (
-          <AmneziaImportPanel onImported={() => onImported?.()} onClose={onClose} />
-        ) : (
         <form onSubmit={handleSubmit} className="p-6 space-y-4 overflow-y-auto">
           {error && (
             <div className="p-3 bg-bad-soft border border-line rounded-xl text-bad text-sm">
@@ -247,7 +191,6 @@ export const AddServerModal: React.FC<AddServerModalProps> = ({
             />
           </div>
 
-          {/* Auth Type Tabs */}
           <div>
             <label className="block text-xs font-medium text-muted mb-1.5">
               Аутентификация SSH
@@ -298,56 +241,58 @@ export const AddServerModal: React.FC<AddServerModalProps> = ({
             )}
           </div>
 
-          {/* AmneziaWG Network Settings */}
-          <div className="pt-2 border-t border-line">
-            <div className="flex items-center gap-1.5 text-xs font-medium text-ok mb-2">
-              <Shield className="w-3.5 h-3.5" />
-              <span>{vless ? 'Параметры VLESS Reality' : 'Параметры AmneziaWG'}</span>
-            </div>
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label htmlFor="server-vpn-port" className="block text-xs font-medium text-muted mb-1">
-                  {vless ? 'Порт (TCP)' : 'Порт протокола (UDP)'}
-                </label>
-                <input
-                  type="number"
-                  id="server-vpn-port"
-                  min={vless ? 1 : undefined}
-                  max={vless ? 65535 : undefined}
-                  required={vless}
-                  value={awgPort}
-                  onChange={(e) => setAwgPort(e.target.value)}
-                  className="w-full bg-paper border border-line rounded-xl px-3.5 py-2 text-ink focus:outline-none focus:border-brand transition text-sm"
-                />
+          {!editing && (
+            <p className="text-xs text-muted bg-paper border border-line rounded-xl px-3.5 py-2.5">
+              Сервер добавляется в панель как чистый Linux-хост с базовым мониторингом (ЦП, ОЗУ, диск). Установка AmneziaWG, VLESS Reality, RustDesk и других сервисов выполняется в меню нужного плагина.
+            </p>
+          )}
+
+          {sshUser !== 'root' && (
+            <p className="text-xs text-warn">
+              * Для пользователя, отличного от root, нужен sudo без пароля (NOPASSWD).
+            </p>
+          )}
+
+          {editing && hasDeployedVpn && (
+            <div className="pt-2 border-t border-line">
+              <div className="flex items-center gap-1.5 text-xs font-medium text-ok mb-2">
+                <Shield className="w-3.5 h-3.5" />
+                <span>{vless ? 'Параметры VLESS Reality' : 'Параметры AmneziaWG'}</span>
               </div>
-              {!vless && (
+              <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-xs font-medium text-muted mb-1">
-                    Подсеть клиентов
+                  <label htmlFor="server-vpn-port" className="block text-xs font-medium text-muted mb-1">
+                    {vless ? 'Порт (TCP)' : 'Порт протокола (UDP)'}
                   </label>
                   <input
-                    type="text"
-                    value={subnet}
-                    disabled={editing && hasClients}
-                    title={editing && hasClients ? 'Подсеть нельзя менять, пока на сервере есть клиенты' : undefined}
-                    onChange={(e) => setSubnet(e.target.value)}
+                    type="number"
+                    id="server-vpn-port"
+                    min={vless ? 1 : undefined}
+                    max={vless ? 65535 : undefined}
+                    required={vless}
+                    value={awgPort}
+                    onChange={(e) => setAwgPort(e.target.value)}
                     className="w-full bg-paper border border-line rounded-xl px-3.5 py-2 text-ink focus:outline-none focus:border-brand transition text-sm"
                   />
                 </div>
-              )}
+                {!vless && (
+                  <div>
+                    <label className="block text-xs font-medium text-muted mb-1">
+                      Подсеть клиентов
+                    </label>
+                    <input
+                      type="text"
+                      value={subnet}
+                      disabled={hasClients}
+                      title={hasClients ? 'Подсеть нельзя менять, пока на сервере есть клиенты' : undefined}
+                      onChange={(e) => setSubnet(e.target.value)}
+                      className="w-full bg-paper border border-line rounded-xl px-3.5 py-2 text-ink focus:outline-none focus:border-brand transition text-sm"
+                    />
+                  </div>
+                )}
+              </div>
             </div>
-            {vless && <p className="text-xs text-muted mt-2">TCP-порт должен быть свободен на сервере.</p>}
-            {!vless && !editing && (
-              <p className="text-xs text-faint mt-2">
-                * Заголовки обфускации (H1-H4, Jc, S1, S2) будут сгенерированы автоматически случайным образом.
-              </p>
-            )}
-            {sshUser !== 'root' && (
-              <p className="text-xs text-warn mt-2">
-                * Для пользователя, отличного от root, нужен sudo без пароля (NOPASSWD).
-              </p>
-            )}
-          </div>
+          )}
 
           {editing && editingServer?.host_key && (
             <label className="flex items-start gap-2 text-xs text-muted cursor-pointer">
@@ -363,7 +308,7 @@ export const AddServerModal: React.FC<AddServerModalProps> = ({
               </span>
             </label>
           )}
-          {/* Submit */}
+
           <div className="flex items-center justify-end gap-3 pt-4">
             <button
               type="button"
@@ -381,7 +326,6 @@ export const AddServerModal: React.FC<AddServerModalProps> = ({
             </button>
           </div>
         </form>
-        )}
       </div>
     </ModalShell>
   );

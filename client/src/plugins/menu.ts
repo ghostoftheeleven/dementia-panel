@@ -33,6 +33,7 @@ export interface PluginMenuItem {
 
 const BUILTIN_MENUS: Record<string, PluginMenuItem[]> = {
   amneziawg: [
+    { id: 'nodes', label: 'Ноды AmneziaWG', icon: ServerIcon, guestAllowed: true },
     { id: 'subscribers', label: 'Пользователи и подписки', icon: Users, guestAllowed: true },
     { id: 'subscription', label: 'Оформление подписки', icon: Palette, guestAllowed: false },
     { id: 'bridges', label: 'Мосты', icon: Waypoints, guestAllowed: true },
@@ -40,9 +41,9 @@ const BUILTIN_MENUS: Record<string, PluginMenuItem[]> = {
     { id: 'updates', label: 'Обновления образов', icon: RefreshCw, guestAllowed: false },
   ],
   'vless-reality': [
+    { id: 'nodes', label: 'Ноды VLESS', icon: ServerIcon, guestAllowed: true },
     { id: 'subscribers', label: 'Пользователи и подписки', icon: Users, guestAllowed: true },
     { id: 'subscription', label: 'Оформление подписки', icon: Palette, guestAllowed: false },
-    { id: 'nodes', label: 'Ноды VLESS', icon: ServerIcon, guestAllowed: true },
   ],
   rustdesk: [
     { id: 'instances', label: 'Серверы RustDesk', icon: Monitor, guestAllowed: true },

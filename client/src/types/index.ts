@@ -290,6 +290,7 @@ export interface ServerUpdate extends Pick<Server,
   host?: string;
   ssh_port?: number;
   ssh_user?: string;
+  protocol?: NodeProtocol;
   auth_type?: 'password' | 'key';
   ssh_password?: string;
   ssh_key?: string;
@@ -693,6 +694,7 @@ export interface BridgeInput {
   host?: string;
   ssh_port?: number;
   ssh_user?: string;
+  protocol?: NodeProtocol;
   ssh_password?: string;
   ssh_key?: string;
   country?: string;

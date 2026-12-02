@@ -41,7 +41,7 @@ async function resolveSession(): Promise<Session> {
 }
 
 export const App: React.FC = () => {
-  const { toast, alert: showAlert } = useFeedback();
+  const { toast } = useFeedback();
   const [user, setUser] = useState<AdminUser | null>(null);
   const [authChecking, setAuthChecking] = useState(true);
   // Сессия есть, но сервер недоступен (сеть, перезапуск панели): не показываем форму входа и не стираем токен
@@ -141,32 +141,11 @@ export const App: React.FC = () => {
     setActiveTab('plugin');
   };
 
-  // Перед установкой сервер сканируется: если AmneziaWG уже стоит (панели или приложения Amnezia),
-  // он подключается без переустановки
-  const handleServerAdded = async (newServer: Server) => {
+  // Новая нода добавляется в панель как чистый сервер с базовым мониторингом; установка протоколов и сервисов — через меню плагинов
+  const handleServerAdded = (newServer: Server) => {
     setServers((prev) => [newServer, ...prev]);
     setSelectedServerId(newServer.id);
-    if (newServer.protocol === 'vless') {
-      setInstallModalServer(newServer);
-      return;
-    }
-    try {
-      const scan = await api.scanServer(newServer.id);
-      if (scan.found) {
-        handleServerUpdated(scan.server);
-        loadData();
-        const amneziaNote =
-          scan.adopted?.managedBy === 'amnezia'
-            ? '\n\nЭто контейнер приложения Amnezia: не меняйте клиентов этого сервера в приложении Amnezia — панель перезапишет конфигурацию.'
-            : '';
-        await showAlert(scan.message + amneziaNote, 'Нода подключена');
-        return;
-      }
-    } catch (err: any) {
-      await showAlert(`Не удалось просканировать сервер: ${err.message}\n\nПроверьте SSH-доступ («Тест SSH») и запустите установку вручную.`, 'Сканирование не удалось');
-      return;
-    }
-    setInstallModalServer(newServer);
+    toast(`Сервер «${newServer.name}» добавлен. Установить протоколы и сервисы можно через меню плагинов.`, 'success');
   };
 
   const handleShowQr = async (clientId: number) => {
@@ -339,6 +318,8 @@ export const App: React.FC = () => {
                 setSelectedServerId(id);
                 setActiveTab('servers');
               }}
+              onInstallServer={(s) => setInstallModalServer(s)}
+              onEditParams={(s) => setParamsModalServer(s)}
               onSubscriptionUrlChange={setSubscriptionUrl}
               onChanged={loadData}
               onAddSubscriber={() => {
@@ -478,7 +459,6 @@ export const App: React.FC = () => {
         }}
         onServerAdded={handleServerAdded}
         onServerUpdated={handleServerUpdated}
-        onImported={loadData}
       />
 
       <InstallLogsModal

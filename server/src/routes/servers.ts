@@ -444,8 +444,36 @@ serversRouter.put('/:id', asyncHandler(async (req, res) => {
   const server = getLocalServerOr404(id);
   const body = req.body ?? {};
   const updates: Record<string, unknown> = {};
-  const protocol = nodeProtocol(server);
-  if (body.protocol !== undefined && body.protocol !== protocol) throw new HttpError(400, 'Нельзя изменить протокол ноды');
+  let protocol = nodeProtocol(server);
+  if (body.protocol !== undefined && body.protocol !== protocol) {
+    const clientCount = (db.prepare('SELECT COUNT(*) as c FROM clients WHERE server_id = ?').get(id) as { c: number }).c;
+    if (server.status !== 'uninstalled' || clientCount > 0 || !NODE_PROTOCOLS.includes(body.protocol)) {
+      throw new HttpError(400, 'Нельзя изменить протокол ноды');
+    }
+    protocol = body.protocol as NodeProtocol;
+    updates.protocol = protocol;
+    if (protocol === 'vless') {
+      const kp = AwgService.generateKeyPair();
+      const vp = generateVlessParams();
+      updates.server_public_key = kp.publicKey;
+      updates.server_private_key = kp.privateKey;
+      updates.preshared_key = null;
+      updates.subnet = '';
+      updates.awg_port = validateNodePort(body.awg_port ?? DEFAULT_VLESS_PORT, 'vless');
+      updates.container_name = XRAY_CONTAINER;
+      updates.conf_path = XRAY_CONF_PATH;
+      Object.assign(updates, vlessParamsToColumns(vp));
+    } else {
+      const kp = AwgService.generateKeyPair();
+      const ap = AwgService.generateRandomParams();
+      updates.server_public_key = kp.publicKey;
+      updates.server_private_key = kp.privateKey;
+      updates.preshared_key = AwgService.generatePresharedKey();
+      updates.subnet = validateSubnet(body.subnet ?? '10.8.0.1/24');
+      updates.awg_port = validateNodePort(body.awg_port ?? 51820, 'awg');
+      Object.assign(updates, paramsToColumns(ap));
+    }
+  }
   if (protocol === 'vless') {
     // Подсеть у VLESS не используется: форма может прислать прежнее (пустое) значение — его просто не трогаем
     if (body.subnet !== undefined && body.subnet !== '' && body.subnet !== server.subnet) {

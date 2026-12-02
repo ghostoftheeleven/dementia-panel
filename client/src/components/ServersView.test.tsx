@@ -206,10 +206,7 @@ describe('VLESS Reality', () => {
     xray_flow: 'xtls-rprx-vision', xray_fingerprint: 'chrome',
   });
 
-  it.each([
-    { protocol: 'awg', port: 51820, label: 'Порт протокола (UDP)' },
-    { protocol: 'vless', port: 443, label: 'Порт (TCP)' },
-  ])('передаёт протокол $protocol при создании ноды', async ({ protocol, port, label }) => {
+  it('добавляет чистый SSH-сервер без выбора протокола и параметров AmneziaWG/VLESS', async () => {
     vi.mocked(api.createServer).mockClear().mockResolvedValueOnce(node);
     const onServerAdded = vi.fn();
     render(
@@ -217,17 +214,20 @@ describe('VLESS Reality', () => {
         <AddServerModal isOpen onClose={vi.fn()} onServerAdded={onServerAdded} />
       </FeedbackProvider>,
     );
-    fireEvent.change(screen.getByLabelText('Протокол'), { target: { value: protocol } });
-    expect(screen.getByLabelText(label)).toHaveValue(port);
-    if (protocol === 'vless') {
-      expect(screen.queryByText('Подсеть клиентов')).not.toBeInTheDocument();
-      expect(screen.queryByRole('button', { name: /Из AmneziaVPN/ })).not.toBeInTheDocument();
-    }
+    expect(screen.queryByLabelText('Протокол')).not.toBeInTheDocument();
+    expect(screen.queryByText('Подсеть клиентов')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Из AmneziaVPN/ })).not.toBeInTheDocument();
+
     fireEvent.change(screen.getByPlaceholderText('например: Frankfurt-01'), { target: { value: 'node' } });
     fireEvent.change(screen.getByPlaceholderText('194.87.12.34'), { target: { value: '203.0.113.10' } });
     fireEvent.click(screen.getByRole('button', { name: 'Сохранить сервер' }));
-    expect(api.createServer).toHaveBeenCalledWith(expect.objectContaining({ protocol, awg_port: port }));
-    expect(vi.mocked(api.createServer).mock.lastCall?.[0].subnet).toBe(protocol === 'awg' ? '10.8.0.1/24' : undefined);
+    expect(api.createServer).toHaveBeenCalledWith(expect.objectContaining({
+      name: 'node',
+      host: '203.0.113.10',
+      ssh_port: 22,
+      ssh_user: 'root',
+    }));
+    expect(vi.mocked(api.createServer).mock.lastCall?.[0]).not.toHaveProperty('protocol');
     await waitFor(() => expect(onServerAdded).toHaveBeenCalledWith(node));
   });
 
