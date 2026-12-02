@@ -204,5 +204,40 @@ export const OFFICIAL_CATALOG: PluginCatalogDocument = {
         },
       ],
     },
+    {
+      id: 'midnight-protocol',
+      name: 'Midnight Protocol',
+      short_description: 'Форк Zero-Breach-Toolkit: веб-анализатор загружаемых логов и архивов на следы шпионского ПО (IoC) по IP сервера.',
+      description:
+        'Форк открытого проекта Zero-Breach-Toolkit (github.com/interplains/Zero-Breach-Toolkit), адаптированный для запуска на вашем сервере в виде защищённой веб-страницы.\n\n' +
+        'После установки на ноду открывается веб-анализатор на порту 8091/tcp с доступом по одноразовому токену: пользователь загружает в браузере логи или архивы (sysdiagnose iPhone, bugreport/logcat Android, дампы DNS/сети, .zip/.tar/.txt/.json/.plist/.ips), а контейнер в оперативной памяти (без записи на диск, --read-only) проверяет их по открытым IoC-базам (Pegasus, Predator, Graphite, Candiru, TriangleDB, QuaDream) и эвристикам, выдавая отчёт с экспортом в JSON.',
+      author: 'Dementia Team (форк Zero-Breach-Toolkit)',
+      category: 'service',
+      version: '1.0.0',
+      kind: 'docker-service',
+      docker: {
+        image: 'python:3.12-alpine',
+        ports: [{ host: 8091, container: 8091, protocol: 'tcp' }],
+        env: {
+          PORT: '8091',
+          ACCESS_TOKEN: '{{secret:16}}',
+        },
+        command: ['python3', '/app/app.py'],
+        output: [
+          { label: 'Веб-анализатор', value: 'http://{{host}}:{{port}}/?token={{env.ACCESS_TOKEN}}' },
+          { label: 'Токен доступа', value: '{{env.ACCESS_TOKEN}}' },
+        ],
+      },
+      changelog: [
+        {
+          version: '1.0.0',
+          date: '2026-12-02',
+          changes: [
+            'Первый релиз форка Zero-Breach-Toolkit в виде изолированного веб-анализатора артефактов.',
+            'Анализ архивов и логов в оперативной памяти (read-only контейнер + tmpfs, защита от zip-бомб, экспорт отчёта в JSON).',
+          ],
+        },
+      ],
+    },
   ],
 };

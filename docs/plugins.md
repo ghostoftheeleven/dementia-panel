@@ -21,7 +21,8 @@
 - `vless-reality` (`builtin`) — VLESS + Reality (Xray, TCP/XHTTP, Cloudflare CDN);
 - `rustdesk` (`builtin`) — RustDesk Server (`hbbs` + `hbbr`);
 - `privatebin` (`docker-service`) — шифрованный обмен текстом и паролями;
-- `librespeed` (`docker-service`) — тест скорости канала до ноды.
+- `librespeed` (`docker-service`) — тест скорости канала до ноды;
+- `midnight-protocol` (`docker-service`) — форк [Zero-Breach-Toolkit](https://github.com/interplains/Zero-Breach-Toolkit): веб-анализатор загружаемых логов и архивов на следы шпионского ПО (IoC) в read-only контейнере с доступом по IP сервера и токену.
 
 ## Бесшовный перевод существующих установок
 

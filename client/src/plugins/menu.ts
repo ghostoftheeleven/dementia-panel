@@ -5,6 +5,7 @@ import {
   Palette,
   Puzzle,
   RefreshCw,
+  ScanSearch,
   Server as ServerIcon,
   Shield,
   Users,
@@ -68,6 +69,7 @@ export function getPluginIcon(plugin: Pick<CatalogPluginItem, 'id' | 'kind'>): L
   if (plugin.id === 'amneziawg') return Shield;
   if (plugin.id === 'vless-reality') return Zap;
   if (plugin.id === 'rustdesk') return Monitor;
+  if (plugin.id === 'midnight-protocol') return ScanSearch;
   if (plugin.kind === 'docker-service') return Box;
   return Puzzle;
 }

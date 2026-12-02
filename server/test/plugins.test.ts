@@ -166,4 +166,38 @@ describe('Система плагинов и сторонние репозито
       }),
     ).toThrow(/встроенный плагин/);
   });
+
+  it('разворачивает официальный плагин Midnight Protocol с загрузкой скрипта, read-only контейнером и очисткой при удалении', async () => {
+    const inst = await admin.api('/api/plugins/midnight-protocol/install', 'POST');
+    expect(inst.status).toBe(200);
+    expect(inst.body.name).toBe('Midnight Protocol');
+
+    const srv = await admin.api('/api/servers', 'POST', {
+      name: 'mp-node',
+      host: '198.51.100.88',
+      ssh_user: 'root',
+      ssh_password: 'secret',
+    });
+    expect(srv.status).toBe(201);
+
+    const ssh = stubSsh(() => ({ stdout: 'ok\n' }));
+    const runRes = await admin.api(`/api/servers/${srv.body.id}/plugins/midnight-protocol`, 'POST');
+    expect(runRes.status).toBe(200);
+    expect(runRes.body.status).toBe('running');
+    expect(runRes.body.outputs[0].label).toBe('Веб-анализатор');
+    expect(runRes.body.outputs[0].value).toMatch(/^http:\/\/198\.51\.100\.88:8091\/\?token=[0-9a-f]{16}$/);
+    expect(runRes.body.outputs[1].label).toBe('Токен доступа');
+
+    // Первый SSH-вызов — загрузка midnight-protocol.py через stdin, второй — docker run с --read-only и --tmpfs
+    expect(ssh.calls[0].command).toContain('/opt/dementia-plugins/midnight-protocol/app.py');
+    expect(ssh.calls[0].input).toContain('Midnight Protocol');
+    expect(ssh.calls[1].command).toContain('--read-only');
+    expect(ssh.calls[1].command).toContain('--tmpfs /tmp:rw,noexec,nosuid,size=128m');
+    expect(ssh.calls[1].command).toContain('python:3.12-alpine');
+
+    const rmRes = await admin.api(`/api/servers/${srv.body.id}/plugins/midnight-protocol`, 'DELETE');
+    expect(rmRes.status).toBe(200);
+    expect(ssh.calls[2].command).toContain('rm -rf');
+    expect(ssh.calls[2].command).toContain('/opt/dementia-plugins/midnight-protocol');
+  });
 });

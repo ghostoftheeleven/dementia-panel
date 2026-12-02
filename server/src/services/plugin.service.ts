@@ -1,4 +1,7 @@
 import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { db } from '../db/index.js';
 import type { ServerRow } from '../db/types.js';
 import {
@@ -295,6 +298,18 @@ function resolveEnv(specEnv: Record<string, string> | undefined, host: string, p
   }
   return resolved;
 }
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+
+/** Встроенные скрипты официальных docker-service плагинов, разворачиваемые на ноду по SSH через stdin */
+const BUNDLED_PLUGIN_SCRIPTS: Record<string, { scriptFile: string; hostDir: string; containerPath: string; readOnly?: boolean }> = {
+  'midnight-protocol': {
+    scriptFile: 'midnight-protocol.py',
+    hostDir: '/opt/dementia-plugins/midnight-protocol',
+    containerPath: '/app/app.py',
+    readOnly: true,
+  },
+};
 
 function containerNameFor(pluginId: string): string {
   return `dementia-plg-${pluginId.replace(/[^a-z0-9-]/g, '-')}`;
@@ -616,6 +631,7 @@ export class PluginService {
     const container = containerNameFor(plugin.id);
     const primaryPort = String(spec.ports?.[0]?.host ?? '');
     const env = resolveEnv(spec.env, server.host, primaryPort);
+    const bundled = BUNDLED_PLUGIN_SCRIPTS[plugin.id];
 
     const runArgs: string[] = [
       'docker run -d --restart unless-stopped',
@@ -623,6 +639,9 @@ export class PluginService {
       `--label ${shellQuote('dementia.managed=1')}`,
       `--label ${shellQuote(`dementia.plugin=${plugin.id}`)}`,
     ];
+    if (bundled?.readOnly) {
+      runArgs.push('--read-only', '--tmpfs /tmp:rw,noexec,nosuid,size=128m');
+    }
     if (spec.network_mode === 'host') {
       runArgs.push('--network host');
     } else {
@@ -633,6 +652,9 @@ export class PluginService {
     }
     for (const [k, v] of Object.entries(env)) {
       runArgs.push(`-e ${shellQuote(`${k}=${v}`)}`);
+    }
+    if (bundled) {
+      runArgs.push(`-v ${shellQuote(`${bundled.hostDir}/app.py:${bundled.containerPath}:ro`)}`);
     }
     for (const vol of spec.volumes ?? []) {
       runArgs.push(`-v ${shellQuote(vol)}`);
@@ -646,6 +668,15 @@ export class PluginService {
     const sudo = SshService.sudo(credentials);
 
     await runExclusive(serverId, async () => {
+      if (bundled) {
+        const scriptContent = fs.readFileSync(path.resolve(__dirname, '../scripts', bundled.scriptFile), 'utf8');
+        const uploadCmd = `${sudo}mkdir -p ${shellQuote(bundled.hostDir)} && ${sudo}tee ${shellQuote(`${bundled.hostDir}/app.py`)} >/dev/null && ${sudo}chmod 644 ${shellQuote(`${bundled.hostDir}/app.py`)}`;
+        const up = await SshService.executeCommand(credentials, uploadCmd, { input: scriptContent, timeoutMs: 30_000 });
+        if (up.code !== 0) {
+          const errText = up.stderr.trim() || `код ${up.code}`;
+          throw new HttpError(502, `Не удалось загрузить скрипт «${plugin.name}»: ${errText}`);
+        }
+      }
       const cmd = [
         `${sudo}docker rm -f ${shellQuote(container)} >/dev/null 2>&1 || true`,
         `${sudo}${runArgs.join(' ')}`,
@@ -711,11 +742,15 @@ export class PluginService {
     if (server.remote_panel_id) throw new HttpError(400, 'Это нода партнёра');
 
     const container = containerNameFor(pluginId);
+    const bundled = BUNDLED_PLUGIN_SCRIPTS[pluginId];
     const credentials = ProvisionService.getCredentials(server);
     const sudo = SshService.sudo(credentials);
 
     await runExclusive(serverId, async () => {
-      await SshService.executeCommand(credentials, `${sudo}docker rm -f ${shellQuote(container)} >/dev/null 2>&1 || true`, { timeoutMs: 30_000 });
+      const cleanup = bundled
+        ? `${sudo}docker rm -f ${shellQuote(container)} >/dev/null 2>&1 || true; ${sudo}rm -rf ${shellQuote(bundled.hostDir)}`
+        : `${sudo}docker rm -f ${shellQuote(container)} >/dev/null 2>&1 || true`;
+      await SshService.executeCommand(credentials, cleanup, { timeoutMs: 30_000 });
       db.prepare('DELETE FROM server_plugin_instances WHERE server_id = ? AND plugin_id = ?').run(serverId, pluginId);
     });
 
