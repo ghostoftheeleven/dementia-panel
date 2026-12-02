@@ -183,10 +183,22 @@ export function buildClashConfig(entries: ClashEntry[], dns: string[], mtu: numb
   );
 }
 
+/** Названия доп. параметров AWG 3.x в AwgOptions (`hiddify-sing-box` option/awg.go) */
+const SINGBOX_EXTRA_KEYS: Record<string, string> = {
+  ContentPaddingAddition: 'content_padding_addition',
+  RekeyAfterTime: 'rekey_after_time',
+  RekeyTimeout: 'rekey_timeout',
+  RejectAfterTime: 'reject_after_time',
+  KeepaliveTimeout: 'keepalive_timeout',
+  MaxHandshakeAttempts: 'max_handshake_attempts',
+  RandomTrailers: 'random_trailers',
+  DisableCookies: 'disable_cookies',
+};
+
 /**
- * Конфигурация sing-box JSON для Hiddify (`hiddify-sing-box` / sing-box 1.13+):
- * - AmneziaWG-ноды отдаются в корневом массиве `endpoints` (`"type": "awg"`, `address`, `peers`, параметры обфускации);
- * - VLESS Reality / CDN — в `outbounds` (`"type": "vless"`).
+ * Конфигурация sing-box JSON для Hiddify (`hiddify-sing-box` v5, `option/awg.go`):
+ * - AmneziaWG-ноды отдаются в корневом массиве `endpoints` (`type: "awg"`, `address`, `peers`, вложенный объект `awg` со строками `h1`–`h4` и параметрами 3.x);
+ * - VLESS Reality / CDN — в `outbounds` (`type: "vless"`).
  * Группы `selector` / `urltest` ссылаются на теги и из `endpoints`, и из `outbounds`.
  */
 export function buildSingboxConfig(entries: ClashEntry[], mtu: number, auto = false): string {
@@ -208,21 +220,15 @@ export function buildSingboxConfig(entries: ClashEntry[], mtu: number, auto = fa
 
     const p = paramsFromRow(server);
     const psk = client.preshared_key || server.preshared_key;
-    const hVal = (v: string) => (/^\d+$/.test(v) ? Number(v) : v);
     const peer: Record<string, unknown> = {
       address: server.host,
       port: server.awg_port,
       public_key: server.server_public_key,
-      ...(psk ? { pre_shared_key: psk } : {}),
+      // В hiddify-sing-box AwgPeerOptions тег именно preshared_key (без подчёркивания после pre)
+      ...(psk ? { preshared_key: psk } : {}),
       allowed_ips: ['0.0.0.0/0', '::/0'],
     };
-    const ep: Record<string, unknown> = {
-      type: 'awg',
-      tag,
-      mtu,
-      address: [`${client.client_ip}/32`],
-      private_key: client.client_private_key,
-      peers: [peer],
+    const awg: Record<string, unknown> = {
       jc: p.jc,
       jmin: p.jmin,
       jmax: p.jmax,
@@ -230,14 +236,32 @@ export function buildSingboxConfig(entries: ClashEntry[], mtu: number, auto = fa
       s2: p.s2,
       ...(p.s3 !== null ? { s3: p.s3 } : {}),
       ...(p.s4 !== null ? { s4: p.s4 } : {}),
-      h1: hVal(p.h1),
-      h2: hVal(p.h2),
-      h3: hVal(p.h3),
-      h4: hVal(p.h4),
+      // В hiddify-sing-box AwgOptions поля h1–h4 имеют тип string
+      h1: String(p.h1),
+      h2: String(p.h2),
+      h3: String(p.h3),
+      h4: String(p.h4),
     };
-    for (const key of ['i1', 'i2', 'i3', 'i4', 'i5'] as const) if (p[key]) ep[key] = p[key];
-    if (p.header_protection_key) ep.header_protection_key = p.header_protection_key;
-    endpoints.push(ep);
+    for (const key of ['i1', 'i2', 'i3', 'i4', 'i5'] as const) if (p[key]) awg[key] = p[key];
+    if (p.header_protection_key) awg.header_protection_key = p.header_protection_key;
+    for (const [key, value] of Object.entries(p.extra_params)) {
+      const sbKey = SINGBOX_EXTRA_KEYS[key];
+      if (!sbKey) continue;
+      if (sbKey === 'random_trailers' || sbKey === 'disable_cookies') {
+        awg[sbKey] = /^(on|true)$/i.test(value);
+      } else {
+        awg[sbKey] = /^\d+$/.test(value) ? Number(value) : value;
+      }
+    }
+    endpoints.push({
+      type: 'awg',
+      tag,
+      mtu,
+      address: [`${client.client_ip}/32`],
+      private_key: client.client_private_key,
+      awg,
+      peers: [peer],
+    });
   }
 
   const selector: Record<string, unknown> = auto && tags.length > 1

@@ -45,8 +45,8 @@ export const AWG_CLIENTS: AwgClient[] = [
     platforms: ['android', 'ios', 'windows', 'macos', 'linux'],
     mode: 'subscription',
     link: 'Основная ссылка (формат Hiddify / sing-box определяется сам) или ?format=singbox',
-    awg3: 'зависит от сборки hiddify-sing-box (1.x — да)',
-    note: 'Панель автоматически отдаёт Hiddify профиль sing-box JSON с AmneziaWG (type: awg) и VLESS Reality.',
+    awg3: 'да (в свежем Hiddify / hiddify-sing-box v5)',
+    note: 'Панель автоматически отдаёт Hiddify профиль sing-box JSON с AmneziaWG (endpoints type: awg) и VLESS Reality.',
   },
   {
     name: 'FlClash / FlClashX',
