@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import http from 'node:http';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { db, initDatabase } from '../src/db/index.js';
@@ -239,6 +240,106 @@ describe('Система плагинов и сторонние репозито
       if (prev === undefined) delete process.env.DEMENTIA_OFFICIAL_PLUGINS_URL;
       else process.env.DEMENTIA_OFFICIAL_PLUGINS_URL = prev;
       await remote.close();
+    }
+  });
+
+  it('PluginRuntime: скачивает server.mjs и client.mjs с проверкой SHA-256, горячо монтирует /api/p/<id>, обновляет до v2 и выгружает', async () => {
+    const sha256 = (s: string) => crypto.createHash('sha256').update(s, 'utf8').digest('hex');
+    const serverV1 = `export function register(ctx) { ctx.router.get('/ping', (_req, res) => res.json({ version: '1.0.0', plugin: ctx.pluginId })); }\n`;
+    const serverV2 = `export function register(ctx) { ctx.router.get('/ping', (_req, res) => res.json({ version: '2.0.0', plugin: ctx.pluginId })); }\n`;
+    const clientV1 = `export function mount(el) { el.textContent = 'runtime-v1'; }\n`;
+
+    let version = '1.0.0';
+    let currentServerCode = serverV1;
+    let overrideHash: string | null = null;
+
+    const srv = http.createServer((req, res) => {
+      if (req.url === '/server.mjs') {
+        res.setHeader('content-type', 'application/javascript');
+        res.end(currentServerCode);
+        return;
+      }
+      if (req.url === '/client.mjs') {
+        res.setHeader('content-type', 'application/javascript');
+        res.end(clientV1);
+        return;
+      }
+      const addr = srv.address() as { port: number };
+      const base = `http://127.0.0.1:${addr.port}`;
+      res.setHeader('content-type', 'application/json');
+      res.end(JSON.stringify({
+        schema_version: 1,
+        name: 'Official Runtime Test',
+        description: 'test',
+        plugins: [
+          {
+            id: 'demo-runtime',
+            name: 'Demo Runtime',
+            short_description: 'Тестовый runtime-плагин',
+            description: 'Описание',
+            author: 'Dementia Team',
+            category: 'utility',
+            version,
+            kind: 'builtin',
+            runtime: {
+              server_url: `${base}/server.mjs`,
+              server_sha256: overrideHash ?? sha256(currentServerCode),
+              client_url: `${base}/client.mjs`,
+              client_sha256: sha256(clientV1),
+            },
+            changelog: [{ version, date: '2026-12-02', changes: ['test'] }],
+          },
+        ],
+      }));
+    });
+    await new Promise<void>((resolve) => srv.listen(0, '127.0.0.1', resolve));
+    const addr = srv.address() as { port: number };
+    const catalogUrl = `http://127.0.0.1:${addr.port}/catalog.json`;
+    const prev = process.env.DEMENTIA_OFFICIAL_PLUGINS_URL;
+    process.env.DEMENTIA_OFFICIAL_PLUGINS_URL = catalogUrl;
+
+    try {
+      // 1. Синхронизация и установка v1
+      expect((await admin.api('/api/plugins/repos/official/sync', 'POST')).status).toBe(200);
+      const inst1 = await admin.api('/api/plugins/demo-runtime/install', 'POST');
+      expect(inst1.status).toBe(200);
+      expect(inst1.body.has_client_bundle).toBe(true);
+
+      // 2. Серверный маршрут /api/p/demo-runtime/ping работает сразу без перезапуска
+      const ping1 = await admin.api('/api/p/demo-runtime/ping');
+      expect(ping1.status).toBe(200);
+      expect(ping1.body).toEqual({ version: '1.0.0', plugin: 'demo-runtime' });
+
+      // 3. Клиентский бандл отдаётся с того же origin
+      const clientResp = await env.request('/plugin-assets/demo-runtime/client.mjs');
+      expect(clientResp.status).toBe(200);
+      expect(await clientResp.text()).toContain('runtime-v1');
+
+      // 4. Подмена SHA-256 отклоняется с 502
+      overrideHash = '0'.repeat(64);
+      version = '1.5.0';
+      expect((await admin.api('/api/plugins/repos/official/sync', 'POST')).status).toBe(200);
+      const badInst = await admin.api('/api/plugins/demo-runtime/install', 'POST');
+      expect(badInst.status).toBe(502);
+
+      // 5. Горячее обновление до v2.0.0
+      overrideHash = null;
+      version = '2.0.0';
+      currentServerCode = serverV2;
+      expect((await admin.api('/api/plugins/repos/official/sync', 'POST')).status).toBe(200);
+      expect((await admin.api('/api/plugins/demo-runtime/install', 'POST')).status).toBe(200);
+      const ping2 = await admin.api('/api/p/demo-runtime/ping');
+      expect(ping2.status).toBe(200);
+      expect(ping2.body).toEqual({ version: '2.0.0', plugin: 'demo-runtime' });
+
+      // 6. Выгрузка при удалении
+      expect((await admin.api('/api/plugins/demo-runtime', 'DELETE')).status).toBe(200);
+      expect((await admin.api('/api/p/demo-runtime/ping')).status).toBe(404);
+      expect((await env.request('/plugin-assets/demo-runtime/client.mjs')).status).toBe(404);
+    } finally {
+      if (prev === undefined) delete process.env.DEMENTIA_OFFICIAL_PLUGINS_URL;
+      else process.env.DEMENTIA_OFFICIAL_PLUGINS_URL = prev;
+      await new Promise<void>((resolve) => srv.close(() => resolve()));
     }
   });
 });

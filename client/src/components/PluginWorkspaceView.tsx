@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { ArrowRight, Copy, Play, Puzzle, RefreshCw, Trash2 } from 'lucide-react';
 import type { Bridge, CatalogPluginItem, Server, ServerPluginInstanceInfo, Subscriber } from '../types';
 import { getPluginIcon, getPluginMenu, type PluginSectionId } from '../plugins/menu';
-import { api } from '../api';
+import { api, getToken } from '../api';
 import { useFeedback } from './ui/feedback-context';
 import { NodeUpdatesCard } from './NodeUpdatesCard';
 import { NodeRustDesk } from './NodeRustDesk';
@@ -262,6 +262,99 @@ const DockerPluginInstances: React.FC<{
   );
 };
 
+/**
+ * Монтирует внешний клиентский ESM-бандл плагина (`/plugin-assets/<id>/client.mjs`),
+ * скачанный панелью из официального репозитория и проверенный по SHA-256.
+ */
+const ExternalPluginMount: React.FC<{
+  plugin: CatalogPluginItem;
+  servers: Server[];
+  readOnly: boolean;
+  onOpenServer: (id: number) => void;
+  onChanged: () => void;
+}> = ({ plugin, servers, readOnly, onOpenServer, onChanged }) => {
+  const hostRef = React.useRef<HTMLDivElement>(null);
+  const { toast, confirm, alert } = useFeedback();
+  const [error, setError] = useState<string | null>(null);
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    const el = hostRef.current;
+    if (!el) return;
+    let disposed = false;
+    let unmount: (() => void) | undefined;
+    setLoading(true);
+    setError(null);
+
+    const version = encodeURIComponent(plugin.installed_version || plugin.version);
+    const url = `/plugin-assets/${encodeURIComponent(plugin.id)}/client.mjs?v=${version}`;
+
+    import(/* @vite-ignore */ url)
+      .then((mod: { mount?: (container: HTMLElement, ctx: Record<string, unknown>) => (() => void) | void }) => {
+        if (disposed || !hostRef.current) return;
+        if (typeof mod.mount !== 'function') {
+          throw new Error('Клиентский модуль плагина не экспортирует функцию mount(container, ctx)');
+        }
+        const apiFetch = async (path: string, init: RequestInit = {}) => {
+          const token = getToken();
+          const headers = new Headers(init.headers);
+          if (token) headers.set('Authorization', `Bearer ${token}`);
+          if (init.body && !headers.has('Content-Type')) headers.set('Content-Type', 'application/json');
+          const res = await fetch(path, { ...init, headers });
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok) throw new Error((data as { error?: string }).error || `HTTP ${res.status}`);
+          return data;
+        };
+        const cleanup = mod.mount(hostRef.current, {
+          pluginId: plugin.id,
+          version: plugin.installed_version || plugin.version,
+          apiBase: `/api/p/${encodeURIComponent(plugin.id)}`,
+          apiFetch,
+          servers,
+          readOnly,
+          toast,
+          confirm,
+          alert,
+          onOpenServer,
+          onChanged,
+        });
+        if (typeof cleanup === 'function') unmount = cleanup;
+        setLoading(false);
+      })
+      .catch((err: unknown) => {
+        if (disposed) return;
+        setError(err instanceof Error ? err.message : 'Не удалось загрузить модуль плагина');
+        setLoading(false);
+      });
+
+    return () => {
+      disposed = true;
+      try {
+        unmount?.();
+      } catch {
+        // ошибка очистки не должна ронять интерфейс
+      }
+      if (el) el.innerHTML = '';
+    };
+  }, [plugin.id, plugin.installed_version, plugin.version, servers, readOnly, toast, confirm, alert, onOpenServer, onChanged]);
+
+  return (
+    <div className="space-y-3">
+      {loading && (
+        <div className="bg-card border border-line rounded-2xl p-8 text-center text-xs text-faint">
+          Загрузка модуля плагина «{plugin.name}»…
+        </div>
+      )}
+      {error && (
+        <div className="bg-bad-soft border border-line rounded-2xl p-4 text-xs text-bad">
+          Ошибка загрузки модуля плагина: {error}
+        </div>
+      )}
+      <div ref={hostRef} />
+    </div>
+  );
+};
+
 export const PluginWorkspaceView: React.FC<PluginWorkspaceViewProps> = ({
   plugin,
   activeSection,
@@ -360,7 +453,15 @@ export const PluginWorkspaceView: React.FC<PluginWorkspaceViewProps> = ({
 
       {/* Содержимое выбранной функции плагина */}
       <React.Suspense fallback={<div className="py-16 text-center text-xs text-faint">Загрузка раздела…</div>}>
-        {currentSection === 'subscribers' ? (
+        {plugin.has_client_bundle ? (
+          <ExternalPluginMount
+            plugin={plugin}
+            servers={servers}
+            readOnly={readOnly}
+            onOpenServer={onOpenServer}
+            onChanged={onChanged}
+          />
+        ) : currentSection === 'subscribers' ? (
           <SubscribersList
             subscribers={subscribers}
             onAddSubscriber={onAddSubscriber}

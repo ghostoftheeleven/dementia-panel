@@ -14,12 +14,14 @@ import {
   type PluginChangelogEntry,
   type PluginKind,
   type PluginManifest,
+  type PluginRuntimeSpec,
 } from '../plugins/official-catalog.js';
 import { HttpError } from '../utils/http.js';
 import { shellQuote } from '../utils/net.js';
 import { SshService } from './ssh.service.js';
 import { ProvisionService, runExclusive } from './provision.service.js';
 import { EventService } from './event.service.js';
+import { PluginRuntime } from './plugin-runtime.service.js';
 
 export interface PluginRepoRow {
   id: string;
@@ -62,6 +64,8 @@ export interface CatalogPluginItem extends PluginManifest {
   enabled: boolean;
   installed_version: string | null;
   update_available: boolean;
+  /** Установлен и проверен клиентский ESM-бандл (client.mjs) */
+  has_client_bundle?: boolean;
 }
 
 export interface PluginRepoInfo {
@@ -229,6 +233,24 @@ export function validateManifest(raw: unknown, allowBuiltin = false): PluginMani
     : [];
 
   const docker = m.kind === 'docker-service' ? validateDockerSpec(m.docker) : undefined;
+  let runtime: PluginRuntimeSpec | undefined;
+  if (m.runtime !== undefined) {
+    if (!allowBuiltin) {
+      throw new HttpError(400, `Сторонний репозиторий не может объявлять runtime-бандлы (${m.id})`);
+    }
+    if (!m.runtime || typeof m.runtime !== 'object') {
+      throw new HttpError(400, `Некорректное поле runtime у плагина ${m.id}`);
+    }
+    const r = m.runtime as Record<string, unknown>;
+    const shaRe = /^[0-9a-f]{64}$/i;
+    const server_url = r.server_url !== undefined ? validateRepoUrl(r.server_url) : undefined;
+    const server_sha256 = typeof r.server_sha256 === 'string' && shaRe.test(r.server_sha256) ? r.server_sha256.toLowerCase() : undefined;
+    if (server_url && !server_sha256) throw new HttpError(400, `Для runtime.server_url у ${m.id} нужен SHA-256`);
+    const client_url = r.client_url !== undefined ? validateRepoUrl(r.client_url) : undefined;
+    const client_sha256 = typeof r.client_sha256 === 'string' && shaRe.test(r.client_sha256) ? r.client_sha256.toLowerCase() : undefined;
+    if (client_url && !client_sha256) throw new HttpError(400, `Для runtime.client_url у ${m.id} нужен SHA-256`);
+    if (server_url || client_url) runtime = { server_url, server_sha256, client_url, client_sha256 };
+  }
   const provides = Array.isArray(m.provides)
     ? m.provides.filter((p): p is string => typeof p === 'string').slice(0, 16)
     : undefined;
@@ -244,6 +266,7 @@ export function validateManifest(raw: unknown, allowBuiltin = false): PluginMani
     kind: m.kind as PluginKind,
     provides,
     docker,
+    runtime,
     changelog,
   };
 }
@@ -487,6 +510,7 @@ export class PluginService {
           enabled: inst ? Boolean(inst.enabled) : false,
           installed_version: inst?.version ?? null,
           update_available: inst ? compareVersions(manifest.version, inst.version) > 0 : false,
+          has_client_bundle: Boolean(inst && inst.enabled && PluginRuntime.getClientBundlePath(manifest.id)),
         });
       }
     }
@@ -544,7 +568,7 @@ export class PluginService {
     `).run(manifest.id, OFFICIAL_REPO_ID, manifest.version, JSON.stringify(manifest));
   }
 
-  static installPlugin(id: string): CatalogPluginItem {
+  static async installPlugin(id: string): Promise<CatalogPluginItem> {
     const item = this.getPlugin(id);
     const now = new Date().toISOString();
     const manifest: PluginManifest = {
@@ -558,8 +582,13 @@ export class PluginService {
       kind: item.kind,
       provides: item.provides,
       docker: item.docker,
+      runtime: item.runtime,
       changelog: item.changelog,
     };
+
+    if (manifest.runtime) {
+      await PluginRuntime.installBundles(item.id, item.version, manifest.runtime);
+    }
 
     db.prepare(`
       INSERT INTO installed_plugins (id, repo_id, version, enabled, manifest_json, installed_at, updated_at)
@@ -576,9 +605,10 @@ export class PluginService {
     return this.getPlugin(id);
   }
 
-  static uninstallPlugin(id: string): void {
+  static async uninstallPlugin(id: string): Promise<void> {
     const inst = db.prepare('SELECT * FROM installed_plugins WHERE id = ?').get(id) as InstalledPluginRow | undefined;
     if (!inst) throw new HttpError(404, 'Плагин не установлен');
+    await PluginRuntime.removeBundles(id);
     db.prepare('DELETE FROM installed_plugins WHERE id = ?').run(id);
     EventService.log('info', 'plugin.uninstalled', `Отключён плагин «${id}»`);
   }

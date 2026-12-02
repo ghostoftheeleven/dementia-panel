@@ -39,6 +39,17 @@ export interface DockerServiceSpec {
   output?: DockerOutputSpec[];
 }
 
+export interface PluginRuntimeSpec {
+  /** HTTPS-ссылка на серверный ESM-модуль (server.mjs) */
+  server_url?: string;
+  /** SHA-256 хэш server.mjs в hex (обязателен при server_url) */
+  server_sha256?: string;
+  /** HTTPS-ссылка на клиентский ESM-модуль (client.mjs) */
+  client_url?: string;
+  /** SHA-256 хэш client.mjs в hex (обязателен при client_url) */
+  client_sha256?: string;
+}
+
 export interface PluginManifest {
   id: string;
   name: string;
@@ -52,6 +63,8 @@ export interface PluginManifest {
   provides?: string[];
   /** Только для kind === 'docker-service' */
   docker?: DockerServiceSpec;
+  /** Загружаемые ESM-бандлы плагина (только для официального репозитория) */
+  runtime?: PluginRuntimeSpec;
   changelog: PluginChangelogEntry[];
 }
 

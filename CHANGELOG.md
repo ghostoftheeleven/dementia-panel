@@ -3,6 +3,12 @@
 Формат версий `vX.Y.Z` и правила выбора номера — в [docs/releases.md](docs/releases.md). Каждая версия публикуется на GitHub
 как релиз; текст релиза берётся из соответствующего раздела этого файла.
 
+## v0.2.69 — 2026-12-02
+
+### Добавлено
+- **Полноценный Plugin Runtime (загружаемые ESM-бандлы `server.mjs` и `client.mjs`).** Панель теперь умеет скачивать реальный серверный и клиентский код плагинов из официального репозитория (`ghostoftheeleven/dementia-plugins`) в `data/plugins/<id>/<version>/` с обязательной проверкой `SHA-256`, горячо монтировать их API на `/api/p/<id>` без перезапуска панели и подгружать их интерфейс с `/plugin-assets/<id>/client.mjs` (same-origin, CSP-совместимо).
+- **Первый реальный внешний runtime-плагин — `RustDesk Server` v1.1.0** опубликован в `ghostoftheeleven/dementia-plugins` (`plugins/rustdesk/server.mjs` + `plugins/rustdesk/client.mjs`): обновляется из репозитория плагинов без пересборки панели.
+
 ## v0.2.68 — 2026-12-02
 
 ### Изменено

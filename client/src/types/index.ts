@@ -100,6 +100,7 @@ export interface CatalogPluginItem {
   enabled: boolean;
   installed_version: string | null;
   update_available: boolean;
+  has_client_bundle?: boolean;
 }
 
 export interface PluginRepoInfo {

@@ -19,15 +19,15 @@ pluginsRouter.get('/:id', (req, res) => {
 });
 
 // Установить или обновить плагин из каталога
-pluginsRouter.post('/:id/install', (req, res) => {
-  res.json(PluginService.installPlugin(String(req.params.id)));
-});
+pluginsRouter.post('/:id/install', asyncHandler(async (req, res) => {
+  res.json(await PluginService.installPlugin(String(req.params.id)));
+}));
 
 // Отключить/удалить плагин из панели
-pluginsRouter.delete('/:id', (req, res) => {
-  PluginService.uninstallPlugin(String(req.params.id));
+pluginsRouter.delete('/:id', asyncHandler(async (req, res) => {
+  await PluginService.uninstallPlugin(String(req.params.id));
   res.json({ success: true });
-});
+}));
 
 // Сторонние репозитории плагинов
 pluginsRouter.post('/repos', asyncHandler(async (req, res) => {

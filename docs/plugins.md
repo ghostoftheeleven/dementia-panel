@@ -81,6 +81,7 @@ https://raw.githubusercontent.com/ghostoftheeleven/dementia-plugins/main/catalog
 ```
 
 ### Безопасность
-- Сторонние репозитории могут объявлять только `kind: "docker-service"` (не `builtin`).
+- Сторонние репозитории могут объявлять только `kind: "docker-service"` (не `builtin` и не `runtime`-бандлы).
+- Исполняемые `runtime`-бандлы (`server.mjs` + `client.mjs`) разрешены только для официального репозитория (`ghostoftheeleven/dementia-plugins`), скачиваются в `data/plugins/<id>/<version>/` с обязательной проверкой `SHA-256` (при установке и перед каждым запуском), горячо монтируются на `/api/p/<id>` под `requireAuth` и отдают клиентский модуль с того же origin (`/plugin-assets/<id>/client.mjs`) с соблюдением CSP.
 - Все имена образов, порты, ключи `env` и тома проходят строгую валидацию до сохранения; при запуске на ноде каждый аргумент экранируется `shellQuote`.
 - Поддерживаются шаблоны `{{host}}`, `{{port}}`, `{{secret:N}}` (криптостойкая генерация на сервере панели) и `{{env.KEY}}` в `output`.

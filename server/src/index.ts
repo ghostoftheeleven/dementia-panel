@@ -35,6 +35,7 @@ import { nodeUpdatesRouter } from './routes/node-updates.js';
 import { providersRouter } from './routes/providers.js';
 import { pluginsRouter } from './routes/plugins.js';
 import { PluginService } from './services/plugin.service.js';
+import { PluginRuntime } from './services/plugin-runtime.service.js';
 import { NodeUpdateService } from './services/node-update.service.js';
 import { ProviderService } from './services/provider.service.js';
 import { BackupService } from './services/backup.service.js';
@@ -136,6 +137,14 @@ app.use('/api/auth', authRouter);
 // Перенос панели на другой сервер (часть маршрутов — по коду переноса, остальные — для администратора)
 app.use('/api/migration', migrationRouter);
 
+// Клиентские ESM-бандлы установленных плагинов (same-origin для CSP, проверены SHA-256)
+app.get('/plugin-assets/:id/client.mjs', (req, res) => {
+  const filePath = PluginRuntime.getClientBundlePath(String(req.params.id));
+  if (!filePath) return res.status(404).type('text/plain').send('Plugin client bundle not found');
+  res.setHeader('Cache-Control', 'no-cache');
+  res.type('application/javascript; charset=utf-8').sendFile(filePath);
+});
+
 // Protected Admin API Routes
 const protectedApi = express.Router();
 protectedApi.use(requireAuth);
@@ -155,6 +164,7 @@ protectedApi.use('/node-updates', nodeUpdatesRouter);
 protectedApi.use('/providers', providersRouter);
 protectedApi.use('/version', versionRouter);
 protectedApi.use('/plugins', pluginsRouter);
+protectedApi.use('/p', PluginRuntime.router());
 protectedApi.use('/', clientsRouter);
 app.use('/api', protectedApi);
 
@@ -501,6 +511,7 @@ loadTls();
 const PORT = Number(process.env.PORT) || 3001;
 mainServer.listen(PORT, () => {
   void CloudflarePanelService.restoreIngress();
+  void PluginRuntime.loadAllInstalled();
   console.log(`🚀 Dementia Panel ${PANEL_VERSION} running on port ${PORT} (${SslService.isActive() ? 'HTTPS + HTTP для подписок' : 'HTTP'})`);
 });
 
@@ -515,6 +526,7 @@ async function shutdown(signal: string): Promise<void> {
   backgroundIntervals.clear();
 
   LiveService.shutdown();
+  await PluginRuntime.shutdown();
   PanelIngressService.closeAll();
   wss.close();
   mainServer.close();

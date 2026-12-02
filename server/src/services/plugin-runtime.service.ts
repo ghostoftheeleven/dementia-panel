@@ -1,0 +1,285 @@
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import { pathToFileURL } from 'node:url';
+import express, { type Router } from 'express';
+import { dataDir } from '../config.js';
+import { db, getSetting, setSetting, transaction } from '../db/index.js';
+import type { PluginManifest, PluginRuntimeSpec } from '../plugins/official-catalog.js';
+import { requireAuth } from '../middleware/auth.middleware.js';
+import { asyncHandler, HttpError, parseId } from '../utils/http.js';
+import { shellQuote } from '../utils/net.js';
+import { encryptSecret, decryptSecret } from './secrets.service.js';
+import { SshService } from './ssh.service.js';
+import { ProvisionService, runExclusive } from './provision.service.js';
+import { EventService } from './event.service.js';
+import { LiveService } from './live.service.js';
+import { MigrationService } from './migration.service.js';
+
+const MAX_BUNDLE_BYTES = 2 * 1024 * 1024;
+const FETCH_TIMEOUT_MS = 20_000;
+const SHA256_RE = /^[0-9a-f]{64}$/i;
+
+export const pluginsDir = path.join(dataDir, 'plugins');
+
+export interface PluginServerContext {
+  pluginId: string;
+  version: string;
+  router: Router;
+  db: typeof db;
+  transaction: typeof transaction;
+  getSetting: typeof getSetting;
+  setSetting: typeof setSetting;
+  requireAuth: typeof requireAuth;
+  asyncHandler: typeof asyncHandler;
+  HttpError: typeof HttpError;
+  parseId: typeof parseId;
+  encryptSecret: typeof encryptSecret;
+  decryptSecret: typeof decryptSecret;
+  ssh: {
+    executeCommand: typeof SshService.executeCommand;
+    sudo: typeof SshService.sudo;
+    shellQuote: typeof shellQuote;
+    getCredentials: typeof ProvisionService.getCredentials;
+    runExclusive: typeof runExclusive;
+  };
+  events: {
+    log: typeof EventService.log;
+  };
+  live: {
+    notify: typeof LiveService.notify;
+  };
+  migration: {
+    isBackgroundPaused: typeof MigrationService.isBackgroundPaused;
+  };
+  scheduleInterval: (fn: () => void | Promise<void>, ms: number) => void;
+}
+
+interface LoadedPluginModule {
+  register: (ctx: PluginServerContext) => void | (() => void | Promise<void>) | Promise<void | (() => void | Promise<void>)>;
+}
+
+interface LoadedPluginState {
+  id: string;
+  version: string;
+  router: Router;
+  timers: ReturnType<typeof setInterval>[];
+  dispose?: () => void | Promise<void>;
+}
+
+const loaded = new Map<string, LoadedPluginState>();
+
+function safeSegment(value: string): string {
+  return value.replace(/[^a-zA-Z0-9._-]/g, '_');
+}
+
+function sha256Hex(buf: Buffer): string {
+  return crypto.createHash('sha256').update(buf).digest('hex');
+}
+
+function verifySha256(buf: Buffer, expectedHex: string, label: string): void {
+  if (!SHA256_RE.test(expectedHex)) {
+    throw new HttpError(400, `Некорректный SHA-256 для ${label}`);
+  }
+  const actual = Buffer.from(sha256Hex(buf), 'hex');
+  const expected = Buffer.from(expectedHex.toLowerCase(), 'hex');
+  if (actual.length !== expected.length || !crypto.timingSafeEqual(actual, expected)) {
+    throw new HttpError(502, `Контрольная сумма SHA-256 для ${label} не совпала`);
+  }
+}
+
+async function downloadVerifiedBundle(url: string, expectedSha256: string, label: string): Promise<Buffer> {
+  let response: Response;
+  try {
+    response = await fetch(url, { signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) });
+  } catch (err) {
+    throw new HttpError(502, `Не удалось скачать ${label}: ${err instanceof Error ? err.message : 'сетевая ошибка'}`);
+  }
+  if (!response.ok) {
+    throw new HttpError(502, `Не удалось скачать ${label}: HTTP ${response.status}`);
+  }
+  const buf = Buffer.from(await response.arrayBuffer());
+  if (buf.length === 0 || buf.length > MAX_BUNDLE_BYTES) {
+    throw new HttpError(400, `Некорректный размер бандла ${label}`);
+  }
+  verifySha256(buf, expectedSha256, label);
+  return buf;
+}
+
+function bundleDir(pluginId: string, version: string): string {
+  return path.join(pluginsDir, safeSegment(pluginId), safeSegment(version));
+}
+
+function writeAtomic(filePath: string, content: Buffer): void {
+  fs.mkdirSync(path.dirname(filePath), { recursive: true, mode: 0o700 });
+  const tmp = `${filePath}.${crypto.randomBytes(4).toString('hex')}.tmp`;
+  fs.writeFileSync(tmp, content, { mode: 0o600 });
+  fs.renameSync(tmp, filePath);
+}
+
+/**
+ * Runtime-движок загружаемых ESM-плагинов Dementia Panel:
+ * - скачивает `server.mjs` и `client.mjs` из официального репозитория в `data/plugins/<id>/<version>/`;
+ * - проверяет SHA-256 при скачивании и перед каждым запуском;
+ * - горячо монтирует Express-роуты плагина на `/api/p/<pluginId>` без перезапуска панели;
+ * - отдаёт `client.mjs` с того же origin (`/api/plugins/<id>/client.mjs`) для соблюдения CSP.
+ */
+export class PluginRuntime {
+  static async installBundles(pluginId: string, version: string, runtime: PluginRuntimeSpec): Promise<void> {
+    const dir = bundleDir(pluginId, version);
+    if (runtime.server_url) {
+      if (!runtime.server_sha256) throw new HttpError(400, `Для server_url плагина ${pluginId} требуется server_sha256`);
+      const buf = await downloadVerifiedBundle(runtime.server_url, runtime.server_sha256, `${pluginId}/server.mjs`);
+      writeAtomic(path.join(dir, 'server.mjs'), buf);
+    }
+    if (runtime.client_url) {
+      if (!runtime.client_sha256) throw new HttpError(400, `Для client_url плагина ${pluginId} требуется client_sha256`);
+      const buf = await downloadVerifiedBundle(runtime.client_url, runtime.client_sha256, `${pluginId}/client.mjs`);
+      writeAtomic(path.join(dir, 'client.mjs'), buf);
+    }
+    if (runtime.server_url) {
+      await this.loadPlugin(pluginId, version, runtime);
+    }
+  }
+
+  static async loadPlugin(pluginId: string, version: string, runtime: PluginRuntimeSpec): Promise<void> {
+    if (!runtime.server_url || !runtime.server_sha256) return;
+    await this.unloadPlugin(pluginId);
+
+    const filePath = path.join(bundleDir(pluginId, version), 'server.mjs');
+    if (!fs.existsSync(filePath)) return;
+    const diskBuf = fs.readFileSync(filePath);
+    verifySha256(diskBuf, runtime.server_sha256, `${pluginId}/server.mjs`);
+
+    const moduleUrl = `${pathToFileURL(filePath).href}?v=${encodeURIComponent(version)}&t=${Date.now()}`;
+    const mod = (await import(moduleUrl)) as Partial<LoadedPluginModule>;
+    if (typeof mod.register !== 'function') {
+      throw new HttpError(500, `Модуль плагина ${pluginId} не экспортирует функцию register(ctx)`);
+    }
+
+    const pluginRouter = express.Router();
+    const timers: ReturnType<typeof setInterval>[] = [];
+    const ctx: PluginServerContext = {
+      pluginId,
+      version,
+      router: pluginRouter,
+      db,
+      transaction,
+      getSetting,
+      setSetting,
+      requireAuth,
+      asyncHandler,
+      HttpError,
+      parseId,
+      encryptSecret,
+      decryptSecret,
+      ssh: {
+        executeCommand: SshService.executeCommand.bind(SshService),
+        sudo: SshService.sudo.bind(SshService),
+        shellQuote,
+        getCredentials: ProvisionService.getCredentials.bind(ProvisionService),
+        runExclusive,
+      },
+      events: { log: EventService.log.bind(EventService) },
+      live: { notify: LiveService.notify.bind(LiveService) },
+      migration: { isBackgroundPaused: MigrationService.isBackgroundPaused.bind(MigrationService) },
+      scheduleInterval(fn, ms) {
+        const handle = setInterval(() => {
+          if (MigrationService.isBackgroundPaused()) return;
+          void Promise.resolve(fn()).catch((err) => console.error(`[PLUGIN:${pluginId}]`, err));
+        }, ms);
+        timers.push(handle);
+      },
+    };
+
+    const dispose = await mod.register(ctx);
+    loaded.set(pluginId, {
+      id: pluginId,
+      version,
+      router: pluginRouter,
+      timers,
+      dispose: typeof dispose === 'function' ? dispose : undefined,
+    });
+  }
+
+  static async unloadPlugin(pluginId: string): Promise<void> {
+    const existing = loaded.get(pluginId);
+    if (!existing) return;
+    loaded.delete(pluginId);
+    for (const timer of existing.timers) clearInterval(timer);
+    if (existing.dispose) {
+      try {
+        await existing.dispose();
+      } catch (err) {
+        console.error(`[PLUGIN:${pluginId}] Ошибка выгрузки:`, err);
+      }
+    }
+  }
+
+  static async removeBundles(pluginId: string): Promise<void> {
+    await this.unloadPlugin(pluginId);
+    const dir = path.join(pluginsDir, safeSegment(pluginId));
+    if (fs.existsSync(dir)) {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  }
+
+  static async loadAllInstalled(): Promise<void> {
+    const rows = db
+      .prepare('SELECT id, version, manifest_json FROM installed_plugins WHERE enabled = 1')
+      .all() as unknown as { id: string; version: string; manifest_json: string }[];
+    for (const row of rows) {
+      try {
+        const manifest = JSON.parse(row.manifest_json) as Partial<PluginManifest>;
+        if (manifest.runtime?.server_url && manifest.runtime.server_sha256) {
+          const filePath = path.join(bundleDir(row.id, row.version), 'server.mjs');
+          if (!fs.existsSync(filePath)) {
+            await this.installBundles(row.id, row.version, manifest.runtime);
+          } else {
+            await this.loadPlugin(row.id, row.version, manifest.runtime);
+          }
+        }
+      } catch (err) {
+        console.error(`[PLUGIN:${row.id}] Не удалось загрузить runtime-модуль:`, err);
+      }
+    }
+  }
+
+  static async shutdown(): Promise<void> {
+    for (const id of [...loaded.keys()]) {
+      await this.unloadPlugin(id);
+    }
+  }
+
+  static hasLoadedServer(pluginId: string): boolean {
+    return loaded.has(pluginId);
+  }
+
+  static getClientBundlePath(pluginId: string): string | null {
+    const row = db
+      .prepare('SELECT version, manifest_json FROM installed_plugins WHERE id = ? AND enabled = 1')
+      .get(pluginId) as { version: string; manifest_json: string } | undefined;
+    if (!row) return null;
+    try {
+      const manifest = JSON.parse(row.manifest_json) as Partial<PluginManifest>;
+      if (!manifest.runtime?.client_url || !manifest.runtime.client_sha256) return null;
+      const filePath = path.join(bundleDir(pluginId, row.version), 'client.mjs');
+      if (!fs.existsSync(filePath)) return null;
+      verifySha256(fs.readFileSync(filePath), manifest.runtime.client_sha256, `${pluginId}/client.mjs`);
+      return filePath;
+    } catch {
+      return null;
+    }
+  }
+
+  /** Express-маршрутизатор для `/api/p/:pluginId/...`, горячо подхватывает загруженные плагины */
+  static router(): Router {
+    const root = express.Router();
+    root.use('/:pluginId', (req, res, next) => {
+      const state = loaded.get(req.params.pluginId);
+      if (!state) return next();
+      return state.router(req, res, next);
+    });
+    return root;
+  }
+}
