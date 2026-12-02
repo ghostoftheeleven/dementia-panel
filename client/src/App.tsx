@@ -19,14 +19,13 @@ import { usePanelData } from './hooks/usePanelData';
 import { ShieldCheck, Plus, Terminal, Zap, Sparkles, AlertTriangle, Eye, WifiOff } from 'lucide-react';
 import { ConnectionLost } from './components/ConnectionLost';
 
-const SubscriptionSettingsView = React.lazy(() => import('./components/SubscriptionSettingsView').then((m) => ({ default: m.SubscriptionSettingsView })));
-const PartnersView = React.lazy(() => import('./components/PartnersView').then((m) => ({ default: m.PartnersView })));
-const BridgesView = React.lazy(() => import('./components/BridgesView').then((m) => ({ default: m.BridgesView })));
-const SubscribersList = React.lazy(() => import('./components/SubscribersList').then((m) => ({ default: m.SubscribersList })));
+import { defaultPluginSection, type PluginSectionId } from './plugins/menu';
+
 const SecurityView = React.lazy(() => import('./components/SecurityView').then((m) => ({ default: m.SecurityView })));
 const ProvidersView = React.lazy(() => import('./components/ProvidersView').then((m) => ({ default: m.ProvidersView })));
 const EventsView = React.lazy(() => import('./components/EventsView').then((m) => ({ default: m.EventsView })));
 const PluginsView = React.lazy(() => import('./components/PluginsView').then((m) => ({ default: m.PluginsView })));
+const PluginWorkspaceView = React.lazy(() => import('./components/PluginWorkspaceView').then((m) => ({ default: m.PluginWorkspaceView })));
 const DocumentationView = React.lazy(() => import('./components/DocumentationView').then((m) => ({ default: m.DocumentationView })));
 
 type Session = { kind: 'user'; user: AdminUser } | { kind: 'lost' } | { kind: 'anonymous' };
@@ -49,6 +48,9 @@ export const App: React.FC = () => {
   const [connectionLost, setConnectionLost] = useState(false);
 
   const [activeTab, setActiveTab] = useState<AppTab>('servers');
+  const [activePluginId, setActivePluginId] = useState<string | null>(null);
+  const [activePluginSection, setActivePluginSection] = useState<PluginSectionId | null>(null);
+  const [catalogFocusPluginId, setCatalogFocusPluginId] = useState<string | null>(null);
 
   // Modals state
   const [isAddServerOpen, setIsAddServerOpen] = useState(false);
@@ -77,6 +79,7 @@ export const App: React.FC = () => {
     setSubscribers,
     bridges,
     installedPlugins,
+    catalogPlugins,
     loading,
     offline,
     publicUrl,
@@ -128,6 +131,15 @@ export const App: React.FC = () => {
 
   const selectedServer = servers.find((s) => s.id === selectedServerId) || null;
   const subscriptionModalSub = subscribers.find((s) => s.id === subscriptionModalSubId) || null;
+  const installedCatalogPlugins = catalogPlugins.filter((p) => installedPlugins.includes(p.id));
+  const activePlugin = activePluginId ? installedCatalogPlugins.find((p) => p.id === activePluginId) ?? null : null;
+
+  const openPlugin = (pluginId: string, section?: PluginSectionId | null) => {
+    const target = installedCatalogPlugins.find((p) => p.id === pluginId);
+    setActivePluginId(pluginId);
+    setActivePluginSection(section ?? (target ? defaultPluginSection(target, isGuest) : null));
+    setActiveTab('plugin');
+  };
 
   // Перед установкой сервер сканируется: если AmneziaWG уже стоит (панели или приложения Amnezia),
   // он подключается без переустановки
@@ -217,12 +229,18 @@ export const App: React.FC = () => {
       live={live ? 'ws' : 'poll'}
       activeTab={activeTab}
       selectedServerId={selectedServerId}
-      installedPlugins={installedPlugins}
-      onSelectTab={(tab) => setActiveTab(tab)}
+      installedCatalogPlugins={installedCatalogPlugins}
+      activePluginId={activePluginId}
+      activePluginSection={activePluginSection}
+      onSelectTab={(tab) => {
+        if (tab === 'plugins') setCatalogFocusPluginId(null);
+        setActiveTab(tab);
+      }}
       onSelectServer={(id) => {
         if (id !== selectedServerId) setClients([]);
         setSelectedServerId(id);
       }}
+      onSelectPlugin={(pluginId, section) => openPlugin(pluginId, section)}
       onAddServer={() => setIsAddServerOpen(true)}
       onAddSubscriber={() => {
         setEditingSubscriber(null);
@@ -290,16 +308,71 @@ export const App: React.FC = () => {
           <div className="flex items-center justify-center py-24 text-faint text-sm">
             Загрузка данных...
           </div>
-        ) : activeTab === 'bridges' ? (
-          <BridgesView servers={servers} onSubscriptionUrlChange={setSubscriptionUrl} />
         ) : activeTab === 'providers' ? (
           <ProvidersView />
-        ) : activeTab === 'partners' ? (
-          <PartnersView servers={servers} publicUrl={publicUrl} onChanged={loadData} />
-        ) : activeTab === 'subscription' ? (
-          <SubscriptionSettingsView subscribers={subscribers} publicUrl={subscriptionBase} />
         ) : activeTab === 'plugins' ? (
-          <PluginsView readOnly={isGuest} onChanged={() => loadData()} />
+          <PluginsView
+            key={catalogFocusPluginId ?? 'catalog'}
+            readOnly={isGuest}
+            initialPluginId={catalogFocusPluginId}
+            onOpenPlugin={(pluginId) => openPlugin(pluginId)}
+            onChanged={() => loadData()}
+          />
+        ) : activeTab === 'plugin' ? (
+          activePlugin ? (
+            <PluginWorkspaceView
+              plugin={activePlugin}
+              activeSection={activePluginSection ?? defaultPluginSection(activePlugin, isGuest) ?? 'instances'}
+              readOnly={isGuest}
+              servers={servers}
+              bridges={bridges}
+              subscribers={subscribers}
+              publicUrl={publicUrl}
+              subscriptionBase={subscriptionBase}
+              onSelectSection={(sec) => setActivePluginSection(sec)}
+              onOpenCatalog={() => {
+                setCatalogFocusPluginId(activePlugin.id);
+                setActiveTab('plugins');
+              }}
+              onOpenServer={(id) => {
+                if (id !== selectedServerId) setClients([]);
+                setSelectedServerId(id);
+                setActiveTab('servers');
+              }}
+              onSubscriptionUrlChange={setSubscriptionUrl}
+              onChanged={loadData}
+              onAddSubscriber={() => {
+                setEditingSubscriber(null);
+                setIsAddSubscriberOpen(true);
+              }}
+              onEditSubscriber={(sub) => {
+                setEditingSubscriber(sub);
+                setIsAddSubscriberOpen(true);
+              }}
+              onShowSubscription={(sub) => setSubscriptionModalSubId(sub.id)}
+              onSubscriberUpdated={(updated) => {
+                setSubscribers((prev) => prev.map((s) => (s.id === updated.id ? updated : s)));
+              }}
+              onSubscriberDeleted={(id) => {
+                setSubscribers((prev) => prev.filter((s) => s.id !== id));
+              }}
+            />
+          ) : (
+            <div className="bg-card border border-line rounded-2xl p-8 text-center space-y-3">
+              <p className="text-sm text-muted">Плагин отключён или не установлен.</p>
+              <button
+                type="button"
+                data-guest-ok
+                onClick={() => {
+                  setCatalogFocusPluginId(null);
+                  setActiveTab('plugins');
+                }}
+                className="inline-flex items-center gap-1.5 bg-soft hover:bg-soft-2 border border-line text-ink text-xs font-medium px-3.5 py-2 rounded-lg transition"
+              >
+                Открыть каталог плагинов
+              </button>
+            </div>
+          )
         ) : activeTab === 'events' ? (
           <EventsView />
         ) : activeTab === 'security' ? (
@@ -311,26 +384,6 @@ export const App: React.FC = () => {
             setSubscriptionUrl(settings.subscription_url || null);
           }}
             onMigrationChange={loadData}
-          />
-        ) : activeTab === 'subscribers' ? (
-          /* Subscribers & Multi-Node Subscriptions Tab */
-          <SubscribersList
-            subscribers={subscribers}
-            onAddSubscriber={() => {
-              setEditingSubscriber(null);
-              setIsAddSubscriberOpen(true);
-            }}
-            onEditSubscriber={(sub) => {
-              setEditingSubscriber(sub);
-              setIsAddSubscriberOpen(true);
-            }}
-            onShowSubscription={(sub) => setSubscriptionModalSubId(sub.id)}
-            onSubscriberUpdated={(updated) => {
-              setSubscribers((prev) => prev.map((s) => (s.id === updated.id ? updated : s)));
-            }}
-            onSubscriberDeleted={(id) => {
-              setSubscribers((prev) => prev.filter((s) => s.id !== id));
-            }}
           />
         ) : servers.length === 0 ? (
           /* Empty Servers Screen */
@@ -401,7 +454,14 @@ export const App: React.FC = () => {
             onShowQr={handleShowQr}
             onClientUpdated={handleClientUpdated}
             onClientDeleted={handleClientDeleted}
-            onOpenBridges={() => setActiveTab('bridges')}
+            onOpenBridges={() => {
+              if (installedPlugins.includes('amneziawg')) {
+                openPlugin('amneziawg', 'bridges');
+              } else {
+                setCatalogFocusPluginId('amneziawg');
+                setActiveTab('plugins');
+              }
+            }}
           />
         )}
         </div>

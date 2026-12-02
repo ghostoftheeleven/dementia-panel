@@ -12,6 +12,7 @@ import {
   Globe,
   ShieldCheck,
   ArrowUpCircle,
+  ExternalLink,
 } from 'lucide-react';
 import type { CatalogPluginItem, PluginCategory, PluginRepoInfo } from '../types';
 import { api } from '../api';
@@ -19,6 +20,8 @@ import { useFeedback } from './ui/feedback-context';
 
 interface PluginsViewProps {
   readOnly?: boolean;
+  initialPluginId?: string | null;
+  onOpenPlugin?: (pluginId: string) => void;
   onChanged?: () => void;
 }
 
@@ -30,7 +33,7 @@ const CATEGORY_LABELS: Record<'all' | PluginCategory, string> = {
   utility: 'Утилиты',
 };
 
-export const PluginsView: React.FC<PluginsViewProps> = ({ readOnly = false, onChanged }) => {
+export const PluginsView: React.FC<PluginsViewProps> = ({ readOnly = false, initialPluginId = null, onOpenPlugin, onChanged }) => {
   const { toast, confirm } = useFeedback();
   const [catalog, setCatalog] = useState<CatalogPluginItem[]>([]);
   const [repos, setRepos] = useState<PluginRepoInfo[]>([]);
@@ -38,7 +41,7 @@ export const PluginsView: React.FC<PluginsViewProps> = ({ readOnly = false, onCh
   const [tab, setTab] = useState<'catalog' | 'repos'>('catalog');
   const [category, setCategory] = useState<'all' | PluginCategory>('all');
   const [search, setSearch] = useState('');
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [selectedId, setSelectedId] = useState<string | null>(initialPluginId);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [repoUrl, setRepoUrl] = useState('');
   const [addingRepo, setAddingRepo] = useState(false);
@@ -232,9 +235,20 @@ export const PluginsView: React.FC<PluginsViewProps> = ({ readOnly = false, onCh
               </div>
             </div>
 
-            {!readOnly && (
-              <div className="flex items-center gap-2 shrink-0 flex-wrap">
-                {!selected.installed ? (
+            <div className="flex items-center gap-2 shrink-0 flex-wrap">
+              {selected.installed && onOpenPlugin && (
+                <button
+                  type="button"
+                  data-guest-ok
+                  onClick={() => onOpenPlugin(selected.id)}
+                  className="inline-flex items-center gap-1.5 bg-brand text-on-accent font-semibold text-xs px-4 py-2 rounded-lg btn-press"
+                >
+                  <ExternalLink className="w-3.5 h-3.5" />
+                  <span>Открыть меню</span>
+                </button>
+              )}
+              {!readOnly && (
+                !selected.installed ? (
                   <button
                     type="button"
                     disabled={isBusy}
@@ -267,9 +281,9 @@ export const PluginsView: React.FC<PluginsViewProps> = ({ readOnly = false, onCh
                       <span>Отключить</span>
                     </button>
                   </>
-                )}
-              </div>
-            )}
+                )
+              )}
+            </div>
           </div>
 
           <div className="pt-4 border-t border-line space-y-2">

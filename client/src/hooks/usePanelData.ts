@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { api } from '../api';
 import { useLiveUpdates } from '../live';
-import type { AdminUser, Bridge, Client, MigrationStatus, Server, Subscriber } from '../types';
+import type { AdminUser, Bridge, CatalogPluginItem, Client, MigrationStatus, Server, Subscriber } from '../types';
 
 interface UsePanelDataOptions {
   user: AdminUser | null;
@@ -15,6 +15,7 @@ export function usePanelData({ user, isGuest }: UsePanelDataOptions) {
   const [subscribers, setSubscribers] = useState<Subscriber[]>([]);
   const [bridges, setBridges] = useState<Bridge[]>([]);
   const [installedPlugins, setInstalledPlugins] = useState<string[]>([]);
+  const [catalogPlugins, setCatalogPlugins] = useState<CatalogPluginItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [offline, setOffline] = useState(false);
   const [publicUrl, setPublicUrl] = useState<string | null>(null);
@@ -60,7 +61,10 @@ export function usePanelData({ user, isGuest }: UsePanelDataOptions) {
         needPanelIp ? api.getPanelIp().catch(() => null) : Promise.resolve(null),
         needFull || scopes?.has('plugins') ? api.getPlugins().catch(() => null) : Promise.resolve(null),
       ]);
-      if (pluginsData) setInstalledPlugins(pluginsData.installed_ids);
+      if (pluginsData) {
+        setInstalledPlugins(pluginsData.installed_ids);
+        setCatalogPlugins(pluginsData.catalog);
+      }
       if (migration) setMigrationState(migration.state);
       if (needPanelIp) setPanelIpChange(panelIp?.changed ? { known: panelIp.known, detected: panelIp.detected } : null);
       if (serversData) {
@@ -163,6 +167,7 @@ export function usePanelData({ user, isGuest }: UsePanelDataOptions) {
     setSubscribers,
     bridges,
     installedPlugins,
+    catalogPlugins,
     loading,
     offline,
     publicUrl,

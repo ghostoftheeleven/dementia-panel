@@ -82,6 +82,8 @@ describe('ServersView', () => {
     expect(within(list).getByText('node-1')).toBeInTheDocument();
     expect(within(list).getByText('node-2')).toBeInTheDocument();
     expect(within(list).getByText('timeout')).toBeInTheDocument();
+    // Обновления AmneziaWG вынесены в собственное меню плагина AmneziaWG
+    expect(screen.queryByLabelText('Обновления AmneziaWG')).toBeNull();
 
     fireEvent.click(within(list).getByText('node-2'));
     expect(onSelectServer).toHaveBeenCalledWith(2);

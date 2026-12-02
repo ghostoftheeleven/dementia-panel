@@ -1,14 +1,27 @@
 import React, { useState } from 'react';
-import { Plus, Server as ServerIcon, Users, LogOut, KeyRound, Lock, Palette, Handshake, Waypoints, ScrollText, BookOpen, Eye, Menu, X, CreditCard, Puzzle } from 'lucide-react';
+import {
+  Plus,
+  Server as ServerIcon,
+  LogOut,
+  KeyRound,
+  Lock,
+  ScrollText,
+  BookOpen,
+  Eye,
+  Menu,
+  X,
+  CreditCard,
+  Puzzle,
+} from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
-import type { Server, Bridge, Subscriber, AdminUser } from '../types';
+import type { Server, Bridge, Subscriber, AdminUser, CatalogPluginItem } from '../types';
+import { defaultPluginSection, getPluginIcon, getPluginMenu, type PluginSectionId } from '../plugins/menu';
 import { PanelVersion } from './PanelVersion';
 import { BrandMark } from './BrandMark';
-import { formatBytes } from '../utils';
 import { InstallAppButton } from './InstallAppButton';
 import { ModalShell } from './ui/Modal';
 
-export type AppTab = 'servers' | 'bridges' | 'providers' | 'subscribers' | 'subscription' | 'partners' | 'plugins' | 'events' | 'security' | 'docs';
+export type AppTab = 'servers' | 'providers' | 'plugins' | 'events' | 'security' | 'docs' | 'plugin';
 
 /** ws — статусы приходят по WebSocket, poll — панель опрашивает сервер раз в 15 секунд */
 export type LiveMode = 'ws' | 'poll';
@@ -23,10 +36,13 @@ interface NavbarProps {
   live: LiveMode;
   activeTab: AppTab;
   selectedServerId?: number | null;
-  /** Список активных плагинов; если не передан, видны все разделы */
-  installedPlugins?: string[];
+  /** Установленные плагины панели с метаданными из каталога */
+  installedCatalogPlugins?: CatalogPluginItem[];
+  activePluginId?: string | null;
+  activePluginSection?: PluginSectionId | null;
   onSelectTab: (tab: AppTab) => void;
   onSelectServer?: (id: number | null) => void;
+  onSelectPlugin?: (pluginId: string, section?: PluginSectionId | null) => void;
   onAddServer: () => void;
   onAddSubscriber: () => void;
   onOpenAccount: () => void;
@@ -35,25 +51,20 @@ interface NavbarProps {
   children?: React.ReactNode;
 }
 
-type NavGroup = 'Сеть' | 'Доступ' | 'Система';
+type CoreNavGroup = 'Сеть' | 'Система';
+type CoreTabId = Exclude<AppTab, 'plugin'>;
 
-const TABS: { id: AppTab; label: string; group: NavGroup; icon: LucideIcon; requiresVpn?: boolean }[] = [
+const CORE_TABS: { id: CoreTabId; label: string; group: CoreNavGroup; icon: LucideIcon }[] = [
   { id: 'servers', label: 'Серверы', group: 'Сеть', icon: ServerIcon },
-  { id: 'bridges', label: 'Мосты', group: 'Сеть', icon: Waypoints, requiresVpn: true },
   { id: 'providers', label: 'Провайдеры', group: 'Сеть', icon: CreditCard },
-  { id: 'subscribers', label: 'Пользователи и подписки', group: 'Доступ', icon: Users, requiresVpn: true },
-  { id: 'subscription', label: 'Оформление подписки', group: 'Доступ', icon: Palette, requiresVpn: true },
-  { id: 'partners', label: 'Партнёры', group: 'Доступ', icon: Handshake, requiresVpn: true },
-  { id: 'plugins', label: 'Плагины', group: 'Система', icon: Puzzle },
+  { id: 'plugins', label: 'Каталог плагинов', group: 'Система', icon: Puzzle },
   { id: 'events', label: 'События', group: 'Система', icon: ScrollText },
   { id: 'security', label: 'Безопасность', group: 'Система', icon: Lock },
   { id: 'docs', label: 'Документация', group: 'Система', icon: BookOpen },
 ];
 
-const NAV_GROUPS: NavGroup[] = ['Сеть', 'Доступ', 'Система'];
-
-/** Разделы, доступные гостю (настройки подписки и безопасности скрыты) */
-const GUEST_TABS: AppTab[] = ['servers', 'bridges', 'subscribers', 'partners', 'plugins', 'events', 'docs'];
+/** Разделы ядра, доступные гостю (безопасность скрыта) */
+const GUEST_CORE_TABS: CoreTabId[] = ['servers', 'plugins', 'events', 'docs'];
 
 const serverStatusDot = (status: Server['status']): string => {
   if (status === 'online') return 'bg-ok';
@@ -71,9 +82,12 @@ export const Navbar: React.FC<NavbarProps> = ({
   live,
   activeTab,
   selectedServerId = null,
-  installedPlugins,
+  installedCatalogPlugins = [],
+  activePluginId = null,
+  activePluginSection = null,
   onSelectTab,
   onSelectServer,
+  onSelectPlugin,
   onAddServer,
   onAddSubscriber,
   onOpenAccount,
@@ -81,32 +95,116 @@ export const Navbar: React.FC<NavbarProps> = ({
   children,
 }) => {
   const onlineCount = servers.filter((s) => s.status === 'online').length;
-  const activeClients = servers.reduce((acc, s) => acc + (s.active_client_count || 0), 0);
-  const bridgesOnline = bridges.filter((b) => b.status === 'online').length;
-  const traffic = subscribers.reduce((acc, s) => acc + (s.traffic_used || 0), 0);
+  const vlessCount = servers.filter((s) => s.protocol === 'vless').length;
 
-  const hasVpn =
-    installedPlugins === undefined ||
-    installedPlugins.includes('amneziawg') ||
-    installedPlugins.includes('vless-reality');
-  const tabs = TABS.filter(({ id, requiresVpn }) => (!readOnly || GUEST_TABS.includes(id)) && (!requiresVpn || hasVpn));
-  const current = TABS.find((t) => t.id === activeTab) ?? TABS[0];
+  const coreTabs = CORE_TABS.filter(({ id }) => !readOnly || GUEST_CORE_TABS.includes(id));
+  const currentCore = CORE_TABS.find((t) => t.id === activeTab) ?? CORE_TABS[0];
   const selectedServer = activeTab === 'servers' && selectedServerId !== null
     ? servers.find((s) => s.id === selectedServerId) ?? null
     : null;
+  const activePlugin = activeTab === 'plugin' && activePluginId
+    ? installedCatalogPlugins.find((p) => p.id === activePluginId) ?? null
+    : null;
+  const activePluginMenu = activePlugin ? getPluginMenu(activePlugin, readOnly) : [];
+  const currentPluginSectionItem = activePlugin
+    ? activePluginMenu.find((m) => m.id === activePluginSection) ?? activePluginMenu[0] ?? null
+    : null;
+
   const [menuOpen, setMenuOpen] = useState(false);
+
   const addAction = !readOnly && activeTab === 'servers'
     ? { label: 'Нода', onClick: onAddServer }
-    : !readOnly && activeTab === 'subscribers'
+    : !readOnly && activeTab === 'plugin' && currentPluginSectionItem?.id === 'subscribers'
       ? { label: 'Пользователь', onClick: onAddSubscriber }
       : null;
+
   const liveTitle = live === 'ws' ? 'Статусы приходят по WebSocket мгновенно' : 'Статусы обновляются опросом раз в 15 секунд';
 
-  const countBadge = (id: AppTab): number | null => {
+  const coreBadge = (id: CoreTabId): number | null => {
     if (id === 'servers' && servers.length > 0) return servers.length;
-    if (id === 'bridges' && bridges.length > 0) return bridges.length;
-    if (id === 'subscribers' && subscribers.length > 0) return subscribers.length;
     return null;
+  };
+
+  const pluginSectionBadge = (id: PluginSectionId): number | null => {
+    if (id === 'subscribers' && subscribers.length > 0) return subscribers.length;
+    if (id === 'bridges' && bridges.length > 0) return bridges.length;
+    if (id === 'nodes' && vlessCount > 0) return vlessCount;
+    return null;
+  };
+
+  const renderCoreGroup = (group: CoreNavGroup) => {
+    const items = coreTabs.filter((t) => t.group === group);
+    if (items.length === 0) return null;
+    return (
+      <div key={group}>
+        <div className="px-2.5 mb-1.5 text-xs font-medium text-faint">
+          {group}
+        </div>
+        <div className="space-y-0.5">
+          {items.map(({ id, label, icon: Icon }) => {
+            const active = activeTab === id && (id !== 'servers' || selectedServer === null);
+            const badge = coreBadge(id);
+            return (
+              <React.Fragment key={id}>
+                <button
+                  onClick={() => {
+                    onSelectTab(id);
+                    if (id === 'servers') onSelectServer?.(null);
+                  }}
+                  aria-current={active ? 'page' : undefined}
+                  className={`w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg text-[13px] transition text-left ${
+                    active
+                      ? 'bg-soft text-ink font-medium'
+                      : 'text-muted hover:text-ink hover:bg-soft/60'
+                  }`}
+                >
+                  <span className="flex items-center gap-2.5 min-w-0">
+                    <Icon className={`w-4 h-4 shrink-0 ${active ? 'text-ink' : 'text-faint'}`} />
+                    <span className="truncate">{label}</span>
+                  </span>
+                  {badge !== null && (
+                    <span className="text-xs font-mono text-faint shrink-0">{badge}</span>
+                  )}
+                </button>
+
+                {id === 'servers' && servers.length > 0 && (
+                  <div className="ml-3.5 pl-2.5 border-l border-line space-y-0.5 my-1" aria-label="Подвкладки серверов">
+                    {servers.map((s) => {
+                      const srvActive = activeTab === 'servers' && selectedServerId === s.id;
+                      const maxLoad = Math.max(s.metrics?.disk_percent ?? 0, s.metrics?.ram_percent ?? 0);
+                      return (
+                        <button
+                          key={s.id}
+                          data-guest-ok
+                          onClick={() => {
+                            onSelectTab('servers');
+                            onSelectServer?.(s.id);
+                          }}
+                          aria-current={srvActive ? 'page' : undefined}
+                          className={`w-full flex items-center justify-between gap-2 px-2 py-1 rounded-md text-xs transition text-left ${
+                            srvActive
+                              ? 'bg-soft text-ink font-medium'
+                              : 'text-muted hover:text-ink hover:bg-soft/60'
+                          }`}
+                        >
+                          <span className="flex items-center gap-2 min-w-0">
+                            <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${serverStatusDot(s.status)}`} />
+                            <span className="truncate">{s.name}</span>
+                          </span>
+                          {maxLoad >= 90 && (
+                            <span className="font-mono text-bad shrink-0">{Math.round(maxLoad)}%</span>
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </React.Fragment>
+            );
+          })}
+        </div>
+      </div>
+    );
   };
 
   const sidebar = (
@@ -132,92 +230,87 @@ export const Navbar: React.FC<NavbarProps> = ({
         )}
       </div>
 
-      {/* Сгруппированная навигация */}
+      {/* Навигация: отдельно ядро панели, отдельно установленные плагины со своими меню */}
       <nav aria-label="Разделы панели" className="flex-1 overflow-y-auto px-3 py-2 space-y-5">
-        {NAV_GROUPS.map((group) => {
-          const items = tabs.filter((t) => t.group === group);
-          if (items.length === 0) return null;
-          return (
-            <div key={group}>
-              <div className="px-2.5 mb-1.5 text-xs font-medium text-faint">
-                {group}
-              </div>
-              <div className="space-y-0.5">
-                {items.map(({ id, label, icon: Icon }) => {
-                  const active = activeTab === id && (id !== 'servers' || selectedServer === null);
-                  const badge = countBadge(id);
-                  return (
-                    <React.Fragment key={id}>
-                      <button
-                        onClick={() => {
-                          onSelectTab(id);
-                          if (id === 'servers') onSelectServer?.(null);
-                        }}
-                        aria-current={active ? 'page' : undefined}
-                        className={`w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg text-[13px] transition text-left ${
-                          active
-                            ? 'bg-soft text-ink font-medium'
-                            : 'text-muted hover:text-ink hover:bg-soft/60'
-                        }`}
-                      >
-                        <span className="flex items-center gap-2.5 min-w-0">
-                          <Icon className={`w-4 h-4 shrink-0 ${active ? 'text-ink' : 'text-faint'}`} />
-                          <span className="truncate">{label}</span>
-                        </span>
-                        {badge !== null && (
-                          <span className="text-xs font-mono text-faint shrink-0">{badge}</span>
-                        )}
-                      </button>
+        {renderCoreGroup('Сеть')}
 
-                      {id === 'servers' && servers.length > 0 && (
-                        <div className="ml-3.5 pl-2.5 border-l border-line space-y-0.5 my-1" aria-label="Подвкладки серверов">
-                          {servers.map((s) => {
-                            const srvActive = activeTab === 'servers' && selectedServerId === s.id;
-                            const maxLoad = Math.max(s.metrics?.disk_percent ?? 0, s.metrics?.ram_percent ?? 0);
-                            return (
-                              <button
-                                key={s.id}
-                                data-guest-ok
-                                onClick={() => {
-                                  onSelectTab('servers');
-                                  onSelectServer?.(s.id);
-                                }}
-                                aria-current={srvActive ? 'page' : undefined}
-                                className={`w-full flex items-center justify-between gap-2 px-2 py-1 rounded-md text-xs transition text-left ${
-                                  srvActive
-                                    ? 'bg-soft text-ink font-medium'
-                                    : 'text-muted hover:text-ink hover:bg-soft/60'
-                                }`}
-                              >
-                                <span className="flex items-center gap-2 min-w-0">
-                                  <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${serverStatusDot(s.status)}`} />
-                                  <span className="truncate">{s.name}</span>
-                                </span>
-                                {maxLoad >= 90 && (
-                                  <span className="font-mono text-bad shrink-0">{Math.round(maxLoad)}%</span>
-                                )}
-                              </button>
-                            );
-                          })}
-                        </div>
-                      )}
-                    </React.Fragment>
-                  );
-                })}
-              </div>
+        {installedCatalogPlugins.length > 0 && (
+          <div aria-label="Установленные плагины">
+            <div className="px-2.5 mb-1.5 text-xs font-medium text-faint">
+              Плагины
             </div>
-          );
-        })}
+            <div className="space-y-0.5">
+              {installedCatalogPlugins.map((plugin) => {
+                const Icon = getPluginIcon(plugin);
+                const isPluginActive = activeTab === 'plugin' && activePluginId === plugin.id;
+                const pluginMenu = getPluginMenu(plugin, readOnly);
+                return (
+                  <React.Fragment key={plugin.id}>
+                    <button
+                      data-guest-ok
+                      onClick={() => onSelectPlugin?.(plugin.id, defaultPluginSection(plugin, readOnly))}
+                      aria-current={isPluginActive && pluginMenu.length <= 1 ? 'page' : undefined}
+                      className={`w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg text-[13px] transition text-left ${
+                        isPluginActive
+                          ? 'bg-soft text-ink font-medium'
+                          : 'text-muted hover:text-ink hover:bg-soft/60'
+                      }`}
+                    >
+                      <span className="flex items-center gap-2.5 min-w-0">
+                        <Icon className={`w-4 h-4 shrink-0 ${isPluginActive ? 'text-ink' : 'text-faint'}`} />
+                        <span className="truncate">{plugin.name}</span>
+                      </span>
+                    </button>
+
+                    {isPluginActive && pluginMenu.length > 1 && (
+                      <div
+                        className="ml-3.5 pl-2.5 border-l border-line space-y-0.5 my-1"
+                        aria-label={`Подменю плагина ${plugin.name}`}
+                      >
+                        {pluginMenu.map((item) => {
+                          const SubIcon = item.icon;
+                          const subActive = currentPluginSectionItem?.id === item.id;
+                          const badge = pluginSectionBadge(item.id);
+                          return (
+                            <button
+                              key={item.id}
+                              data-guest-ok
+                              onClick={() => onSelectPlugin?.(plugin.id, item.id)}
+                              aria-current={subActive ? 'page' : undefined}
+                              className={`w-full flex items-center justify-between gap-2 px-2 py-1 rounded-md text-xs transition text-left ${
+                                subActive
+                                  ? 'bg-soft text-ink font-medium'
+                                  : 'text-muted hover:text-ink hover:bg-soft/60'
+                              }`}
+                            >
+                              <span className="flex items-center gap-2 min-w-0">
+                                <SubIcon className={`w-3.5 h-3.5 shrink-0 ${subActive ? 'text-ink' : 'text-faint'}`} />
+                                <span className="truncate">{item.label}</span>
+                              </span>
+                              {badge !== null && (
+                                <span className="font-mono text-faint shrink-0">{badge}</span>
+                              )}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </React.Fragment>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
+        {renderCoreGroup('Система')}
       </nav>
 
-      {/* Компактная сводка сети + учётная запись */}
+      {/* Компактная сводка панели + учётная запись */}
       <div className="p-3 border-t border-line space-y-3">
-        <div className="grid grid-cols-2 gap-1.5" aria-label="Сводка сети">
+        <div className="grid grid-cols-2 gap-1.5" aria-label="Сводка панели">
           {([
-            ['Ноды', `${onlineCount}/${servers.length}`],
-            ['Пиры', String(activeClients)],
-            ['Мосты', `${bridgesOnline}/${bridges.length}`],
-            ['Трафик', formatBytes(traffic)],
+            ['Серверы', `${onlineCount}/${servers.length}`],
+            ['Плагины', String(installedCatalogPlugins.length)],
           ] as const).map(([label, value]) => (
             <div key={label} className="bg-card/70 border border-line/70 rounded-lg px-2.5 py-1.5 min-w-0">
               <div className="text-xs text-faint truncate">{label}</div>
@@ -272,7 +365,7 @@ export const Navbar: React.FC<NavbarProps> = ({
           </button>
         )}
 
-        {/* Узкий экран: бренд и текущий раздел / хлебные крошки сервера */}
+        {/* Узкий экран: бренд и текущий раздел / хлебные крошки */}
         <div className="flex lg:hidden items-center gap-2 min-w-0">
           <BrandMark className="w-6 h-6" />
           <div className="min-w-0 flex items-center gap-1.5">
@@ -289,13 +382,15 @@ export const Navbar: React.FC<NavbarProps> = ({
                 <span className="text-xs text-faint">/</span>
                 <span className="text-sm font-semibold text-ink truncate">{selectedServer.name}</span>
               </>
+            ) : activePlugin ? (
+              <span className="text-sm font-semibold text-ink truncate">{activePlugin.name}</span>
             ) : (
-              <div className="text-sm font-semibold text-ink truncate leading-tight">{current.label}</div>
+              <div className="text-sm font-semibold text-ink truncate leading-tight">{currentCore.label}</div>
             )}
           </div>
         </div>
 
-        {/* Широкий экран: название раздела или хлебные крошки сервера */}
+        {/* Широкий экран: название раздела или хлебные крошки */}
         <div className="hidden lg:flex items-center gap-2.5 min-w-0">
           {selectedServer ? (
             <>
@@ -310,12 +405,22 @@ export const Navbar: React.FC<NavbarProps> = ({
               <span className="text-sm text-faint">/</span>
               <h1 className="text-sm font-semibold text-ink tracking-tight truncate">{selectedServer.name}</h1>
             </>
+          ) : activePlugin ? (
+            <>
+              <h1 className="text-sm font-semibold text-ink tracking-tight truncate">{activePlugin.name}</h1>
+              {currentPluginSectionItem && activePluginMenu.length > 1 && (
+                <>
+                  <span className="text-sm text-faint">/</span>
+                  <span className="text-sm text-muted truncate">{currentPluginSectionItem.label}</span>
+                </>
+              )}
+            </>
           ) : (
             <>
-              <h1 className="text-sm font-semibold text-ink tracking-tight truncate">{current.label}</h1>
+              <h1 className="text-sm font-semibold text-ink tracking-tight truncate">{currentCore.label}</h1>
               {servers.length > 0 && (
                 <span className="text-xs font-mono text-faint">
-                  {onlineCount}/{servers.length} нод · {activeClients} пиров
+                  {onlineCount}/{servers.length} нод
                 </span>
               )}
             </>
@@ -365,14 +470,12 @@ export const Navbar: React.FC<NavbarProps> = ({
         </div>
 
         <div className="flex-1 overflow-y-auto px-3 py-3 space-y-3">
-          <div className="grid grid-cols-4 gap-1.5" aria-label="Сводка сети">
+          <div className="grid grid-cols-2 gap-1.5" aria-label="Сводка панели">
             {([
-              ['Ноды', `${onlineCount}/${servers.length}`, 'Ноды в сети'],
-              ['Пиры', activeClients, 'Пиры онлайн'],
-              ['Мосты', `${bridgesOnline}/${bridges.length}`, 'Мосты в работе'],
-              ['Трафик', formatBytes(traffic), 'Трафик пользователей'],
+              ['Серверы', `${onlineCount}/${servers.length}`, 'Серверы в сети'],
+              ['Плагины', String(installedCatalogPlugins.length), 'Установленные плагины'],
             ] as const).map(([label, value, title]) => (
-              <div key={label} title={title} className="bg-card border border-line rounded-lg px-2 py-1.5 min-w-0">
+              <div key={label} title={title} className="bg-card border border-line rounded-lg px-2.5 py-1.5 min-w-0">
                 <div className="text-xs font-mono text-faint truncate">{label}</div>
                 <div className="font-mono font-semibold text-sm text-ink truncate">{value}</div>
               </div>
@@ -380,7 +483,7 @@ export const Navbar: React.FC<NavbarProps> = ({
           </div>
 
           <nav aria-label="Разделы панели (меню)" className="space-y-1">
-            {tabs.map(({ id, label, icon: Icon }) => {
+            {coreTabs.map(({ id, label, icon: Icon }) => {
               const active = activeTab === id && (id !== 'servers' || selectedServer === null);
               return (
                 <button
@@ -402,6 +505,33 @@ export const Navbar: React.FC<NavbarProps> = ({
               );
             })}
           </nav>
+
+          {installedCatalogPlugins.length > 0 && (
+            <div className="pt-2 border-t border-line space-y-1" aria-label="Плагины (меню)">
+              <div className="px-3 text-xs font-medium text-faint">Плагины</div>
+              {installedCatalogPlugins.map((plugin) => {
+                const Icon = getPluginIcon(plugin);
+                const isPluginActive = activeTab === 'plugin' && activePluginId === plugin.id;
+                return (
+                  <button
+                    key={plugin.id}
+                    data-guest-ok
+                    onClick={() => {
+                      onSelectPlugin?.(plugin.id, defaultPluginSection(plugin, readOnly));
+                      setMenuOpen(false);
+                    }}
+                    aria-current={isPluginActive ? 'page' : undefined}
+                    className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium text-left transition ${
+                      isPluginActive ? 'bg-soft text-ink' : 'text-muted hover:text-ink hover:bg-soft/60'
+                    }`}
+                  >
+                    <Icon className={`w-4 h-4 ${isPluginActive ? 'text-ink' : 'text-faint'}`} />
+                    <span className="truncate">{plugin.name}</span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
 
           {servers.length > 0 && (
             <div className="pt-2 border-t border-line space-y-1">

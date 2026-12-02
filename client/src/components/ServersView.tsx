@@ -10,7 +10,6 @@ import { NetworkOverview } from './NetworkOverview';
 import { BridgeInspector, CountryInspector } from './TopologyInspectors';
 import { ProbesCard } from './ProbesCard';
 import { ProbeBadges } from './ProbeBadges';
-import { NodeUpdatesCard } from './NodeUpdatesCard';
 import { NodeCountry } from './NodeCountry';
 import { NodeExtraPorts } from './NodeExtraPorts';
 import { NodeRustDesk } from './NodeRustDesk';
@@ -287,19 +286,19 @@ export const ServersView: React.FC<ServersViewProps> = (props) => {
   const offlineCount = servers.filter((s) => s.status === 'offline' || s.status === 'error').length;
   const cpuValues = servers.map((s) => s.metrics?.cpu_percent).filter((v): v is number => v !== null && v !== undefined);
   const avgCpu = cpuValues.length > 0 ? Math.round(cpuValues.reduce((a, b) => a + b, 0) / cpuValues.length) : null;
+  const ramValues = servers.map((s) => s.metrics?.ram_percent).filter((v): v is number => v !== null && v !== undefined);
+  const avgRam = ramValues.length > 0 ? Math.round(ramValues.reduce((a, b) => a + b, 0) / ramValues.length) : null;
   const maxDiskServer = servers.reduce<Server | null>((best, s) => {
     const pct = s.metrics?.disk_percent;
     if (pct === null || pct === undefined) return best;
     const bestPct = best?.metrics?.disk_percent ?? -1;
     return pct > bestPct ? s : best;
   }, null);
-  const bridgesOnline = bridges.filter((b) => b.status === 'online').length;
 
   if (mode === 'overview') {
     return (
       <div className="space-y-5">
         {mobileSubtabs}
-        {!props.readOnly && <NodeUpdatesCard onChanged={props.onServerChanged} />}
 
         <div className="flex items-center justify-between gap-3 flex-wrap">
           {toggle}
@@ -326,6 +325,15 @@ export const ServersView: React.FC<ServersViewProps> = (props) => {
             </div>
           </div>
           <div className="bg-card border border-line rounded-2xl px-4 py-3">
+            <div className="text-xs text-faint">Средняя ОЗУ</div>
+            <div className="flex items-baseline justify-between gap-2 mt-1">
+              <span className={`text-lg font-semibold font-mono ${pctTone(avgRam)}`}>
+                {avgRam !== null ? `${avgRam}%` : '—'}
+              </span>
+              <span className="text-xs text-faint truncate">по активным</span>
+            </div>
+          </div>
+          <div className="bg-card border border-line rounded-2xl px-4 py-3">
             <div className="text-xs text-faint">Диск (макс.)</div>
             <div className="flex items-baseline justify-between gap-2 mt-1">
               <span className={`text-lg font-semibold font-mono ${pctTone(maxDiskServer?.metrics?.disk_percent)}`}>
@@ -334,15 +342,6 @@ export const ServersView: React.FC<ServersViewProps> = (props) => {
                   : '—'}
               </span>
               <span className="text-xs text-faint truncate">{maxDiskServer?.name ?? 'нет данных'}</span>
-            </div>
-          </div>
-          <div className="bg-card border border-line rounded-2xl px-4 py-3">
-            <div className="text-xs text-faint">Мосты</div>
-            <div className="flex items-baseline justify-between gap-2 mt-1">
-              <span className="text-lg font-semibold font-mono text-ink">{bridgesOnline}/{bridges.length}</span>
-              <button type="button" data-guest-ok onClick={props.onOpenBridges} className="text-xs text-muted hover:text-ink transition truncate">
-                Открыть →
-              </button>
             </div>
           </div>
         </div>
@@ -413,7 +412,6 @@ export const ServersView: React.FC<ServersViewProps> = (props) => {
   return (
     <div className="space-y-3">
       {mobileSubtabs}
-      {!props.readOnly && <NodeUpdatesCard onChanged={props.onServerChanged} />}
       <div className="flex items-center justify-between gap-3 flex-wrap">{toggle}</div>
       <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_420px] gap-4 items-start">
         {mode === 'city' ? (

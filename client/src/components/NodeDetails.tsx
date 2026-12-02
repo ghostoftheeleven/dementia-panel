@@ -402,7 +402,7 @@ export const NodeDetails: React.FC<NodeDetailsProps> = ({
       )}
 
       {!vless && !partner && server.node_update?.available === 1 && (
-        <p className="text-xs text-warn">Доступно обновление AmneziaWG — запустите его в разделе «Обновления AmneziaWG».</p>
+        <p className="text-xs text-warn">Доступно обновление AmneziaWG — запустите его в плагине «AmneziaWG» → «Обновления образов».</p>
       )}
 
       {vless ? (

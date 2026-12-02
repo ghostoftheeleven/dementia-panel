@@ -1,6 +1,6 @@
 import { describe, it, expect, vi } from 'vitest';
 import { render, screen, fireEvent, within } from '@testing-library/react';
-import type { AdminUser } from '../types';
+import type { AdminUser, CatalogPluginItem } from '../types';
 import { Navbar } from './Navbar';
 import { SubscribersList } from './SubscribersList';
 import { FeedbackProvider } from './ui/Feedback';
@@ -14,18 +14,49 @@ vi.mock('../api', () => ({
 
 const admin = { id: 1, username: 'demo', role: 'admin' } as AdminUser;
 
-function setup(readOnly = false) {
+const awgPlugin: CatalogPluginItem = {
+  id: 'amneziawg',
+  name: 'AmneziaWG',
+  short_description: 'VPN-ноды AmneziaWG',
+  description: 'Описание',
+  author: 'Dementia Team',
+  category: 'vpn',
+  version: '1.0.0',
+  kind: 'builtin',
+  changelog: [],
+  repo_id: 'official',
+  repo_name: 'Официальный каталог Dementia',
+  repo_builtin: true,
+  installed: true,
+  enabled: true,
+  installed_version: '1.0.0',
+  update_available: false,
+};
+
+function setup(readOnly = false, installedCatalogPlugins: CatalogPluginItem[] = []) {
   const props = {
-    servers: [], bridges: [], subscribers: [], live: 'ws' as const, user: admin, activeTab: 'servers' as const, readOnly,
-    onSelectTab: vi.fn(), onAddServer: vi.fn(), onAddSubscriber: vi.fn(), onOpenAccount: vi.fn(), onLogout: vi.fn(),
+    servers: [],
+    bridges: [],
+    subscribers: [],
+    live: 'ws' as const,
+    user: admin,
+    activeTab: 'servers' as const,
+    readOnly,
+    installedCatalogPlugins,
+    onSelectTab: vi.fn(),
+    onSelectPlugin: vi.fn(),
+    onAddServer: vi.fn(),
+    onAddSubscriber: vi.fn(),
+    onOpenAccount: vi.fn(),
+    onLogout: vi.fn(),
   };
   render(<Navbar {...props} />);
   return props;
 }
 
-describe('Navbar: боковое меню разделов на телефоне', () => {
-  it('кнопка меню открывает панель с разделами; выбор раздела переключает его и закрывает меню', () => {
-    const props = setup();
+describe('Navbar: разделение ядра панели и меню плагинов', () => {
+  it('кнопка меню открывает панель только с разделами ядра; функции плагинов не мешаются в ядро', () => {
+    const props = setup(false, [awgPlugin]);
     const toggle = screen.getByRole('button', { name: 'Меню разделов' });
     expect(toggle).toHaveAttribute('aria-expanded', 'false');
     fireEvent.click(toggle);
@@ -33,16 +64,25 @@ describe('Navbar: боковое меню разделов на телефоне
     const drawer = screen.getByRole('dialog', { name: 'Меню разделов' });
     const nav = within(drawer).getByRole('navigation', { name: 'Разделы панели (меню)' });
     expect(within(nav).getAllByRole('button').map((b) => b.textContent)).toEqual([
-      'Серверы', 'Мосты', 'Провайдеры', 'Пользователи и подписки', 'Оформление подписки', 'Партнёры', 'Плагины', 'События', 'Безопасность', 'Документация',
+      'Серверы', 'Провайдеры', 'Каталог плагинов', 'События', 'Безопасность', 'Документация',
     ]);
     expect(within(nav).getByRole('button', { name: 'Серверы' })).toHaveAttribute('aria-current', 'page');
-    // Сводка сети и учётная запись — тоже в меню
-    expect(within(drawer).getByLabelText('Сводка сети')).toBeInTheDocument();
-    expect(within(drawer).getByRole('button', { name: /Учётная запись/ })).toBeInTheDocument();
+    // Функции AmneziaWG не лежат в навигации ядра
+    expect(within(nav).queryByRole('button', { name: 'Мосты' })).toBeNull();
+    expect(within(nav).queryByRole('button', { name: 'Пользователи и подписки' })).toBeNull();
+    expect(within(nav).queryByRole('button', { name: 'Партнёры' })).toBeNull();
 
-    fireEvent.click(within(nav).getByRole('button', { name: 'Мосты' }));
-    expect(props.onSelectTab).toHaveBeenCalledWith('bridges');
+    // Установленный плагин находится в отдельном блоке «Плагины»
+    const pluginsBox = within(drawer).getByLabelText('Плагины (меню)');
+    fireEvent.click(within(pluginsBox).getByRole('button', { name: 'AmneziaWG' }));
+    expect(props.onSelectPlugin).toHaveBeenCalledWith('amneziawg', 'subscribers');
     expect(screen.queryByRole('dialog')).toBeNull();
+
+    // Сводка панели и учётная запись тоже в меню
+    fireEvent.click(toggle);
+    const drawer2 = screen.getByRole('dialog', { name: 'Меню разделов' });
+    expect(within(drawer2).getByLabelText('Сводка панели')).toBeInTheDocument();
+    expect(within(drawer2).getByRole('button', { name: /Учётная запись/ })).toBeInTheDocument();
   });
 
   it('закрывается по Esc, крестику и тапу по затемнению', () => {
@@ -78,7 +118,7 @@ describe('Navbar: боковое меню разделов на телефоне
     fireEvent.click(screen.getByRole('button', { name: 'Меню разделов' }));
     const drawer = screen.getByRole('dialog');
     expect(within(drawer).queryByRole('button', { name: 'Безопасность' })).toBeNull();
-    expect(within(drawer).queryByRole('button', { name: 'Оформление подписки' })).toBeNull();
+    expect(within(drawer).queryByRole('button', { name: 'Провайдеры' })).toBeNull();
     expect(within(drawer).queryByRole('button', { name: /Учётная запись/ })).toBeNull();
     expect(within(drawer).getByRole('button', { name: 'Документация' })).toBeEnabled();
   });
@@ -115,7 +155,46 @@ describe('Navbar: боковое меню разделов на телефоне
     expect(onSelectServer).toHaveBeenCalledWith(10);
   });
 
-  it('без VPN-плагинов скрывает VPN-разделы, оставляя Серверы и Плагины', () => {
+  it('показывает собственное подменю активного плагина AmneziaWG в сайдбаре и кнопку + Пользователь', () => {
+    const onSelectPlugin = vi.fn();
+    const onAddSubscriber = vi.fn();
+    render(
+      <Navbar
+        servers={[]}
+        bridges={[]}
+        subscribers={[]}
+        live="ws"
+        user={admin}
+        activeTab="plugin"
+        activePluginId="amneziawg"
+        activePluginSection="subscribers"
+        installedCatalogPlugins={[awgPlugin]}
+        onSelectTab={vi.fn()}
+        onSelectPlugin={onSelectPlugin}
+        onAddServer={vi.fn()}
+        onAddSubscriber={onAddSubscriber}
+        onOpenAccount={vi.fn()}
+        onLogout={vi.fn()}
+      />,
+    );
+
+    const submenu = screen.getByLabelText('Подменю плагина AmneziaWG');
+    expect(within(submenu).getAllByRole('button').map((b) => b.textContent)).toEqual([
+      'Пользователи и подписки',
+      'Оформление подписки',
+      'Мосты',
+      'Партнёры',
+      'Обновления образов',
+    ]);
+
+    fireEvent.click(within(submenu).getByRole('button', { name: 'Обновления образов' }));
+    expect(onSelectPlugin).toHaveBeenCalledWith('amneziawg', 'updates');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Добавить: Пользователь' }));
+    expect(onAddSubscriber).toHaveBeenCalled();
+  });
+
+  it('без установленных плагинов не показывает блок «Плагины» и VPN-разделы', () => {
     render(
       <Navbar
         servers={[]}
@@ -124,7 +203,7 @@ describe('Navbar: боковое меню разделов на телефоне
         live="ws"
         user={admin}
         activeTab="servers"
-        installedPlugins={[]}
+        installedCatalogPlugins={[]}
         onSelectTab={vi.fn()}
         onAddServer={vi.fn()}
         onAddSubscriber={vi.fn()}
@@ -133,7 +212,8 @@ describe('Navbar: боковое меню разделов на телефоне
       />,
     );
     expect(screen.getByRole('button', { name: 'Серверы' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Плагины' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Каталог плагинов' })).toBeInTheDocument();
+    expect(screen.queryByLabelText('Установленные плагины')).toBeNull();
     expect(screen.queryByRole('button', { name: 'Мосты' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Пользователи и подписки' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Партнёры' })).toBeNull();
