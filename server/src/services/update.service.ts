@@ -42,12 +42,21 @@ export const updateStateDir = path.join(dataDir, 'update');
 const statusFile = () => path.join(updateStateDir, 'status.json');
 const logFile = () => path.join(updateStateDir, 'update.log');
 
+// Платформа читается при каждом вызове, а не при загрузке модуля: тесты подменяют process.platform
+const isWindows = () => process.platform === 'win32';
+const updateScriptName = () => (isWindows() ? 'update-panel.ps1' : 'update-panel.sh');
+
 function findScript(): string | null {
   const candidates = [
-    path.resolve(__dirname, '../scripts/update-panel.sh'),
-    path.resolve(installDir, 'server/src/scripts/update-panel.sh'),
+    path.resolve(__dirname, `../scripts/${updateScriptName()}`),
+    path.resolve(installDir, `server/src/scripts/${updateScriptName()}`),
   ];
   return candidates.find((candidate) => fs.existsSync(candidate)) ?? null;
+}
+
+/** Windows PowerShell 5.1 по абсолютному пути: запускаться должен системный интерпретатор, а не случайный из PATH */
+function powershellExe(): string {
+  return path.join(process.env.SystemRoot || 'C:\\Windows', 'System32\\WindowsPowerShell\\v1.0\\powershell.exe');
 }
 
 function findSystemdRun(): string | null {
@@ -72,7 +81,7 @@ const IDLE: StoredStatus = { state: 'idle', from: null, to: null, started_at: nu
 function readStoredStatus(): StoredStatus {
   let raw: any;
   try {
-    raw = JSON.parse(fs.readFileSync(statusFile(), 'utf-8'));
+    raw = JSON.parse(fs.readFileSync(statusFile(), 'utf-8').replace(/^\uFEFF/, ''));
   } catch {
     return IDLE;
   }
@@ -135,12 +144,22 @@ function readLogTail(): string {
 
 export class UpdateService {
   /**
-   * Почему панель нельзя обновить из интерфейса (null — можно). Нужна установка install.sh: клон git, служба systemd от root
-   * и systemd-run, чтобы обновление пережило остановку службы панели.
+   * Почему панель нельзя обновить из интерфейса (null — можно). Нужна установка install.sh/install.ps1: клон git, служба
+   * (systemd от root / Windows через WinSW) и внешний запускатель (systemd-run / планировщик задач), чтобы обновление
+   * пережило остановку службы панели.
    */
   static environmentProblem(): string | null {
     if (panelEnv('SELF_UPDATE') === '0') return 'Обновление из панели отключено (DEMENTIA_SELF_UPDATE=0 в server/.env)';
-    if (process.platform !== 'linux') return 'Обновление из панели работает только на Linux-сервере, где панель установлена через install.sh';
+    if (isWindows()) {
+      if (process.env.DEMENTIA_SERVICE !== 'winsw') return 'Панель запущена не службой Windows (install.ps1) — обновите её из PowerShell';
+      if (!fs.existsSync(path.join(installDir, '.git')) || !fs.existsSync(path.join(installDir, 'install.ps1'))) {
+        return `Каталог панели (${installDir}) не является клоном git — обновите панель командой установки из PowerShell`;
+      }
+      if (!fs.existsSync(powershellExe())) return 'Не найден Windows PowerShell — обновите панель из PowerShell';
+      if (!findScript()) return 'Не найден скрипт обновления (server/dist/scripts/update-panel.ps1) — обновите панель из PowerShell';
+      return null;
+    }
+    if (process.platform !== 'linux') return 'Обновление из панели работает на Linux (install.sh) и Windows (install.ps1), где панель установлена как служба';
     if (!process.env.INVOCATION_ID) return 'Панель запущена не службой systemd (install.sh) — обновите её из терминала';
     if (typeof process.getuid === 'function' && process.getuid() !== 0) return 'Служба панели работает не от root — обновите панель из терминала';
     if (!fs.existsSync(path.join(installDir, '.git')) || !fs.existsSync(path.join(installDir, 'install.sh'))) {
@@ -177,14 +196,28 @@ export class UpdateService {
 
   private static async startLocked(version: unknown): Promise<UpdateStatus> {
     if (readStoredStatus().state === 'running') throw new HttpError(409, 'Обновление уже выполняется');
-    // Служба обновления может быть жива, пока статус уже «прерван»: два процесса писали бы один status.json.
-    // Проверка — лучшее усилие: systemctl не найден/не ответил — не мешает запуску
-    try {
-      await execFileAsync('systemctl', ['is-active', '--quiet', UPDATE_UNIT], { timeout: 5000 });
-      throw new HttpError(409, 'Процесс прошлого обновления ещё работает — дождитесь его завершения или перезапустите сервер');
-    } catch (err: any) {
-      if (err instanceof HttpError) throw err;
-      // systemctl завершился с кодом «не активна» или недоступен — препятствия нет
+    // Процесс обновления может быть жив, пока статус уже «прерван»: два процесса писали бы один status.json.
+    // Проверка — лучшее усилие: systemctl/планировщик не ответил — не мешает запуску
+    if (isWindows()) {
+      try {
+        const { stdout } = await execFileAsync(powershellExe(), [
+          '-NoProfile', '-NonInteractive', '-Command',
+          `(Get-ScheduledTask -TaskName 'DementiaPanelUpdate' -ErrorAction SilentlyContinue).State`,
+        ], { timeout: 10000 });
+        if (String(stdout).trim() === 'Running') {
+          throw new HttpError(409, 'Процесс прошлого обновления ещё работает — дождитесь его завершения или перезапустите сервер');
+        }
+      } catch (err: any) {
+        if (err instanceof HttpError) throw err;
+      }
+    } else {
+      try {
+        await execFileAsync('systemctl', ['is-active', '--quiet', UPDATE_UNIT], { timeout: 5000 });
+        throw new HttpError(409, 'Процесс прошлого обновления ещё работает — дождитесь его завершения или перезапустите сервер');
+      } catch (err: any) {
+        if (err instanceof HttpError) throw err;
+        // systemctl завершился с кодом «не активна» или недоступен — препятствия нет
+      }
     }
 
     const info = await VersionService.getInfo();
@@ -196,9 +229,9 @@ export class UpdateService {
     // Копия скрипта: во время обновления git и сборка заменяют файлы в каталоге панели
     const source = findScript()!;
     fs.mkdirSync(updateStateDir, { recursive: true, mode: 0o700 });
-    const runner = path.join(updateStateDir, 'update-panel.sh');
+    const runner = path.join(updateStateDir, updateScriptName());
     fs.copyFileSync(source, runner);
-    fs.chmodSync(runner, 0o700);
+    if (!isWindows()) fs.chmodSync(runner, 0o700);
 
     const startedAt = new Date().toISOString();
     writeStoredStatus({ state: 'running', from: PANEL_VERSION, to: target, started_at: startedAt, finished_at: null, message: `Обновление до ${target}` });
@@ -218,8 +251,35 @@ export class UpdateService {
     return this.getStatus();
   }
 
-  /** Отдельная служба systemd: процесс обновления не принадлежит службе панели и переживает её остановку */
+  /**
+   * Процесс обновления не принадлежит службе панели и переживает её остановку: на Linux — отдельная служба systemd,
+   * на Windows — запланированная задача DementiaPanelUpdate от SYSTEM. Задача выполняется планировщиком вне дерева
+   * процессов WinSW, поэтому не завершается, когда install.ps1 останавливает службу dementia.
+   */
   static async launch(args: string[]): Promise<void> {
+    if (isWindows()) {
+      const psq = (value: string) => `'${value.replace(/'/g, "''")}'`;
+      for (const arg of args) {
+        // Значения встраиваются в текст команды PowerShell: кавычки и управляющие символы сломали бы экранирование
+        if (/["\u0000-\u001f\u007f]/.test(arg)) throw new Error('Недопустимые символы в параметрах обновления');
+      }
+      const ps = powershellExe();
+      const [runner, dir, stateDir, target, from] = args;
+      // Аргументы задачи разбирает командная строка Windows (CommandLineToArgvW), а не PowerShell: кавычки — только двойные
+      const cmdq = (value: string) => `"${value}"`;
+      const actionArgs = `-NoProfile -ExecutionPolicy Bypass -File ${cmdq(runner)} ${cmdq(dir)} ${cmdq(stateDir)} ${cmdq(target)} ${cmdq(from)}`;
+      const script = [
+        `$ErrorActionPreference = 'Stop'`,
+        `$action = New-ScheduledTaskAction -Execute ${psq(ps)} -Argument ${psq(actionArgs)}`,
+        `$principal = New-ScheduledTaskPrincipal -UserId 'S-1-5-18' -LogonType ServiceAccount -RunLevel Highest`,
+        `$settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit (New-TimeSpan -Hours 1)`,
+        `Register-ScheduledTask -TaskName 'DementiaPanelUpdate' -Action $action -Principal $principal -Settings $settings -Force | Out-Null`,
+        `Start-ScheduledTask -TaskName 'DementiaPanelUpdate'`,
+      ].join('; ');
+      const encoded = Buffer.from(script, 'utf16le').toString('base64');
+      await execFileAsync(ps, ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', encoded], { timeout: 30000 });
+      return;
+    }
     await execFileAsync(findSystemdRun()!, [
       `--unit=${UPDATE_UNIT}`,
       '--collect',

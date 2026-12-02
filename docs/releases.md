@@ -58,7 +58,7 @@
 Как устроено (`services/update.service.ts`, `scripts/update-panel.sh`):
 
 1. Панель копирует `update-panel.sh` в `data/update/` (git и сборка заменяют файлы панели) и запускает его через
-   `systemd-run --unit=dementia-update --collect` — отдельной службой: `install.sh` останавливает `dementia.service`, и
+   `systemd-run --unit=dementia-update --collect` (на Windows — запланированной задачей `DementiaPanelUpdate` от SYSTEM, см. [windows.md](windows.md)) — отдельной службой: `install.sh` останавливает `dementia.service`, и
    дочерний процесс службы был бы убит вместе с ней.
 2. Скрипт скачивает тег релиза (`git fetch origin refs/tags/vX.Y.Z`) и запускает **`install.sh` из этого релиза** без терминала с
    `PANEL_UPDATE_REF=vX.Y.Z`: вместо `git pull origin main` установщик делает `git merge --ff-only` тега. Дальше — обычное

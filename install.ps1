@@ -1,0 +1,814 @@
+﻿# ==============================================================================
+# Dementia Panel - установка на Windows (Windows PowerShell 5.1+)
+#
+# Интерактивно (PowerShell от администратора):
+#   Invoke-WebRequest -UseBasicParsing https://raw.githubusercontent.com/team-ph4r0s/dementia-panel/main/install.ps1 -OutFile "$env:TEMP\dementia-install.ps1"
+#   powershell -NoProfile -ExecutionPolicy Bypass -File "$env:TEMP\dementia-install.ps1"
+# Локально из клона репозитория:
+#   .\install.ps1
+# Запуск конвейером `irm ... | iex` НЕ поддерживается: PowerShell 5.1 читает файл без BOM как ANSI
+# и ломает русские строки, а переданный в iex текст скрипта искажается — скачивайте файл и запускайте его.
+#
+# Без вопросов — переменные окружения (как в install.sh): PANEL_PORT, PANEL_USER, PANEL_PASSWORD,
+# PANEL_RESET_CREDENTIALS, PANEL_UPDATE_REF, MIGRATE, MIGRATE_FROM, MIGRATE_FILE, MIGRATION_CODE,
+# MIGRATE_REPLACE, PANEL_CERT_MODE (cf|http|ip|custom|none|keep), PANEL_DOMAIN, PANEL_EMAIL, CF_API_TOKEN,
+# PANEL_CERT_FILE, PANEL_KEY_FILE, PANEL_CERT_IP, DEMENTIA_INSTALL_DIR, PANEL_NONINTERACTIVE=1.
+#
+# Логин и пароль администратора при первой установке генерируются случайно и показываются в конце ОДИН РАЗ.
+# Перенос панели — как в install.sh (docs/migration.md).
+# Обновление из интерфейса панели запускает этот скрипт с PANEL_UPDATE_REF=vX.Y.Z — поддержку не удалять.
+# ==============================================================================
+$ErrorActionPreference = 'Stop'
+[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+try { [Console]::OutputEncoding = New-Object Text.UTF8Encoding $false } catch {}
+
+function Write-Info($msg) { Write-Host $msg -ForegroundColor Cyan }
+function Write-Ok($msg) { Write-Host $msg -ForegroundColor Green }
+function Write-Warn2($msg) { Write-Host $msg -ForegroundColor Yellow }
+function Write-Err($msg) { Write-Host "[ERROR] $msg" -ForegroundColor Red }
+
+# --- Требования: администратор и x64 ---
+$isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+if (-not $isAdmin) { Write-Err 'Этот скрипт должен быть запущен от имени администратора (PowerShell «Запуск от имени администратора»).'; exit 1 }
+if (-not [Environment]::Is64BitOperatingSystem -or $env:PROCESSOR_ARCHITECTURE -eq 'ARM64') {
+  Write-Err 'Поддерживается только 64-разрядная Windows (x64, не ARM).'; exit 1
+}
+
+$Interactive = [Environment]::UserInteractive -and -not [Console]::IsInputRedirected -and $env:PANEL_NONINTERACTIVE -ne '1'
+
+function Ask($varName, $prompt, $default = '') { # env-переменная важнее; без терминала — умолчание
+  $current = [Environment]::GetEnvironmentVariable($varName, 'Process')
+  if ($current) { return $current }
+  if ($Interactive) {
+    $reply = Read-Host $prompt
+    if ($reply) { return $reply }
+  }
+  return $default
+}
+
+function AskSecret($varName, $prompt) {
+  $current = [Environment]::GetEnvironmentVariable($varName, 'Process')
+  if ($current) { return $current }
+  if ($Interactive) {
+    $secure = Read-Host $prompt -AsSecureString
+    $bstr = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($secure)
+    try { return [Runtime.InteropServices.Marshal]::PtrToStringBSTR($bstr) } finally { [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($bstr) }
+  }
+  return ''
+}
+
+# --- Константы ---
+$InstallDir = if ($env:DEMENTIA_INSTALL_DIR) { $env:DEMENTIA_INSTALL_DIR } else { "$env:SystemDrive\dementia-panel" }
+$RepoUrl = 'https://github.com/team-ph4r0s/dementia-panel.git'
+$ServiceId = 'dementia'
+$ServiceDir = Join-Path $InstallDir 'service'
+$LogDir = Join-Path $ServiceDir 'logs'
+$MinNode = '22.13.0'
+$WinswSha256 = '05b82d46ad331cc16bdc00de5c6332c1ef818df8ceefcd49c726553209b3a0da'
+
+Write-Info '======================================================================'
+Write-Info '          DEMENTIA PANEL - УСТАНОВОЧНЫЙ СКРИПТ ПАНЕЛИ (Windows)       '
+Write-Info '======================================================================'
+
+$script:CredsPending = $false
+$script:PanelUp = $false
+$script:ServiceStopped = $false
+$script:GeneratedPasswordValue = ''
+
+function Print-PendingCredentials {
+  if ($script:CredsPending) {
+    Write-Warn2 "`nУстановка прервана. Учётные данные, переданные для настройки администратора:"
+    Write-Host "  Логин:  $script:PanelUser"
+    if ($script:GeneratedPasswordValue) { Write-Host "  Пароль: $script:GeneratedPasswordValue" }
+    Write-Host "  Новый пароль при необходимости: cd $InstallDir; node server\dist\cli\reset-admin.js"
+  }
+}
+
+function Restore-StoppedService {
+  # Панель не должна остаться остановленной при обрыве установки до успешной проверки здоровья
+  if ($script:ServiceStopped -and -not $script:PanelUp) {
+    Write-Warn2 'Установка прервана — поднимаю остановленную службу панели обратно...'
+    try { Start-Service $ServiceId -ErrorAction Stop } catch {}
+  }
+}
+
+function Invoke-Native { # Invoke-Native файл аргументы — бросает исключение при ненулевом коде
+  param([string]$File, [string[]]$Arguments, [string]$What = $File)
+  & $File @Arguments
+  if ($LASTEXITCODE -ne 0) { throw "Команда завершилась с кодом ${LASTEXITCODE}: $What" }
+}
+
+function Get-RandomChars($length, $alphabet) { # криптостойкая строка: RNGCryptoServiceProvider + rejection sampling
+  $rng = New-Object System.Security.Cryptography.RNGCryptoServiceProvider
+  try {
+    $chars = $alphabet.ToCharArray()
+    $limit = [math]::Floor(256 / $chars.Length) * $chars.Length
+    $sb = New-Object Text.StringBuilder
+    $buf = New-Object byte[] 64
+    while ($sb.Length -lt $length) {
+      $rng.GetBytes($buf)
+      foreach ($b in $buf) {
+        if ($b -lt $limit -and $sb.Length -lt $length) { [void]$sb.Append($chars[$b % $chars.Length]) }
+      }
+    }
+    return $sb.ToString()
+  } finally { $rng.Dispose() }
+}
+
+function Compare-VersionGE($current, $minimum) {
+  try { return ([version]$current) -ge ([version]$minimum) } catch { return $false }
+}
+
+function Detect-ServerIp {
+  foreach ($url in 'https://api.ipify.org', 'https://ifconfig.me', 'https://icanhazip.com') {
+    try {
+      $candidate = (Invoke-WebRequest -UseBasicParsing -Uri $url -TimeoutSec 5).Content.Trim()
+      if ($candidate -match '^([0-9]{1,3}\.){3}[0-9]{1,3}$') { return $candidate }
+    } catch {}
+  }
+  try {
+    $local = (Get-NetIPAddress -AddressFamily IPv4 -ErrorAction Stop | Where-Object { $_.IPAddress -notlike '127.*' -and $_.PrefixOrigin -ne 'WellKnown' } | Select-Object -First 1).IPAddress
+    if ($local) { return $local }
+  } catch {}
+  return 'IP_СЕРВЕРА'
+}
+
+function Open-FirewallPort($port) { # правило брандмауэра: без дублей — старое правило с тем же именем удаляется
+  $name = "DementiaPanel-TCP-$port"
+  Get-NetFirewallRule -Name $name -ErrorAction SilentlyContinue | Remove-NetFirewallRule -ErrorAction SilentlyContinue
+  New-NetFirewallRule -Name $name -DisplayName "Dementia Panel TCP $port" -Direction Inbound -Protocol TCP -LocalPort $port -Action Allow -Profile Any -ErrorAction Stop | Out-Null
+}
+
+function Lock-InstallAcl { # данные, .env и журналы — только SYSTEM и администраторам (SID, а не локализованные имена)
+  if (Test-Path $InstallDir) {
+    & icacls $InstallDir /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' 2>&1 | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw "Не удалось ограничить доступ к $InstallDir." }
+  }
+}
+
+# --- Перенос панели: вызовы CLI server\dist\cli\migration.js ---
+$script:MigOut = @{}
+function Invoke-MigrationCli { # печатает вывод; строки @@ключ=значение сохраняются (Get-MigValue ключ)
+  param([string[]]$Arguments)
+  $script:MigOut = @{}
+  Push-Location $InstallDir
+  try {
+    $ErrorActionPreference = 'Continue'
+    $output = & $NodeExe '--env-file=server\.env' 'server\dist\cli\migration.js' @Arguments 2>&1
+    $code = $LASTEXITCODE
+  } finally { Pop-Location }
+  foreach ($line in $output) {
+    $text = [string]$line
+    if ($text.StartsWith('@@')) {
+      $eq = $text.IndexOf('=')
+      if ($eq -gt 2) { $script:MigOut[$text.Substring(2, $eq - 2)] = $text.Substring($eq + 1) }
+    } elseif ($text) {
+      Write-Host $text
+    }
+  }
+  return $code
+}
+function Get-MigValue($key) { if ($script:MigOut.ContainsKey($key)) { return $script:MigOut[$key] } return '' }
+
+# ============================ [1/7] Инструменты ============================
+Write-Info "`n[1/7] Проверка Node.js и Git..."
+
+function Update-ProcessPath {
+  $machine = [Environment]::GetEnvironmentVariable('Path', 'Machine')
+  $user = [Environment]::GetEnvironmentVariable('Path', 'User')
+  $env:Path = "$machine;$user"
+}
+
+$needNode = $true
+$nodeCmd = Get-Command node.exe -ErrorAction SilentlyContinue
+if ($nodeCmd -and -not $env:DEMENTIA_FORCE_BOOTSTRAP) {
+  $nodeVer = (& node.exe -v) -replace '^v', ''
+  if (Compare-VersionGE $nodeVer $MinNode) { $needNode = $false }
+}
+if ($needNode) {
+  Write-Warn2 "Установка Node.js 22 LTS (требуется ≥ $MinNode)..."
+  $index = (Invoke-WebRequest -UseBasicParsing -Uri 'https://nodejs.org/dist/index.json' -TimeoutSec 30).Content | ConvertFrom-Json
+  $lts = $index | Where-Object { $_.version -like 'v22.*' -and $_.lts } | Select-Object -First 1
+  if (-not $lts) { Write-Err 'Не удалось найти выпуск Node.js 22 LTS на nodejs.org.'; exit 1 }
+  $ver = $lts.version
+  $msi = Join-Path $env:TEMP "node-$ver-x64.msi"
+  $sums = (Invoke-WebRequest -UseBasicParsing -Uri "https://nodejs.org/dist/$ver/SHASUMS256.txt" -TimeoutSec 30).Content
+  Invoke-WebRequest -UseBasicParsing -Uri "https://nodejs.org/dist/$ver/node-$ver-x64.msi" -OutFile $msi -TimeoutSec 600
+  $expected = ''
+  foreach ($line in ($sums -split "`n")) {
+    if ($line -match "^([0-9a-f]{64})\s+node-$ver-x64\.msi") { $expected = $Matches[1]; break }
+  }
+  if (-not $expected) { Write-Err "В SHASUMS256.txt нет строки для node-$ver-x64.msi — установка прервана."; exit 1 }
+  $actual = (Get-FileHash $msi -Algorithm SHA256).Hash.ToLower()
+  if ($actual -ne $expected) { Write-Err "SHA-256 установщика Node.js не совпал ($actual ≠ $expected) — установка прервана."; exit 1 }
+  $proc = Start-Process msiexec.exe -ArgumentList '/i', "`"$msi`"", '/qn', '/norestart' -Wait -PassThru
+  if ($proc.ExitCode -ne 0 -and $proc.ExitCode -ne 3010) { Write-Err "Установка Node.js завершилась с кодом $($proc.ExitCode)."; exit 1 }
+  Remove-Item $msi -Force -ErrorAction SilentlyContinue
+  Update-ProcessPath
+}
+$nodeCmd = Get-Command node.exe -ErrorAction SilentlyContinue
+if (-not $nodeCmd) { Write-Err 'node.exe не найден после установки — перезапустите PowerShell и повторите.'; exit 1 }
+$NodeExe = $nodeCmd.Source
+$nodeVer = (& $NodeExe -v) -replace '^v', ''
+if (-not (Compare-VersionGE $nodeVer $MinNode)) { Write-Err "Установлен Node.js $nodeVer, требуется ≥ $MinNode."; exit 1 }
+$npmCmd = (Get-Command npm.cmd -ErrorAction SilentlyContinue).Source
+if (-not $npmCmd) { Write-Err 'npm.cmd не найден рядом с Node.js.'; exit 1 }
+Write-Ok "✓ Node.js $(& $NodeExe -v) и npm готовы к работе."
+
+$needGit = $true
+$gitCmd = Get-Command git.exe -ErrorAction SilentlyContinue
+if ($gitCmd -and -not $env:DEMENTIA_FORCE_BOOTSTRAP) { $needGit = $false }
+$MinGitDir = Join-Path $env:ProgramFiles 'MinGit'
+if ($needGit) {
+  Write-Warn2 'Установка Git (MinGit, портативная сборка git-for-windows)...'
+  $release = (Invoke-WebRequest -UseBasicParsing -Uri 'https://api.github.com/repos/git-for-windows/git/releases/latest' -TimeoutSec 30).Content | ConvertFrom-Json
+  $asset = $release.assets | Where-Object { $_.name -match '^MinGit-[\d.]+-64-bit\.zip$' } | Select-Object -First 1
+  if (-not $asset) { Write-Err 'В последнем релизе git-for-windows не найден архив MinGit-*-64-bit.zip.'; exit 1 }
+  if (-not $asset.digest -or $asset.digest -notmatch '^sha256:([0-9a-f]{64})$') {
+    Write-Err 'GitHub не вернул контрольную сумму (digest) архива MinGit — непроверенный файл не устанавливается.'; exit 1
+  }
+  $expectedGit = $Matches[1]
+  $zip = Join-Path $env:TEMP $asset.name
+  Invoke-WebRequest -UseBasicParsing -Uri $asset.browser_download_url -OutFile $zip -TimeoutSec 600
+  $actualGit = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLower()
+  if ($actualGit -ne $expectedGit) { Write-Err "SHA-256 архива MinGit не совпал ($actualGit ≠ $expectedGit) — установка прервана."; exit 1 }
+  Expand-Archive $zip -DestinationPath $MinGitDir -Force
+  Remove-Item $zip -Force -ErrorAction SilentlyContinue
+  $gitBin = Join-Path $MinGitDir 'cmd'
+  $machinePath = [Environment]::GetEnvironmentVariable('Path', 'Machine')
+  if (($machinePath -split ';') -notcontains $gitBin) {
+    [Environment]::SetEnvironmentVariable('Path', "$machinePath;$gitBin", 'Machine')
+  }
+  Update-ProcessPath
+}
+$gitCmd = Get-Command git.exe -ErrorAction SilentlyContinue
+if (-not $gitCmd) { Write-Err 'git.exe не найден после установки.'; exit 1 }
+$GitExe = $gitCmd.Source
+Write-Ok "✓ Git готов к работе."
+
+function Invoke-Git { # git с safe.directory (каталог мог копироваться из клона обычного пользователя)
+  param([string[]]$Arguments)
+  $safeDir = ($InstallDir -replace '\\', '/')
+  & $GitExe '-c' "safe.directory=$safeDir" '-C' $InstallDir @Arguments | Out-Host
+  return $LASTEXITCODE
+}
+
+# ====================== [2/7] Параметры доступа ======================
+$Update = Test-Path (Join-Path $InstallDir 'server\package.json')
+Write-Info "`n[2/7] Настройка параметров доступа к панели:"
+
+$MigrateMode = $false
+$MigrateDefaultPort = ''
+$MigrateFrom = if ($env:MIGRATE_FROM) { $env:MIGRATE_FROM } else { '' }
+$MigrateFile = if ($env:MIGRATE_FILE) { $env:MIGRATE_FILE } else { '' }
+if ($MigrateFrom -or $MigrateFile -or $env:MIGRATE -eq '1') {
+  $MigrateMode = $true
+} elseif (-not $Update -and $Interactive) {
+  Write-Host 'Что нужно сделать?'
+  Write-Host '  1) Новая установка панели'
+  Write-Host '  2) Перенос панели с другого сервера (администратор, ноды, клиенты, подписки — всё переедет без изменений)'
+  $mode = Ask 'INSTALL_MODE' 'Выбор [1]: ' '1'
+  if ($mode -eq '2') { $MigrateMode = $true }
+}
+
+$MigrationCode = ''
+if ($MigrateMode) {
+  Write-Info 'Перенос панели.'
+  Write-Host 'На прежней панели откройте «Безопасность → Перенос панели» и нажмите «Подготовить перенос»: она покажет код переноса.'
+  Write-Host 'Данные передаются в зашифрованном виде; прежняя панель после переноса отключается.'
+  if (-not $MigrateFile) {
+    if (-not $MigrateFrom) { $MigrateFrom = Ask 'MIGRATE_FROM' 'Адрес прежней панели (https://panel.example.com:3001) или путь к скачанному файлу архива: ' '' }
+    if ($MigrateFrom -and (Test-Path $MigrateFrom)) { $MigrateFile = $MigrateFrom; $MigrateFrom = '' }
+  }
+  if (-not $MigrateFrom -and -not $MigrateFile) { Write-Err 'Не указан источник переноса: MIGRATE_FROM=<адрес прежней панели> или MIGRATE_FILE=<файл архива>.'; exit 1 }
+  if ($MigrateFile -and -not (Test-Path $MigrateFile)) { Write-Err "Файл архива переноса не найден: $MigrateFile"; exit 1 }
+  if ($MigrateFile) { $MigrateFile = (Resolve-Path -LiteralPath $MigrateFile).Path }
+  $MigrationCode = AskSecret 'MIGRATION_CODE' 'Код переноса (XXXXX-XXXXX-XXXXX-XXXXX-XXXXX, ввод не отображается): '
+  if (-not $MigrationCode) { Write-Err 'Не указан код переноса (MIGRATION_CODE).'; exit 1 }
+  if ($MigrateFrom) {
+    $m = [regex]::Match($MigrateFrom, '^https?://(\[[^\]]*\]|[^/:]+):([0-9]+)')
+    if ($m.Success) { $MigrateDefaultPort = $m.Groups[2].Value }
+    elseif ($MigrateFrom -like 'https://*') { $MigrateDefaultPort = '443' }
+    elseif ($MigrateFrom -like 'http://*') { $MigrateDefaultPort = '80' }
+  }
+}
+
+$CurrentPort = ''
+$envFile = Join-Path $InstallDir 'server\.env'
+if (Test-Path $envFile) {
+  foreach ($line in (Get-Content $envFile -ErrorAction SilentlyContinue)) {
+    if ($line -match '^\s*(export\s+)?PORT\s*=\s*(\d+)') { $CurrentPort = $Matches[2]; break }
+  }
+}
+$defaultPort = '3001'
+if ($CurrentPort) { $defaultPort = $CurrentPort }
+if ($MigrateDefaultPort) { $defaultPort = $MigrateDefaultPort }
+$PanelPort = Ask 'PANEL_PORT' "Порт панели [$defaultPort]: " $defaultPort
+if ($PanelPort -notmatch '^\d+$' -or [int]$PanelPort -lt 1 -or [int]$PanelPort -gt 65535) { Write-Err "Некорректный порт: $PanelPort"; exit 1 }
+
+# Учётные данные: при первой установке — случайные; при обновлении и переносе остаются прежними
+$SetCredentials = $true
+$script:PanelUser = if ($env:PANEL_USER) { $env:PANEL_USER } else { '' }
+$PanelPassword = if ($env:PANEL_PASSWORD) { $env:PANEL_PASSWORD } else { '' }
+if (($MigrateMode -or $Update) -and -not $PanelPassword -and -not $script:PanelUser -and $env:PANEL_RESET_CREDENTIALS -ne '1') {
+  if ($MigrateMode) {
+    $SetCredentials = $false # логин и пароль приедут вместе с данными прежней панели
+  } else {
+    $change = Ask 'CHANGE_CREDS' 'Обнаружена установленная панель. Выдать новые случайные логин и пароль администратора? [y/N]: ' 'n'
+    if ($change -notin @('y', 'Y', 'yes', 'д', 'Д')) { $SetCredentials = $false }
+  }
+}
+
+$GeneratedPassword = $false
+if ($SetCredentials) {
+  if (-not $script:PanelUser) {
+    $script:PanelUser = (Get-RandomChars 1 'abcdefghijklmnopqrstuvwxyz') + (Get-RandomChars 9 'abcdefghijklmnopqrstuvwxyz0123456789')
+  } elseif ($script:PanelUser -notmatch '^[A-Za-z0-9._@-]{1,64}$') {
+    Write-Err 'Логин администратора: до 64 символов из A-Z a-z 0-9 . _ @ -'; exit 1
+  }
+  if (-not $PanelPassword) {
+    $PanelPassword = Get-RandomChars 20 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789'
+    $GeneratedPassword = $true
+  } elseif ($PanelPassword.Length -lt 8) {
+    Write-Err 'Пароль должен содержать не менее 8 символов.'; exit 1
+  }
+}
+
+# Порт должен быть свободен (кроме порта самой обновляемой панели)
+$listeners = Get-NetTCPConnection -LocalPort ([int]$PanelPort) -State Listen -ErrorAction SilentlyContinue
+if ($listeners) {
+  $ownPanel = $Update -and ($PanelPort -eq $(if ($CurrentPort) { $CurrentPort } else { '3001' })) -and ((Get-Service $ServiceId -ErrorAction SilentlyContinue).Status -eq 'Running')
+  if (-not $ownPanel) {
+    Write-Err "TCP-порт $PanelPort уже занят:"
+    foreach ($conn in ($listeners | Select-Object -Unique OwningProcess)) {
+      $procName = (Get-Process -Id $conn.OwningProcess -ErrorAction SilentlyContinue).ProcessName
+      Write-Host "  PID $($conn.OwningProcess) $procName"
+    }
+    Write-Host 'Выберите другой порт: PANEL_PORT=<порт> (или освободите этот).'
+    exit 1
+  }
+}
+
+# ====================== [3/7] Код панели ======================
+Write-Info "`n[3/7] Развертывание кодовой базы в $InstallDir..."
+if (-not (Test-Path $InstallDir)) { New-Item -ItemType Directory -Path $InstallDir -Force | Out-Null }
+Lock-InstallAcl # до клонирования/копирования: всё новое наследует ограниченный доступ
+
+if (Test-Path (Join-Path $InstallDir '.git')) {
+  Write-Host 'Обновление существующей установки...'
+  $remote = & $GitExe '-c' "safe.directory=$($InstallDir -replace '\\','/')" '-C' $InstallDir remote get-url origin 2>$null
+  if ($remote -eq 'https://github.com/ghostoftheeleven/demension-panel.git') {
+    Invoke-Git @('remote', 'set-url', 'origin', $RepoUrl) | Out-Null
+  }
+  if ($env:PANEL_UPDATE_REF) {
+    if ($env:PANEL_UPDATE_REF -notmatch '^v\d{1,4}\.\d{1,4}\.\d{1,6}$') { Write-Err 'PANEL_UPDATE_REF: ожидается версия вида v1.2.3.'; exit 1 }
+    $ref = $env:PANEL_UPDATE_REF
+    if ((Invoke-Git @('fetch', '--no-tags', 'origin', "+refs/tags/${ref}:refs/tags/${ref}")) -ne 0 -or (Invoke-Git @('merge', '--ff-only', "refs/tags/$ref")) -ne 0) {
+      Write-Err "Не удалось получить релиз $ref. Панель продолжает работать на прежней версии."
+      Write-Host 'Проверьте доступ к GitHub и локальные изменения.'
+      exit 1
+    }
+  } elseif ((Invoke-Git @('pull', '--ff-only', 'origin', 'main')) -ne 0) {
+    Write-Err 'Не удалось получить обновление (git pull). Панель продолжает работать на прежней версии.'
+    Write-Host 'Проверьте доступ к GitHub и локальные изменения.'
+    exit 1
+  }
+}
+
+if ($Update) {
+  if (Get-Service $ServiceId -ErrorAction SilentlyContinue) { Stop-Service $ServiceId -ErrorAction Stop }
+  $script:ServiceStopped = $true
+  # Резервная копия БД перед обновлением (как в install.sh): data\backups\dementia.db[-wal|-shm].stamp, не более 5 наборов
+  foreach ($dbName in @('dementia.db', 'demension.db')) {
+    $dbPath = Join-Path $InstallDir "data\$dbName"
+    if (-not (Test-Path $dbPath)) { continue }
+    $backupDir = Join-Path $InstallDir 'data\backups'
+    New-Item -ItemType Directory -Path $backupDir -Force | Out-Null
+    $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
+    while (Get-ChildItem $backupDir -Filter "*.$stamp" -ErrorAction SilentlyContinue) { Start-Sleep 1; $stamp = Get-Date -Format 'yyyyMMdd-HHmmss' }
+    foreach ($suffix in @('', '-wal', '-shm')) {
+      $src = Join-Path $InstallDir "data\$dbName$suffix"
+      if (Test-Path $src) { Copy-Item $src (Join-Path $backupDir "$dbName$suffix.$stamp") -Force }
+    }
+    # Храним только 5 новейших наборов (WAL/SHM удаляются вместе с основным файлом)
+    $sets = Get-ChildItem $backupDir -Filter '*.db.????????-??????' -ErrorAction SilentlyContinue |
+      Where-Object { $_.Name -match '^(dementia|demension)\.db\.(\d{8}-\d{6})$' } |
+      Sort-Object { $_.Name.Substring($_.Name.Length - 15) } -Descending
+    $sets | Select-Object -Skip 5 | ForEach-Object {
+      $m = [regex]::Match($_.Name, '^(dementia|demension)\.db\.(\d{8}-\d{6})$')
+      Remove-Item (Join-Path $backupDir "$($m.Groups[1].Value).db.$($m.Groups[2].Value)") -Force -ErrorAction SilentlyContinue
+      Remove-Item (Join-Path $backupDir "$($m.Groups[1].Value).db-wal.$($m.Groups[2].Value)") -Force -ErrorAction SilentlyContinue
+      Remove-Item (Join-Path $backupDir "$($m.Groups[1].Value).db-shm.$($m.Groups[2].Value)") -Force -ErrorAction SilentlyContinue
+    }
+    Write-Ok "✓ Резервная копия БД: $backupDir\dementia.db.$stamp"
+    break
+  }
+}
+
+if (-not (Test-Path (Join-Path $InstallDir '.git'))) {
+  $scriptDir = $PSScriptRoot
+  if ((Test-Path (Join-Path $scriptDir 'package.json')) -and (Test-Path (Join-Path $scriptDir 'server')) -and ((Resolve-Path $scriptDir).Path -ne (Resolve-Path $InstallDir).Path)) {
+    Write-Host "Копирование текущей директории в $InstallDir..."
+    $rc = Start-Process robocopy.exe -ArgumentList "`"$scriptDir`"", "`"$InstallDir`"", '/E', '/XJ', '/XD', 'node_modules', 'data', 'service', '.git', '/XF', '.env', '.env.local', '/NFL', '/NDL', '/NJH', '/NJS' -Wait -PassThru
+    if ($rc.ExitCode -ge 8) { Write-Err "Копирование файлов не удалось (robocopy, код $($rc.ExitCode))."; Restore-StoppedService; Print-PendingCredentials; exit 1 }
+  } elseif (-not (Test-Path (Join-Path $InstallDir 'server\package.json'))) {
+    Write-Host 'Клонирование репозитория...'
+    & $GitExe clone $RepoUrl $InstallDir
+    if ($LASTEXITCODE -ne 0) { Write-Err 'Не удалось клонировать репозиторий. Проверьте доступ к GitHub.'; exit 1 }
+  }
+}
+Lock-InstallAcl
+
+# ====================== [4/7] Зависимости и сборка ======================
+Write-Info "`n[4/7] Установка зависимостей и компиляция проектов..."
+try {
+  Push-Location $InstallDir
+  Invoke-Native $npmCmd @('ci', '--prefix', 'server') 'npm ci --prefix server'
+  Invoke-Native $npmCmd @('ci', '--prefix', 'client') 'npm ci --prefix client'
+  Invoke-Native $npmCmd @('run', 'build') 'npm run build'
+} catch {
+  Write-Err "Сборка не удалась: $($_.Exception.Message)"
+  Restore-StoppedService; Print-PendingCredentials
+  exit 1
+} finally {
+  Pop-Location -ErrorAction SilentlyContinue
+}
+New-Item -ItemType Directory -Path (Join-Path $InstallDir 'data') -Force | Out-Null
+
+# .env: пароль не хранится; вручную добавленные переменные сохраняются (кроме ключей шифрования при переносе).
+# Строки вида "export KEY=..." приводятся к "KEY=..." — Node --env-file слова export не понимает.
+$kept = @()
+if (Test-Path $envFile) {
+  foreach ($line in (Get-Content $envFile -Encoding UTF8)) {
+    $stripped = $line -replace '^\s*export\s+', ''
+    $stripped = $stripped -replace '^(\s*)DEMENSION_', '${1}DEMENTIA_'
+    if ($stripped -match '^\s*(PORT|NODE_ENV|PANEL_USER|PANEL_PASSWORD)\s*=') { continue }
+    if ($MigrateMode -and $stripped -match '^\s*DEMEN(TIA|SION)_SECRET_KEY\s*=') { continue }
+    if ($line.Trim() -eq '') { continue }
+    $kept += $stripped
+  }
+}
+$envLines = @("PORT=$PanelPort", 'NODE_ENV=production') + $kept
+# Node --env-file читает UTF-8 без BOM; BOM в начале файла попал бы в имя первой переменной
+[IO.File]::WriteAllText($envFile, ($envLines -join "`n") + "`n", (New-Object Text.UTF8Encoding $false))
+
+# ====================== Перенос данных и сертификат ======================
+$OldAdmin = ''
+$CertEnabled = '0'
+$CertHost = ''
+$NewUrl = ''
+$OldSslDomain = ''
+$OldSslEmail = ''
+$OldSslExpires = ''
+$OldCertOk = '0'
+$CfTokenSaved = '0'
+
+function Test-ValidDomain($d) { return $d -match '^([A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z]{2,63}$' }
+
+function Cert-Attempt($choice) {
+  $domain = if ($env:PANEL_DOMAIN) { $env:PANEL_DOMAIN } else { '' }
+  $email = if ($env:PANEL_EMAIL) { $env:PANEL_EMAIL } else { '' }
+  $token = if ($env:CF_API_TOKEN) { $env:CF_API_TOKEN } else { '' }
+  switch ($choice) {
+    '1' {
+      if (-not $domain) { $domain = Ask 'PANEL_DOMAIN' "Домен панели (новый или прежний)$(if ($OldSslDomain) { " [$OldSslDomain]" }): " $OldSslDomain }
+      if (-not (Test-ValidDomain $domain)) { Write-Err "Некорректное доменное имя: $domain"; return $false }
+      if (-not $email) { $email = Ask 'PANEL_EMAIL' "Email для уведомлений Let's Encrypt$(if ($OldSslEmail) { " [$OldSslEmail]" }): " $OldSslEmail }
+      if (-not $email) { Write-Err 'Нужен email для Let''s Encrypt.'; return $false }
+      if (-not $token -and $CfTokenSaved -ne '1') {
+        $token = AskSecret 'CF_API_TOKEN' 'Cloudflare API-токен (права Zone:DNS:Edit, ввод не отображается): '
+        if (-not $token) { Write-Err 'Нужен Cloudflare API-токен.'; return $false }
+      } elseif (-not $token) {
+        Write-Host 'Используется токен Cloudflare, сохранённый в прежней панели.'
+      }
+      $aDefault = 'y'
+      $aRecord = Ask 'PANEL_A_RECORD' "Создать или обновить A-запись $domain на IP этого сервера в Cloudflare? [Y/n]: " $aDefault
+      $aRecord = if ($aRecord -in @('n', 'N', 'no', 'н', 'Н')) { 'no' } else { 'yes' }
+      # Токен нужен только процессу migration.js — из окружения скрипта удаляется сразу после вызова
+      $hadCfToken = [bool]$env:CF_API_TOKEN
+      $env:CF_API_TOKEN = $token
+      try {
+        if ((Invoke-MigrationCli @('ssl', '--mode', 'cf', '--domain', $domain, '--email', $email, '--a-record', $aRecord)) -ne 0) {
+          if (-not $token) { $script:CfTokenSaved = '0' }
+          return $false
+        }
+      } finally { if (-not $hadCfToken) { Remove-Item Env:CF_API_TOKEN -ErrorAction SilentlyContinue } }
+    }
+    '2' {
+      if (-not $domain) { $domain = Ask 'PANEL_DOMAIN' "Домен панели (должен указывать на этот сервер)$(if ($OldSslDomain) { " [$OldSslDomain]" }): " $OldSslDomain }
+      if (-not (Test-ValidDomain $domain)) { Write-Err "Некорректное доменное имя: $domain"; return $false }
+      if (-not $email) { $email = Ask 'PANEL_EMAIL' "Email для уведомлений Let's Encrypt$(if ($OldSslEmail) { " [$OldSslEmail]" }): " $OldSslEmail }
+      if (-not $email) { Write-Err 'Нужен email для Let''s Encrypt.'; return $false }
+      Invoke-MigrationCli @('dns-check', '--domain', $domain) | Out-Null
+      if ((Get-MigValue 'dns_ok') -ne '1') {
+        Write-Warn2 "Домен $domain указывает на «$(Get-MigValue 'dns_resolved')», а IP этого сервера — $(Get-MigValue 'public_ip')."
+        Write-Warn2 'Let''s Encrypt проверит домен по HTTP и не найдёт здесь панель, пока запись A не указывает на этот сервер.'
+        if (-not $env:PANEL_CERT_MODE) {
+          $go = Ask 'CERT_ANYWAY' 'Всё равно попробовать выпустить сертификат? [y/N]: ' 'n'
+          if ($go -notin @('y', 'Y', 'yes', 'д', 'Д')) { return $false }
+        }
+      }
+      try { Open-FirewallPort 80 } catch { Write-Warn2 'Не удалось открыть порт 80 в брандмауэре — проверьте правила вручную.' }
+      if ((Invoke-MigrationCli @('ssl', '--mode', 'http', '--domain', $domain, '--email', $email)) -ne 0) { return $false }
+    }
+    '3' {
+      Write-Warn2 'Сертификат на IP-адрес самоподписанный: браузер покажет предупреждение, а ПОДПИСКИ ПО https:// РАБОТАТЬ НЕ БУДУТ —'
+      Write-Warn2 'приложения (Incy, Clash и др.) не принимают такой сертификат. Ссылки http:// работают, но ключи в них идут открытым текстом.'
+      Write-Warn2 'Для подписок нужен домен и сертификат Let''s Encrypt (варианты 1 и 2).'
+      if (-not $env:PANEL_CERT_MODE) {
+        $go = Ask 'CERT_IP_ANYWAY' 'Использовать сертификат на IP-адрес? [y/N]: ' 'n'
+        if ($go -notin @('y', 'Y', 'yes', 'д', 'Д')) { return $false }
+      }
+      $detected = if ($env:PANEL_CERT_IP) { $env:PANEL_CERT_IP } else { Detect-ServerIp }
+      $ip = Ask 'PANEL_CERT_IP' "IP-адрес сервера для сертификата [$detected]: " $detected
+      if ((Invoke-MigrationCli @('ssl', '--mode', 'ip', '--ip', $ip)) -ne 0) { return $false }
+    }
+    '4' {
+      $certFile = if ($env:PANEL_CERT_FILE) { $env:PANEL_CERT_FILE } else { Ask 'PANEL_CERT_FILE' 'Путь к файлу сертификата (fullchain.pem) на этом сервере: ' '' }
+      $keyFile = if ($env:PANEL_KEY_FILE) { $env:PANEL_KEY_FILE } else { Ask 'PANEL_KEY_FILE' 'Путь к файлу приватного ключа (privkey.pem): ' '' }
+      if (-not $certFile -or -not $keyFile -or -not (Test-Path -LiteralPath $certFile -PathType Leaf) -or -not (Test-Path -LiteralPath $keyFile -PathType Leaf)) { Write-Err 'Файлы сертификата или ключа не найдены/не читаются.'; return $false }
+      $certFile = (Resolve-Path -LiteralPath $certFile).Path
+      $keyFile = (Resolve-Path -LiteralPath $keyFile).Path
+      if ((Invoke-MigrationCli @('ssl', '--mode', 'custom', '--cert', $certFile, '--key', $keyFile)) -ne 0) { return $false }
+    }
+    '5' {
+      if ($OldCertOk -ne '1') { Write-Err 'В прежней панели нет действующего сертификата.'; return $false }
+      if ((Invoke-MigrationCli @('ssl', '--mode', 'keep')) -ne 0) { return $false }
+    }
+    '6' {
+      if ((Invoke-MigrationCli @('ssl', '--mode', 'none')) -ne 0) { return $false }
+    }
+    default { Write-Err "Нет такого варианта: $choice"; return $false }
+  }
+  $script:CertEnabled = Get-MigValue 'ssl_enabled'
+  $script:CertHost = Get-MigValue 'ssl_domain'
+  return $true
+}
+
+function Setup-Certificate($offerKeep) {
+  # Перенос: умолчание — сертификат прежней панели; свежая установка — без HTTPS. Без терминала берётся PANEL_CERT_MODE.
+  $defaultChoice = if ($offerKeep -and $OldCertOk -eq '1') { '5' } elseif ($MigrateMode) { '6' } else { '6' }
+  Write-Info "`nСертификат HTTPS для панели"
+  while ($true) {
+    $choice = ''
+    if ($env:PANEL_CERT_MODE) {
+      switch ($env:PANEL_CERT_MODE) {
+        'cf' { $choice = '1' } 'http' { $choice = '2' } 'ip' { $choice = '3' }
+        'custom' { $choice = '4' } 'keep' { $choice = '5' } 'none' { $choice = '6' }
+        default { Write-Err 'PANEL_CERT_MODE: cf, http, ip, custom, keep или none.'; exit 1 }
+      }
+    } elseif ($Interactive) {
+      Write-Host 'Как получить сертификат для панели?'
+      Write-Host '  1) Let''s Encrypt через Cloudflare API (DNS-проверка; домен можно указать новый)'
+      if ($CfTokenSaved -eq '1') { Write-Host '       токен Cloudflare найден в прежней панели — будет использован' }
+      Write-Host '  2) Let''s Encrypt по HTTP-проверке (домен должен указывать на этот сервер, порт 80 свободен)'
+      Write-Host '  3) Сертификат на IP-адрес сервера (самоподписанный; подписки по https:// работать не будут)'
+      Write-Host '  4) Свой сертификат: указать путь к файлам сертификата и ключа на этом сервере'
+      if ($offerKeep -and $OldCertOk -eq '1') { Write-Host "  5) Оставить сертификат прежней панели ($OldSslDomain, до $OldSslExpires; домен должен указывать на этот сервер)" }
+      Write-Host '  6) Без HTTPS (включить позже в разделе «Безопасность»)'
+      $choice = Ask 'CERT_CHOICE' "Выбор [$defaultChoice]: " $defaultChoice
+    } else {
+      $choice = '6' # без терминала и без PANEL_CERT_MODE — без HTTPS (включается из раздела «Безопасность»)
+    }
+    if (Cert-Attempt $choice) { return }
+    if ($Interactive -and -not $env:PANEL_CERT_MODE) { Write-Warn2 'Сертификат не получен. Выберите другой способ.'; continue }
+    throw 'Не удалось настроить сертификат. Проверьте параметры и повторите установку.'
+  }
+}
+
+if ($MigrateMode) {
+  Write-Info "`nПеренос данных прежней панели..."
+  $env:MIGRATION_CODE = $MigrationCode
+  try {
+    $migArgs = @()
+    if ($MigrateFile) { $migArgs = @('file', '--path', $MigrateFile) } else { $migArgs = @('pull', '--from', $MigrateFrom) }
+    $migStatus = Invoke-MigrationCli $migArgs
+    if ($migStatus -eq 3) {
+      # Код 3: на этом сервере уже есть панель с данными — замена только с подтверждения
+      $replace = Ask 'MIGRATE_REPLACE' "На этом сервере уже установлена панель с данными. Перенос заменит их (резервная копия — в $InstallDir\data\backups). Продолжить? [y/N]: " 'n'
+      if ($replace -in @('1', 'y', 'Y', 'yes', 'д', 'Д')) {
+        $migStatus = Invoke-MigrationCli ($migArgs + '--replace')
+      } else {
+        Write-Err 'Перенос отменён: данные установленной панели не менялись.'
+        if ($Update) { Write-Host 'Панель на этом сервере остановлена на время установки: Start-Service dementia' }
+        exit 1
+      }
+    }
+    if ($migStatus -ne 0) {
+      Write-Err 'Перенос данных не выполнен. На прежней панели ничего не изменилось: при необходимости отмените перенос в разделе «Безопасность».'
+      if ($Update) { Write-Host 'Установленная на этом сервере панель остановлена и не менялась: Start-Service dementia' }
+      exit 1
+    }
+  } finally {
+    Remove-Item Env:MIGRATION_CODE -ErrorAction SilentlyContinue
+  }
+  $OldAdmin = Get-MigValue 'old_admin'
+  $OldSslDomain = Get-MigValue 'ssl_domain'
+  $OldSslEmail = Get-MigValue 'ssl_email'
+  $OldSslExpires = Get-MigValue 'ssl_expires'
+  $OldCertOk = Get-MigValue 'ssl_cert_ok'
+  $CfTokenSaved = Get-MigValue 'cf_token_saved'
+  Write-Ok "✓ Данные перенесены: логин администратора «$OldAdmin» и пароль остались прежними."
+
+  Setup-Certificate $true
+
+  $newHost = ''
+  if ($CertEnabled -eq '1' -and $CertHost) { $newHost = $CertHost } else { $newHost = Detect-ServerIp }
+  if ($newHost -ne 'IP_СЕРВЕРА') {
+    Invoke-MigrationCli @('url', '--host', $newHost, '--port', $PanelPort) | Out-Null
+    $NewUrl = Get-MigValue 'new_url'
+  }
+} elseif (-not $Update) {
+  # Отличие от install.sh: HTTPS предлагается и при свежей установке (умолчание — без HTTPS)
+  Setup-Certificate $false
+}
+
+# ====================== Учётные данные администратора ======================
+if ($GeneratedPassword) { $script:GeneratedPasswordValue = $PanelPassword }
+if ($SetCredentials) {
+  $script:CredsPending = $true
+  $env:PANEL_USER = $script:PanelUser
+  $env:PANEL_PASSWORD = $PanelPassword
+  Push-Location $InstallDir
+  try {
+    & $NodeExe '--env-file=server\.env' 'server\dist\cli\reset-admin.js'
+    if ($LASTEXITCODE -ne 0) { Write-Err 'Не удалось записать учётные данные администратора.'; Restore-StoppedService; Print-PendingCredentials; exit 1 }
+  } finally {
+    Pop-Location
+    Remove-Item Env:PANEL_PASSWORD -ErrorAction SilentlyContinue
+    Remove-Item Env:PANEL_USER -ErrorAction SilentlyContinue
+  }
+}
+
+# ====================== [5/7] Служба Windows (WinSW) ======================
+Write-Info "`n[5/7] Создание и запуск службы Windows..."
+New-Item -ItemType Directory -Path $ServiceDir -Force | Out-Null
+New-Item -ItemType Directory -Path $LogDir -Force | Out-Null
+$winswExe = Join-Path $ServiceDir 'dementia.exe'
+$needWinsw = $true
+if (Test-Path $winswExe) {
+  if ((Get-FileHash $winswExe -Algorithm SHA256).Hash.ToLower() -eq $WinswSha256) { $needWinsw = $false }
+}
+if ($needWinsw) {
+  Invoke-WebRequest -UseBasicParsing -Uri 'https://github.com/winsw/winsw/releases/download/v2.12.0/WinSW-x64.exe' -OutFile $winswExe -TimeoutSec 300
+  if ((Get-FileHash $winswExe -Algorithm SHA256).Hash.ToLower() -ne $WinswSha256) {
+    Remove-Item $winswExe -Force -ErrorAction SilentlyContinue
+    Write-Err 'SHA-256 WinSW не совпал с закреплённым — установка прервана (возможна подмена файла).'
+    Restore-StoppedService; Print-PendingCredentials
+    exit 1
+  }
+}
+
+function Xml-Escape($s) { return [System.Security.SecurityElement]::Escape($s) }
+$xmlLines = @(
+  '<service>',
+  "  <id>$ServiceId</id>",
+  '  <name>Dementia Panel</name>',
+  '  <description>Dementia Panel — управление серверами AmneziaWG и VLESS</description>',
+  "  <executable>$(Xml-Escape $NodeExe)</executable>",
+  "  <arguments>$(Xml-Escape "`"--env-file=$InstallDir\server\.env`" `"$InstallDir\server\dist\index.js`"")</arguments>",
+  "  <workingdirectory>$(Xml-Escape $InstallDir)</workingdirectory>",
+  '  <env name="DEMENTIA_SERVICE" value="winsw"/>',
+  '  <startmode>Automatic</startmode>',
+  '  <onfailure action="restart" delay="5 sec"/>',
+  '  <onfailure action="restart" delay="5 sec"/>',
+  '  <resetfailure>1 hour</resetfailure>',
+  '  <stoptimeout>15 sec</stoptimeout>',
+  "  <logpath>$(Xml-Escape $LogDir)</logpath>",
+  '  <log mode="roll-by-size"><sizeThreshold>10240</sizeThreshold><keepFiles>5</keepFiles></log>',
+  '</service>'
+)
+[IO.File]::WriteAllText((Join-Path $ServiceDir 'dementia.xml'), ($xmlLines -join "`r`n") + "`r`n", (New-Object Text.UTF8Encoding $false))
+
+$svc = Get-Service $ServiceId -ErrorAction SilentlyContinue
+if (-not $svc) {
+  & $winswExe install
+  if ($LASTEXITCODE -ne 0) { Write-Err 'Не удалось установить службу dementia (WinSW).'; Restore-StoppedService; Print-PendingCredentials; exit 1 }
+}
+try {
+  Restart-Service $ServiceId -Force -ErrorAction Stop
+} catch {
+  try { Start-Service $ServiceId -ErrorAction Stop } catch {
+    Write-Err "Не удалось запустить службу dementia: $($_.Exception.Message)"
+    Print-PendingCredentials
+    exit 1
+  }
+}
+
+# ====================== [6/7] Брандмауэр ======================
+Write-Info "`n[6/7] Настройка сетевого экрана (Firewall)..."
+try {
+  Open-FirewallPort ([int]$PanelPort)
+  Write-Ok "✓ Порт $PanelPort/tcp открыт в брандмауэре Windows."
+} catch {
+  Write-Warn2 "Не удалось открыть порт $PanelPort/tcp в брандмауэре — проверьте правила вручную."
+}
+Write-Warn2 'Для выпуска сертификата Let''s Encrypt методом HTTP-01 должен быть доступен порт 80/tcp.'
+Write-Warn2 'Порт 80 может быть занят службой IIS или драйвером http.sys — тогда HTTP-01 недоступен (netsh http show servicestate).'
+
+# ====================== [7/7] Fail2ban ======================
+Write-Info "`n[7/7] Защита от перебора паролей..."
+Write-Host 'Fail2ban на Windows недоступен: защита SSH от перебора не применяется. Защиту панели смотрите в разделе «Безопасность».'
+
+# ====================== Проверка запуска ======================
+Write-Info "`nПроверка запуска панели..."
+$script:PanelUp = $false
+for ($i = 0; $i -lt 30; $i++) {
+  try {
+    Invoke-WebRequest -UseBasicParsing -Uri "http://127.0.0.1:$PanelPort/api/health" -TimeoutSec 2 | Out-Null
+    $script:PanelUp = $true
+    break
+  } catch { Start-Sleep 1 }
+}
+if (-not $script:PanelUp) {
+  Write-Err "Панель не отвечает на порту $PanelPort. Последние строки журналов:"
+  foreach ($f in @((Join-Path $LogDir 'dementia.err.log'), (Join-Path $LogDir 'dementia.out.log'))) {
+    if (Test-Path $f) {
+      Write-Host "--- $f"
+      Get-Content $f -Tail 40 | ForEach-Object { Write-Host $_ }
+    }
+  }
+  Write-Host "Повторить запуск: Restart-Service dementia; журналы: $LogDir"
+  Print-PendingCredentials
+  exit 1
+}
+Write-Ok '✓ Панель запущена.'
+
+# Завершение переноса на прежней панели
+$OldPanelFrozen = $false
+if ($MigrateMode) {
+  if (-not $MigrateFrom -and $Interactive) {
+    $MigrateFrom = Ask 'MIGRATE_FROM_FINISH' 'Адрес прежней панели, чтобы завершить перенос на ней и перенаправить её ссылки подписок (Enter — пропустить): ' ''
+  }
+  if ($MigrateFrom) {
+    Write-Info "`nЗавершение переноса на прежней панели..."
+    $finArgs = @('finish', '--from', $MigrateFrom)
+    if ($NewUrl) { $finArgs += @('--new-url', $NewUrl) }
+    $env:MIGRATION_CODE = $MigrationCode
+    try {
+      if ((Invoke-MigrationCli $finArgs) -eq 0) {
+        $OldPanelFrozen = $true
+      } else {
+        Write-Warn2 'Не удалось уведомить прежнюю панель. Остановите её вручную или отмените перенос в её разделе «Безопасность».'
+      }
+    } finally {
+      Remove-Item Env:MIGRATION_CODE -ErrorAction SilentlyContinue
+    }
+  }
+}
+
+# ====================== Итог ======================
+$serverIp = Detect-ServerIp
+$panelAddress = "http://${serverIp}:$PanelPort"
+if ($NewUrl) { $panelAddress = $NewUrl }
+elseif ($CertEnabled -eq '1' -and $CertHost) { $panelAddress = "https://${CertHost}:$PanelPort" }
+$panelVersion = '?'
+try { $panelVersion = (Get-Content (Join-Path $InstallDir 'package.json') -Raw | ConvertFrom-Json).version } catch {}
+
+Write-Host ''
+Write-Ok '======================================================================'
+if ($MigrateMode) {
+  Write-Ok '🎉 УСПЕХ: панель перенесена на этот сервер и запущена!'
+} else {
+  Write-Ok '🎉 УСПЕХ: Dementia Panel установлена и запущена!'
+}
+Write-Ok '======================================================================'
+Write-Host "Адрес панели:         $panelAddress"
+Write-Host "Версия панели:        v$panelVersion"
+if ($MigrateMode -and -not $SetCredentials) {
+  Write-Host "Логин администратора: $OldAdmin (прежний)"
+  Write-Host 'Пароль администратора: прежний (перенесён без изменений)'
+} elseif ($SetCredentials) {
+  Write-Host "Логин администратора: $($script:PanelUser)"
+  if ($GeneratedPassword) {
+    Write-Host "Пароль администратора: $($script:GeneratedPasswordValue)"
+    Write-Warn2 'Сохраните логин и пароль сейчас: пароль нигде не хранится и больше показан не будет.'
+  } else {
+    Write-Host 'Пароль администратора: заданный вами (PANEL_PASSWORD)'
+  }
+} else {
+  Write-Host 'Логин и пароль:       не менялись (прежние)'
+}
+Write-Host "Служба Windows:       Get-Service dementia  (перезапуск: Restart-Service dementia)"
+Write-Host "Журналы:              $LogDir"
+Write-Host "Новый пароль:         cd $InstallDir; node server\dist\cli\reset-admin.js  (выдаст случайный)"
+Write-Host "Директория:           $InstallDir (данные и ключ шифрования — $InstallDir\data, делайте его резервную копию)"
+Write-Host '======================================================================'
+$script:CredsPending = $false
+if ($MigrateMode) {
+  Write-Warn2 'После переноса:'
+  Write-Host '  • Проверьте ноды в разделе «Серверы»: статусы появятся после первого опроса (до минуты).'
+  if ($OldPanelFrozen) {
+    Write-Host '  • Прежняя панель заморожена; её ссылки подписок перенаправляются на новый адрес, пока она включена.'
+    Write-Host '    Не выключайте её, если домен или порт панели изменились, пока пользователи не получат новые ссылки.'
+  } else {
+    Write-Host '  • Прежняя панель ещё не отключена: остановите её — две панели не должны управлять одними нодами.'
+  }
+  Write-Host "  • Если домен панели остался прежним, переключите его запись A на IP этого сервера ($serverIp): ссылки подписок продолжат работать."
+  if ($CertEnabled -ne '1') {
+    Write-Warn2 'HTTPS не включён: пароль передаётся открытым текстом — включите его в разделе «Безопасность».'
+  }
+} else {
+  Write-Warn2 'Первый вход по http:// передаёт пароль открытым текстом: сразу включите HTTPS в разделе «Безопасность»'
+  Write-Warn2 "или откройте панель через SSH-туннель: ssh -L ${PanelPort}:127.0.0.1:${PanelPort} <пользователь>@$serverIp  →  http://127.0.0.1:$PanelPort"
+}

@@ -13,6 +13,13 @@
 curl -sSL https://raw.githubusercontent.com/ghostoftheeleven/dementia-panel/main/install.sh | sudo bash
 ```
 
+**Windows** (Windows 10/11 или Server 2016+, x64; PowerShell от имени администратора — см. [docs/windows.md](docs/windows.md)):
+
+```powershell
+Invoke-WebRequest -UseBasicParsing https://raw.githubusercontent.com/team-ph4r0s/dementia-panel/main/install.ps1 -OutFile "$env:TEMP\dementia-install.ps1"
+powershell -NoProfile -ExecutionPolicy Bypass -File "$env:TEMP\dementia-install.ps1"
+```
+
 **Что сделает установщик:**
 1. Установит Node.js, соберёт панель и создаст службу `systemd` (`dementia.service`).
 2. Спросит порт (по умолчанию `3001`) и откроет его в фаерволе, если он активен.

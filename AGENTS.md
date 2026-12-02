@@ -22,6 +22,7 @@ Dementia Panel — агентлесс-панель управления VPN-но
 | [docs/cloudflare.md](docs/cloudflare.md) | Отдельный домен панели с оранжевым облаком, HTTPS-вход, сохранённый токен, DNS и откат |
 | [docs/api.md](docs/api.md) | Справочник HTTP API панели |
 | [docs/testing.md](docs/testing.md) | Как устроены тесты, хелперы, реальные ноды в Docker, правила для новых тестов |
+| [docs/windows.md](docs/windows.md) | Установка панели на Windows: install.ps1, служба WinSW, брандмауэр, обновление через планировщик задач |
 | [docs/migration.md](docs/migration.md) | Перенос панели на другой сервер: архив, код, сертификат, заморозка прежней панели, CLI |
 | [docs/probes.md](docs/probes.md) | Проверка доступности нод из выбранных стран: заглушка на ноде, check-host.net, подтверждение по журналу, показ в подписке |
 | [docs/bridges.md](docs/bridges.md) | Мосты в странах пользователей: пересылка на ноды, режимы, решение «нужен мост», подмена адреса в подписке |
@@ -45,6 +46,7 @@ server/            Node.js 22.13+ / Express 5 / TypeScript, SQLite через no
   src/scripts/deploy-rustdesk.sh  установка RustDesk Server (hbbs + hbbr, через stdin)
   src/scripts/deploy-bridge.sh  установка моста (iptables DNAT, без Docker; тоже через stdin)
   src/scripts/update-panel.sh  обновление панели из интерфейса (systemd-run → install.sh релиза, откат при сбое)
+  src/scripts/update-panel.ps1  то же на Windows (запланированная задача DementiaPanelUpdate → install.ps1 релиза)
   src/cli/reset-admin.ts     сброс логина/пароля администратора
   src/cli/migration.ts       перенос панели на другой сервер (его вызывает install.sh)
   src/middleware/    авторизация, ограничение частоты, заголовки безопасности (CSP), единый обработчик ошибок
@@ -58,6 +60,7 @@ client/            React 19 + Vite + Tailwind 4 (SPA, собирается в cl
   src/pwa.ts         PWA: регистрация сервис-воркера, определение платформы, хук установки
   public/            manifest.webmanifest, sw.js (сервис-воркер), иконки; scripts/make-icons.cjs перерисовывает иконки
 install.sh         установка панели на VPS (systemd)
+install.ps1        установка панели на Windows (WinSW); зеркалит контракт install.sh — правки переносятся в тот же коммит
 docs/              документация
 ```
 
@@ -69,9 +72,12 @@ npm run dev:server            # бэкенд :3001 (tsx watch)
 npm run dev:client            # фронтенд :3000, прокси /api, /sub, /ws на :3001
 cd server && npx tsc --noEmit && npm test     # проверка типов и тесты сервера (≈ 1–2 мин)
 cd client && npx tsc -b && npm run lint && npx vite build
+# разбор .ps1 без запуска (ошибки синтаксиса ломают CI job install-windows):
+powershell -NoProfile -Command "$e=$null;$t=$null;[System.Management.Automation.Language.Parser]::ParseFile('install.ps1',[ref]$t,[ref]$e);$e.Count"
 npx shellcheck -S error install.sh server/src/scripts/deploy-awg.sh server/src/scripts/deploy-xray.sh server/src/scripts/deploy-rustdesk.sh server/src/scripts/deploy-bridge.sh server/src/scripts/update-panel.sh server/test/docker/nodes.sh server/test/docker/entrypoint.sh
 server/test/docker/nodes.sh up                # реальные ноды в Docker для real-*.test.ts (без них эти тесты пропускаются)
 server/test/install/run.sh                    # install.sh целиком в чистом Ubuntu + перенос панели между двумя контейнерами + обновление с предыдущего релиза (Docker, ≈ 20 мин) — гонять при любой правке install.sh
+server/test/install/windows.ps1            # install.ps1/update-panel.ps1 целиком на Windows (CI job install-windows) — гонять при любой правке .ps1
 ```
 
 CI (`.github/workflows/ci.yml`) выполняет всё перечисленное на каждый push в `main`; отдельное задание `e2e` поднимает тестовые
@@ -327,6 +333,8 @@ CI на `main`. Подробно — [docs/releases.md](docs/releases.md).
     не запускать его через VPN-провижининг.
 
 55. **Плагины.** Манифест установленной версии закреплён в `installed_plugins.manifest_json` — операции на нодах не берут свежее описание из каталога. Runtime-бандлы проверяются по SHA-256 и хранятся в `plugin_bundles` (восстановление после переноса); `server.mjs` исполняется внутри процесса панели с правами root, `client.mjs` — в origin панели, поэтому runtime может поставлять только официальный репозиторий. `script_url` требует `script_sha256`; адреса — только https, кроме loopback. Гость видит `/api/plugins` без URL репозиториев. Удаление плагина запрещено, пока он используется нодами.
+
+56. **Windows.** `install.ps1`/`update-panel.ps1` зеркалят контракты `install.sh`/`update-panel.sh` (`PANEL_UPDATE_REF`, аргументы update-panel, формат `status.json`, именование резервных копий БД): изменение поведения install.sh переносится в install.ps1 тем же коммитом. Файлы `.ps1` — UTF-8 **с BOM**, совместимы с Windows PowerShell 5.1 (без `??`, `&&`, тернарного оператора) и запускаются как файл, не через `iex`. Скачиваемые бинарники проверяются по SHA-256 (WinSW закреплён, MinGit — по digest GitHub, Node.js — по SHASUMS256). Каталог панели по ACL — только SYSTEM и Administrators.
 
 ## Чек-лист перед коммитом
 

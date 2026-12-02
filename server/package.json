@@ -6,7 +6,7 @@
   "main": "dist/index.js",
   "scripts": {
     "dev": "tsx watch src/index.ts",
-    "build": "tsc && node -e \"const fs=require('fs'); fs.mkdirSync('dist/scripts', {recursive:true}); for (const f of ['deploy-awg.sh','deploy-bridge.sh','deploy-xray.sh','deploy-rustdesk.sh','update-awg.sh','update-panel.sh','midnight-protocol.py']) fs.copyFileSync('src/scripts/'+f, 'dist/scripts/'+f);\"",
+    "build": "tsc && node -e \"const fs=require('fs'); fs.mkdirSync('dist/scripts', {recursive:true}); for (const f of ['deploy-awg.sh','deploy-bridge.sh','deploy-xray.sh','deploy-rustdesk.sh','update-awg.sh','update-panel.sh','update-panel.ps1','midnight-protocol.py']) fs.copyFileSync('src/scripts/'+f, 'dist/scripts/'+f);\"",
     "lint": "oxlint src",
     "start": "node dist/index.js",
     "reset-admin": "node dist/cli/reset-admin.js",

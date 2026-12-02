@@ -70,6 +70,17 @@ jobs:
           fetch-depth: 0
       - run: bash server/test/install/run.sh
 
+  # install.ps1/update-panel.ps1 целиком на windows-latest: чистая установка, обновление, перенос из архива,
+  # обновление из «интерфейса» с откатом на сломанном релизе. Сбой блокирует CI и автоматический релиз.
+  install-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - shell: powershell
+        run: ./server/test/install/windows.ps1
+
   # Реальные ноды (Docker-in-Docker с SSH): весь набор тестов, включая real-*.test.ts.
   # Сбой критических сценариев блокирует CI и автоматический релиз.
   e2e:

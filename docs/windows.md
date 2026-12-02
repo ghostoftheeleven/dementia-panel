@@ -1,0 +1,64 @@
+# Установка панели на Windows
+
+Панель может работать службой Windows Server или десктопной Windows — установка выполняется `install.ps1` из корня репозитория (аналог `install.sh` для Linux).
+
+## Требования
+
+- Windows 10/11 или Windows Server 2016+ (только **x64**, ARM не поддерживается);
+- PowerShell от имени **администратора** (Windows PowerShell 5.1, встроенный в систему);
+- доступ в интернет (nodejs.org, github.com, api.github.com).
+
+## Установка
+
+В PowerShell от администратора:
+
+```powershell
+Invoke-WebRequest -UseBasicParsing https://raw.githubusercontent.com/team-ph4r0s/dementia-panel/main/install.ps1 -OutFile "$env:TEMP\dementia-install.ps1"
+powershell -NoProfile -ExecutionPolicy Bypass -File "$env:TEMP\dementia-install.ps1"
+```
+
+или локально из клона репозитория: `.\install.ps1`.
+
+Запуск конвейером `irm … | iex` **не поддерживается**: PowerShell 5.1 читает файл без BOM как ANSI и ломает русские строки — скрипт скачивается файлом и запускается как файл (поэтому все `.ps1` проекта хранятся в UTF-8 с BOM).
+
+Логин и пароль администратора при первой установке генерируются случайно и показываются один раз в конце установки. Свои значения — через `PANEL_USER`/`PANEL_PASSWORD`.
+
+## Что делает установщик
+
+1. **Инструменты** (детерминированно, без winget): Node.js 22 LTS — MSI с nodejs.org с проверкой SHA-256 по `SHASUMS256.txt`; Git — портативный MinGit из последнего релиза git-for-windows с проверкой SHA-256 по полю `digest` GitHub (без контрольной суммы файл не устанавливается).
+2. Копирует/клонирует код в `C:\dementia-panel` (переопределяется `DEMENTIA_INSTALL_DIR`). Каталог сразу закрывается по ACL: доступ только у SYSTEM и Administrators — это же покрывает `data`, `server\.env` и журналы.
+3. `npm ci` и сборка; перед обновлением — резервная копия БД в `data\backups\` (хранятся 5 наборов, как на Linux).
+4. Служба Windows через **WinSW**: `service\dementia.exe` + `service\dementia.xml` (id `dementia`, автозапуск, перезапуск при сбое, журналы в `service\logs` с ротацией). Исполняемый файл WinSW проверяется по закреплённому в скрипте SHA-256.
+5. Правило брандмауэра `DementiaPanel-TCP-<порт>`; панель проверяется запросом `/api/health`.
+
+## Переменные окружения (неинтерактивный режим)
+
+Те же, что у `install.sh`: `PANEL_PORT`, `PANEL_USER`, `PANEL_PASSWORD`, `PANEL_RESET_CREDENTIALS`, `PANEL_UPDATE_REF` (`vX.Y.Z` — обновление до релиза), `MIGRATE`, `MIGRATE_FROM`, `MIGRATE_FILE`, `MIGRATION_CODE`, `MIGRATE_REPLACE`, `PANEL_CERT_MODE` (`cf`/`http`/`ip`/`custom`/`none`, при переносе ещё `keep`), `PANEL_DOMAIN`, `PANEL_EMAIL`, `CF_API_TOKEN`, `PANEL_CERT_FILE`, `PANEL_KEY_FILE`, `PANEL_CERT_IP` (IP для режима `ip`; по умолчанию — определённый внешний IPv4), `DEMENTIA_INSTALL_DIR`, `PANEL_NONINTERACTIVE=1`.
+
+## Отличия от Linux-установки
+
+- **Нет fail2ban** — защита SSH от перебора паролей недоступна; защитные меры панели — в разделе «Безопасность».
+- Служба — WinSW вместо systemd: `Get-Service dementia`, `Restart-Service dementia`, журналы — `C:\dementia-panel\service\logs\` (`dementia.out.log`/`dementia.err.log` с ротацией по размеру), а не journalctl.
+- Брандмауэр Windows вместо ufw/firewalld — правила `DementiaPanel-TCP-*`.
+- HTTPS предлагается настроить и при **чистой установке** (не только при переносе): те же варианты — Cloudflare DNS, HTTP-01, самоподписанный на IP, свои файлы или без HTTPS. Для HTTP-01 нужен свободный порт 80: его может держать IIS или драйвер `http.sys` (проверка — `netsh http show servicestate`).
+- Доступ к данным ограничен ACL (SYSTEM + Administrators) вместо `chmod 700`.
+
+## Обновление
+
+- Из интерфейса — как на Linux (docs/releases.md): кнопка «Обновить до vX.Y.Z». Панель запускает `update-panel.ps1` через запланированную задачу **`DementiaPanelUpdate`** (от SYSTEM) — задача живёт вне дерева процессов службы WinSW и переживает остановку панели. Механика та же: `install.ps1` из тега релиза, резервная копия БД, при сбое — откат на прежний коммит и прежнюю БД; состояние в `data\update\status.json`, журнал — `data\update\update.log`. Обновление из интерфейса доступно, только если панель запущена службой (`DEMENTIA_SERVICE=winsw` выставляется WinSW).
+- Из PowerShell — повторный запуск `install.ps1`. Установка из Git обновляется до `main` или `PANEL_UPDATE_REF`; для копии исходников без `.git` запускайте скрипт из новой копии.
+
+## Перенос панели
+
+Выполняется тем же `install.ps1` по тем же правилам, что на Linux (docs/migration.md): на прежней панели «Безопасность → Перенос панели» выдаёт код, дальше либо интерактивно («2) Перенос»), либо неинтерактивно `MIGRATE_FROM`/`MIGRATE_FILE` + `MIGRATION_CODE`. Перенос возможен в обе стороны между Linux- и Windows-установками: архив переноса платформенно-независим.
+
+## Удаление
+
+```powershell
+C:\dementia-panel\service\dementia.exe stop
+C:\dementia-panel\service\dementia.exe uninstall
+Remove-NetFirewallRule -Name 'DementiaPanel-TCP-*'
+Remove-Item C:\dementia-panel -Recurse -Force
+```
+
+Данные (`C:\dementia-panel\data`, включая ключ шифрования `secret.key`) перед удалением сохраните — без них ноды не подключить обратно.
