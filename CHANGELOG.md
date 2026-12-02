@@ -3,6 +3,12 @@
 Формат версий `vX.Y.Z` и правила выбора номера — в [docs/releases.md](docs/releases.md). Каждая версия публикуется на GitHub
 как релиз; текст релиза берётся из соответствующего раздела этого файла.
 
+## v0.2.70 — 2026-12-02
+
+### Исправлено
+- **Hiddify + AmneziaWG 3.x (`header_protection_key`):** в `buildSingboxConfig` ключ `header_protection_key` конвертируется из Base64 в 64-символьный hex, как требует IPC-интерфейс `hiddify-sing-box` (исправляет `IPC error -22: failed to set header_protection_key: encoding/hex: invalid byte`).
+- **Название профиля в Hiddify:** из deep-link `hiddify://import/...` убран percent-encoded `#fragment`, чтобы Hiddify брал чистое кириллическое имя из заголовка `Profile-Title` вместо `...%20%D1%81...`.
+
 ## v0.2.69 — 2026-12-02
 
 ### Добавлено

@@ -32,7 +32,8 @@ export const SUBSCRIPTION_APPS: SubscriptionApp[] = [
   { id: 'clash-verge', name: 'Clash Verge Rev', platforms: ['desktop'], protocols: ['awg', 'vless'], format: 'clash',
     deepLink: (url, name) => `clash://install-config?url=${enc(url)}&name=${enc(name)}` },
   { id: 'hiddify', name: 'Hiddify', platforms: ['android', 'ios', 'desktop'], protocols: ['awg', 'vless'], format: 'singbox',
-    deepLink: (url, name) => `hiddify://import/${url}#${enc(name)}` },
+    // Без #fragment: Hiddify показывает percent-encoded фрагмент как есть, а без него берёт декодированный Profile-Title
+    deepLink: (url) => `hiddify://import/${url}` },
   { id: 'v2rayng', name: 'v2rayNG', platforms: ['android'], protocols: ['vless'], format: 'v2ray',
     deepLink: (url, name) => `v2rayng://install-sub?url=${enc(url)}&name=${enc(name)}` },
   { id: 'happ', name: 'Happ', platforms: ['android', 'ios', 'desktop'], protocols: ['vless'], format: 'v2ray',

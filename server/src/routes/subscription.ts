@@ -243,7 +243,16 @@ export function buildSingboxConfig(entries: ClashEntry[], mtu: number, auto = fa
       h4: String(p.h4),
     };
     for (const key of ['i1', 'i2', 'i3', 'i4', 'i5'] as const) if (p[key]) awg[key] = p[key];
-    if (p.header_protection_key) awg.header_protection_key = p.header_protection_key;
+    if (p.header_protection_key) {
+      // hiddify-sing-box IPC требует 64 hex-символа (32 байта), а в БД ключ хранится в base64
+      const hpk = p.header_protection_key.trim();
+      if (/^[0-9a-f]{64}$/i.test(hpk)) {
+        awg.header_protection_key = hpk.toLowerCase();
+      } else {
+        const hex = Buffer.from(hpk, 'base64').toString('hex');
+        if (hex.length === 64) awg.header_protection_key = hex;
+      }
+    }
     for (const [key, value] of Object.entries(p.extra_params)) {
       const sbKey = SINGBOX_EXTRA_KEYS[key];
       if (!sbKey) continue;

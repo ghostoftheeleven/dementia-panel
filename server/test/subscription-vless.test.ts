@@ -191,6 +191,9 @@ describe('VLESS + Reality в подписках', () => {
           }),
         ],
       });
+      if (awg.awg.header_protection_key !== undefined) {
+        expect(awg.awg.header_protection_key).toMatch(/^[0-9a-f]{64}$/);
+      }
       expect(awg.peers[0]).not.toHaveProperty('pre_shared_key');
       expect(awg.peers[0]).not.toHaveProperty('preshared_key', null);
       expect(vless).toMatchObject({
