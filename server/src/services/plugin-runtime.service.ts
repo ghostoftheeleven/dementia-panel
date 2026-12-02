@@ -32,6 +32,7 @@ export interface SubscriptionFormatterOutput {
   contentType: string;
   ext: string;
   body: string;
+  headers?: Record<string, string>;
 }
 
 export type SubscriptionFormatterFn = (input: SubscriptionFormatterInput) => SubscriptionFormatterOutput;

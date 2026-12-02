@@ -1,6 +1,6 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { db, initDatabase } from '../src/db/index.js';
-import { detectFormat } from '../src/routes/subscription.js';
+import { cleanSingboxTag, detectFormat } from '../src/routes/subscription.js';
 import { renderSubscriptionPage } from '../src/routes/subscription-page.js';
 import { BridgeService } from '../src/services/bridge.service.js';
 import { XrayService } from '../src/services/xray.service.js';
@@ -169,6 +169,7 @@ describe('VLESS + Reality в подписках', () => {
       expect(awg).not.toHaveProperty('jc');
       expect(awg).toMatchObject({
         type: 'awg',
+        mtu_discovery: false,
         address: [expect.stringMatching(/\/32$/)],
         private_key: expect.any(String),
         awg: {
@@ -188,6 +189,7 @@ describe('VLESS + Reality в подписках', () => {
             port: expect.any(Number),
             public_key: expect.any(String),
             allowed_ips: ['0.0.0.0/0', '::/0'],
+            persistent_keepalive_interval: 25,
           }),
         ],
       });
@@ -212,8 +214,17 @@ describe('VLESS + Reality в подписках', () => {
       expect(config.outbounds.find((o: any) => o.type === 'urltest')).toMatchObject({
         tag: 'auto',
         outbounds: [awg.tag, vless.tag],
+        interval: '3m',
+        idle_timeout: '30m',
       });
     }
+  });
+
+  it('cleanSingboxTag убирает шумные значки пробинга из тегов Hiddify, сохраняя имя ноды и пометку моста/порта', () => {
+    expect(cleanSingboxTag('Германия · 🇷🇺✅ 🇰🇿❌ · 🌉 🇷🇺')).toBe('Германия · 🌉 🇷🇺');
+    expect(cleanSingboxTag('Нидерланды · 🇷🇺✅ 🇺🇸⏳ · порт 51821')).toBe('Нидерланды · порт 51821');
+    expect(cleanSingboxTag('Финляндия · 🇷🇺✅')).toBe('Финляндия');
+    expect(cleanSingboxTag('VLESS Финляндия / основной')).toBe('VLESS Финляндия / основной');
   });
 
   it('v2ray по параметру и User-Agent отдаёт только VLESS и пропускает клиента без UUID', async () => {

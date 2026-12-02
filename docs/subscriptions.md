@@ -36,7 +36,7 @@
 | Incy (по умолчанию) | `?format=awg`/`incy` или запрос, для которого не выбраны HTML, mihomo и v2ray | base64 смешанного списка `awg://<base64url(.conf)>#<имя>` и `vless://…#<имя>` ([спецификация](https://docs.incy.cc/en/subscription-format/)) |
 | JSON Incy | `?format=json` | `{"type":"amneziawg","version":1,"servers":[…]}`; AWG — `{name,config}`, VLESS — `{name,protocol:"vless",link}` |
 | mihomo | `?format=clash`/`mihomo` или UA `mihomo`, `clash-meta`, `clash-verge`, `flclash`, `clashmi`, `clash.party` | JSON (валидный YAML): AWG `type: wireguard` + `amnezia-wg-option`, VLESS `type: vless` + `reality-opts`, группа `Dementia` (и «Авто», см. ниже), `rules`: сначала DIRECT для IP-адресов AWG, затем правила [«Напрямую»](direct-routing.md), если включены, и `MATCH,Dementia` |
-| Hiddify / sing-box | `?format=singbox`/`hiddify` или UA `Hiddify` | sing-box JSON (`outbounds`): AWG `type: awg` с параметрами обфускации и VLESS `type: vless` (`reality` / CDN), плюс группы `proxy` (`selector`) и `auto` (`urltest`, если включено автопереключение) |
+| Hiddify / sing-box | `?format=singbox`/`hiddify` или UA `Hiddify` | sing-box JSON: AWG в `endpoints` (`type: awg`, вложенный `awg`, `mtu_discovery: false`, `persistent_keepalive_interval: 25`, очищенные от статусов пробинга теги) и VLESS в `outbounds` (`type: vless`, `reality` / CDN), плюс группы `proxy` (`selector`) и `auto` (`urltest`, интервал `3m`, `idle_timeout: 30m`, если включено автопереключение) |
 | v2ray | `?format=v2ray` или UA `v2rayN`, `v2rayNG`, `Streisand`, `Happ`, `NekoBox` | base64 списка только `vless://…`; записи AWG пропускаются |
 
 Правила DIRECT для IP-адресов AWG в начале mihomo-профиля обходят гонку `protect()` при запуске TUN в FlClash на Android

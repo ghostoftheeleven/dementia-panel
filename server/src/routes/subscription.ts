@@ -198,8 +198,23 @@ const SINGBOX_EXTRA_KEYS: Record<string, string> = {
 };
 
 /**
+ * Очищает тег ноды для Hiddify / sing-box от шумных сегментов пробинга (например, «🇷🇺✅ 🇰🇿❌»),
+ * чтобы в списке прокси Hiddify не дублировались лишние символы и флаги.
+ */
+export function cleanSingboxTag(name: string): string {
+  const probeSegmentRe = /^(?:[\u{1F1E6}-\u{1F1FF}]{2}\s*[✅❌⏳]\s*)+$/u;
+  const parts = name
+    .split(' · ')
+    .map((part) => part.trim())
+    .filter((part) => part.length > 0 && !probeSegmentRe.test(part));
+  return parts.join(' · ') || name.trim();
+}
+
+/**
  * Конфигурация sing-box JSON для Hiddify (`hiddify-sing-box` v5, `option/awg.go`):
  * - AmneziaWG-ноды отдаются в корневом массиве `endpoints` (`type: "awg"`, `address`, `peers`, вложенный объект `awg` со строками `h1`–`h4` и параметрами 3.x);
+ * - `persistent_keepalive_interval: 25` удерживает UDP-сессию за NAT/CGNAT без отвалов;
+ * - `mtu_discovery: false` отключает ICMP-пробы до 1.1.1.1 при старте/переподключении и принудительный сброс TCP в `hiddify-sing-box`;
  * - VLESS Reality / CDN — в `outbounds` (`type: "vless"`).
  * Группы `selector` / `urltest` ссылаются на теги и из `endpoints`, и из `outbounds`.
  */
@@ -210,8 +225,9 @@ export function buildSingboxConfig(entries: ClashEntry[], mtu: number, auto = fa
   const tags: string[] = [];
 
   for (const { name, server, client } of entries) {
-    let tag = name;
-    for (let i = 2; used.has(tag); i++) tag = `${name} ${i}`;
+    const cleanName = cleanSingboxTag(name);
+    let tag = cleanName;
+    for (let i = 2; used.has(tag); i++) tag = `${cleanName} ${i}`;
     used.add(tag);
     tags.push(tag);
 
@@ -229,6 +245,7 @@ export function buildSingboxConfig(entries: ClashEntry[], mtu: number, auto = fa
       // В hiddify-sing-box AwgPeerOptions тег именно preshared_key (без подчёркивания после pre)
       ...(psk ? { preshared_key: psk } : {}),
       allowed_ips: ['0.0.0.0/0', '::/0'],
+      persistent_keepalive_interval: 25,
     };
     const awg: Record<string, unknown> = {
       jc: p.jc,
@@ -268,6 +285,7 @@ export function buildSingboxConfig(entries: ClashEntry[], mtu: number, auto = fa
       type: 'awg',
       tag,
       mtu,
+      mtu_discovery: false,
       address: [`${client.client_ip}/32`],
       private_key: client.client_private_key,
       awg,
@@ -279,7 +297,7 @@ export function buildSingboxConfig(entries: ClashEntry[], mtu: number, auto = fa
     ? { type: 'selector', tag: 'proxy', outbounds: ['auto', ...tags] }
     : { type: 'selector', tag: 'proxy', outbounds: tags.length ? tags : ['direct'] };
   const autoGroup: Record<string, unknown>[] = auto && tags.length > 1
-    ? [{ type: 'urltest', tag: 'auto', outbounds: tags, url: CLASH_HEALTH_URL, interval: '30s', tolerance: CLASH_HEALTH_TOLERANCE }]
+    ? [{ type: 'urltest', tag: 'auto', outbounds: tags, url: CLASH_HEALTH_URL, interval: '3m', idle_timeout: '30m', tolerance: CLASH_HEALTH_TOLERANCE }]
     : [];
 
   return JSON.stringify(
@@ -426,6 +444,11 @@ subscriptionRouter.get('/:token', (req, res) => {
       auto: subscriptionSettings.clash_auto,
       subscriberName: subscriber.name,
     });
+    if (out.headers) {
+      for (const [key, val] of Object.entries(out.headers)) {
+        if (/^[\x21-\x7e]+$/.test(key) && /^[\x20-\x7e]*$/.test(val)) res.setHeader(key, val);
+      }
+    }
     res.setHeader('Content-Disposition', contentDisposition('inline', `${subscriber.name}.${out.ext || 'txt'}`));
     return res.type(out.contentType || 'text/plain; charset=utf-8').send(out.body);
   }
