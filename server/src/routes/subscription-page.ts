@@ -66,6 +66,7 @@ export function renderSubscriptionPage(page: SubscriptionPage): string {
     shown.includes('awg') ? '<a href="?format=awg" download>Incy / AWG</a>' : '',
     shown.includes('vless') ? '<a href="?format=v2ray" download>VLESS / v2ray</a>' : '',
     '<a href="?format=clash" download>mihomo</a>',
+    '<a href="?format=singbox" download>Hiddify / sing-box</a>',
     '<a href="?format=json" download>JSON</a>',
   ].join('');
   return `<!doctype html>

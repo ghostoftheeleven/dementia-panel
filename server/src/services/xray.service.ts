@@ -208,6 +208,54 @@ export class XrayService {
     };
   }
 
+  /** Outbound VLESS для sing-box / Hiddify (прямой Reality или вход через Cloudflare CDN) */
+  static buildSingboxOutbound(server: XrayServerProjection, client: XrayClientProjection, tag: string): Record<string, unknown> {
+    const params = vlessParamsFromRow(server);
+    if (server.via_cdn) {
+      const cdn = this.cdnEndpoint(server as unknown as CdnReadyProjection);
+      return {
+        type: 'vless',
+        tag,
+        server: cdn.host,
+        server_port: cdn.port,
+        uuid: client.client_uuid,
+        tls: {
+          enabled: true,
+          server_name: cdn.domain,
+          alpn: ['h2', 'http/1.1'],
+          utls: { enabled: true, fingerprint: params.xray_fingerprint },
+        },
+        transport: {
+          type: 'http',
+          host: [cdn.domain],
+          path: params.xhttp_path,
+        },
+      };
+    }
+    const flow = effectiveFlow(params);
+    return {
+      type: 'vless',
+      tag,
+      server: server.host,
+      server_port: server.awg_port,
+      uuid: client.client_uuid,
+      ...(flow ? { flow } : {}),
+      tls: {
+        enabled: true,
+        server_name: params.reality_sni,
+        utls: { enabled: true, fingerprint: params.xray_fingerprint },
+        reality: {
+          enabled: true,
+          public_key: toXrayKey(server.server_public_key!),
+          short_id: params.reality_short_ids[0] ?? '',
+        },
+      },
+      ...(params.xray_transport === 'xhttp'
+        ? { transport: { type: 'http', host: [params.reality_sni], path: params.xhttp_path } }
+        : {}),
+    };
+  }
+
   /** Адрес, к которому клиент подключается через CDN: «чистый» IP/домен Cloudflare (`cdn_address`) или сам домен */
   static cdnEndpoint(server: CdnReadyProjection): { host: string; port: number; domain: string } {
     return { host: server.cdn_address || server.cdn_domain, port: Number(server.cdn_port), domain: server.cdn_domain };

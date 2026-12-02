@@ -12,14 +12,16 @@ describe('страница подписки: кнопки приложений',
     const html = page();
     expect(html).toContain(`href="incy://import/${BASE}"`);
     expect(html).toContain(`v2rayng://install-sub?url=${encodeURIComponent(BASE + '?format=v2ray').replaceAll('&', '&amp;')}`);
-    expect(html).toContain(`hiddify://import/${BASE}?format=v2ray#`);
+    expect(html).toContain(`hiddify://import/${BASE}?format=singbox#`);
     expect(html).toContain(`flclash://install-config?url=${encodeURIComponent(BASE + '?format=clash')}`);
     expect(html).toContain(`shadowrocket://add/sub://${Buffer.from(BASE + '?format=v2ray').toString('base64')}`);
+    expect(html).toContain('href="?format=singbox"');
   });
 
   it('подписка только с AWG не предлагает приложения, не понимающие AmneziaWG', () => {
     const html = page({ protocols: ['awg'] });
     expect(html).toContain('Incy');
+    expect(html).toContain('Hiddify');
     expect(html).toContain('FlClash');
     expect(html).not.toContain('v2rayng://');
     expect(html).not.toContain('happ://');

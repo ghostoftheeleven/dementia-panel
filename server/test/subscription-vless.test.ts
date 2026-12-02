@@ -110,12 +110,19 @@ describe('VLESS + Reality в подписках', () => {
     });
   });
 
-  it.each(['v2rayN/7.0', 'v2rayNG/1.9', 'Hiddify/3.0', 'Streisand/1.6', 'Happ/2.0', 'NekoBox/1.3'])(
+  it.each(['v2rayN/7.0', 'v2rayNG/1.9', 'Streisand/1.6', 'Happ/2.0', 'NekoBox/1.3'])(
     'выбирает v2ray для User-Agent %s', (userAgent) => {
       expect(detectFormat(undefined, userAgent)).toBe('v2ray');
       expect(detectFormat('awg', userAgent)).toBe('awg');
     }
   );
+
+  it('выбирает singbox для Hiddify по User-Agent и параметрам singbox/hiddify', () => {
+    expect(detectFormat(undefined, 'Hiddify/3.0')).toBe('singbox');
+    expect(detectFormat('singbox', 'curl/8.0')).toBe('singbox');
+    expect(detectFormat('hiddify', 'curl/8.0')).toBe('singbox');
+    expect(detectFormat('awg', 'Hiddify/3.0')).toBe('awg');
+  });
 
   it('не принимает похожее имя приложения за Happ', () => {
     expect(detectFormat(undefined, 'HappyBrowser/1.0')).toBe('awg');
@@ -146,6 +153,47 @@ describe('VLESS + Reality в подписках', () => {
     });
     expect(config['proxy-groups'][0].proxies).toEqual(['Авто', ...config.proxies.map((proxy: any) => proxy.name)]);
     expect(config['proxy-groups'][1]).toMatchObject({ name: 'Авто', type: 'url-test', proxies: config.proxies.map((proxy: any) => proxy.name), interval: 30, timeout: 3000, tolerance: 50, 'max-failed-times': 1, lazy: false });
+  });
+
+  it('Hiddify / sing-box по параметру и User-Agent отдаёт JSON с AmneziaWG (type: awg) и VLESS', async () => {
+    for (const request of [subscription('?format=singbox'), subscription('', 'Hiddify/3.0')]) {
+      const { response, body } = await request;
+      expect(response.headers.get('content-type')).toContain('application/json');
+      const config = JSON.parse(body);
+      const awg = config.outbounds.find((o: any) => o.type === 'awg');
+      const vless = config.outbounds.find((o: any) => o.type === 'vless');
+      expect(awg).toMatchObject({
+        type: 'awg',
+        server: expect.any(String),
+        server_port: expect.any(Number),
+        local_address: [expect.stringMatching(/\/32$/)],
+        private_key: expect.any(String),
+        peer_public_key: expect.any(String),
+        jc: expect.any(Number),
+        jmin: expect.any(Number),
+        jmax: expect.any(Number),
+        s1: expect.any(Number),
+        s2: expect.any(Number),
+      });
+      expect(awg).not.toHaveProperty('pre_shared_key', null);
+      expect(vless).toMatchObject({
+        type: 'vless',
+        uuid: expect.any(String),
+        tls: {
+          enabled: true,
+          server_name: 'www.microsoft.com',
+          reality: { enabled: true, short_id: '0123456789abcdef' },
+        },
+      });
+      expect(config.outbounds.find((o: any) => o.type === 'selector')).toMatchObject({
+        tag: 'proxy',
+        outbounds: ['auto', awg.tag, vless.tag],
+      });
+      expect(config.outbounds.find((o: any) => o.type === 'urltest')).toMatchObject({
+        tag: 'auto',
+        outbounds: [awg.tag, vless.tag],
+      });
+    }
   });
 
   it('v2ray по параметру и User-Agent отдаёт только VLESS и пропускает клиента без UUID', async () => {

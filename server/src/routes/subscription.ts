@@ -54,7 +54,7 @@ export function mihomoAmneziaOption(server: Partial<ServerRow>): Record<string, 
 
 export const subscriptionRouter = Router();
 
-type Format = 'awg' | 'json' | 'clash' | 'v2ray';
+type Format = 'awg' | 'json' | 'clash' | 'v2ray' | 'singbox';
 
 function isBrowserNavigation(req: Request): boolean {
   return req.query.format === undefined
@@ -71,10 +71,12 @@ function isBrowserNavigation(req: Request): boolean {
 export function detectFormat(query: unknown, userAgent: string | undefined): Format {
   if (query === 'json') return 'json';
   if (query === 'clash' || query === 'mihomo') return 'clash';
+  if (query === 'singbox' || query === 'hiddify') return 'singbox';
   if (query === 'awg' || query === 'incy') return 'awg';
   if (query === 'v2ray') return 'v2ray';
   if (userAgent && /mihomo|clash[\s.-]?meta|clash[\s-]?verge|flclash|clashmi|clash\.party/i.test(userAgent)) return 'clash';
-  if (userAgent && /v2rayn|v2rayng|hiddify|streisand|(?:^|[\s/])happ(?:[\s/;.()-]|$)|nekobox/i.test(userAgent)) return 'v2ray';
+  if (userAgent && /hiddify/i.test(userAgent)) return 'singbox';
+  if (userAgent && /v2rayn|v2rayng|streisand|(?:^|[\s/])happ(?:[\s/;.()-]|$)|nekobox/i.test(userAgent)) return 'v2ray';
   return 'awg';
 }
 
@@ -178,6 +180,65 @@ export function buildClashConfig(entries: ClashEntry[], dns: string[], mtu: numb
     },
     null,
     2
+  );
+}
+
+/**
+ * Конфигурация sing-box JSON для Hiddify (`hiddify-sing-box`):
+ * - AmneziaWG-ноды отдаются как outbounds `"type": "awg"` с параметрами обфускации;
+ * - VLESS Reality / CDN — как стандартные outbounds `"type": "vless"`.
+ */
+export function buildSingboxConfig(entries: ClashEntry[], mtu: number, auto = false): string {
+  const used = new Set<string>(['proxy', 'auto', 'direct']);
+  const outbounds: Record<string, unknown>[] = entries.map(({ name, server, client }) => {
+    let tag = name;
+    for (let i = 2; used.has(tag); i++) tag = `${name} ${i}`;
+    used.add(tag);
+    if (server.protocol === 'vless') return XrayService.buildSingboxOutbound(server, client, tag);
+    const p = paramsFromRow(server);
+    const psk = client.preshared_key || server.preshared_key;
+    const hVal = (v: string) => (/^\d+$/.test(v) ? Number(v) : v);
+    const node: Record<string, unknown> = {
+      type: 'awg',
+      tag,
+      server: server.host,
+      server_port: server.awg_port,
+      local_address: [`${client.client_ip}/32`],
+      private_key: client.client_private_key,
+      peer_public_key: server.server_public_key,
+      ...(psk ? { pre_shared_key: psk } : {}),
+      mtu,
+      jc: p.jc,
+      jmin: p.jmin,
+      jmax: p.jmax,
+      s1: p.s1,
+      s2: p.s2,
+      ...(p.s3 !== null ? { s3: p.s3 } : {}),
+      ...(p.s4 !== null ? { s4: p.s4 } : {}),
+      h1: hVal(p.h1),
+      h2: hVal(p.h2),
+      h3: hVal(p.h3),
+      h4: hVal(p.h4),
+    };
+    for (const key of ['i1', 'i2', 'i3', 'i4', 'i5'] as const) if (p[key]) node[key] = p[key];
+    if (p.header_protection_key) node.header_protection_key = p.header_protection_key;
+    return node;
+  });
+
+  const tags = outbounds.map((o) => String(o.tag));
+  const selector: Record<string, unknown> = auto && tags.length > 1
+    ? { type: 'selector', tag: 'proxy', outbounds: ['auto', ...tags] }
+    : { type: 'selector', tag: 'proxy', outbounds: tags.length ? tags : ['direct'] };
+  const autoGroup: Record<string, unknown>[] = auto && tags.length > 1
+    ? [{ type: 'urltest', tag: 'auto', outbounds: tags, url: CLASH_HEALTH_URL, interval: '30s', tolerance: CLASH_HEALTH_TOLERANCE }]
+    : [];
+
+  return JSON.stringify(
+    {
+      outbounds: [selector, ...autoGroup, ...outbounds, { type: 'direct', tag: 'direct' }],
+    },
+    null,
+    2,
   );
 }
 
@@ -303,11 +364,15 @@ subscriptionRouter.get('/:token', (req, res) => {
     }));
   }
 
-  res.setHeader('Content-Disposition', contentDisposition('inline', `${subscriber.name}.${format === 'clash' ? 'yaml' : 'txt'}`));
+  res.setHeader('Content-Disposition', contentDisposition('inline', `${subscriber.name}.${format === 'clash' ? 'yaml' : format === 'singbox' ? 'json' : 'txt'}`));
 
   if (format === 'clash') {
     const dns = settings.dns.split(',').map((s) => s.trim()).filter(Boolean);
     return res.type('text/yaml; charset=utf-8').send(buildClashConfig(entries, dns, settings.mtu, subscriptionSettings.clash_auto));
+  }
+
+  if (format === 'singbox') {
+    return res.type('application/json; charset=utf-8').send(buildSingboxConfig(entries, settings.mtu, subscriptionSettings.clash_auto));
   }
 
   if (format === 'json') {

@@ -6,8 +6,8 @@
  */
 
 export type AppPlatform = 'android' | 'ios' | 'desktop';
-/** Какой формат подписки отдавать приложению: основной (Incy), v2ray (только VLESS) или mihomo (YAML) */
-export type AppFormat = 'awg' | 'v2ray' | 'clash';
+/** Какой формат подписки отдавать приложению: основной (Incy), v2ray (только VLESS), mihomo (YAML) или sing-box JSON (Hiddify) */
+export type AppFormat = 'awg' | 'v2ray' | 'clash' | 'singbox';
 export type AppProtocol = 'awg' | 'vless';
 
 export interface SubscriptionApp {
@@ -25,13 +25,13 @@ const enc = encodeURIComponent;
 const b64 = (value: string) => Buffer.from(value, 'utf8').toString('base64');
 
 export const SUBSCRIPTION_APPS: SubscriptionApp[] = [
-  { id: 'incy', name: 'Incy', platforms: ['ios', 'android'], protocols: ['awg', 'vless'], format: 'awg',
+  { id: 'incy', name: 'Incy', platforms: ['ios', 'android', 'desktop'], protocols: ['awg', 'vless'], format: 'awg',
     deepLink: (url) => `incy://import/${url}` },
   { id: 'flclash', name: 'FlClash', platforms: ['android', 'desktop'], protocols: ['awg', 'vless'], format: 'clash',
     deepLink: (url, name) => `flclash://install-config?url=${enc(url)}&name=${enc(name)}` },
   { id: 'clash-verge', name: 'Clash Verge Rev', platforms: ['desktop'], protocols: ['awg', 'vless'], format: 'clash',
     deepLink: (url, name) => `clash://install-config?url=${enc(url)}&name=${enc(name)}` },
-  { id: 'hiddify', name: 'Hiddify', platforms: ['android', 'ios', 'desktop'], protocols: ['vless'], format: 'v2ray',
+  { id: 'hiddify', name: 'Hiddify', platforms: ['android', 'ios', 'desktop'], protocols: ['awg', 'vless'], format: 'singbox',
     deepLink: (url, name) => `hiddify://import/${url}#${enc(name)}` },
   { id: 'v2rayng', name: 'v2rayNG', platforms: ['android'], protocols: ['vless'], format: 'v2ray',
     deepLink: (url, name) => `v2rayng://install-sub?url=${enc(url)}&name=${enc(name)}` },

@@ -40,6 +40,15 @@ export const AWG_CLIENTS: AwgClient[] = [
     note: 'Универсальный клиент для всех платформ (включая Android TV / Apple TV): понимает смешанные подписки AmneziaWG + VLESS, название, описание, объявление и ссылки поддержки.',
   },
   {
+    name: 'Hiddify',
+    url: 'https://hiddify.com',
+    platforms: ['android', 'ios', 'windows', 'macos', 'linux'],
+    mode: 'subscription',
+    link: 'Основная ссылка (формат Hiddify / sing-box определяется сам) или ?format=singbox',
+    awg3: 'зависит от сборки hiddify-sing-box (1.x — да)',
+    note: 'Панель автоматически отдаёт Hiddify профиль sing-box JSON с AmneziaWG (type: awg) и VLESS Reality.',
+  },
+  {
     name: 'FlClash / FlClashX',
     url: 'https://github.com/chen08209/FlClash',
     platforms: ['android', 'windows', 'macos', 'linux'],
@@ -118,8 +127,7 @@ export const AWG_CLIENTS: AwgClient[] = [
 
 /** Популярные приложения, с которыми подписки AmneziaWG панели не работают */
 export const AWG_UNSUPPORTED: { name: string; reason: string }[] = [
-  { name: 'Happ, v2rayN, v2rayNG, Streisand', reason: 'получают от панели только VLESS-ноды (формат v2ray), AmneziaWG из подписки пропускается' },
-  { name: 'Karing', reason: 'нет поддержки формата подписок AmneziaWG панели' },
+  { name: 'Happ, v2rayN, v2rayNG, Streisand', reason: 'получают от панели только VLESS-ноды (формат v2ray), AmneziaWG в этих приложениях не поддерживается' },
+  { name: 'Karing', reason: 'нет поддержки AmneziaWG в клиенте' },
   { name: 'Clash Mi', reason: 'сборка ядра на iOS/macOS без AmneziaWG — к AWG-нодам не подключится' },
-  { name: 'Hiddify', reason: 'подходит для VLESS, но формат подписок AmneziaWG панели не принимает' },
 ];

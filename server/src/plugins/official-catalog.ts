@@ -73,10 +73,18 @@ export const OFFICIAL_CATALOG: PluginCatalogDocument = {
         'Полная поддержка протокола AmneziaWG: развёртывание контейнеров amneziawg-go по SSH, параметры обфускации 3.x (Jc/Jmin/Jmax, S1–S4, H1–H4, I1–I5, защита заголовков), горячая синхронизация пиров, запасные UDP-порты, импорт существующих нод и ключей vpn://, автообновляемые подписки (Incy, mihomo), мосты-ретрансляторы и партнёрский доступ.',
       author: 'Dementia Team',
       category: 'vpn',
-      version: '1.1.0',
+      version: '1.2.0',
       kind: 'builtin',
       provides: ['vpn', 'subscribers', 'subscription', 'bridges', 'partners'],
       changelog: [
+        {
+          version: '1.2.0',
+          date: '2026-12-02',
+          changes: [
+            'Добавлен формат подписок sing-box JSON для Hiddify (?format=singbox / ?format=hiddify и автоопределение по User-Agent) с поддержкой AmneziaWG (type: awg) и VLESS Reality.',
+            'Hiddify добавлен в список поддерживаемых клиентов подписок AmneziaWG на всех платформах; обновлены deep-link кнопки на странице подписки.',
+          ],
+        },
         {
           version: '1.1.0',
           date: '2026-12-02',

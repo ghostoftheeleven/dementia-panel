@@ -1,6 +1,6 @@
 {
   "name": "dementia-panel",
-  "version": "0.2.63",
+  "version": "0.2.64",
   "description": "Agentless management panel for AmneziaWG, VLESS, and RustDesk nodes",
   "private": true,
   "scripts": {

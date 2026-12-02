@@ -36,7 +36,8 @@
 | Incy (по умолчанию) | `?format=awg`/`incy` или запрос, для которого не выбраны HTML, mihomo и v2ray | base64 смешанного списка `awg://<base64url(.conf)>#<имя>` и `vless://…#<имя>` ([спецификация](https://docs.incy.cc/en/subscription-format/)) |
 | JSON Incy | `?format=json` | `{"type":"amneziawg","version":1,"servers":[…]}`; AWG — `{name,config}`, VLESS — `{name,protocol:"vless",link}` |
 | mihomo | `?format=clash`/`mihomo` или UA `mihomo`, `clash-meta`, `clash-verge`, `flclash`, `clashmi`, `clash.party` | JSON (валидный YAML): AWG `type: wireguard` + `amnezia-wg-option`, VLESS `type: vless` + `reality-opts`, группа `Dementia` (и «Авто», см. ниже), `rules`: сначала DIRECT для IP-адресов AWG, затем правила [«Напрямую»](direct-routing.md), если включены, и `MATCH,Dementia` |
-| v2ray | `?format=v2ray` или UA `v2rayN`, `v2rayNG`, `Hiddify`, `Streisand`, `Happ`, `NekoBox` | base64 списка только `vless://…`; записи AWG пропускаются |
+| Hiddify / sing-box | `?format=singbox`/`hiddify` или UA `Hiddify` | sing-box JSON (`outbounds`): AWG `type: awg` с параметрами обфускации и VLESS `type: vless` (`reality` / CDN), плюс группы `proxy` (`selector`) и `auto` (`urltest`, если включено автопереключение) |
+| v2ray | `?format=v2ray` или UA `v2rayN`, `v2rayNG`, `Streisand`, `Happ`, `NekoBox` | base64 списка только `vless://…`; записи AWG пропускаются |
 
 Правила DIRECT для IP-адресов AWG в начале mihomo-профиля обходят гонку `protect()` при запуске TUN в FlClash на Android
 ([FlClash #2966](https://github.com/chen08209/FlClash/issues/2966)): иначе пакеты AWG могут зациклиться в туннеле.
@@ -78,18 +79,19 @@ VLESS-ссылка имеет вид `vless://<uuid>@<host>:<port>?type=tcp&secu
 
 | Платформа | По ссылке подписки | Только вручную (.conf / QR клиента) |
 |---|---|---|
-| Windows | **Incy**, FlClash / FlClashX, Clash Verge Rev, Clash Party | AmneziaVPN, AmneziaWG |
-| macOS | **Incy**, FlClash / FlClashX, Clash Verge Rev, Clash Party | AmneziaVPN, AmneziaWG |
-| Linux | **Incy**, FlClash / FlClashX, Clash Verge Rev, Clash Party | AmneziaVPN, amneziawg-tools (`awg-quick`) |
-| iPhone / iPad | **Incy** | AmneziaVPN, AmneziaWG, DefaultVPN |
-| Android | **Incy**, FlClash / FlClashX, Clash Meta for Android | AmneziaVPN, AmneziaWG, WG Tunnel |
+| Windows | **Incy**, **Hiddify**, FlClash / FlClashX, Clash Verge Rev, Clash Party | AmneziaVPN, AmneziaWG |
+| macOS | **Incy**, **Hiddify**, FlClash / FlClashX, Clash Verge Rev, Clash Party | AmneziaVPN, AmneziaWG |
+| Linux | **Incy**, **Hiddify**, FlClash / FlClashX, Clash Verge Rev, Clash Party | AmneziaVPN, amneziawg-tools (`awg-quick`) |
+| iPhone / iPad | **Incy**, **Hiddify** | AmneziaVPN, AmneziaWG, DefaultVPN |
+| Android | **Incy**, **Hiddify**, FlClash / FlClashX, Clash Meta for Android | AmneziaVPN, AmneziaWG, WG Tunnel |
 
 - **Incy** доступен на iOS, Android, Windows, macOS и Linux (включая ТВ-версии): принимает основную ссылку (`awg://`) и JSON-контейнер, поддерживает смешанные подписки AmneziaWG + VLESS и параметры AWG 3.x (`HeaderProtectionKey` и др.).
+- **Hiddify** определяется по `User-Agent` (или `?format=singbox` / `?format=hiddify`) и получает sing-box JSON с outbounds `type: awg` и `type: vless` (поддержка AWG 3.x зависит от версии `hiddify-sing-box` в сборке клиента; AWG 1.x поддерживается напрямую).
 - **Клиенты mihomo** (`FlClash / FlClashX`, `Clash Verge Rev`, `Clash Party`, `Clash Meta for Android`) узнаются по User-Agent и получают YAML с `amnezia-wg-option` по основной ссылке (или `?format=clash`).
   AmneziaWG 3.x (`version: 3`, `header-protection-key`) — с ядра **mihomo 1.19.30**; старые сборки
   подключаются только к нодам 1.x. На iPhone клиента mihomo с AmneziaWG нет: в Clash Mi ядро собрано без него.
 - AmneziaVPN поддерживает AWG 3.x с версии 5.0.1.5; приложения Amnezia подписки по ссылке не принимают.
-- Не подходят для AmneziaWG-подписок панели: Happ, v2rayN, v2rayNG, Streisand (получают только VLESS в формате `v2ray`), Karing (нет поддержки AWG-подписок панели), Clash Mi (ядро без AmneziaWG), Hiddify (подходит для VLESS, но AWG-подписку панели не принимает).
+- Не подходят для AmneziaWG-подписок панели: Happ, v2rayN, v2rayNG, Streisand (получают только VLESS в формате `v2ray`), Karing (нет поддержки AmneziaWG), Clash Mi (ядро без AmneziaWG).
 
 ### Приложения VLESS по платформам
 
