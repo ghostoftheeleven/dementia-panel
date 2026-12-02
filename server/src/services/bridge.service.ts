@@ -357,6 +357,10 @@ export class BridgeService {
     return installing.has(id);
   }
 
+  static clearInstalling(id: number): void {
+    installing.delete(id);
+  }
+
   static requireNoCascade(by: 'bridge_id' | 'server_id', id: number): void {
     if (db.prepare(`SELECT 1 FROM bridge_links WHERE ${by} = ? AND cascade_port IS NOT NULL`).get(id)) {
       throw new HttpError(409, 'Сначала отключите каскад XHTTP у привязанных нод');

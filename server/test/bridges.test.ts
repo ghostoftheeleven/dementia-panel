@@ -740,6 +740,23 @@ describe('API мостов', () => {
     expect(cleanup).toContain('rm -rf /etc/dementia-bridge');
     expect(db.prepare('SELECT 1 FROM bridges WHERE id = ?').get(temp)).toBeUndefined();
   });
+
+  it('аварийное удаление (?force=1) удаляет мост из панели без SSH даже при активном каскаде XHTTP', async () => {
+    const temp = BridgeService.create({ name: 'StuckBridge', host: '198.51.100.77', ssh_password: 'x', country: 'ru' });
+    const nodeId = insertServer({ name: 'CascadeNode', host: '203.0.113.77', status: 'online', deployed_port: 51820 });
+    db.prepare('INSERT INTO bridge_links (bridge_id, server_id, listen_port, mode, cascade_port) VALUES (?, ?, 52400, ?, 8443)').run(temp, nodeId, 'main');
+
+    // Обычное удаление блокируется активным каскадом
+    expect((await api(`/api/bridges/${temp}`, 'DELETE')).status).toBe(409);
+
+    // Аварийное удаление с force=1 не ходит по SSH и удаляет мост и привязки из БД
+    const ssh = bridgeSsh();
+    expect((await api(`/api/bridges/${temp}?force=1`, 'DELETE')).status).toBe(200);
+    expect(ssh.calls).toHaveLength(0);
+    expect(db.prepare('SELECT 1 FROM bridges WHERE id = ?').get(temp)).toBeUndefined();
+    expect(db.prepare('SELECT 1 FROM bridge_links WHERE bridge_id = ?').get(temp)).toBeUndefined();
+    db.prepare('DELETE FROM servers WHERE id = ?').run(nodeId);
+  });
 });
 
 describe('кому нужен мост', () => {

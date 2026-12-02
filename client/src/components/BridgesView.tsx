@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Plus, Waypoints, RefreshCw, Pencil, Trash2, Terminal, Loader2, Save, CheckCircle2, XCircle, AlertTriangle, LayoutDashboard, Stethoscope } from 'lucide-react';
+import { Plus, Waypoints, RefreshCw, Pencil, Trash2, Terminal, Loader2, Save, CheckCircle2, XCircle, AlertTriangle, LayoutDashboard, Stethoscope, ShieldAlert } from 'lucide-react';
 import type { Bridge, BridgeLinkMode, Server } from '../types';
 import { api } from '../api';
 import { countryFlag, countryName } from '../utils';
@@ -284,9 +284,28 @@ export const BridgesView: React.FC<{ servers: Server[]; onSubscriptionUrlChange?
       try {
         await api.deleteBridge(b.id, { teardown });
       } catch (err: any) {
-        if (!teardown || !(await confirm({ message: `${err.message}\n\nУдалить мост из панели всё равно?`, danger: true, confirmLabel: 'Удалить' }))) throw err;
-        await api.deleteBridge(b.id, { teardown, force: true });
+        if (!(await confirm({
+          title: 'Обычное удаление не удалось',
+          message: `${err.message}\n\nВыполнить аварийное удаление моста из панели (без SSH и отключения каскада)?`,
+          danger: true,
+          confirmLabel: 'Удалить аварийно',
+        }))) throw err;
+        await api.deleteBridge(b.id, { force: true });
+        setNotice({ type: 'success', text: `Мост «${b.name}» аварийно удалён из панели.` });
       }
+    });
+  };
+
+  const handleEmergencyDelete = async (b: Bridge) => {
+    if (!(await confirm({
+      title: `Аварийно удалить мост «${b.name}»?`,
+      message: 'Мост и все его привязки (включая каскады XHTTP) будут немедленно удалены из базы панели без подключения по SSH. Если сервер моста ещё работает, правила пересылки и контейнеры на нём и на нодах останутся — при необходимости уберите их вручную.',
+      danger: true,
+      confirmLabel: 'Удалить аварийно',
+    }))) return;
+    act(b.id, async () => {
+      await api.deleteBridge(b.id, { force: true });
+      setNotice({ type: 'success', text: `Мост «${b.name}» аварийно удалён из панели.` });
     });
   };
 
@@ -386,6 +405,15 @@ export const BridgesView: React.FC<{ servers: Server[]; onSubscriptionUrlChange?
                     </button>
                     <button onClick={() => handleDelete(b)} disabled={busy !== null} className="p-2.5 rounded-full border border-line bg-soft hover:bg-bad-soft text-bad disabled:opacity-40" title="Удалить">
                       <Trash2 className="w-4 h-4" />
+                    </button>
+                    <button
+                      onClick={() => handleEmergencyDelete(b)}
+                      disabled={busy !== null}
+                      aria-label={`Аварийно удалить мост ${b.name}`}
+                      title="Аварийное удаление из панели без SSH (если мост или каскад завис)"
+                      className="flex items-center gap-1.5 text-xs px-3 py-1.5 rounded-full border border-line bg-bad-soft/60 hover:bg-bad-soft text-bad disabled:opacity-40"
+                    >
+                      <ShieldAlert className="w-3.5 h-3.5" /> Аварийно удалить
                     </button>
                   </div>
                 </div>

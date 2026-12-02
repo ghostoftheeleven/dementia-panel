@@ -74,24 +74,22 @@ VLESS-ссылка имеет вид `vless://<uuid>@<host>:<port>?type=tcp&secu
 ### Приложения AWG по платформам
 
 Справочник показывается в панели («Оформление подписки» и окно ссылки подписки пользователя); данные —
-`client/src/awgClients.ts`. Проверено в октябре 2026 — при изменениях в приложениях обновляйте файл и эту таблицу.
+`client/src/awgClients.ts`. Проверено в декабре 2026 — при изменениях в приложениях обновляйте файл и эту таблицу.
 
 | Платформа | По ссылке подписки | Только вручную (.conf / QR клиента) |
 |---|---|---|
-| Windows | FlClash, Clash Verge Rev, Clash Party | AmneziaVPN, AmneziaWG |
-| macOS | FlClash, Clash Verge Rev, Clash Party | AmneziaVPN, AmneziaWG |
-| Linux | FlClash, Clash Verge Rev, Clash Party | AmneziaVPN, amneziawg-tools (`awg-quick`) |
-| iPhone / iPad | **Incy** (единственный) | AmneziaVPN, AmneziaWG, DefaultVPN |
-| Android | **Incy**, FlClash, Clash Meta for Android | AmneziaVPN, AmneziaWG, WG Tunnel |
+| Windows | **Incy**, FlClash / FlClashX, Clash Verge Rev, Clash Party | AmneziaVPN, AmneziaWG |
+| macOS | **Incy**, FlClash / FlClashX, Clash Verge Rev, Clash Party | AmneziaVPN, AmneziaWG |
+| Linux | **Incy**, FlClash / FlClashX, Clash Verge Rev, Clash Party | AmneziaVPN, amneziawg-tools (`awg-quick`) |
+| iPhone / iPad | **Incy** | AmneziaVPN, AmneziaWG, DefaultVPN |
+| Android | **Incy**, FlClash / FlClashX, Clash Meta for Android | AmneziaVPN, AmneziaWG, WG Tunnel |
 
-- **Incy** принимает основную ссылку (`awg://`) и JSON-контейнер только на iOS и Android; настольная версия Incy AmneziaWG
-  не поддерживает. Движок — amneziawg-go 3.1, параметры 3.x (`HeaderProtectionKey` и др.) понимает.
-- **Клиенты mihomo** узнаются по User-Agent и получают YAML с `amnezia-wg-option` по основной ссылке (или `?format=clash`).
-  AmneziaWG 3.x (`version: 3`, `header-protection-key`) — с ядра **mihomo 1.19.30** (август 2026); старые сборки
+- **Incy** доступен на iOS, Android, Windows, macOS и Linux (включая ТВ-версии): принимает основную ссылку (`awg://`) и JSON-контейнер, поддерживает смешанные подписки AmneziaWG + VLESS и параметры AWG 3.x (`HeaderProtectionKey` и др.).
+- **Клиенты mihomo** (`FlClash / FlClashX`, `Clash Verge Rev`, `Clash Party`, `Clash Meta for Android`) узнаются по User-Agent и получают YAML с `amnezia-wg-option` по основной ссылке (или `?format=clash`).
+  AmneziaWG 3.x (`version: 3`, `header-protection-key`) — с ядра **mihomo 1.19.30**; старые сборки
   подключаются только к нодам 1.x. На iPhone клиента mihomo с AmneziaWG нет: в Clash Mi ядро собрано без него.
 - AmneziaVPN поддерживает AWG 3.x с версии 5.0.1.5; приложения Amnezia подписки по ссылке не принимают.
-- Не подходят: Happ, v2rayN, v2rayNG (только Xray), Karing (нет AmneziaWG), Clash Mi (ядро без AmneziaWG), Hiddify
-  (AmneziaWG заявлен, но формат подписок панели не принимает).
+- Не подходят для AmneziaWG-подписок панели: Happ, v2rayN, v2rayNG, Streisand (получают только VLESS в формате `v2ray`), Karing (нет поддержки AWG-подписок панели), Clash Mi (ядро без AmneziaWG), Hiddify (подходит для VLESS, но AWG-подписку панели не принимает).
 
 ### Приложения VLESS по платформам
 

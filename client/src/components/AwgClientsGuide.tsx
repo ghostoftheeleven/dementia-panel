@@ -114,7 +114,7 @@ export const AwgClientsGuide: React.FC<{ compact?: boolean }> = ({ compact = fal
 
       <p className="text-xs text-faint">
         Ноды на AmneziaWG 1.x подключаются в любом из этих приложений; для нод 3.x нужна поддержка 3.x. Клиенты mihomo узнаются по
-        User-Agent и получают свой формат по основной ссылке. Список проверен в октябре 2026.
+        User-Agent и получают свой формат по основной ссылке. Список проверен в декабре 2026.
       </p>
     </div>
   );

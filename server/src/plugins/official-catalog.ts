@@ -73,10 +73,18 @@ export const OFFICIAL_CATALOG: PluginCatalogDocument = {
         'Полная поддержка протокола AmneziaWG: развёртывание контейнеров amneziawg-go по SSH, параметры обфускации 3.x (Jc/Jmin/Jmax, S1–S4, H1–H4, I1–I5, защита заголовков), горячая синхронизация пиров, запасные UDP-порты, импорт существующих нод и ключей vpn://, автообновляемые подписки (Incy, mihomo), мосты-ретрансляторы и партнёрский доступ.',
       author: 'Dementia Team',
       category: 'vpn',
-      version: '1.0.0',
+      version: '1.1.0',
       kind: 'builtin',
       provides: ['vpn', 'subscribers', 'subscription', 'bridges', 'partners'],
       changelog: [
+        {
+          version: '1.1.0',
+          date: '2026-12-02',
+          changes: [
+            'Актуализирован справочник клиентов с поддержкой подписок AmneziaWG (Incy для iOS/Android/Windows/macOS/Linux, FlClash / FlClashX, Clash Verge Rev, Clash Party, Clash Meta for Android).',
+            'Добавлено аварийное удаление моста из панели — позволяет удалить зависший мост без подключения по SSH и без предварительного снятия каскада XHTTP.',
+          ],
+        },
         {
           version: '1.0.0',
           date: '2026-12-01',

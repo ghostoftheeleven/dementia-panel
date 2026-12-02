@@ -109,19 +109,26 @@ bridgesRouter.post('/:id/test-ssh', asyncHandler(async (req, res) => {
   res.json(await BridgeService.testSsh(parseId(req.params.id)));
 }));
 
-// DELETE /api/bridges/:id (?teardown=1 — убрать правила с сервера; ?force=1 — удалить из панели даже при ошибке)
+// DELETE /api/bridges/:id (?teardown=1 — убрать правила с сервера; ?force=1 — аварийное удаление из панели без проверок и SSH)
 bridgesRouter.delete('/:id', asyncHandler(async (req, res) => {
   const id = parseId(req.params.id);
   const bridge = BridgeService.get(id);
-  if (BridgeService.isInstalling(id)) throw new HttpError(409, 'Дождитесь окончания установки');
-  BridgeService.requireNoCascade('bridge_id', id);
+  const force = req.query.force === '1';
+  if (!force) {
+    if (BridgeService.isInstalling(id)) throw new HttpError(409, 'Дождитесь окончания установки');
+    BridgeService.requireNoCascade('bridge_id', id);
+  }
   if (req.query.teardown === '1' && bridge.status !== 'uninstalled') {
     const result = await BridgeService.teardown(id);
-    if (!result.success && req.query.force !== '1') {
+    if (!result.success && !force) {
       throw new HttpError(502, `Не удалось убрать правила с моста: ${result.error}. Удалите принудительно или очистите сервер вручную.`);
     }
   }
-  BridgeService.requireNoCascade('bridge_id', id);
+  if (!force) {
+    BridgeService.requireNoCascade('bridge_id', id);
+  } else {
+    BridgeService.clearInstalling(id);
+  }
   db.prepare('DELETE FROM bridges WHERE id = ?').run(id);
   await FailoverService.reconcile().catch(() => {});
   res.json({ success: true });

@@ -1,5 +1,5 @@
 /**
- * Приложения с поддержкой AmneziaWG по платформам (проверено в октябре 2026, docs/subscriptions.md).
+ * Приложения с поддержкой AmneziaWG по платформам (проверено в декабре 2026, docs/subscriptions.md).
  * «subscription» — принимают ссылку подписки панели и обновляют список серверов сами; «manual» — только конфигурация
  * отдельного клиента (.conf или QR в списке клиентов ноды), без автообновления.
  */
@@ -26,26 +26,27 @@ export interface AwgClient {
   note?: string;
 }
 
-/** Клиенты на ядре mihomo понимают AmneziaWG 3.x с mihomo 1.19.30 (август 2026) — старые сборки подключаются только к нодам 1.x */
+/** Клиенты на ядре mihomo понимают AmneziaWG 3.x с mihomo 1.19.30 — старые сборки подключаются только к нодам 1.x */
 const MIHOMO_AWG3 = 'с ядром mihomo 1.19.30 и новее';
 
 export const AWG_CLIENTS: AwgClient[] = [
   {
     name: 'Incy',
     url: 'https://incy.cc',
-    platforms: ['ios', 'android'],
+    platforms: ['ios', 'android', 'windows', 'macos', 'linux'],
     mode: 'subscription',
     link: 'Основная ссылка (или JSON)',
     awg3: 'да (3.0 и 3.1)',
-    note: 'Понимает название, описание, объявление и ссылки поддержки из оформления подписки. Настольная версия Incy AmneziaWG не поддерживает.',
+    note: 'Универсальный клиент для всех платформ (включая Android TV / Apple TV): понимает смешанные подписки AmneziaWG + VLESS, название, описание, объявление и ссылки поддержки.',
   },
   {
-    name: 'FlClash',
+    name: 'FlClash / FlClashX',
     url: 'https://github.com/chen08209/FlClash',
     platforms: ['android', 'windows', 'macos', 'linux'],
     mode: 'subscription',
     link: 'Основная ссылка (формат mihomo определяется сам) или ссылка mihomo',
     awg3: MIHOMO_AWG3,
+    note: 'Кроссплатформенный клиент на ядре mihomo с поддержкой маршрутизации «Напрямую, мимо VPN» и автопереключения; форк FlClashX дополнительно поддерживает заголовки оформления подписок.',
   },
   {
     name: 'Clash Verge Rev',
@@ -54,22 +55,23 @@ export const AWG_CLIENTS: AwgClient[] = [
     mode: 'subscription',
     link: 'Основная ссылка (формат mihomo определяется сам) или ссылка mihomo',
     awg3: MIHOMO_AWG3,
-    note: 'Версию ядра можно сменить в настройках приложения.',
+    note: 'Десктопный клиент на ядре mihomo с TUN-режимом; версию ядра можно обновить или переключить прямо в настройках.',
   },
   {
     name: 'Clash Party (Mihomo Party)',
-    url: 'https://github.com/mihomo-party-org',
+    url: 'https://github.com/mihomo-party-org/clash-party',
     platforms: ['windows', 'macos', 'linux'],
     mode: 'subscription',
     link: 'Основная ссылка (формат mihomo определяется сам) или ссылка mihomo',
     awg3: MIHOMO_AWG3,
+    note: 'Лёгкий десктопный клиент на ядре mihomo с поддержкой автообновления профилей и правил маршрутизации.',
   },
   {
     name: 'Clash Meta for Android',
     url: 'https://github.com/MetaCubeX/ClashMetaForAndroid',
     platforms: ['android'],
     mode: 'subscription',
-    link: 'Ссылка mihomo',
+    link: 'Ссылка mihomo (?format=clash)',
     awg3: MIHOMO_AWG3,
   },
   {
@@ -114,10 +116,10 @@ export const AWG_CLIENTS: AwgClient[] = [
   },
 ];
 
-/** Популярные приложения, с которыми подписки AmneziaWG не работают */
+/** Популярные приложения, с которыми подписки AmneziaWG панели не работают */
 export const AWG_UNSUPPORTED: { name: string; reason: string }[] = [
-  { name: 'Happ, v2rayN, v2rayNG', reason: 'только протоколы Xray (VLESS, VMess, Trojan…)' },
-  { name: 'Karing', reason: 'нет AmneziaWG (запрос открыт у разработчиков)' },
-  { name: 'Clash Mi', reason: 'ядро собрано без AmneziaWG — на iPhone и Mac не подключится' },
-  { name: 'Hiddify', reason: 'AmneziaWG заявлен, но формат подписок панели не принимает' },
+  { name: 'Happ, v2rayN, v2rayNG, Streisand', reason: 'получают от панели только VLESS-ноды (формат v2ray), AmneziaWG из подписки пропускается' },
+  { name: 'Karing', reason: 'нет поддержки формата подписок AmneziaWG панели' },
+  { name: 'Clash Mi', reason: 'сборка ядра на iOS/macOS без AmneziaWG — к AWG-нодам не подключится' },
+  { name: 'Hiddify', reason: 'подходит для VLESS, но формат подписок AmneziaWG панели не принимает' },
 ];
