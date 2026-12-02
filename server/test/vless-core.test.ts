@@ -161,12 +161,16 @@ describe('CORE VLESS', () => {
     for (const params of [
       { reality_sni: 'localhost' }, { reality_dest: 'www.example.org:99999' }, { reality_short_ids: ['abc'] },
       { xray_flow: 'invalid' }, { xray_fingerprint: 'invalid' }, { jc: 5 }, { subnet: '10.8.0.1/24' },
-      { awg_port: XRAY_API_PORT }, { protocol: 'awg' },
+      { awg_port: XRAY_API_PORT },
     ]) {
       const invalid = await admin.api(path, 'PUT', params);
       expect(invalid.status).toBe(400);
       expect(invalid.body.error).toEqual(expect.any(String));
     }
+    // На уже установленной ноде менять протокол нельзя; на чистой (uninstalled) — можно через меню плагина
+    db.prepare("UPDATE servers SET status = 'online' WHERE id = ?").run(node.id);
+    expect((await admin.api(path, 'PUT', { protocol: 'awg' })).status).toBe(400);
+    db.prepare("UPDATE servers SET status = 'uninstalled' WHERE id = ?").run(node.id);
     const params = {
       reality_sni: 'www.example.org', reality_dest: 'www.example.org:8443', reality_short_ids: ['', 'aabb'], xray_flow: '',
     };
