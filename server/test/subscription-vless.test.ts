@@ -155,27 +155,33 @@ describe('VLESS + Reality в подписках', () => {
     expect(config['proxy-groups'][1]).toMatchObject({ name: 'Авто', type: 'url-test', proxies: config.proxies.map((proxy: any) => proxy.name), interval: 30, timeout: 3000, tolerance: 50, 'max-failed-times': 1, lazy: false });
   });
 
-  it('Hiddify / sing-box по параметру и User-Agent отдаёт JSON с AmneziaWG (type: awg) и VLESS', async () => {
+  it('Hiddify / sing-box по параметру и User-Agent отдаёт JSON с AmneziaWG в endpoints (type: awg) и VLESS в outbounds', async () => {
     for (const request of [subscription('?format=singbox'), subscription('', 'Hiddify/3.0')]) {
       const { response, body } = await request;
       expect(response.headers.get('content-type')).toContain('application/json');
       const config = JSON.parse(body);
-      const awg = config.outbounds.find((o: any) => o.type === 'awg');
+      expect(config.outbounds.some((o: any) => o.type === 'awg')).toBe(false);
+      const awg = config.endpoints.find((o: any) => o.type === 'awg');
       const vless = config.outbounds.find((o: any) => o.type === 'vless');
       expect(awg).toMatchObject({
         type: 'awg',
-        server: expect.any(String),
-        server_port: expect.any(Number),
-        local_address: [expect.stringMatching(/\/32$/)],
+        address: [expect.stringMatching(/\/32$/)],
         private_key: expect.any(String),
-        peer_public_key: expect.any(String),
+        peers: [
+          expect.objectContaining({
+            address: expect.any(String),
+            port: expect.any(Number),
+            public_key: expect.any(String),
+            allowed_ips: ['0.0.0.0/0', '::/0'],
+          }),
+        ],
         jc: expect.any(Number),
         jmin: expect.any(Number),
         jmax: expect.any(Number),
         s1: expect.any(Number),
         s2: expect.any(Number),
       });
-      expect(awg).not.toHaveProperty('pre_shared_key', null);
+      expect(awg.peers[0]).not.toHaveProperty('pre_shared_key', null);
       expect(vless).toMatchObject({
         type: 'vless',
         uuid: expect.any(String),

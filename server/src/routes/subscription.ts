@@ -184,30 +184,45 @@ export function buildClashConfig(entries: ClashEntry[], dns: string[], mtu: numb
 }
 
 /**
- * Конфигурация sing-box JSON для Hiddify (`hiddify-sing-box`):
- * - AmneziaWG-ноды отдаются как outbounds `"type": "awg"` с параметрами обфускации;
- * - VLESS Reality / CDN — как стандартные outbounds `"type": "vless"`.
+ * Конфигурация sing-box JSON для Hiddify (`hiddify-sing-box` / sing-box 1.13+):
+ * - AmneziaWG-ноды отдаются в корневом массиве `endpoints` (`"type": "awg"`, `address`, `peers`, параметры обфускации);
+ * - VLESS Reality / CDN — в `outbounds` (`"type": "vless"`).
+ * Группы `selector` / `urltest` ссылаются на теги и из `endpoints`, и из `outbounds`.
  */
 export function buildSingboxConfig(entries: ClashEntry[], mtu: number, auto = false): string {
   const used = new Set<string>(['proxy', 'auto', 'direct']);
-  const outbounds: Record<string, unknown>[] = entries.map(({ name, server, client }) => {
+  const endpoints: Record<string, unknown>[] = [];
+  const vlessOutbounds: Record<string, unknown>[] = [];
+  const tags: string[] = [];
+
+  for (const { name, server, client } of entries) {
     let tag = name;
     for (let i = 2; used.has(tag); i++) tag = `${name} ${i}`;
     used.add(tag);
-    if (server.protocol === 'vless') return XrayService.buildSingboxOutbound(server, client, tag);
+    tags.push(tag);
+
+    if (server.protocol === 'vless') {
+      vlessOutbounds.push(XrayService.buildSingboxOutbound(server, client, tag));
+      continue;
+    }
+
     const p = paramsFromRow(server);
     const psk = client.preshared_key || server.preshared_key;
     const hVal = (v: string) => (/^\d+$/.test(v) ? Number(v) : v);
-    const node: Record<string, unknown> = {
+    const peer: Record<string, unknown> = {
+      address: server.host,
+      port: server.awg_port,
+      public_key: server.server_public_key,
+      ...(psk ? { pre_shared_key: psk } : {}),
+      allowed_ips: ['0.0.0.0/0', '::/0'],
+    };
+    const ep: Record<string, unknown> = {
       type: 'awg',
       tag,
-      server: server.host,
-      server_port: server.awg_port,
-      local_address: [`${client.client_ip}/32`],
-      private_key: client.client_private_key,
-      peer_public_key: server.server_public_key,
-      ...(psk ? { pre_shared_key: psk } : {}),
       mtu,
+      address: [`${client.client_ip}/32`],
+      private_key: client.client_private_key,
+      peers: [peer],
       jc: p.jc,
       jmin: p.jmin,
       jmax: p.jmax,
@@ -220,12 +235,11 @@ export function buildSingboxConfig(entries: ClashEntry[], mtu: number, auto = fa
       h3: hVal(p.h3),
       h4: hVal(p.h4),
     };
-    for (const key of ['i1', 'i2', 'i3', 'i4', 'i5'] as const) if (p[key]) node[key] = p[key];
-    if (p.header_protection_key) node.header_protection_key = p.header_protection_key;
-    return node;
-  });
+    for (const key of ['i1', 'i2', 'i3', 'i4', 'i5'] as const) if (p[key]) ep[key] = p[key];
+    if (p.header_protection_key) ep.header_protection_key = p.header_protection_key;
+    endpoints.push(ep);
+  }
 
-  const tags = outbounds.map((o) => String(o.tag));
   const selector: Record<string, unknown> = auto && tags.length > 1
     ? { type: 'selector', tag: 'proxy', outbounds: ['auto', ...tags] }
     : { type: 'selector', tag: 'proxy', outbounds: tags.length ? tags : ['direct'] };
@@ -235,7 +249,8 @@ export function buildSingboxConfig(entries: ClashEntry[], mtu: number, auto = fa
 
   return JSON.stringify(
     {
-      outbounds: [selector, ...autoGroup, ...outbounds, { type: 'direct', tag: 'direct' }],
+      ...(endpoints.length > 0 ? { endpoints } : {}),
+      outbounds: [selector, ...autoGroup, ...vlessOutbounds, { type: 'direct', tag: 'direct' }],
     },
     null,
     2,
