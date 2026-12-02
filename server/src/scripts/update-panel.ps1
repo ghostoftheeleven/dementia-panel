@@ -67,6 +67,11 @@ function Get-PanelPort { # порт из server\.env (по умолчанию 30
 function Test-PanelUp { # ждёт ответа /api/health до 60 секунд
   $port = Get-PanelPort
   for ($i = 0; $i -lt 60; $i++) {
+    $service = Get-Service dementia -ErrorAction SilentlyContinue
+    if (-not $service -or $service.Status -ne 'Running' -or -not $service.CanStop) {
+      Start-Sleep 1
+      continue
+    }
     try {
       Invoke-WebRequest -UseBasicParsing -Uri "http://127.0.0.1:$port/api/health" -TimeoutSec 2 | Out-Null
       return $true
@@ -111,6 +116,7 @@ $StartStamp = Get-Date -Format 'yyyyMMdd-HHmmss'
 Write-Log "--- Установка $Target (install.ps1)"
 $env:PANEL_UPDATE_REF = $Target
 $env:PANEL_NONINTERACTIVE = '1'
+$env:DEMENTIA_UPDATE_MANAGED = '1'
 $previousInstallDir = $env:DEMENTIA_INSTALL_DIR
 $env:DEMENTIA_INSTALL_DIR = $InstallDir
 try {
@@ -122,6 +128,7 @@ try {
   Pop-Location -ErrorAction SilentlyContinue
   Remove-Item Env:PANEL_UPDATE_REF -ErrorAction SilentlyContinue
   Remove-Item Env:PANEL_NONINTERACTIVE -ErrorAction SilentlyContinue
+  Remove-Item Env:DEMENTIA_UPDATE_MANAGED -ErrorAction SilentlyContinue
   $env:DEMENTIA_INSTALL_DIR = $previousInstallDir
 }
 Remove-Item $installPs1 -Force -ErrorAction SilentlyContinue
@@ -146,7 +153,19 @@ Write-Log "--- Откат на прежнюю версию ($oldRev)"
 Write-Status 'running' "Обновление не удалось, откат на $From"
 try {
   $service = Get-Service dementia -ErrorAction SilentlyContinue
-  if ($service -and $service.Status -ne 'Stopped') { $service | Stop-Service -ErrorAction Stop }
+  if ($service -and $service.Status -ne 'Stopped') {
+    $deadline = [Diagnostics.Stopwatch]::StartNew()
+    $stopError = ''
+    do {
+      $service.Refresh()
+      if ($service.Status -eq 'Stopped') { break }
+      if ($service.CanStop -and $service.Status -ne 'StopPending') {
+        try { $service.Stop() } catch { $stopError = $_.Exception.GetBaseException().Message }
+      }
+      Start-Sleep -Milliseconds 500
+    } while ($deadline.Elapsed.TotalSeconds -lt 45)
+    if ($service.Status -ne 'Stopped') { throw "Служба dementia не остановилась (состояние: $($service.Status)). $stopError" }
+  }
 } catch {
   Write-Log ([string]$_)
   Write-Status 'failed' 'Не удалось остановить службу для отката'
@@ -197,7 +216,7 @@ try {
   if ($ok) { & $npmCmd ci --prefix client 2>&1 | ForEach-Object { Write-Log ([string]$_) }; $ok = ($LASTEXITCODE -eq 0) }
   if ($ok) { & $npmCmd run build 2>&1 | ForEach-Object { Write-Log ([string]$_) }; $ok = ($LASTEXITCODE -eq 0) }
   if ($ok) {
-    try { Restart-Service dementia -Force -ErrorAction Stop } catch {}
+    try { Start-Service dementia -ErrorAction Stop } catch { Write-Log $_.Exception.GetBaseException().Message }
     if (Test-PanelUp) { $rollbackOk = $true }
   }
 } finally {

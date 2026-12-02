@@ -86,10 +86,26 @@ function Print-PendingCredentials {
 
 function Restore-StoppedService {
   # Панель не должна остаться остановленной при обрыве установки до успешной проверки здоровья
-  if ($script:ServiceStopped -and -not $script:PanelUp) {
+  if ($script:ServiceStopped -and -not $script:PanelUp -and $env:DEMENTIA_UPDATE_MANAGED -ne '1') {
     Write-Warn2 'Установка прервана — поднимаю остановленную службу панели обратно...'
     try { Start-Service $ServiceId -ErrorAction Stop } catch {}
   }
+}
+
+function Stop-PanelService {
+  $service = Get-Service $ServiceId -ErrorAction SilentlyContinue
+  if (-not $service) { return }
+  $deadline = [Diagnostics.Stopwatch]::StartNew()
+  $stopError = ''
+  do {
+    $service.Refresh()
+    if ($service.Status -eq 'Stopped') { return }
+    if ($service.CanStop -and $service.Status -ne 'StopPending') {
+      try { $service.Stop() } catch { $stopError = $_.Exception.GetBaseException().Message }
+    }
+    Start-Sleep -Milliseconds 500
+  } while ($deadline.Elapsed.TotalSeconds -lt 45)
+  throw "Служба dementia не остановилась за 45 секунд (состояние: $($service.Status)). $stopError"
 }
 
 function Invoke-Native { # Invoke-Native файл аргументы — бросает исключение при ненулевом коде
@@ -394,7 +410,7 @@ if (Test-Path (Join-Path $InstallDir '.git')) {
 }
 
 if ($Update) {
-  if (Get-Service $ServiceId -ErrorAction SilentlyContinue) { Stop-Service $ServiceId -ErrorAction Stop }
+  Stop-PanelService
   $script:ServiceStopped = $true
   # Резервная копия БД перед обновлением (как в install.sh): data\backups\dementia.db[-wal|-shm].stamp, не более 5 наборов
   foreach ($dbName in @('dementia.db', 'demension.db')) {
@@ -704,13 +720,11 @@ if (-not $svc) {
   if ($LASTEXITCODE -ne 0) { Write-Err 'Не удалось установить службу dementia (WinSW).'; Restore-StoppedService; Print-PendingCredentials; exit 1 }
 }
 try {
-  Restart-Service $ServiceId -Force -ErrorAction Stop
+  Start-Service $ServiceId -ErrorAction Stop
 } catch {
-  try { Start-Service $ServiceId -ErrorAction Stop } catch {
-    Write-Err "Не удалось запустить службу dementia: $($_.Exception.Message)"
-    Print-PendingCredentials
-    exit 1
-  }
+  Write-Err "Не удалось запустить службу dementia: $($_.Exception.GetBaseException().Message)"
+  Print-PendingCredentials
+  exit 1
 }
 
 # ====================== [6/7] Брандмауэр ======================

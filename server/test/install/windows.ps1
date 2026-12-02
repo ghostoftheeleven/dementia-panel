@@ -17,10 +17,10 @@ $InstallDir = "$env:SystemDrive\Dementia Panel CI"
 $env:DEMENTIA_INSTALL_DIR = $InstallDir
 
 function Print-ServiceLogs {
-  foreach ($f in @("$InstallDir\service\logs\dementia.err.log", "$InstallDir\service\logs\dementia.out.log")) {
+  foreach ($f in @("$InstallDir\service\logs\dementia.err.log", "$InstallDir\service\logs\dementia.out.log", "$InstallDir\service\logs\dementia.wrapper.log")) {
     if (Test-Path $f) {
       Write-Host "--- $f (последние 40 строк)"
-      Get-Content $f -Tail 40 -ErrorAction SilentlyContinue | ForEach-Object { Write-Host $_ }
+      Get-Content $f -Encoding UTF8 -Tail 40 -ErrorAction SilentlyContinue | ForEach-Object { Write-Host $_ }
     }
   }
 }
