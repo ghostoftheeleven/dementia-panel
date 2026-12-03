@@ -48,6 +48,7 @@ describe.skipIf(!available)('Запасные порты на реальной �
     process.env.DEMENTIA_DATA_DIR = tmpDir;
     const dbModule = await import('../src/db/index.js');
     dbModule.initDatabase();
+    await (await import('./helpers/awg-runtime.js')).installOfficialAwgRuntime();
     const helpers = await import('./helpers/db.js');
     m = {
       db: dbModule.db,
@@ -64,6 +65,7 @@ describe.skipIf(!available)('Запасные порты на реальной �
   afterAll(async () => {
     if (!m) return;
     await m.ProvisionService.teardown(serverId).catch(() => {});
+    await (await import('./helpers/awg-runtime.js')).removeOfficialAwgRuntime().catch(() => {});
     try {
       m.db.close();
       fs.rmSync(tmpDir, { recursive: true, force: true });

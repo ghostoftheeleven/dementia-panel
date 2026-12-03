@@ -4,6 +4,7 @@ import { AwgService } from '../src/services/awg.service.js';
 import { ProvisionService } from '../src/services/provision.service.js';
 import { SshService } from '../src/services/ssh.service.js';
 import { encodeAmneziaKey } from '../src/utils/amnezia-key.js';
+import { registerTestAwgRuntime, unregisterTestAwgRuntime } from './helpers/awg-runtime.js';
 import { createAdminApi } from './helpers/api.js';
 import { getServer, insertClient, insertServer } from './helpers/db.js';
 import { stubSsh } from './helpers/ssh-stub.js';
@@ -19,11 +20,13 @@ let admin: ReturnType<typeof createAdminApi>;
 
 beforeAll(async () => {
   initDatabase();
+  registerTestAwgRuntime();
   env = await startTestServer();
   admin = createAdminApi(env, 'admin_servers');
 });
 
 afterAll(async () => {
+  unregisterTestAwgRuntime();
   await env.close();
 });
 

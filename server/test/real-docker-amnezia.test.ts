@@ -107,6 +107,7 @@ describe.skipIf(!dockerNodeAvailable)('Сервер с уже установле
     process.env.DEMENTIA_DATA_DIR = tmpDir;
     const dbModule = await import('../src/db/index.js');
     dbModule.initDatabase();
+    await (await import('./helpers/awg-runtime.js')).installOfficialAwgRuntime();
     const helpers = await import('./helpers/db.js');
     m = {
       db: dbModule.db,
@@ -129,6 +130,7 @@ describe.skipIf(!dockerNodeAvailable)('Сервер с уже установле
     } catch {
       // нода могла быть остановлена
     }
+    await (await import('./helpers/awg-runtime.js')).removeOfficialAwgRuntime().catch(() => {});
     try {
       m?.db.close();
       fs.rmSync(tmpDir, { recursive: true, force: true });

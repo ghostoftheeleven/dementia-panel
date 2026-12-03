@@ -46,6 +46,7 @@ describe.skipIf(!isDockerRunning)('Real Docker VPS Node E2E Integration Suite', 
     db = dbModule.db;
     initDatabase = dbModule.initDatabase;
     initDatabase();
+    await (await import('./helpers/awg-runtime.js')).installOfficialAwgRuntime();
 
     const secretsModule = await import('../src/services/secrets.service.js');
     encryptSecret = secretsModule.encryptSecret;
@@ -70,6 +71,7 @@ describe.skipIf(!isDockerRunning)('Real Docker VPS Node E2E Integration Suite', 
       } catch {}
     }
     try {
+      await (await import('./helpers/awg-runtime.js')).removeOfficialAwgRuntime();
       fs.rmSync(tmpDir, { recursive: true, force: true });
     } catch {}
   });

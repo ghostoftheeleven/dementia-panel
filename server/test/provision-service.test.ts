@@ -1,9 +1,10 @@
-import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { db, initDatabase, setSetting } from '../src/db/index.js';
 import { AwgService } from '../src/services/awg.service.js';
 import { parseNodeInfo, parseScanOutput, ProvisionService } from '../src/services/provision.service.js';
 import { HostKeyMismatchError } from '../src/services/ssh.service.js';
 import { getServer, insertClient, insertServer, insertSubscriber } from './helpers/db.js';
+import { registerTestAwgRuntime, TEST_AWG_DEPLOY_SCRIPT, unregisterTestAwgRuntime } from './helpers/awg-runtime.js';
 import { stubSsh } from './helpers/ssh-stub.js';
 
 /**
@@ -15,7 +16,12 @@ beforeAll(() => {
   initDatabase();
 });
 
+beforeEach(() => {
+  registerTestAwgRuntime();
+});
+
 afterEach(() => {
+  unregisterTestAwgRuntime();
   vi.restoreAllMocks();
 });
 
@@ -183,6 +189,7 @@ describe('установка (doInstall)', () => {
     expect(script).toContain("export AWG_NETWORK='10.7.0.0/24'");
     expect(script).toContain("export AWG_IMAGE='amneziavpn/amneziawg-go:latest'");
     expect(script).toContain("export REPLACE_CONTAINER_ID=''");
+    expect(script).toContain(TEST_AWG_DEPLOY_SCRIPT);
     const encoded = /export AWG_CONF_B64='([^']+)'/.exec(script)![1];
     const conf = Buffer.from(encoded, 'base64').toString('utf-8');
     expect(conf).toContain('ListenPort = 51850');

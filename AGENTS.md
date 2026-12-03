@@ -41,7 +41,6 @@ server/            Node.js 22.13+ / Express 5 / TypeScript, SQLite через no
   src/routes/        HTTP API
   src/services/      бизнес-логика (SSH, провижининг, подписки, партнёры, HTTPS…)
   src/utils/         чистые функции (сети, параметры AWG, ключи Amnezia, HTTP-утилиты)
-  src/scripts/deploy-awg.sh  скрипт развёртывания ноды (передаётся по SSH через stdin)
   src/scripts/deploy-bridge.sh  установка моста (iptables DNAT, без Docker; тоже через stdin)
   src/scripts/update-panel.sh  обновление панели из интерфейса (systemd-run → install.sh релиза, откат при сбое)
   src/scripts/update-panel.ps1  то же на Windows (запланированная задача DementiaPanelUpdate → install.ps1 релиза)
@@ -72,7 +71,7 @@ cd server && npx tsc --noEmit && npm test     # проверка типов и �
 cd client && npx tsc -b && npm run lint && npx vite build
 # разбор .ps1 без запуска (ошибки синтаксиса ломают CI job install-windows):
 powershell -NoProfile -Command "$e=$null;$t=$null;[System.Management.Automation.Language.Parser]::ParseFile('install.ps1',[ref]$t,[ref]$e);$e.Count"
-npx shellcheck -S error install.sh server/src/scripts/deploy-awg.sh server/src/scripts/deploy-bridge.sh server/src/scripts/update-panel.sh server/test/docker/nodes.sh server/test/docker/entrypoint.sh
+npx shellcheck -S error install.sh server/src/scripts/deploy-bridge.sh server/src/scripts/update-panel.sh server/test/docker/nodes.sh server/test/docker/entrypoint.sh
 server/test/docker/nodes.sh up                # реальные ноды в Docker для real-*.test.ts (без них эти тесты пропускаются)
 server/test/install/run.sh                    # install.sh целиком в чистом Ubuntu + перенос панели между двумя контейнерами + обновление с предыдущего релиза (Docker, ≈ 20 мин) — гонять при любой правке install.sh
 server/test/install/windows.ps1            # install.ps1/update-panel.ps1 целиком на Windows (CI job install-windows) — гонять при любой правке .ps1
@@ -192,7 +191,7 @@ CI на `main`. Подробно — [docs/releases.md](docs/releases.md).
     совпадение имени, пути конфига и ключа ранее импортированного контейнера; замена разрешена только по его полному Docker ID.
     контейнер панели опознаётся по `demension.env` на хосте **и** монтированию каталога хоста `/opt/amnezia/awg` ровно в `/opt/amnezia/awg`
     (точное сравнение источника и назначения, как в update-awg.sh, — не подстрока пути). Не удаляйте этот
-    контроль и не вызывайте `deploy-awg.sh` в обход `doInstall`.
+    контроль и не вызывайте скрипт развёртывания внешнего плагина в обход `doInstall`.
 27. **Логин и пароль администратора случайные** (`AuthService.randomLogin/randomPassword`), «admin/admin» и пароли по умолчанию
     недопустимы. `install.sh` выводит адрес панели, логин и пароль один раз; пароль не пишется в `.env`, БД (только хэш), журнал.
 28. **Панель уже работает у пользователей — обновление не должно ломать установку.** Порт/подсеть/параметры, которые не удалось
@@ -337,7 +336,7 @@ CI на `main`. Подробно — [docs/releases.md](docs/releases.md).
 
 - [ ] `cd server && npx tsc --noEmit && npm test` (при правках провижининга, федерации, WebSocket/HTTPS — с поднятыми нодами `nodes.sh up`)
 - [ ] `cd client && npx tsc -b && npm run lint && npm test && npx vite build`
-- [ ] shellcheck, если менялись `install.sh` / `deploy-awg.sh` / `update-panel.sh`; при правках `install.sh` — `server/test/install/run.sh`
+- [ ] shellcheck, если менялись `install.sh` / `deploy-bridge.sh` / `update-panel.sh`; при правках `install.sh` — `server/test/install/run.sh`
 - [ ] Новые поля сервера/клиента не утекают в API (п. 1) и, если нужны клиенту, добавлены в `client/src/types`
 - [ ] Изменение схемы — новой миграцией (п. 21)
 - [ ] Обновлён документ в `docs/` для изменённой подсистемы (и `AGENTS.md`, если появилось правило или команда)

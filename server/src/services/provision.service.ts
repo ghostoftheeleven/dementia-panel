@@ -1,6 +1,4 @@
-import fs from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { db, transaction } from '../db/index.js';
 import type { ClientRow, ServerRow } from '../db/types.js';
 import { SshService, SshCredentials, HostKeyMismatchError } from './ssh.service.js';
@@ -50,6 +48,7 @@ import {
 } from '../utils/vless-params.js';
 import { cdnReady, XrayService } from './xray.service.js';
 import { generateVlessParamsWithProvider, vlessDeployScript } from './vless-protocol.service.js';
+import { awgDeployScript } from './awg-protocol.service.js';
 import {
   newStubToken,
   parseStubHits,
@@ -62,9 +61,6 @@ import {
 } from './stub.service.js';
 
 const REMOTE_NODE_ERROR = 'Это нода партнёра: ею управляет панель владельца';
-
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
 
 /** Контейнер, разворачиваемый панелью */
 export const PANEL_CONTAINER = 'amnezia-awg';
@@ -164,19 +160,6 @@ function remotePanelOf(serverId: number): number | null {
   const row = db.prepare('SELECT remote_panel_id FROM servers WHERE id = ?').get(serverId) as RemotePanelIdProjection | undefined;
   return row?.remote_panel_id ?? null;
 }
-
-function readDeployScript(): string {
-  const candidates = [
-    path.resolve(__dirname, '../scripts/deploy-awg.sh'),
-    path.resolve(process.cwd(), 'src/scripts/deploy-awg.sh'),
-    path.resolve(process.cwd(), 'dist/scripts/deploy-awg.sh'),
-  ];
-  for (const candidate of candidates) {
-    if (fs.existsSync(candidate)) return fs.readFileSync(candidate, 'utf-8');
-  }
-  throw new Error('Установочный скрипт deploy-awg.sh не найден');
-}
-
 
 export class ProvisionService {
   static getCredentials(server: Pick<ServerRow, 'id' | 'host' | 'ssh_port' | 'ssh_user' | 'ssh_password' | 'ssh_key' | 'host_key'>): SshCredentials {
@@ -497,6 +480,10 @@ export class ProvisionService {
       return this.doInstallVless(serverId, server, onLog);
     }
 
+    // Внешний runtime-плагин amneziawg поставляет скрипт установки (Protocol Provider SDK v3).
+    // Проверка выполняется до SSH и до смены статуса ноды: без плагина установка запрещена с 409.
+    const deployScript = awgDeployScript();
+
     // Проверка до любых изменений: чужой контейнер не трогаем, статус сервера не меняется
     let replaceContainer: DetectedContainer | undefined;
     try {
@@ -542,7 +529,7 @@ export class ProvisionService {
         `export AWG_CONF_B64=${shellQuote(Buffer.from(conf).toString('base64'))}`,
         `export AWG_IMAGE=${shellQuote(AWG_IMAGE)}`,
         `export REPLACE_CONTAINER_ID=${shellQuote(replaceContainer?.id ?? '')}`,
-        readDeployScript(),
+        deployScript,
       ].join('\n');
 
       const credentials = this.getCredentials(server);

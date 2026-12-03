@@ -49,7 +49,7 @@ async function startCatalogServer(getBody: () => unknown) {
 }
 
 describe('Система плагинов и сторонние репозитории', () => {
-  it('отдаёт официальный каталог, устанавливает и отключает плагин', async () => {
+  it('отдаёт официальный каталог без builtin-плагинов, устанавливает и отключает docker-service', async () => {
     const initial = await admin.api('/api/plugins');
     expect(initial.status).toBe(200);
     expect(initial.body.installed_ids).toEqual([]);
@@ -59,24 +59,30 @@ describe('Система плагинов и сторонние репозито
     expect(initial.body.catalog.map((p: { id: string }) => p.id)).toContain('amneziawg');
     expect(initial.body.catalog.map((p: { id: string }) => p.id)).toContain('vless-reality');
     expect(initial.body.catalog.map((p: { id: string }) => p.id)).toContain('rustdesk');
+    expect(initial.body.catalog.some((p: { kind: string }) => p.kind === 'builtin')).toBe(false);
+    expect(initial.body.catalog.find((p: { id: string }) => p.id === 'amneziawg')).toMatchObject({
+      kind: 'runtime',
+      version: '2.0.0',
+      provides: ['vpn', 'subscribers', 'subscription', 'bridges', 'partners'],
+    });
     expect(initial.body.catalog.find((p: { id: string }) => p.id === 'vless-reality')).toMatchObject({
       kind: 'runtime',
       version: '2.0.0',
       provides: ['vpn', 'subscribers', 'subscription', 'bridges', 'partners'],
     });
 
-    const inst = await admin.api('/api/plugins/amneziawg/install', 'POST');
+    const inst = await admin.api('/api/plugins/privatebin/install', 'POST');
     expect(inst.status).toBe(200);
     expect(inst.body.installed).toBe(true);
     expect(inst.body.changelog.length).toBeGreaterThan(0);
 
     const afterInst = await admin.api('/api/plugins');
-    expect(afterInst.body.installed_ids).toContain('amneziawg');
+    expect(afterInst.body.installed_ids).toContain('privatebin');
 
-    const del = await admin.api('/api/plugins/amneziawg', 'DELETE');
+    const del = await admin.api('/api/plugins/privatebin', 'DELETE');
     expect(del.status).toBe(200);
     const afterDel = await admin.api('/api/plugins');
-    expect(afterDel.body.installed_ids).not.toContain('amneziawg');
+    expect(afterDel.body.installed_ids).not.toContain('privatebin');
   });
 
   it('подключает сторонний репозиторий, обновляет индекс, видит новую версию и запускает Docker-плагин на ноде', async () => {
@@ -262,6 +268,20 @@ describe('Система плагинов и сторонние репозито
       status: 409,
       message: 'Установите плагин «VLESS Reality» в каталоге плагинов',
     });
+  });
+
+
+  it('установка AWG без зарегистрированного protocol provider отклоняется с 409 до SSH и смены статуса', async () => {
+    PluginRuntime.registerTestProtocolProvider('awg', null);
+    const serverId = insertServer({ name: 'awg-no-provider', status: 'uninstalled', deployedPort: null });
+    const ssh = stubSsh();
+
+    await expect(ProvisionService.installServer(serverId)).rejects.toMatchObject({
+      status: 409,
+      message: 'Установите плагин «AmneziaWG» в каталоге плагинов',
+    });
+    expect(ssh.calls).toHaveLength(0);
+    expect(db.prepare('SELECT status FROM servers WHERE id = ?').get(serverId)).toEqual({ status: 'uninstalled' });
   });
 
   it('разворачивает официальный плагин Midnight Protocol с загрузкой скрипта, read-only контейнером и очисткой при удалении', async () => {
@@ -657,14 +677,79 @@ describe('Защита отключения плагинов и конфликт
     expect((await admin.api('/api/plugins/privatebin', 'DELETE')).status).toBe(200);
   });
 
-  it('не даёт отключить amneziawg, пока есть развёрнутые AWG-ноды', async () => {
-    insertServer({ name: 'awg-guard-node', status: 'online' });
-    expect((await admin.api('/api/plugins/amneziawg/install', 'POST')).status).toBe(200);
-    const del = await admin.api('/api/plugins/amneziawg', 'DELETE');
-    expect(del.status).toBe(409);
-    expect(del.body.error).toContain('awg-guard-node');
-    db.prepare("UPDATE servers SET status = 'uninstalled' WHERE name = 'awg-guard-node'").run();
-    expect((await admin.api('/api/plugins/amneziawg', 'DELETE')).status).toBe(200);
+  it('amneziawg runtime регистрирует protocol provider awg и сам блокирует удаление при развёрнутых нодах', async () => {
+    const sha256 = (text: string) => crypto.createHash('sha256').update(text, 'utf8').digest('hex');
+    const serverCode = `export function register(ctx) {
+  ctx.registerProtocolProvider('awg', { getDeployScript: () => '# awg runtime deploy' });
+  ctx.registerUninstallBlocker(() =>
+    ctx.db.prepare("SELECT id, name FROM servers WHERE (protocol IS NULL OR protocol = 'awg') AND status != 'uninstalled' AND remote_panel_id IS NULL ORDER BY id LIMIT 5").all()
+      .map((row) => ({ serverId: row.id, name: row.name }))
+  );
+}
+`;
+    const clientCode = `export function mount(el) { el.textContent = 'awg runtime'; }
+`;
+    const srv = http.createServer((req, res) => {
+      if (req.url === '/server.mjs') {
+        res.end(serverCode);
+        return;
+      }
+      if (req.url === '/client.mjs') {
+        res.end(clientCode);
+        return;
+      }
+      const addr = srv.address() as { port: number };
+      const base = `http://127.0.0.1:${addr.port}`;
+      res.setHeader('content-type', 'application/json');
+      res.end(JSON.stringify({
+        schema_version: 1,
+        name: 'Official AWG Runtime Test',
+        description: 'test',
+        plugins: [{
+          id: 'amneziawg',
+          name: 'AmneziaWG',
+          short_description: 'test',
+          description: 'test',
+          author: 'Dementia Team',
+          category: 'vpn',
+          version: '2.0.0',
+          kind: 'runtime',
+          provides: ['vpn', 'subscribers', 'subscription', 'bridges', 'partners'],
+          runtime: {
+            server_url: `${base}/server.mjs`,
+            server_sha256: sha256(serverCode),
+            client_url: `${base}/client.mjs`,
+            client_sha256: sha256(clientCode),
+          },
+          changelog: [{ version: '2.0.0', date: '2026-12-03', changes: ['test'] }],
+        }],
+      }));
+    });
+    await new Promise<void>((resolve) => srv.listen(0, '127.0.0.1', resolve));
+    const addr = srv.address() as { port: number };
+    const prev = process.env.DEMENTIA_OFFICIAL_PLUGINS_URL;
+    process.env.DEMENTIA_OFFICIAL_PLUGINS_URL = `http://127.0.0.1:${addr.port}/catalog.json`;
+
+    try {
+      expect((await admin.api('/api/plugins/repos/official/sync', 'POST')).status).toBe(200);
+      expect((await admin.api('/api/plugins/amneziawg/install', 'POST')).status).toBe(200);
+      expect(PluginRuntime.getProtocolProvider('awg')?.getDeployScript()).toBe('# awg runtime deploy');
+
+      insertServer({ name: 'awg-guard-node', status: 'online' });
+      const del = await admin.api('/api/plugins/amneziawg', 'DELETE');
+      expect(del.status).toBe(409);
+      expect(del.body.error).toContain('Сначала удалите плагин с нод');
+      expect(del.body.error).toContain('awg-guard-node');
+
+      db.prepare("UPDATE servers SET status = 'uninstalled' WHERE name = 'awg-guard-node'").run();
+      expect((await admin.api('/api/plugins/amneziawg', 'DELETE')).status).toBe(200);
+      expect(PluginRuntime.hasProtocolProvider('awg')).toBe(false);
+    } finally {
+      if (prev === undefined) delete process.env.DEMENTIA_OFFICIAL_PLUGINS_URL;
+      else process.env.DEMENTIA_OFFICIAL_PLUGINS_URL = prev;
+      await PluginRuntime.unloadPlugin('amneziawg').catch(() => {});
+      await new Promise<void>((resolve) => srv.close(() => resolve()));
+    }
   });
 
   it('конфликт порта плагина с SSH-портом ноды — 409', async () => {

@@ -58,6 +58,7 @@ describe.skipIf(!dockerNodeAvailable)('Жизненный цикл ноды на
     process.env.DEMENTIA_DATA_DIR = tmpDir;
     const dbModule = await import('../src/db/index.js');
     dbModule.initDatabase();
+    await (await import('./helpers/awg-runtime.js')).installOfficialAwgRuntime();
     const helpers = await import('./helpers/db.js');
     m = {
       db: dbModule.db,
@@ -86,6 +87,7 @@ describe.skipIf(!dockerNodeAvailable)('Жизненный цикл ноды на
         // узел мог быть недоступен
       }
     }
+    await (await import('./helpers/awg-runtime.js')).removeOfficialAwgRuntime().catch(() => {});
     // На Windows открытый файл БД не даёт удалить каталог
     try {
       m?.db.close();

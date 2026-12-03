@@ -102,7 +102,7 @@ install_cascade_dependencies() {
   fi
 
   if ! command -v docker >/dev/null 2>&1; then
-    # Сначала репозиторий Docker CE (как в deploy-awg.sh); если он недоступен (download.docker.com часто закрыт
+    # Сначала репозиторий Docker CE (как в установщиках VPN-плагинов); если он недоступен (download.docker.com часто закрыт
     # в России) или не подошёл — пакет из репозиториев самого дистрибутива.
     if ! install_docker_official "$pm"; then
       echo '[каскад] Репозиторий Docker CE недоступен, ставлю Docker из репозиториев дистрибутива' >&2

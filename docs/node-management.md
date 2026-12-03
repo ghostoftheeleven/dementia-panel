@@ -1,7 +1,7 @@
 # Управление нодами
 
-Весь код — `server/src/services/provision.service.ts`, SSH — `ssh.service.ts`, скрипт развёртывания —
-`server/src/scripts/deploy-awg.sh`.
+Весь код ядра — `server/src/services/provision.service.ts`, SSH — `ssh.service.ts`. Установочного скрипта AmneziaWG в ядре нет:
+его поставляет официальный runtime-плагин `amneziawg` через Protocol Provider `awg` (`getDeployScript()`).
 
 <a id="rustdesk"></a>
 
@@ -49,11 +49,11 @@
    сервер проверить нельзя (SSH, sudo), установка тоже не начинается (статус `error`). У ранее подключённого контейнера
    проверяются имя, путь к конфигу и ключ сервера; совпадения только по имени недостаточно.
 1. Генерируются (если нет) ключ сервера и PSK; публичный ключ вычисляется локально (`derivePublicKey`).
-2. Полный конфиг (интерфейс + все активные пиры из БД) кодируется в base64 и передаётся в `deploy-awg.sh` вместе с
+2. До SSH и смены статуса ядро получает скрипт у внешнего protocol provider `awg`; без плагина `amneziawg` установка отклоняется 409. Полный конфиг (интерфейс + все активные пиры из БД) кодируется в base64 и передаётся этому скрипту вместе с
    `AWG_PORT`, `AWG_NETWORK` (адрес сети для NAT), `AWG_IMAGE` (`amneziavpn/amneziawg-go:latest`),
    `REPLACE_CONTAINER_ID` (полный Docker ID проверенного импортированного контейнера), `PANEL_IP` (из `SSH_CLIENT`, для `ignoreip`).
 3. Скрипт передаётся **через stdin** (`bash -c 'script=$(cat); exec bash -c "$script"'`) и не сохраняется на диске.
-4. Скрипт: проверка x86_64 → защита от чужого контейнера (существующий `amnezia-awg` без метки `demension.env` и
+4. Скрипт внешнего плагина: проверка x86_64 → защита от чужого контейнера (существующий `amnezia-awg` без метки `demension.env` и
    монтирования каталога хоста ровно в `/opt/amnezia/awg` можно заменить только при совпадении с проверенным Docker ID;
    удаление по имени не используется) → Docker (apt / репозиторий Docker CE для EL /
    get.docker.com; на хостах без systemd — проверка работающего `docker info` вместо `systemctl enable`) → `ip_forward` →

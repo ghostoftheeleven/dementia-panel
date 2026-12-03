@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
-import { render, screen, fireEvent, within, waitFor } from '@testing-library/react';
+import { render, screen, fireEvent, within } from '@testing-library/react';
 import type { CatalogPluginItem } from '../types';
 import { FeedbackProvider } from './ui/Feedback';
 import { PluginWorkspaceView } from './PluginWorkspaceView';
@@ -99,46 +99,14 @@ describe('PluginWorkspaceView', () => {
   });
 });
 
-describe('установка AmneziaWG на неразвёрнутую VLESS-ноду', () => {
-  it('сначала переключает протокол ноды на awg через updateServer, затем вызывает onInstallServer', async () => {
-    const vlessServer = {
-      id: 42,
-      name: 'vless-node',
-      host: '203.0.113.42',
-      protocol: 'vless',
-      status: 'uninstalled',
-      remote_panel_id: null,
-      awg_port: 443,
-      ssh_port: 22,
-      client_count: 0,
-      active_client_count: 0,
-    } as any;
-    const updated = { ...vlessServer, protocol: 'awg' };
-    const { api } = await import('../api');
-    (api.updateServer as any).mockResolvedValue(updated);
-    (api.scanServer as any).mockResolvedValue({ found: false, message: 'не найден' });
-    const onInstallServer = vi.fn();
-    const onChanged = vi.fn();
-
+describe('раздел нод AmneziaWG (внешний клиентский бандл)', () => {
+  it('показывает подсказку, если клиентский модуль плагина не загружен', async () => {
     renderWorkspace({
       activeSection: 'nodes',
-      servers: [vlessServer],
-      onInstallServer,
-      onChanged,
+      servers: [],
     });
 
-    const installBtn = await screen.findByRole('button', { name: /Установить AmneziaWG/ });
-    fireEvent.click(installBtn);
-
-    await waitFor(() => expect(api.updateServer).toHaveBeenCalledWith(42, { protocol: 'awg' }));
-    await waitFor(() => expect(onInstallServer).toHaveBeenCalledWith(updated));
-    expect(onChanged).toHaveBeenCalled();
-
-    // Сканирование тоже сначала переключает протокол
-    (api.updateServer as any).mockClear();
-    fireEvent.click(screen.getByRole('button', { name: 'Сканировать' }));
-    await waitFor(() => expect(api.updateServer).toHaveBeenCalledWith(42, { protocol: 'awg' }));
-    await waitFor(() => expect(api.scanServer).toHaveBeenCalledWith(42));
+    expect(await screen.findByText(/Клиентский модуль плагина не загружен/)).toBeInTheDocument();
   });
 });
 
@@ -147,7 +115,7 @@ describe('ExternalPluginMount', () => {
     const runtimePlugin: CatalogPluginItem = {
       ...awgPlugin,
       id: 'demo-runtime',
-      kind: 'builtin',
+      kind: 'runtime',
       has_client_bundle: true,
     };
     const server = {
@@ -156,7 +124,7 @@ describe('ExternalPluginMount', () => {
 
     const props: React.ComponentProps<typeof PluginWorkspaceView> = {
       plugin: runtimePlugin,
-      activeSection: 'nodes',
+      activeSection: 'main',
       servers: [server],
       bridges: [],
       subscribers: [],

@@ -20,6 +20,7 @@ describe.skipIf(!available)('обновление образа на настоя
 
   beforeAll(async () => {
     const database = await import('../src/db/index.js'); database.initDatabase();
+    await (await import('./helpers/awg-runtime.js')).installOfficialAwgRuntime();
     const h = await import('./helpers/db.js');
     m = { db: database.db,
       ProvisionService: (await import('../src/services/provision.service.js')).ProvisionService,
@@ -33,7 +34,10 @@ describe.skipIf(!available)('обновление образа на настоя
     keys = [normal.publicKey, imported.publicKey].sort();
     expect(await m.ProvisionService.installServer(id)).toEqual({ success: true });
   }, 180000);
-  afterAll(async () => { if (m && id) await m.ProvisionService.teardown(id); });
+  afterAll(async () => {
+    if (m && id) await m.ProvisionService.teardown(id);
+    await (await import('./helpers/awg-runtime.js')).removeOfficialAwgRuntime().catch(() => {});
+  });
 
   // Distinguishable previous image, derived from the actual AWG image, while latest remains official.
   async function previousImage() {

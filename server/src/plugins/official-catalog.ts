@@ -97,10 +97,17 @@ export const OFFICIAL_CATALOG: PluginCatalogDocument = {
         'Полная поддержка протокола AmneziaWG: развёртывание контейнеров amneziawg-go по SSH, параметры обфускации 3.x (Jc/Jmin/Jmax, S1–S4, H1–H4, I1–I5, защита заголовков), горячая синхронизация пиров, запасные UDP-порты, импорт существующих нод и ключей vpn://, автообновляемые подписки (Incy, mihomo), мосты-ретрансляторы и партнёрский доступ.',
       author: 'Dementia Team',
       category: 'vpn',
-      version: '1.2.2',
-      kind: 'builtin',
+      version: '2.0.0',
+      kind: 'runtime',
       provides: ['vpn', 'subscribers', 'subscription', 'bridges', 'partners'],
       changelog: [
+        {
+          version: '2.0.0',
+          date: '2026-12-03',
+          changes: [
+            'AmneziaWG полностью перенесён во внешний runtime-плагин: установка нод, блокировка удаления и экран нод поставляются бандлами server.mjs и client.mjs.',
+          ],
+        },
         {
           version: '1.2.2',
           date: '2026-12-02',
