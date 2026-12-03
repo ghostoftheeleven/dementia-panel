@@ -63,6 +63,11 @@ describe.skipIf(!dockerNodeAvailable)('Партнёрский доступ: по
 
   beforeAll(async () => {
     [owner, receiver] = await Promise.all([startPanel({ ALLOW_INSECURE_FEDERATION: '1' }), startPanel({ ALLOW_INSECURE_FEDERATION: '1' })]);
+    // Панель-владелец разворачивает AWG-ноду через внешний runtime-плагин amneziawg из официального каталога
+    const synced = await owner.api('/api/plugins/repos/official/sync', 'POST');
+    expect(synced.status).toBe(200);
+    const installed = await owner.api('/api/plugins/amneziawg/install', 'POST');
+    expect(installed.status).toBe(200);
   }, 120000);
 
   afterAll(async () => {
@@ -87,6 +92,11 @@ describe.skipIf(!dockerNodeAvailable)('Партнёрский доступ: по
       ws.on('message', (data) => {
         const message = JSON.parse(data.toString());
         if (message.type === 'auth_ok') ws.send(JSON.stringify({ type: 'start_install', serverId: ownerNodeId }));
+        if (message.type === 'error') {
+          clearTimeout(timer);
+          ws.close();
+          reject(new Error(message.message || 'Ошибка установки через WebSocket'));
+        }
         if (message.type === 'install_finished') {
           clearTimeout(timer);
           ws.close();
