@@ -6,6 +6,7 @@ import express, { type Router } from 'express';
 import { dataDir } from '../config.js';
 import { db, getSetting, setSetting, transaction } from '../db/index.js';
 import type { PluginManifest, PluginRuntimeSpec } from '../plugins/official-catalog.js';
+import type { ServerRow } from '../db/types.js';
 import { requireAuth } from '../middleware/auth.middleware.js';
 import { asyncHandler, HttpError, parseId, readBodyLimited } from '../utils/http.js';
 import { shellQuote } from '../utils/net.js';
@@ -18,6 +19,8 @@ import { MigrationService } from './migration.service.js';
 import { paramsFromRow } from '../utils/awg-params.js';
 import { buildClashDirectRules } from './direct-routing.service.js';
 import { XrayService } from './xray.service.js';
+import { parseExtraPorts } from '../utils/extra-ports.js';
+import { nodeProtocol } from '../utils/vless-params.js';
 
 export interface SubscriptionFormatterInput {
   format: string;
@@ -81,11 +84,26 @@ export interface PluginServerContext {
   };
   registerSubscriptionFormatter: (format: string, handler: SubscriptionFormatterFn) => void;
   scheduleInterval: (fn: () => void | Promise<void>, ms: number) => void;
+  /** Порты ноды, занятые ядром и другими плагинами (сам плагин из списка исключён) */
+  getUsedPorts: (server: ServerRow) => Set<number>;
+  /** Действие на ноде перед её удалением из панели с teardown=1 */
+  registerNodeTeardown: (handler: (server: ServerRow) => Promise<void>) => void;
+  /** Порты, которые плагин занимает/резервирует на указанной ноде */
+  registerReservedPorts: (handler: (server: ServerRow) => number[]) => void;
+  /** Список нод, мешающих удалить плагин из панели */
+  registerUninstallBlocker: (handler: () => { serverId: number; name: string }[]) => void;
+  /** Короткие бейджи сервисов плагина для карточки и диалога удаления ноды */
+  registerNodeBadges: (handler: (server: ServerRow) => string[]) => void;
 }
 
 interface LoadedPluginModule {
   register: (ctx: PluginServerContext) => void | (() => void | Promise<void>) | Promise<void | (() => void | Promise<void>)>;
 }
+
+type NodeTeardownHandler = (server: ServerRow) => Promise<void>;
+type ReservedPortsHandler = (server: ServerRow) => number[];
+type UninstallBlockerHandler = () => { serverId: number; name: string }[];
+type NodeBadgesHandler = (server: ServerRow) => string[];
 
 interface LoadedPluginState {
   id: string;
@@ -93,6 +111,10 @@ interface LoadedPluginState {
   router: Router;
   timers: ReturnType<typeof setInterval>[];
   formatters: Map<string, SubscriptionFormatterFn>;
+  nodeTeardowns: NodeTeardownHandler[];
+  reservedPorts: ReservedPortsHandler[];
+  uninstallBlockers: UninstallBlockerHandler[];
+  nodeBadges: NodeBadgesHandler[];
   dispose?: () => void | Promise<void>;
 }
 
@@ -204,12 +226,86 @@ function clientBundleVerified(filePath: string, expectedSha256: string): boolean
   return true;
 }
 
+export interface UsedServerPort {
+  port: number;
+  protocol: 'tcp' | 'udp';
+  owner: string;
+}
+
+function dockerPluginPorts(server: ServerRow, excludePluginId?: string): UsedServerPort[] {
+  const rows = db.prepare(`
+    SELECT spi.plugin_id
+    FROM server_plugin_instances spi
+    WHERE spi.server_id = ?
+  `).all(server.id) as unknown as { plugin_id: string }[];
+  const manifestStmt = db.prepare('SELECT manifest_json FROM installed_plugins WHERE id = ?');
+  const ports: UsedServerPort[] = [];
+  for (const row of rows) {
+    if (row.plugin_id === excludePluginId) continue;
+    const installed = manifestStmt.get(row.plugin_id) as { manifest_json: string } | undefined;
+    if (!installed) continue;
+    try {
+      const manifest = JSON.parse(installed.manifest_json) as {
+        kind?: string;
+        name?: string;
+        docker?: { ports?: { host: number; protocol?: 'tcp' | 'udp' }[] };
+      };
+      if (manifest.kind !== 'docker-service') continue;
+      for (const port of manifest.docker?.ports ?? []) {
+        ports.push({
+          port: port.host,
+          protocol: port.protocol ?? 'tcp',
+          owner: `плагин «${manifest.name ?? row.plugin_id}»`,
+        });
+      }
+    } catch {
+      // Повреждённый manifest_json стороннего сервиса не должен ломать управление нодой
+    }
+  }
+  return ports;
+}
+
+/**
+ * Общий реестр занятых портов локальной ноды: SSH, VPN, дополнительные UDP-порты,
+ * CDN-вход, docker-service-плагины и резервы runtime-плагинов.
+ */
+export function getUsedPortsForServer(server: ServerRow, excludePluginId?: string): UsedServerPort[] {
+  const ports: UsedServerPort[] = [
+    { port: server.ssh_port || 22, protocol: 'tcp', owner: 'SSH' },
+  ];
+  if (server.status !== 'uninstalled') {
+    const isVless = nodeProtocol(server) === 'vless';
+    ports.push({ port: server.awg_port, protocol: isVless ? 'tcp' : 'udp', owner: isVless ? 'VLESS' : 'AmneziaWG' });
+  }
+  for (const port of parseExtraPorts(server.extra_ports)) {
+    ports.push({ port, protocol: 'udp', owner: 'запасной порт подписчиков' });
+  }
+  if (server.cdn_enabled && server.cdn_port) {
+    ports.push({ port: server.cdn_port, protocol: 'tcp', owner: 'CDN' });
+  }
+  ports.push(...dockerPluginPorts(server, excludePluginId));
+  for (const port of PluginRuntime.getReservedPorts(server, excludePluginId)) {
+    ports.push(
+      { port, protocol: 'tcp', owner: 'runtime-плагин' },
+      { port, protocol: 'udp', owner: 'runtime-плагин' },
+    );
+  }
+  const seen = new Set<string>();
+  return ports.filter((item) => {
+    if (!Number.isInteger(item.port) || item.port < 1 || item.port > 65535) return false;
+    const key = `${item.port}/${item.protocol}`;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
 /**
  * Runtime-движок загружаемых ESM-плагинов Dementia Panel:
  * - скачивает `server.mjs` и `client.mjs` из официального репозитория в `data/plugins/<id>/<version>/`;
  * - проверяет SHA-256 при скачивании и перед каждым запуском;
  * - горячо монтирует Express-роуты плагина на `/api/p/<pluginId>` без перезапуска панели;
- * - отдаёт `client.mjs` с того же origin (`/api/plugins/<id>/client.mjs`) для соблюдения CSP.
+ * - отдаёт `client.mjs` с того же origin (`/plugin-assets/<id>/client.mjs`) для соблюдения CSP.
  */
 export class PluginRuntime {
   static async installBundles(pluginId: string, version: string, runtime: PluginRuntimeSpec): Promise<void> {
@@ -282,6 +378,10 @@ export class PluginRuntime {
     const pluginRouter = express.Router();
     const timers: ReturnType<typeof setInterval>[] = [];
     const formatters = new Map<string, SubscriptionFormatterFn>();
+    const nodeTeardowns: NodeTeardownHandler[] = [];
+    const reservedPorts: ReservedPortsHandler[] = [];
+    const uninstallBlockers: UninstallBlockerHandler[] = [];
+    const nodeBadges: NodeBadgesHandler[] = [];
     const ctx: PluginServerContext = {
       pluginId,
       version,
@@ -317,6 +417,19 @@ export class PluginRuntime {
           formatters.set(format.toLowerCase(), handler);
         }
       },
+      getUsedPorts: (server) => new Set(getUsedPortsForServer(server, pluginId).map((item) => item.port)),
+      registerNodeTeardown: (handler) => {
+        if (typeof handler === 'function') nodeTeardowns.push(handler);
+      },
+      registerReservedPorts: (handler) => {
+        if (typeof handler === 'function') reservedPorts.push(handler);
+      },
+      registerUninstallBlocker: (handler) => {
+        if (typeof handler === 'function') uninstallBlockers.push(handler);
+      },
+      registerNodeBadges: (handler) => {
+        if (typeof handler === 'function') nodeBadges.push(handler);
+      },
       scheduleInterval(fn, ms) {
         const handle = setInterval(() => {
           if (MigrationService.isBackgroundPaused()) return;
@@ -333,6 +446,10 @@ export class PluginRuntime {
       router: pluginRouter,
       timers,
       formatters,
+      nodeTeardowns,
+      reservedPorts,
+      uninstallBlockers,
+      nodeBadges,
       dispose: typeof dispose === 'function' ? dispose : undefined,
     });
   }
@@ -349,6 +466,83 @@ export class PluginRuntime {
         console.error(`[PLUGIN:${pluginId}] Ошибка выгрузки:`, err);
       }
     }
+  }
+
+  /** Все зарегистрированные teardown-действия плагинов для локальной ноды; выполняются последовательно */
+  static async runNodeTeardowns(server: ServerRow): Promise<void> {
+    let firstError: unknown;
+    let failed = false;
+    for (const state of loaded.values()) {
+      for (const handler of state.nodeTeardowns) {
+        try {
+          await handler(server);
+        } catch (err) {
+          if (!failed) firstError = err;
+          failed = true;
+        }
+      }
+    }
+    if (failed) throw firstError;
+  }
+
+  /** Порты, зарезервированные runtime-плагинами на ноде (кроме excludePluginId) */
+  static getReservedPorts(server: ServerRow, excludePluginId?: string): number[] {
+    const result = new Set<number>();
+    for (const [pluginId, state] of loaded.entries()) {
+      if (pluginId === excludePluginId) continue;
+      for (const handler of state.reservedPorts) {
+        try {
+          for (const port of handler(server) ?? []) {
+            if (Number.isInteger(port) && port >= 1 && port <= 65535) result.add(port);
+          }
+        } catch (err) {
+          console.error(`[PLUGIN:${pluginId}] Ошибка получения зарезервированных портов:`, err);
+        }
+      }
+    }
+    return [...result];
+  }
+
+  /** Ноды, которые загруженный плагин считает препятствием к своему удалению */
+  static getUninstallBlockers(pluginId: string): { serverId: number; name: string }[] {
+    const state = loaded.get(pluginId);
+    if (!state) return [];
+    const result: { serverId: number; name: string }[] = [];
+    for (const handler of state.uninstallBlockers) {
+      try {
+        for (const item of handler() ?? []) {
+          if (Number.isInteger(item?.serverId) && typeof item?.name === 'string' && item.name) {
+            result.push({ serverId: item.serverId, name: item.name });
+          }
+        }
+      } catch (err) {
+        console.error(`[PLUGIN:${pluginId}] Ошибка проверки удаления:`, err);
+      }
+    }
+    return result;
+  }
+
+  /** Короткие бейджи сервисов плагинов на конкретной ноде */
+  static getNodeBadges(server: ServerRow): string[] {
+    const result: string[] = [];
+    const seen = new Set<string>();
+    for (const [pluginId, state] of loaded.entries()) {
+      for (const handler of state.nodeBadges) {
+        try {
+          for (const badge of handler(server) ?? []) {
+            if (typeof badge !== 'string') continue;
+            const clean = badge.trim().slice(0, 48);
+            if (!clean || seen.has(clean)) continue;
+            seen.add(clean);
+            result.push(clean);
+            if (result.length >= 8) return result;
+          }
+        } catch (err) {
+          console.error(`[PLUGIN:${pluginId}] Ошибка получения бейджей ноды:`, err);
+        }
+      }
+    }
+    return result;
   }
 
   static async removeBundles(pluginId: string): Promise<void> {

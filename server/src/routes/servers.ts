@@ -7,7 +7,7 @@ import { SshService } from '../services/ssh.service.js';
 import { ProvisionService, PANEL_CONTAINER, PANEL_CONF } from '../services/provision.service.js';
 import { ServerMetricsService } from '../services/server-metrics.service.js';
 import { PluginService } from '../services/plugin.service.js';
-import { RustdeskService } from '../services/rustdesk.service.js';
+import { PluginRuntime } from '../services/plugin-runtime.service.js';
 import { NodeUpdateService } from '../services/node-update.service.js';
 import { encryptSecret } from '../services/secrets.service.js';
 import { asyncHandler, HttpError, parseId } from '../utils/http.js';
@@ -84,6 +84,8 @@ export function serializeServer(s: ServerRow & { client_count?: number; active_c
     probes: ProbeService.resultsFor(s.id),
     // Последний снимок системных ресурсов ноды (ЦП, ОЗУ, диск); для партнёрских нод без SSH — null
     metrics: s.remote_panel_id ? null : ServerMetricsService.latest(s.id),
+    // Сервисы внешних runtime-плагинов, работающие на этой ноде
+    plugin_badges: PluginRuntime.getNodeBadges(s),
   };
 }
 
@@ -237,20 +239,6 @@ serversRouter.get('/:id/metrics', (req, res) => {
   }
   res.json(ServerMetricsService.history(server.id, rangeParam));
 });
-
-// RustDesk — отдельный сервис на ноде; состояние проверяется по SSH, а не по VPN-протоколу.
-serversRouter.get('/:id/rustdesk', asyncHandler(async (req, res) => {
-  res.json(await RustdeskService.status(parseId(req.params.id)));
-}));
-
-serversRouter.post('/:id/rustdesk', asyncHandler(async (req, res) => {
-  res.json(await RustdeskService.install(parseId(req.params.id)));
-}));
-
-serversRouter.delete('/:id/rustdesk', asyncHandler(async (req, res) => {
-  await RustdeskService.remove(parseId(req.params.id));
-  res.json({ success: true });
-}));
 
 // Декларативные Docker-плагины на ноде (из официального или сторонних репозиториев)
 serversRouter.get('/:id/plugins', (req, res) => {
@@ -644,39 +632,31 @@ serversRouter.delete('/:id', asyncHandler(async (req, res) => {
   if (ProvisionService.isInstalling(id)) throw new HttpError(409, 'Дождитесь окончания установки');
   BridgeService.requireNoCascade('server_id', id);
 
-  const deletion = RustdeskService.acquireNodeDeletion(id);
-  try {
-    await deletion.ready;
-    const server = getLocalServerOr404(id);
-    if (ProvisionService.isInstalling(id)) throw new HttpError(409, 'Дождитесь окончания установки');
+  const server = getLocalServerOr404(id);
+  if (ProvisionService.isInstalling(id)) throw new HttpError(409, 'Дождитесь окончания установки');
 
-    if (req.query.teardown === '1') {
-      if (server.rustdesk_public_key) {
-        try {
-          await RustdeskService.removeForNodeDeletion(id);
-        } catch (err) {
-          if (req.query.force !== '1') throw err;
-        }
-      }
-      if (server.status !== 'uninstalled') {
-        const result = await ProvisionService.teardown(id);
-        if (!result.success && req.query.force !== '1') {
-          throw new HttpError(
-            502,
-            `Не удалось остановить AmneziaWG на ноде: ${result.error}. VPN на сервере продолжит работать — удалите принудительно или остановите контейнер вручную.`
-          );
-        }
+  if (req.query.teardown === '1') {
+    try {
+      await PluginRuntime.runNodeTeardowns(server);
+    } catch (err) {
+      if (req.query.force !== '1') throw err;
+    }
+    if (server.status !== 'uninstalled') {
+      const result = await ProvisionService.teardown(id);
+      if (!result.success && req.query.force !== '1') {
+        throw new HttpError(
+          502,
+          `Не удалось остановить AmneziaWG на ноде: ${result.error}. VPN на сервере продолжит работать — удалите принудительно или остановите контейнер вручную.`
+        );
       }
     }
-
-    BridgeService.requireNoCascade('server_id', id);
-    db.prepare('DELETE FROM servers WHERE id = ?').run(id);
-    await CdnService.forget(server);
-    EventService.log('info', 'server.deleted', `Удалена нода «${server.name}»`, { kind: 'server', id });
-    res.json({ success: true, message: 'Сервер удален из панели' });
-  } finally {
-    deletion.release();
   }
+
+  BridgeService.requireNoCascade('server_id', id);
+  db.prepare('DELETE FROM servers WHERE id = ?').run(id);
+  await CdnService.forget(server);
+  EventService.log('info', 'server.deleted', `Удалена нода «${server.name}»`, { kind: 'server', id });
+  res.json({ success: true, message: 'Сервер удален из панели' });
 }));
 
 // POST /:id/cdn { domain, port?, address?, origin_ip?, token?, email? } — вход через CDN Cloudflare для ноды VLESS

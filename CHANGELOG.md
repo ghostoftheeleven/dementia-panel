@@ -3,6 +3,14 @@
 Формат версий `vX.Y.Z` и правила выбора номера — в [docs/releases.md](docs/releases.md). Каждая версия публикуется на GitHub
 как релиз; текст релиза берётся из соответствующего раздела этого файла.
 
+## v0.2.77 — 2026-12-03
+
+### Изменено
+
+- **RustDesk Server полностью вынесен из ядра во внешний runtime-плагин.** Встроенные маршруты `/api/servers/:id/rustdesk`, `RustdeskService`, `deploy-rustdesk.sh` и компонент `NodeRustDesk` удалены; плагин `rustdesk` в официальном каталоге теперь имеет `kind: "runtime"` и загружает серверную/клиентскую части из `ghostoftheeleven/dementia-plugins` с проверкой SHA-256.
+- **Plugin SDK v2 расширен интеграцией с нодами.** Runtime-плагины получили `getUsedPorts`, `registerNodeTeardown`, `registerReservedPorts`, `registerUninstallBlocker` и `registerNodeBadges`; ядро универсально вызывает teardown-хуки при удалении ноды, учитывает зарезервированные порты при установке Docker-плагинов, блокирует удаление используемого плагина и отдаёт `plugin_badges` в API серверов.
+- **Страница ноды получила слоты внешних плагинов.** Клиентский бандл может экспортировать `mountServerSlot(container, ctx)` и показывать блок управления своим сервисом на конкретной ноде без специального кода в ядре.
+
 ## v0.2.76 — 2026-12-02
 
 ### Исправлено

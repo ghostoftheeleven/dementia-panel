@@ -34,18 +34,15 @@ HTTP-кодом. Тела — JSON.
 ## Серверы `/api/servers`
 | Метод | Путь | Описание |
 |---|---|---|
-| GET | `/`, `/:id` | Серверы (без секретов; `has_ssh_password`, `has_ssh_key`, параметры AWG, `remote_panel_name`, `metrics`…) |
+| GET | `/`, `/:id` | Серверы (без секретов; `has_ssh_password`, `has_ssh_key`, параметры AWG, `remote_panel_name`, `metrics`, `plugin_badges`…) |
 | GET | `/:id/metrics?range=1h\|6h\|24h\|7d` | История системных ресурсов ноды (ЦП, ОЗУ, диск): `{range, latest, points}` (до 120 точек после прореживания) |
 | POST | `/` | Создать: `name, host, ssh_port, ssh_user, ssh_password \| ssh_key, awg_port, subnet`. 409, если сервер с таким хостом и портом AmneziaWG уже есть (то же при смене хоста/порта в PUT) |
 | POST | `/awg-signature` | `{preset: "quic" \| "dns" \| "stun", domain?}` → `{preset, i1}` — готовый сигнатурный пакет I1 ([awg-protocol.md](awg-protocol.md)); ничего не сохраняет |
 | POST | `/import-amnezia` | `{keys}` — импорт по ключам AmneziaVPN, см. [amnezia-import.md](amnezia-import.md) |
 | PUT | `/:id` | Изменить: имя/хост/SSH (`auth_type` + секрет), `reset_host_key`, порт, подсеть, параметры AWG. У установленного сервера смена порта/подсети/параметров ждёт применения на ноде; при неудаче — 502 `{success: false, error, server}`, порт и параметры возвращены к прежним (остальные правки сохранены). Смена только `i1`–`i5` ноду не перезапускает |
 | PUT | `/:id/extra-ports` | `{ports: [443, 53]}` — запасные UDP-порты ноды AmneziaWG (до 4, [node-management.md](node-management.md#extra-ports)); на установленной ноде применяются сразу, при неудаче — 502 `{success: false, error, server}` и прежний список. В ответах серверов — `extra_ports`, `extra_ports_active`, `extra_ports_error` |
-| GET | `/:id/rustdesk` | Проверить RustDesk Server по SSH и вернуть `{status, hbbs, hbbr, id_server, relay_server, public_key}` (и `relay_mismatch`/`configured_relay_server`, если `hbbs` настроен на прежний адрес ноды); состояния `not_installed`, `running`, `stopped`, `partial` |
-| POST | `/:id/rustdesk` | Установить или перезапустить RustDesk Server; ответ с теми же данными, что GET |
-| DELETE | `/:id/rustdesk` | Удалить принадлежащие панели контейнеры RustDesk Server и данные с ноды; `{success: true}` |
 | PUT | `/:id/country` | Локальная метка для глобуса: `{country: "FI"}` или `{country: null}`. Возвращает сервер, поддерживает партнёрские ноды |
-| DELETE | `/:id?teardown=1&force=1` | Удалить из панели (опционально с управляемыми VPN/RustDesk-сервисами на локальной ноде) |
+| DELETE | `/:id?teardown=1&force=1` | Удалить из панели (опционально с teardown VPN и сервисов runtime-плагинов на локальной ноде) |
 | POST | `/:id/test-ssh` | Проверка SSH |
 | POST | `/:id/scan` | Найти и подключить установленный AmneziaWG |
 | POST | `/:id/sync` | Синхронизировать пиры |
@@ -56,9 +53,9 @@ HTTP-кодом. Тела — JSON.
 
 Для нод партнёра доступны GET, sync и изменение локальной метки через `PUT /:id/country`.
 
-Маршруты `/:id/rustdesk` доступны только для локальных нод с SSH; гостю они закрыты. Публичный `rustdesk_public_key` также
-входит в объекты серверов (`GET /api/servers` и `GET /api/servers/:id`) и доступен гостю. Приватный ключ никогда не покидает ноду.
-Подробности портов, хранилища ключа и удаления — [node-management.md#rustdesk](node-management.md#rustdesk).
+Поле `plugin_badges` в объектах серверов содержит короткие бейджи сервисов внешних runtime-плагинов. Их прикладные API
+монтируются отдельно на `/api/p/<pluginId>` (например, RustDesk Server управляется внешним официальным плагином, а не маршрутами ядра).
+Подробности — [plugins.md](plugins.md) и [node-management.md#rustdesk](node-management.md#rustdesk).
 
 Для VLESS укажите `protocol: "vless"` при создании ноды. Порт `awg_port` используется по TCP (по умолчанию 443),
 подсеть не требуется. `PUT /:id` принимает `reality_sni`, `reality_dest`, `reality_short_ids` (массив строк),

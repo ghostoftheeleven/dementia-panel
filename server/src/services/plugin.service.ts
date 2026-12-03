@@ -17,13 +17,11 @@ import {
   type PluginRuntimeSpec,
 } from '../plugins/official-catalog.js';
 import { HttpError, readBodyLimited } from '../utils/http.js';
-import { parseExtraPorts } from '../utils/extra-ports.js';
-import { nodeProtocol } from '../utils/vless-params.js';
 import { shellQuote } from '../utils/net.js';
 import { SshService } from './ssh.service.js';
 import { ProvisionService, runExclusive } from './provision.service.js';
 import { EventService } from './event.service.js';
-import { PluginRuntime } from './plugin-runtime.service.js';
+import { PluginRuntime, getUsedPortsForServer } from './plugin-runtime.service.js';
 
 export interface PluginRepoRow {
   id: string;
@@ -98,7 +96,7 @@ const DOCKER_IMAGE_RE = /^[a-z0-9][a-z0-9._/:@-]{1,180}$/i;
 const ENV_KEY_RE = /^[A-Z_][A-Z0-9_]{0,63}$/;
 const VOLUME_RE = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}:\/[a-zA-Z0-9._/-]{1,120}$/;
 const CATEGORIES: ReadonlySet<string> = new Set(['vpn', 'service', 'network', 'utility']);
-const KINDS: ReadonlySet<string> = new Set(['builtin', 'docker-service']);
+const KINDS: ReadonlySet<string> = new Set(['builtin', 'docker-service', 'runtime']);
 const MAX_CATALOG_BYTES = 2 * 1024 * 1024;
 const FETCH_TIMEOUT_MS = 10_000;
 
@@ -222,8 +220,8 @@ export function validateManifest(raw: unknown, allowBuiltin = false): PluginMani
   if (typeof m.kind !== 'string' || !KINDS.has(m.kind)) {
     throw new HttpError(400, `Неизвестный тип плагина ${m.id}`);
   }
-  if (m.kind === 'builtin' && !allowBuiltin) {
-    throw new HttpError(400, `Сторонний репозиторий не может объявлять встроенный плагин (${m.id})`);
+  if ((m.kind === 'builtin' || m.kind === 'runtime') && !allowBuiltin) {
+    throw new HttpError(400, `Сторонний репозиторий не может объявлять ${m.kind === 'runtime' ? 'runtime-плагин' : 'встроенный плагин'} (${m.id})`);
   }
 
   const changelog: PluginChangelogEntry[] = Array.isArray(m.changelog)
@@ -259,6 +257,9 @@ export function validateManifest(raw: unknown, allowBuiltin = false): PluginMani
     const client_sha256 = typeof r.client_sha256 === 'string' && shaRe.test(r.client_sha256) ? r.client_sha256.toLowerCase() : undefined;
     if (client_url && !client_sha256) throw new HttpError(400, `Для runtime.client_url у ${m.id} нужен SHA-256`);
     if (server_url || client_url) runtime = { server_url, server_sha256, client_url, client_sha256 };
+  }
+  if (m.kind === 'runtime' && !runtime) {
+    throw new HttpError(400, `Для runtime-плагина ${m.id} обязателен runtime.server_url или runtime.client_url`);
   }
   const provides = Array.isArray(m.provides)
     ? m.provides.filter((p): p is string => typeof p === 'string').slice(0, 16)
@@ -384,53 +385,27 @@ function pluginHostDir(pluginId: string): string {
 }
 
 /**
- * Занятые на ноде порты: SSH, VPN (AmneziaWG udp / VLESS tcp), запасные UDP-порты, вход CDN,
- * RustDesk Server и порты других плагинов. Декларируемый порт проверяется даже при network_mode host.
+ * Проверяет объявленные docker-плагином порты по общему реестру занятых портов ноды.
+ * Реестр включает SSH, VPN, запасные порты, CDN, другие docker-плагины и порты,
+ * зарезервированные загруженными runtime-плагинами.
  */
 function assertPluginPortsFree(
   server: ServerRow,
   spec: DockerServiceSpec,
   pluginId: string,
-  installedManifestFor: (id: string) => PluginManifest | null,
 ): void {
   const declared = spec.ports ?? [];
   if (declared.length === 0) return;
 
   const taken = new Map<string, string>();
-  const key = (port: number, proto: string) => `${port}/${proto}`;
-  taken.set(key(server.ssh_port, 'tcp'), 'SSH-порт ноды');
-  if (server.status !== 'uninstalled') {
-    const vpnProto = nodeProtocol(server) === 'vless' ? 'tcp' : 'udp';
-    taken.set(key(server.awg_port, vpnProto), nodeProtocol(server) === 'vless' ? 'VLESS Reality' : 'AmneziaWG');
-  }
-  for (const port of parseExtraPorts(server.extra_ports)) {
-    taken.set(key(port, 'udp'), 'запасной порт ноды');
-  }
-  if (server.cdn_enabled && server.cdn_port) {
-    taken.set(key(server.cdn_port, 'tcp'), 'вход через CDN');
-  }
-  if (server.rustdesk_public_key) {
-    for (const port of [21115, 21116, 21117]) taken.set(key(port, 'tcp'), 'RustDesk Server');
-    taken.set(key(21116, 'udp'), 'RustDesk Server');
-  }
-
-  const instances = db
-    .prepare('SELECT plugin_id FROM server_plugin_instances WHERE server_id = ? AND plugin_id != ?')
-    .all(server.id, pluginId) as unknown as { plugin_id: string }[];
-  for (const inst of instances) {
-    const manifest = installedManifestFor(inst.plugin_id);
-    const otherSpec = manifest?.docker;
-    if (!otherSpec) continue;
-    for (const op of otherSpec.ports ?? []) {
-      const proto = op.protocol ?? 'tcp';
-      const label = `плагин «${manifest?.name ?? inst.plugin_id}»`;
-      if (!taken.has(key(op.host, proto))) taken.set(key(op.host, proto), label);
-    }
+  for (const used of getUsedPortsForServer(server, pluginId)) {
+    const key = `${used.port}/${used.protocol}`;
+    if (!taken.has(key)) taken.set(key, used.owner);
   }
 
   for (const p of declared) {
     const proto = p.protocol ?? 'tcp';
-    const occupant = taken.get(key(p.host, proto));
+    const occupant = taken.get(`${p.host}/${proto}`);
     if (occupant) {
       throw new HttpError(409, `Порт ${p.host}/${proto} на ноде уже занят: ${occupant}`);
     }
@@ -638,10 +613,10 @@ export class PluginService {
   }
 
   /**
-   * Для обратной совместимости: при прямом API-создании AWG/VLESS/RustDesk гарантирует,
+   * Для обратной совместимости: при прямом API-создании AWG/VLESS гарантирует,
    * что соответствующий встроенный плагин активирован в installed_plugins.
    */
-  static ensureBuiltinInstalled(id: 'amneziawg' | 'vless-reality' | 'rustdesk'): void {
+  static ensureBuiltinInstalled(id: 'amneziawg' | 'vless-reality'): void {
     const manifest = OFFICIAL_CATALOG.plugins.find((p) => p.id === id);
     if (!manifest) return;
     db.prepare(`
@@ -668,6 +643,9 @@ export class PluginService {
       changelog: item.changelog,
     };
 
+    if (manifest.kind === 'runtime' && !manifest.runtime) {
+      throw new HttpError(400, 'Каталог не содержит runtime-бандлы плагина. Обновите официальный репозиторий плагинов.');
+    }
     if (manifest.runtime) {
       await PluginRuntime.installBundles(item.id, item.version, manifest.runtime);
     }
@@ -693,38 +671,35 @@ export class PluginService {
 
     // Плагин нельзя отключить, пока он используется нодами: сервисы на них остались бы без управления
     const namesOf = (rows: { name: string }[]) => rows.map((r) => `«${r.name}»`).join(', ');
-    if (id === 'amneziawg' || id === 'vless-reality' || id === 'rustdesk') {
-      let rows: { name: string }[] = [];
-      let label = '';
-      if (id === 'amneziawg') {
-        rows = db
+    if (id === 'amneziawg' || id === 'vless-reality') {
+      const rows = id === 'amneziawg'
+        ? db
           .prepare("SELECT name FROM servers WHERE (protocol IS NULL OR protocol = 'awg') AND status != 'uninstalled' AND remote_panel_id IS NULL ORDER BY id LIMIT 5")
-          .all() as unknown as { name: string }[];
-        label = 'Сначала удалите ноды AmneziaWG';
-      } else if (id === 'vless-reality') {
-        rows = db
+          .all() as unknown as { name: string }[]
+        : db
           .prepare("SELECT name FROM servers WHERE protocol = 'vless' AND status != 'uninstalled' AND remote_panel_id IS NULL ORDER BY id LIMIT 5")
           .all() as unknown as { name: string }[];
-        label = 'Сначала удалите ноды VLESS';
-      } else {
-        rows = db
-          .prepare('SELECT name FROM servers WHERE rustdesk_public_key IS NOT NULL AND remote_panel_id IS NULL ORDER BY id LIMIT 5')
-          .all() as unknown as { name: string }[];
-        label = 'Сначала удалите RustDesk Server с нод';
-      }
       if (rows.length > 0) {
+        const label = id === 'amneziawg' ? 'Сначала удалите ноды AmneziaWG' : 'Сначала удалите ноды VLESS';
         throw new HttpError(409, `${label}: ${namesOf(rows)}`);
       }
     } else {
       const rows = db
         .prepare(`
-          SELECT srv.name FROM server_plugin_instances spi
+          SELECT srv.id AS serverId, srv.name FROM server_plugin_instances spi
           JOIN servers srv ON srv.id = spi.server_id
           WHERE spi.plugin_id = ? ORDER BY srv.id LIMIT 5
         `)
-        .all(id) as unknown as { name: string }[];
-      if (rows.length > 0) {
-        throw new HttpError(409, `Сначала удалите плагин с нод: ${namesOf(rows)}`);
+        .all(id) as unknown as { serverId: number; name: string }[];
+      const blockers = PluginRuntime.getUninstallBlockers(id);
+      const seen = new Set<number>();
+      const usedOn = [...rows, ...blockers].filter((row) => {
+        if (seen.has(row.serverId)) return false;
+        seen.add(row.serverId);
+        return true;
+      }).slice(0, 5);
+      if (usedOn.length > 0) {
+        throw new HttpError(409, `Сначала удалите плагин с нод: ${namesOf(usedOn)}`);
       }
     }
 
@@ -837,7 +812,7 @@ export class PluginService {
       }
     }
     const env = resolveEnv(spec.env, server.host, primaryPort, previousEnv);
-    assertPluginPortsFree(server, spec, plugin.id, (id) => this.installedManifest(id));
+    assertPluginPortsFree(server, spec, plugin.id);
     const bundled = BUNDLED_PLUGIN_SCRIPTS[plugin.id];
     const hasScript = Boolean(spec.script_url || bundled);
     const hostDir = bundled?.hostDir ?? pluginHostDir(plugin.id);

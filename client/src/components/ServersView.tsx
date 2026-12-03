@@ -1,6 +1,6 @@
 import React, { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { Building2, Globe2, Map as MapIcon, LayoutGrid, ArrowRight, ArrowLeft } from 'lucide-react';
-import type { Bridge, Client, Server, Subscriber } from '../types';
+import type { Bridge, CatalogPluginItem, Client, Server, Subscriber } from '../types';
 import { nodeKey, type Selection } from '../topology/model';
 import { TopologyMap } from './TopologyMap';
 import { ProtocolBadge } from './ProtocolBadge';
@@ -12,8 +12,8 @@ import { ProbesCard } from './ProbesCard';
 import { ProbeBadges } from './ProbeBadges';
 import { NodeCountry } from './NodeCountry';
 import { NodeExtraPorts } from './NodeExtraPorts';
-import { NodeRustDesk } from './NodeRustDesk';
 import { NodePlugins } from './NodePlugins';
+import { PluginServerSlots } from './PluginServerSlots';
 
 const TopologyGlobe = lazy(() => import('./TopologyGlobe').then(({ TopologyGlobe }) => ({ default: TopologyGlobe })));
 // Город тянет Three.js — грузится отдельным чанком, только когда выбран этот вид
@@ -36,6 +36,8 @@ interface ServersViewProps {
   readOnly?: boolean;
   /** Активные плагины панели; если не передано — показываются все встроенные блоки */
   installedPlugins?: string[];
+  /** Установленные элементы каталога с метаданными клиентских бандлов */
+  catalogPlugins?: CatalogPluginItem[];
   servers: Server[];
   bridges: Bridge[];
   subscribers: Subscriber[];
@@ -173,7 +175,6 @@ export const ServersView: React.FC<ServersViewProps> = (props) => {
     const hasLocalResources = activeServer.remote_panel_id === null;
     const hasPlugin = (id: string) => props.installedPlugins === undefined || props.installedPlugins.includes(id);
     const showAwgTools = hasPlugin('amneziawg') || (activeServer.protocol === 'awg' && activeServer.status !== 'uninstalled');
-    const showRustdesk = hasPlugin('rustdesk') || Boolean(activeServer.rustdesk_public_key);
     return (
       <div className="space-y-4">
         {mobileSubtabs}
@@ -216,7 +217,7 @@ export const ServersView: React.FC<ServersViewProps> = (props) => {
             )}
           </div>
 
-          {/* Правая колонка: страна, запасные порты, RustDesk и Docker-плагины */}
+          {/* Правая колонка: страна, запасные порты, слоты runtime-плагинов и Docker-плагины */}
           <div className="xl:col-span-5 space-y-4">
             <div className="bg-card border border-line rounded-2xl p-4 sm:p-5 space-y-3">
               <h3 className="text-xs font-medium text-muted">Дополнительные сервисы и расположение</h3>
@@ -224,9 +225,13 @@ export const ServersView: React.FC<ServersViewProps> = (props) => {
               {showAwgTools && (
                 <NodeExtraPorts key={`ports-${activeServer.id}`} server={activeServer} readOnly={props.readOnly} onChanged={props.onServerChanged} />
               )}
-              {showRustdesk && (
-                <NodeRustDesk key={`rustdesk-${activeServer.id}`} server={activeServer} readOnly={props.readOnly} onChanged={props.onServerChanged} />
-              )}
+              <PluginServerSlots
+                key={`slots-${activeServer.id}`}
+                plugins={props.catalogPlugins ?? []}
+                server={activeServer}
+                readOnly={props.readOnly}
+                onChanged={props.onServerChanged}
+              />
               <NodePlugins key={`plugins-${activeServer.id}`} server={activeServer} readOnly={props.readOnly} />
             </div>
           </div>

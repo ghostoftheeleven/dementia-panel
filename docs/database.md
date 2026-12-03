@@ -60,7 +60,7 @@ SQLite (`node:sqlite`, Node ≥ 22.13), файл `data/dementia.db`, режим 
 | `status` | `uninstalled`, `installing`, `online`, `offline`, `error` |
 | `needs_sync`, `needs_apply` | Изменения ещё не доставлены на ноду (повторяются фоновым опросом) |
 | `applied_baseline` | JSON колонок порта/подсети/параметров, заведомо работающих на ноде (последнее успешное применение). По ним откатываются неудачные правки; секреты в снимок не входят. NULL — база ещё неизвестна (инвариант 28) |
-| `rustdesk_public_key` | Публичный ключ RustDesk Server из `id_ed25519.pub`; NULL — RustDesk Server не установлен/ещё не опрошен. Приватный ключ не передаётся в панель |
+| `rustdesk_public_key` | Публичный ключ RustDesk Server из `id_ed25519.pub`; NULL — RustDesk Server не установлен/ещё не опрошен. Приватный ключ не передаётся в панель. Поле сохранено для внешнего runtime-плагина RustDesk; ядро не использует его в прикладной логике |
 | `last_error`, `fail_count`, `last_seen` | Состояние опроса; 3 неудачи подряд → `offline` |
 | `container_name`, `iface`, `conf_path`, `awg_tool` | Где AmneziaWG на ноде (`amnezia-awg`/`awg0`/`/opt/amnezia/awg/awg0.conf`/`awg` у панели) |
 | `managed_by` | `dementia` — контейнер панели, `amnezia` — контейнер приложения Amnezia, `partner` — нода партнёра |

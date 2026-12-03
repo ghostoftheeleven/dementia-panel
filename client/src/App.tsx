@@ -417,6 +417,7 @@ export const App: React.FC = () => {
           <ServersView
             readOnly={isGuest}
             installedPlugins={installedPlugins}
+            catalogPlugins={installedCatalogPlugins}
             servers={servers}
             bridges={bridges}
             subscribers={subscribers}

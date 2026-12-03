@@ -7,7 +7,6 @@ import type {
   NodeUpdateSettings,
   NodeUpdatesOverview,
   QrCodeData,
-  RustDeskStatus,
   ScanResult,
   Server,
   ServerMetricsHistory,
@@ -37,18 +36,6 @@ export const serversApi = {
 
   getServerMetrics(id: number, range: MetricsRange = '24h'): Promise<ServerMetricsHistory> {
     return request(`${API_BASE}/servers/${id}/metrics?range=${encodeURIComponent(range)}`, {}, 'Ошибка загрузки статистики сервера');
-  },
-
-  getRustDeskStatus(id: number): Promise<RustDeskStatus> {
-    return request(`${API_BASE}/servers/${id}/rustdesk`, {}, 'Ошибка проверки RustDesk Server');
-  },
-
-  installRustDesk(id: number): Promise<RustDeskStatus> {
-    return request(`${API_BASE}/servers/${id}/rustdesk`, { method: 'POST' }, 'Ошибка установки RustDesk Server');
-  },
-
-  async removeRustDesk(id: number): Promise<void> {
-    await request(`${API_BASE}/servers/${id}/rustdesk`, { method: 'DELETE' }, 'Ошибка удаления RustDesk Server');
   },
 
   createServer(data: Partial<Server> & { ssh_password?: string; ssh_key?: string }): Promise<Server> {

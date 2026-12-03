@@ -4,7 +4,7 @@
  */
 
 export type PluginCategory = 'vpn' | 'service' | 'network' | 'utility';
-export type PluginKind = 'builtin' | 'docker-service';
+export type PluginKind = 'builtin' | 'docker-service' | 'runtime';
 
 export interface PluginChangelogEntry {
   version: string;
@@ -171,16 +171,14 @@ export const OFFICIAL_CATALOG: PluginCatalogDocument = {
         'Развёртывает официальный RustDesk Server (ID-сервер hbbs и Relay-сервер hbbr) на выбранной ноде по SSH с автозапуском, проверкой состояния и выдачей ID/Relay-адресов и публичного ключа. Приватный ключ остаётся только на ноде.',
       author: 'Dementia Team',
       category: 'service',
-      version: '1.0.0',
-      kind: 'builtin',
-      provides: ['node-service'],
+      version: '2.0.0',
+      kind: 'runtime',
       changelog: [
         {
-          version: '1.0.0',
-          date: '2026-12-01',
+          version: '2.0.0',
+          date: '2026-12-03',
           changes: [
-            'Выделен в официальный плагин из базовой поставки панели.',
-            'Контроль портов 21115–21117, диагностика логов контейнеров и предупреждение при смене адреса ноды.',
+            'RustDesk Server полностью перенесён во внешний runtime-плагин: серверная и клиентская части загружаются из официального репозитория с проверкой SHA-256.',
           ],
         },
       ],

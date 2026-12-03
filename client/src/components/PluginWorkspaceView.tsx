@@ -2,13 +2,15 @@ import React, { useEffect, useState } from 'react';
 import { ArrowRight, Copy, Play, Puzzle, RefreshCw, Trash2 } from 'lucide-react';
 import type { Bridge, CatalogPluginItem, Server, ServerPluginInstanceInfo, Subscriber } from '../types';
 import { getPluginIcon, getPluginMenu, type PluginSectionId } from '../plugins/menu';
-import { api, getToken } from '../api';
+import { api } from '../api';
 import { useFeedback } from './ui/feedback-context';
 import { NodeUpdatesCard } from './NodeUpdatesCard';
-import { NodeRustDesk } from './NodeRustDesk';
 import { ProtocolBadge } from './ProtocolBadge';
 import { AmneziaImportPanel } from './AmneziaImportPanel';
 import { ModalShell } from './ui/Modal';
+import { pluginApiFetch } from './plugin-runtime-client';
+
+export { PluginServerSlots } from './PluginServerSlots';
 
 const SubscribersList = React.lazy(() => import('./SubscribersList').then((m) => ({ default: m.SubscribersList })));
 const SubscriptionSettingsView = React.lazy(() => import('./SubscriptionSettingsView').then((m) => ({ default: m.SubscriptionSettingsView })));
@@ -315,21 +317,11 @@ const ExternalPluginMount: React.FC<{
         if (typeof mod.mount !== 'function') {
           throw new Error('Клиентский модуль плагина не экспортирует функцию mount(container, ctx)');
         }
-        const apiFetch = async (path: string, init: RequestInit = {}) => {
-          const token = getToken();
-          const headers = new Headers(init.headers);
-          if (token) headers.set('Authorization', `Bearer ${token}`);
-          if (init.body && !headers.has('Content-Type')) headers.set('Content-Type', 'application/json');
-          const res = await fetch(path, { ...init, headers });
-          const data = await res.json().catch(() => ({}));
-          if (!res.ok) throw new Error((data as { error?: string }).error || `HTTP ${res.status}`);
-          return data;
-        };
         const cleanup = mod.mount(hostRef.current, {
           pluginId: plugin.id,
           version: plugin.installed_version || plugin.version,
           apiBase: `/api/p/${encodeURIComponent(plugin.id)}`,
-          apiFetch,
+          apiFetch: pluginApiFetch,
           servers: serversRef.current,
           getServers: () => serversRef.current,
           readOnly,
@@ -408,7 +400,6 @@ export const PluginWorkspaceView: React.FC<PluginWorkspaceViewProps> = ({
   const vlessServers = servers.filter((s) => s.protocol === 'vless' && s.status !== 'uninstalled');
   const awgServers = servers.filter((s) => s.protocol !== 'vless' && s.status !== 'uninstalled');
   const uninstalledLocalServers = servers.filter((s) => s.remote_panel_id === null && s.status === 'uninstalled');
-  const localServers = servers.filter((s) => s.remote_panel_id === null);
 
   const handleInstallVlessOn = async (s: Server) => {
     setBusyNodeId(s.id);
@@ -722,31 +713,6 @@ export const PluginWorkspaceView: React.FC<PluginWorkspaceViewProps> = ({
                       <span>{busyNodeId === s.id ? 'Подготовка…' : 'Установить VLESS Reality'}</span>
                     </button>
                   </div>
-                </div>
-              ))}
-            </div>
-          )
-        ) : plugin.id === 'rustdesk' ? (
-          localServers.length === 0 ? (
-            <div className="bg-card border border-line rounded-2xl p-8 text-center text-xs text-muted">
-              Нет подключённых серверов. Добавьте сервер в разделе «Серверы», чтобы установить RustDesk Server.
-            </div>
-          ) : (
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-              {localServers.map((s) => (
-                <div key={s.id} className="bg-card border border-line rounded-2xl p-4 space-y-3">
-                  <div className="flex items-center justify-between gap-2">
-                    <button
-                      type="button"
-                      data-guest-ok
-                      onClick={() => onOpenServer(s.id)}
-                      className="text-sm font-semibold text-ink hover:underline truncate"
-                    >
-                      {s.name}
-                    </button>
-                    <span className="text-xs font-mono text-faint">{s.host}</span>
-                  </div>
-                  <NodeRustDesk server={s} readOnly={readOnly} onChanged={onChanged} />
                 </div>
               ))}
             </div>

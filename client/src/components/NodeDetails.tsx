@@ -155,7 +155,7 @@ export const NodeDetails: React.FC<NodeDetailsProps> = ({
     if (!(await confirm({ title: 'Удалить сервер?', message: `Удалить сервер "${server.name}" из панели вместе со всеми его клиентами?`, danger: true, confirmLabel: 'Удалить' }))) return;
     const managedServices = [
       ...(server.status !== 'uninstalled' ? [protocolName] : []),
-      ...(server.rustdesk_public_key ? ['RustDesk Server'] : []),
+      ...(server.plugin_badges ?? []),
     ];
     const teardown = managedServices.length > 0 && (await confirm({
       title: 'Остановить службы на ноде?',

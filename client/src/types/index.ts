@@ -69,7 +69,7 @@ export interface ServerMetricsHistory {
 }
 
 export type PluginCategory = 'vpn' | 'service' | 'network' | 'utility';
-export type PluginKind = 'builtin' | 'docker-service';
+export type PluginKind = 'builtin' | 'docker-service' | 'runtime';
 
 export interface PluginChangelogEntry {
   version: string;
@@ -141,8 +141,6 @@ export interface Server {
   has_ssh_password: boolean;
   has_ssh_key: boolean;
   host_key: string | null;
-  /** Публичный ключ отдельного RustDesk Server; приватный ключ хранится только на ноде */
-  rustdesk_public_key: string | null;
   /** Протокол ноды: AmneziaWG или VLESS + Reality (Xray). Для VLESS awg_port — TCP-порт Xray */
   protocol: NodeProtocol;
   awg_port: number;
@@ -221,6 +219,8 @@ export interface Server {
   probes?: ProbeResult[];
   /** Порт заглушки проверки доступности на ноде (null — не установлена) */
   stub_port: number | null;
+  /** Бейджи сервисов внешних runtime-плагинов на этой ноде */
+  plugin_badges?: string[];
 }
 
 export interface NodeImageState {
@@ -242,17 +242,6 @@ export interface NodeUpdatesOverview {
   running: boolean;
   active_server: number | null;
   nodes: NodeImageState[];
-}
-
-export interface RustDeskStatus {
-  status: 'running' | 'stopped' | 'partial' | 'not_installed';
-  hbbs: 'running' | 'stopped' | 'missing';
-  hbbr: 'running' | 'stopped' | 'missing';
-  id_server: string;
-  relay_server: string;
-  public_key: string | null;
-  relay_mismatch?: boolean;
-  configured_relay_server?: string;
 }
 
 /** Версия панели и последний релиз на GitHub (GET /api/version) */

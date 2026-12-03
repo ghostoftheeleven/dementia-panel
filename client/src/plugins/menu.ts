@@ -22,7 +22,8 @@ export type PluginSectionId =
   | 'partners'
   | 'updates'
   | 'nodes'
-  | 'instances';
+  | 'instances'
+  | 'main';
 
 export interface PluginMenuItem {
   id: PluginSectionId;
@@ -45,32 +46,36 @@ const BUILTIN_MENUS: Record<string, PluginMenuItem[]> = {
     { id: 'subscribers', label: 'Пользователи и подписки', icon: Users, guestAllowed: true },
     { id: 'subscription', label: 'Оформление подписки', icon: Palette, guestAllowed: false },
   ],
-  rustdesk: [
-    { id: 'instances', label: 'Серверы RustDesk', icon: Monitor, guestAllowed: true },
-  ],
 };
 
 const DOCKER_DEFAULT_MENU: PluginMenuItem[] = [
   { id: 'instances', label: 'Серверы', icon: Box, guestAllowed: true },
 ];
 
-export function getPluginMenu(plugin: Pick<CatalogPluginItem, 'id' | 'kind'>, readOnly = false): PluginMenuItem[] {
-  const items = BUILTIN_MENUS[plugin.id] ?? (plugin.kind === 'docker-service' ? DOCKER_DEFAULT_MENU : []);
+export function getPluginMenu(plugin: Pick<CatalogPluginItem, 'id' | 'kind' | 'category'>, readOnly = false): PluginMenuItem[] {
+  const items = BUILTIN_MENUS[plugin.id]
+    ?? (plugin.kind === 'docker-service'
+      ? DOCKER_DEFAULT_MENU
+      : plugin.kind === 'runtime'
+        ? [{ id: 'main' as const, label: 'Управление', icon: getPluginIcon(plugin), guestAllowed: true }]
+        : []);
   return readOnly ? items.filter((item) => item.guestAllowed) : items;
 }
 
 export function defaultPluginSection(
-  plugin: Pick<CatalogPluginItem, 'id' | 'kind'>,
+  plugin: Pick<CatalogPluginItem, 'id' | 'kind' | 'category'>,
   readOnly = false,
 ): PluginSectionId | null {
   return getPluginMenu(plugin, readOnly)[0]?.id ?? null;
 }
 
-export function getPluginIcon(plugin: Pick<CatalogPluginItem, 'id' | 'kind'>): LucideIcon {
+export function getPluginIcon(plugin: Pick<CatalogPluginItem, 'id' | 'kind' | 'category'>): LucideIcon {
   if (plugin.id === 'amneziawg') return Shield;
   if (plugin.id === 'vless-reality') return Zap;
-  if (plugin.id === 'rustdesk') return Monitor;
   if (plugin.id === 'midnight-protocol') return ScanSearch;
   if (plugin.kind === 'docker-service') return Box;
+  if (plugin.category === 'vpn') return Shield;
+  if (plugin.category === 'service') return Monitor;
+  if (plugin.category === 'network') return Waypoints;
   return Puzzle;
 }

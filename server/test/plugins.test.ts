@@ -174,6 +174,52 @@ describe('Система плагинов и сторонние репозито
         ],
       }),
     ).toThrow(/встроенный плагин/);
+
+    expect(() =>
+      validateCatalog({
+        schema_version: 1,
+        name: 'Bad runtime',
+        description: '',
+        plugins: [
+          {
+            id: 'evil.runtime',
+            name: 'Evil Runtime',
+            short_description: 'test',
+            description: 'test',
+            category: 'utility',
+            version: '1.0.0',
+            kind: 'runtime',
+            runtime: {
+              server_url: 'https://example.com/server.mjs',
+              server_sha256: '0'.repeat(64),
+            },
+            changelog: [],
+          },
+        ],
+      }),
+    ).toThrow(/runtime-плагин/);
+  });
+
+  it('официальный runtime-плагин обязан иметь server_url или client_url', () => {
+    expect(() =>
+      validateCatalog({
+        schema_version: 1,
+        name: 'Broken official',
+        description: '',
+        plugins: [
+          {
+            id: 'broken-runtime',
+            name: 'Broken Runtime',
+            short_description: 'test',
+            description: 'test',
+            category: 'utility',
+            version: '1.0.0',
+            kind: 'runtime',
+            changelog: [],
+          },
+        ],
+      }, true),
+    ).toThrow(/server_url или runtime.client_url/);
   });
 
   it('разворачивает официальный плагин Midnight Protocol с загрузкой скрипта, read-only контейнером и очисткой при удалении', async () => {
@@ -301,7 +347,7 @@ describe('Система плагинов и сторонние репозито
             author: 'Dementia Team',
             category: 'utility',
             version,
-            kind: 'builtin',
+            kind: 'runtime',
             runtime: {
               server_url: `${base}/server.mjs`,
               server_sha256: overrideHash ?? sha256(currentServerCode),
@@ -589,6 +635,27 @@ describe('Защита отключения плагинов и конфликт
       const runRes = await admin.api(`/api/servers/${nodeId}/plugins/community.echo`, 'POST');
       expect(runRes.status).toBe(409);
       expect(runRes.body.error).toContain('Порт 22/tcp');
+    } finally {
+      await remote.close();
+    }
+  });
+
+  it('учитывает TCP-порт VLESS-ноды при проверке конфликтов docker-плагина', async () => {
+    const remote = await startCatalogServer(() => dockerCatalog(echoPlugin({
+      image: 'hashicorp/http-echo:latest',
+      ports: [{ host: 443, container: 5678, protocol: 'tcp' }],
+    })));
+
+    try {
+      expect((await admin.api('/api/plugins/repos', 'POST', { url: remote.url })).status).toBe(201);
+      expect((await admin.api('/api/plugins/community.echo/install', 'POST')).status).toBe(200);
+      const nodeId = await createNode('vless-port-node', '198.51.100.84');
+      db.prepare("UPDATE servers SET protocol = 'vless', status = 'online', awg_port = 443 WHERE id = ?").run(nodeId);
+      stubSsh(() => ({ stdout: 'ok\n' }));
+      const runRes = await admin.api(`/api/servers/${nodeId}/plugins/community.echo`, 'POST');
+      expect(runRes.status).toBe(409);
+      expect(runRes.body.error).toContain('Порт 443/tcp');
+      expect(runRes.body.error).toContain('VLESS');
     } finally {
       await remote.close();
     }
