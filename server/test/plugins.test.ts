@@ -7,6 +7,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest
 import { db, initDatabase } from '../src/db/index.js';
 import { validateCatalog } from '../src/services/plugin.service.js';
 import { PluginRuntime, pluginsDir } from '../src/services/plugin-runtime.service.js';
+import { ProvisionService } from '../src/services/provision.service.js';
 import { AuthService } from '../src/services/auth.service.js';
 import { createAdminApi } from './helpers/api.js';
 import { insertServer } from './helpers/db.js';
@@ -58,6 +59,11 @@ describe('Система плагинов и сторонние репозито
     expect(initial.body.catalog.map((p: { id: string }) => p.id)).toContain('amneziawg');
     expect(initial.body.catalog.map((p: { id: string }) => p.id)).toContain('vless-reality');
     expect(initial.body.catalog.map((p: { id: string }) => p.id)).toContain('rustdesk');
+    expect(initial.body.catalog.find((p: { id: string }) => p.id === 'vless-reality')).toMatchObject({
+      kind: 'runtime',
+      version: '2.0.0',
+      provides: ['vpn', 'subscribers', 'subscription', 'bridges', 'partners'],
+    });
 
     const inst = await admin.api('/api/plugins/amneziawg/install', 'POST');
     expect(inst.status).toBe(200);
@@ -200,6 +206,32 @@ describe('Система плагинов и сторонние репозито
     ).toThrow(/runtime-плагин/);
   });
 
+  it('разрешает provides официальному runtime-плагину', () => {
+    const catalog = validateCatalog({
+      schema_version: 1,
+      name: 'Official runtime with provides',
+      description: '',
+      plugins: [
+        {
+          id: 'official.runtime-vpn',
+          name: 'Runtime VPN',
+          short_description: 'test',
+          description: 'test',
+          category: 'vpn',
+          version: '1.0.0',
+          kind: 'runtime',
+          provides: ['vpn', 'subscribers', 'subscription'],
+          runtime: {
+            server_url: 'http://127.0.0.1/server.mjs',
+            server_sha256: '0'.repeat(64),
+          },
+          changelog: [],
+        },
+      ],
+    }, true);
+    expect(catalog.plugins[0].provides).toEqual(['vpn', 'subscribers', 'subscription']);
+  });
+
   it('официальный runtime-плагин обязан иметь server_url или client_url', () => {
     expect(() =>
       validateCatalog({
@@ -220,6 +252,16 @@ describe('Система плагинов и сторонние репозито
         ],
       }, true),
     ).toThrow(/server_url или runtime.client_url/);
+  });
+
+  it('установка VLESS без зарегистрированного protocol provider отклоняется с 409', async () => {
+    const serverId = insertServer({ name: 'vless-no-provider', status: 'uninstalled', awgPort: 443 });
+    db.prepare("UPDATE servers SET protocol = 'vless', subnet = '', container_name = 'dementia-xray', conf_path = '/opt/dementia-xray/config.json' WHERE id = ?").run(serverId);
+
+    await expect(ProvisionService.installServer(serverId)).rejects.toMatchObject({
+      status: 409,
+      message: 'Установите плагин «VLESS Reality» в каталоге плагинов',
+    });
   });
 
   it('разворачивает официальный плагин Midnight Protocol с загрузкой скрипта, read-only контейнером и очисткой при удалении', async () => {
@@ -300,6 +342,7 @@ describe('Система плагинов и сторонние репозито
     const sha256 = (s: string) => crypto.createHash('sha256').update(s, 'utf8').digest('hex');
     const serverV1 = `export function register(ctx) {
   ctx.router.get('/ping', (_req, res) => res.json({ version: '1.0.0', plugin: ctx.pluginId }));
+  ctx.registerProtocolProvider('vless', { getDeployScript: () => '# demo runtime deploy' });
   ctx.registerSubscriptionFormatter('customfmt', ({ subscriberName }) => ({
     contentType: 'application/json; charset=utf-8',
     ext: 'json',
@@ -371,6 +414,8 @@ describe('Система плагинов и сторонние репозито
       const inst1 = await admin.api('/api/plugins/demo-runtime/install', 'POST');
       expect(inst1.status).toBe(200);
       expect(inst1.body.has_client_bundle).toBe(true);
+      expect(PluginRuntime.hasProtocolProvider('vless')).toBe(true);
+      expect(PluginRuntime.getProtocolProvider('vless')?.getDeployScript()).toBe('# demo runtime deploy');
 
       // 2. Серверный маршрут /api/p/demo-runtime/ping работает сразу без перезапуска
       const ping1 = await admin.api('/api/p/demo-runtime/ping');
@@ -405,6 +450,7 @@ describe('Система плагинов и сторонние репозито
       const ping2 = await admin.api('/api/p/demo-runtime/ping');
       expect(ping2.status).toBe(200);
       expect(ping2.body).toEqual({ version: '2.0.0', plugin: 'demo-runtime' });
+      expect(PluginRuntime.hasProtocolProvider('vless')).toBe(false);
 
       const customSub2 = await env.request(`/sub/${subRes.body.token}?format=customfmt`);
       expect(customSub2.status).toBe(200);

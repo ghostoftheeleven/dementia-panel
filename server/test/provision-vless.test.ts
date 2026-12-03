@@ -3,19 +3,31 @@ import os from 'node:os';
 import { execFileSync } from 'node:child_process';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { db, initDatabase } from '../src/db/index.js';
 import { XrayService } from '../src/services/xray.service.js';
+import { PluginRuntime, type ProtocolProvider } from '../src/services/plugin-runtime.service.js';
 import { parseNodeInfo, parseXrayStats, ProvisionService } from '../src/services/provision.service.js';
 import { XRAY_CONF_DIR, XRAY_CONF_PATH, XRAY_CONTAINER } from '../src/utils/vless-params.js';
 import { getServer, insertServer, insertSubscriber } from './helpers/db.js';
 import { stubSsh } from './helpers/ssh-stub.js';
 
+const TEST_DEPLOY_SCRIPT = '#!/bin/sh\n# external-test-deploy-xray\n';
+const testVlessProvider: ProtocolProvider = {
+  getDeployScript: () => TEST_DEPLOY_SCRIPT,
+  getDefaultRealityTargets: () => ['provider-example.com'],
+};
+
 beforeAll(() => {
   initDatabase();
 });
 
+beforeEach(() => {
+  PluginRuntime.registerTestProtocolProvider('vless', testVlessProvider);
+});
+
 afterEach(() => {
+  PluginRuntime.registerTestProtocolProvider('vless', null);
   vi.restoreAllMocks();
 });
 
@@ -189,7 +201,20 @@ describe('установка VLESS-ноды (installServer)', () => {
     expect(getServer(serverId).status).toBe('uninstalled');
   });
 
-  it('успешно устанавливает Xray, передаёт deploy-xray.sh через stdin и сохраняет параметры Reality', async () => {
+  it('без зарегистрированного protocol provider vless отклоняет установку с 409 до SSH и смены статуса', async () => {
+    PluginRuntime.registerTestProtocolProvider('vless', null);
+    const serverId = insertVlessServer({ status: 'uninstalled', port: 443 });
+    const ssh = stubSsh();
+
+    await expect(ProvisionService.installServer(serverId)).rejects.toMatchObject({
+      status: 409,
+      message: 'Установите плагин «VLESS Reality» в каталоге плагинов',
+    });
+    expect(ssh.calls).toHaveLength(0);
+    expect(getServer(serverId).status).toBe('uninstalled');
+  });
+
+  it('успешно устанавливает Xray, передаёт скрипт внешнего protocol provider через stdin и сохраняет параметры Reality', async () => {
     const serverId = insertVlessServer({ status: 'uninstalled', port: 443 });
     vi.spyOn(XrayService, 'generateServerConfig').mockReturnValue('{"mock":"xray-config"}');
 
@@ -213,6 +238,7 @@ describe('установка VLESS-ноды (installServer)', () => {
     expect(deployCall?.input).toContain("export XRAY_CONF_DIR='/opt/dementia-xray'");
     expect(deployCall?.input).toContain('export XRAY_IMAGE=');
     expect(deployCall?.input).toContain('export XRAY_CONF_B64=');
+    expect(deployCall?.input).toContain('# external-test-deploy-xray');
 
     const s = getServer(serverId);
     expect(s.status).toBe('online');
@@ -480,29 +506,6 @@ describe('сбор информации о ноде (fetchNodeInfo)', () => {
     expect(updated.node_awg_tools).toBe('Xray 1.8.24');
     expect(updated.node_image).toBe('teddysun/xray:latest');
     expect(updated.node_image_created).toBe('2026-03-01T12:00:00.000Z');
-  });
-});
-
-describe('deploy-xray.sh', () => {
-  const script = fs.readFileSync(path.resolve(__dirname, '../src/scripts/deploy-xray.sh'), 'utf-8');
-
-  it('чужой контейнер проверяется до записи метки и конфига, конфиг проверяется Xray до замены контейнера', () => {
-    const foreignCheck = script.indexOf('метки панели');
-    expect(foreignCheck).toBeGreaterThan(0);
-    expect(foreignCheck).toBeLessThan(script.indexOf('dementia.env.new'));
-    expect(foreignCheck).toBeLessThan(script.indexOf('config.new.json'));
-    expect(script.indexOf('run -test -c /etc/xray/config.new.json')).toBeLessThan(script.indexOf('docker rm -f "$CONTAINER_NAME"'));
-  });
-
-  it('проверяемый конфиг имеет расширение .json: формат Xray определяет по расширению (config.json.new отвергался)', () => {
-    const tested = [...script.matchAll(/run -test -c ([^\s;]+)/g)].map((m) => m[1]);
-    expect(tested.length).toBeGreaterThan(0);
-    for (const file of tested) expect(file).toMatch(/\.json$/);
-  });
-
-  it('образ distroless запускается от root (конфиг 600, порт 443) и не трогает AmneziaWG', () => {
-    expect(script).toMatch(/docker run -d[\s\S]*--user 0:0/);
-    expect(script).not.toMatch(/\/opt\/amnezia|docker rm[^\n]*amnezia/);
   });
 });
 

@@ -46,10 +46,10 @@ import {
   XRAY_CONF_PATH,
   XRAY_API_PORT,
   DEFAULT_VLESS_PORT,
-  generateVlessParams,
   vlessParamsFromRow,
 } from '../utils/vless-params.js';
 import { cdnReady, XrayService } from './xray.service.js';
+import { generateVlessParamsWithProvider, vlessDeployScript } from './vless-protocol.service.js';
 import {
   newStubToken,
   parseStubHits,
@@ -177,17 +177,6 @@ function readDeployScript(): string {
   throw new Error('Установочный скрипт deploy-awg.sh не найден');
 }
 
-function readDeployXrayScript(): string {
-  const candidates = [
-    path.resolve(__dirname, '../scripts/deploy-xray.sh'),
-    path.resolve(process.cwd(), 'src/scripts/deploy-xray.sh'),
-    path.resolve(process.cwd(), 'dist/scripts/deploy-xray.sh'),
-  ];
-  for (const candidate of candidates) {
-    if (fs.existsSync(candidate)) return fs.readFileSync(candidate, 'utf-8');
-  }
-  throw new Error('Установочный скрипт deploy-xray.sh не найден');
-}
 
 export class ProvisionService {
   static getCredentials(server: Pick<ServerRow, 'id' | 'host' | 'ssh_port' | 'ssh_user' | 'ssh_password' | 'ssh_key' | 'host_key'>): SshCredentials {
@@ -616,6 +605,9 @@ export class ProvisionService {
 
   private static async doInstallVless(serverId: number, server: ServerRow, onLog?: (chunk: string) => void): Promise<OperationResult> {
     const log = (text: string) => onLog?.(text);
+    // Внешний runtime-плагин vless-reality поставляет скрипт установки Xray (Protocol Provider SDK v3).
+    // Проверка выполняется до SSH и до смены статуса ноды: без плагина установка запрещена с 409.
+    const deployScript = vlessDeployScript();
     const port = Number(server.awg_port || DEFAULT_VLESS_PORT);
     // Порт входа через CDN (VLESS + XHTTP + TLS) — второй TCP-порт того же контейнера
     const cdnPort = cdnReady(server) ? Number(server.cdn_port) : null;
@@ -689,7 +681,7 @@ export class ProvisionService {
       }
 
       const params = (!server.reality_sni || !server.reality_dest || !server.reality_short_ids)
-        ? generateVlessParams()
+        ? generateVlessParamsWithProvider()
         : vlessParamsFromRow(server);
 
       const fullServer = {
@@ -708,7 +700,7 @@ export class ProvisionService {
         `export XRAY_CDN_PORT=${shellQuote(cdnPort ?? '')}`,
         `export XRAY_CONTAINER=${shellQuote(XRAY_CONTAINER)}`,
         `export XRAY_CONF_DIR=${shellQuote(XRAY_CONF_DIR)}`,
-        readDeployXrayScript(),
+        deployScript,
       ].join('\n');
 
       log('Подключение по SSH и запуск скрипта развертывания Xray...\r\n');

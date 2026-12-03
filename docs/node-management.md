@@ -192,7 +192,7 @@ AmneziaWG он не трогает. Мосты в странах пользов�
 Ноды с `protocol = 'vless'` ([vless.md](vless.md)) обслуживаются теми же методами `ProvisionService` и той же очередью; ветвление — по `nodeProtocol(server)`.
 
 - **Установка** (`doInstallVless`): до изменений проверяется, что контейнер `dementia-xray` без метки `/opt/dementia-xray/dementia.env` не существует и TCP-порт
-  не занят чужой службой. `deploy-xray.sh` (через stdin): Docker (на хостах без systemd — проверка работающего `docker info` вместо `systemctl enable`),
+  не занят чужой службой. Затем ядро берёт установочный скрипт у внешнего protocol provider `vless` (`vless-reality`, `getDeployScript()`) и передаёт его через stdin. Без зарегистрированного провайдера установка отклоняется 409 до SSH и смены статуса. Скрипт плагина: Docker (на хостах без systemd — проверка работающего `docker info` вместо `systemctl enable`),
   `docker pull ghcr.io/xtls/xray-core:latest` с таймаутом, проверка конфига `xray run -test` до замены
   контейнера (временный файл `config.new.json`: формат Xray определяет по расширению, `config.json.new` он не читает), контейнер `--restart always --network host --user 0:0` с каталогом `/opt/dementia-xray` в `/etc/xray`, открытие TCP-порта, fail2ban, ожидание
   работающего контейнера и порта. Успех — маркер `---DEMENTIA_OK---`, затем `deployed_port = awg_port`.

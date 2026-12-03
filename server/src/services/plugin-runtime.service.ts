@@ -11,8 +11,8 @@ import { requireAuth } from '../middleware/auth.middleware.js';
 import { asyncHandler, HttpError, parseId, readBodyLimited } from '../utils/http.js';
 import { shellQuote } from '../utils/net.js';
 import { encryptSecret, decryptSecret } from './secrets.service.js';
-import { SshService } from './ssh.service.js';
-import { ProvisionService, runExclusive } from './provision.service.js';
+import { SshService, type SshCredentials } from './ssh.service.js';
+import { runExclusive } from './provision-queue.js';
 import { EventService } from './event.service.js';
 import { LiveService } from './live.service.js';
 import { MigrationService } from './migration.service.js';
@@ -40,6 +40,18 @@ export interface SubscriptionFormatterOutput {
 
 export type SubscriptionFormatterFn = (input: SubscriptionFormatterInput) => SubscriptionFormatterOutput;
 
+/**
+ * Protocol Provider SDK v3: провайдер VPN-протокола, который поставляет внешний runtime-плагин.
+ * Ядро использует его для делегирования установки протокола и операций с особыми параметрами
+ * (например, подбор сайтов маскировки Reality у VLESS).
+ */
+export interface ProtocolProvider {
+  getDeployScript: () => string;
+  getDefaultRealityTargets?: () => unknown[];
+  testRealityTarget?: (domain: string, port?: number) => Promise<unknown>;
+  pickRealityTargets?: (opts?: Record<string, unknown>) => Promise<unknown>;
+}
+
 const MAX_BUNDLE_BYTES = 2 * 1024 * 1024;
 const FETCH_TIMEOUT_MS = 20_000;
 const SHA256_RE = /^[0-9a-f]{64}$/i;
@@ -64,7 +76,7 @@ export interface PluginServerContext {
     executeCommand: typeof SshService.executeCommand;
     sudo: typeof SshService.sudo;
     shellQuote: typeof shellQuote;
-    getCredentials: typeof ProvisionService.getCredentials;
+    getCredentials: (server: Pick<ServerRow, 'id' | 'host' | 'ssh_port' | 'ssh_user' | 'ssh_password' | 'ssh_key' | 'host_key'>) => SshCredentials;
     runExclusive: typeof runExclusive;
   };
   events: {
@@ -94,6 +106,8 @@ export interface PluginServerContext {
   registerUninstallBlocker: (handler: () => { serverId: number; name: string }[]) => void;
   /** Короткие бейджи сервисов плагина для карточки и диалога удаления ноды */
   registerNodeBadges: (handler: (server: ServerRow) => string[]) => void;
+  /** Protocol Provider SDK v3: зарегистрировать реализацию VPN-протокола (например, vless) */
+  registerProtocolProvider: (protocol: string, provider: ProtocolProvider) => void;
 }
 
 interface LoadedPluginModule {
@@ -115,10 +129,21 @@ interface LoadedPluginState {
   reservedPorts: ReservedPortsHandler[];
   uninstallBlockers: UninstallBlockerHandler[];
   nodeBadges: NodeBadgesHandler[];
+  protocolProviders: Map<string, ProtocolProvider>;
   dispose?: () => void | Promise<void>;
 }
 
 const loaded = new Map<string, LoadedPluginState>();
+/** Реестр для изолированных unit-тестов ядра; в работе панели провайдеры приходят из загруженных бандлов */
+const testProtocolProviders = new Map<string, ProtocolProvider>();
+
+function normalizeProtocolName(protocol: string): string {
+  return typeof protocol === 'string' ? protocol.trim().toLowerCase() : '';
+}
+
+function validProtocolProvider(provider: ProtocolProvider | null): provider is ProtocolProvider {
+  return Boolean(provider && typeof provider.getDeployScript === 'function');
+}
 
 function safeSegment(value: string): string {
   return value.replace(/[^a-zA-Z0-9._-]/g, '_');
@@ -382,6 +407,8 @@ export class PluginRuntime {
     const reservedPorts: ReservedPortsHandler[] = [];
     const uninstallBlockers: UninstallBlockerHandler[] = [];
     const nodeBadges: NodeBadgesHandler[] = [];
+    const protocolProviders = new Map<string, ProtocolProvider>();
+    const { ProvisionService } = await import('./provision.service.js');
     const ctx: PluginServerContext = {
       pluginId,
       version,
@@ -430,6 +457,12 @@ export class PluginRuntime {
       registerNodeBadges: (handler) => {
         if (typeof handler === 'function') nodeBadges.push(handler);
       },
+      registerProtocolProvider: (protocol, provider) => {
+        const key = normalizeProtocolName(protocol);
+        if (/^[a-z0-9][a-z0-9._-]{0,31}$/.test(key) && validProtocolProvider(provider)) {
+          protocolProviders.set(key, provider);
+        }
+      },
       scheduleInterval(fn, ms) {
         const handle = setInterval(() => {
           if (MigrationService.isBackgroundPaused()) return;
@@ -450,6 +483,7 @@ export class PluginRuntime {
       reservedPorts,
       uninstallBlockers,
       nodeBadges,
+      protocolProviders,
       dispose: typeof dispose === 'function' ? dispose : undefined,
     });
   }
@@ -594,6 +628,31 @@ export class PluginRuntime {
 
   static hasLoadedServer(pluginId: string): boolean {
     return loaded.has(pluginId);
+  }
+
+  /** Protocol Provider SDK v3: провайдер протокола из загруженного runtime-плагина (или тестовый заменитель) */
+  static getProtocolProvider(protocol: string): ProtocolProvider | null {
+    const key = normalizeProtocolName(protocol);
+    if (!key) return null;
+    const testProvider = testProtocolProviders.get(key);
+    if (testProvider) return testProvider;
+    for (const state of loaded.values()) {
+      const provider = state.protocolProviders.get(key);
+      if (provider) return provider;
+    }
+    return null;
+  }
+
+  static hasProtocolProvider(protocol: string): boolean {
+    return this.getProtocolProvider(protocol) !== null;
+  }
+
+  /** Чистая регистрация провайдера в unit-тестах без сетевой загрузки бандла; null снимает заменитель */
+  static registerTestProtocolProvider(protocol: string, provider: ProtocolProvider | null): void {
+    const key = normalizeProtocolName(protocol);
+    if (!/^[a-z0-9][a-z0-9._-]{0,31}$/.test(key)) return;
+    if (validProtocolProvider(provider)) testProtocolProviders.set(key, provider);
+    else testProtocolProviders.delete(key);
   }
 
   static getSubscriptionFormatter(format: string): SubscriptionFormatterFn | null {

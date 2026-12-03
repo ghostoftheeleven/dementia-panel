@@ -92,6 +92,7 @@ describe.skipIf(!dockerNodeAvailable)('Нода VLESS на реальном Dock
     process.env.DEMENTIA_DATA_DIR = tmpDir;
     const dbModule = await import('../src/db/index.js');
     dbModule.initDatabase();
+    await (await import('./helpers/vless-runtime.js')).installOfficialVlessRuntime();
     const helpers = await import('./helpers/db.js');
     const vless = await import('../src/utils/vless-params.js');
     m = {
@@ -126,6 +127,7 @@ describe.skipIf(!dockerNodeAvailable)('Нода VLESS на реальном Dock
       }
     }
     try {
+      await (await import('./helpers/vless-runtime.js')).removeOfficialVlessRuntime();
       m?.db.close();
       fs.rmSync(tmpDir, { recursive: true, force: true });
     } catch {

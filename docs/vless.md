@@ -30,8 +30,8 @@ AmneziaWG быстрее на чистом UDP и остаётся проток�
 ## Добавление ноды
 
 В окне «Добавить сервер» выберите **VLESS Reality**: порт по умолчанию 443 (должен быть свободен), подсети нет. Панель генерирует
-ключи и параметры Reality (`generateVlessParams`: сайт из списка `DEFAULT_REALITY_TARGETS` — без `www.microsoft.com`/`www.apple.com`, на которые Xray 26 предупреждает о блокировке, один shortId, flow `xtls-rprx-vision`,
-отпечаток `chrome`). Установка — `deploy-xray.sh` через stdin, см. [node-management.md](node-management.md#vless).
+ключи и параметры Reality (список сайтов маскировки поставляет внешний protocol provider плагина `vless-reality`; встроенный короткий список — только запасной, один shortId, flow `xtls-rprx-vision`,
+отпечаток `chrome`). Установка делегируется внешнему плагину `vless-reality` (`getDeployScript()` Protocol Provider SDK v3) и передаётся ноде через stdin, см. [node-management.md](node-management.md#vless).
 
 ## Параметры Reality
 
@@ -45,7 +45,7 @@ AmneziaWG быстрее на чистом UDP и остаётся проток�
 
 ### Подбор сайта маскировки с ноды
 
-В окне «Параметры Reality» доступна кнопка **«Подобрать»**: панель по SSH с ноды (`POST /api/servers/:id/reality-candidates`, очередь `runExclusive`) проверяет список сайтов-кандидатов (константа `DEFAULT_REALITY_TARGETS` плюс введённый домен).
+В окне «Параметры Reality» доступна кнопка **«Подобрать»**. Совместимый маршрут ядра `POST /api/servers/:id/reality-candidates` проверяет формат домена и делегирует проверку внешнему плагину `vless-reality` (`pickRealityTargets({ serverId, domain })`); без зарегистрированного protocol provider маршрут отвечает 409. Плагин выполняет проверку с ноды по SSH и возвращает `{ candidates: [...] }`.
 Проверка выполняется одним SSH-вызовом через `curl` с флагами TLS 1.3 и HTTP/2 (`--tlsv1.3 --tls-max 1.3 --http2 --proto '=https' --connect-timeout 3 --max-time 6 --output /dev/null --write-out '%{http_version}\t%{time_total}\t%{remote_ip}'`).
 Критерии подходящего сайта (`suitable: true`):
 - успешное завершение curl (код 0);
@@ -83,7 +83,7 @@ Xray 25+ (v2rayN/v2rayNG/Happ/Streisand свежих версий) или mihomo
   порта VLESS ноды), токен с Zone:Read + DNS:Edit (сохранённый токен панели подходит), email Let's Encrypt.
   Панель выпускает сертификат Let's Encrypt через DNS-01 (`SslService.obtainDns01Certificate`), создаёт A-запись имени на IPv4 ноды с
   `proxied: true` (имя должно быть свободно или указывать на этот же IP — чужие записи не перезаписываются) и переустанавливает
-  контейнер: deploy-xray.sh открывает второй порт в фаерволе (`XRAY_CDN_PORT`), порт проверяется на занятость до изменений.
+  контейнер: скрипт внешнего плагина `vless-reality` открывает второй порт в фаерволе (`XRAY_CDN_PORT`), порт проверяется на занятость до изменений.
   Если что-то не удалось — БД и DNS возвращаются как были.
 - **Сертификат в config.json.** PEM сертификата и ключа встраиваются в `tlsSettings.certificates` (`certificate`/`key` — массивы строк),
   поэтому конфиг по-прежнему целиком из БД и проверяется `run -test`. `cdn_key` хранится через `encryptSecret`, `cdn_cert`/`cdn_key`

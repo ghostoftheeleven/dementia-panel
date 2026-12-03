@@ -669,9 +669,18 @@ export class PluginService {
     const inst = db.prepare('SELECT * FROM installed_plugins WHERE id = ?').get(id) as InstalledPluginRow | undefined;
     if (!inst) throw new HttpError(404, 'Плагин не установлен');
 
-    // Плагин нельзя отключить, пока он используется нодами: сервисы на них остались бы без управления
+    // Плагин нельзя отключить, пока он используется нодами: сервисы на них остались бы без управления.
+    // Для старых builtin-манифестов остаётся прямая проверка протокола; runtime-плагины сообщают
+    // блокирующие ноды сами через PluginRuntime.registerUninstallBlocker.
     const namesOf = (rows: { name: string }[]) => rows.map((r) => `«${r.name}»`).join(', ');
-    if (id === 'amneziawg' || id === 'vless-reality') {
+    let installedKind: string | undefined;
+    try {
+      installedKind = (JSON.parse(inst.manifest_json) as { kind?: string }).kind;
+    } catch {
+      installedKind = undefined;
+    }
+    const legacyProtocolPlugin = (id === 'amneziawg' || id === 'vless-reality') && installedKind === 'builtin';
+    if (legacyProtocolPlugin) {
       const rows = id === 'amneziawg'
         ? db
           .prepare("SELECT name FROM servers WHERE (protocol IS NULL OR protocol = 'awg') AND status != 'uninstalled' AND remote_panel_id IS NULL ORDER BY id LIMIT 5")

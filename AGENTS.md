@@ -42,7 +42,6 @@ server/            Node.js 22.13+ / Express 5 / TypeScript, SQLite через no
   src/services/      бизнес-логика (SSH, провижининг, подписки, партнёры, HTTPS…)
   src/utils/         чистые функции (сети, параметры AWG, ключи Amnezia, HTTP-утилиты)
   src/scripts/deploy-awg.sh  скрипт развёртывания ноды (передаётся по SSH через stdin)
-  src/scripts/deploy-xray.sh   установка ноды VLESS (контейнер Xray dementia-xray, через stdin)
   src/scripts/deploy-bridge.sh  установка моста (iptables DNAT, без Docker; тоже через stdin)
   src/scripts/update-panel.sh  обновление панели из интерфейса (systemd-run → install.sh релиза, откат при сбое)
   src/scripts/update-panel.ps1  то же на Windows (запланированная задача DementiaPanelUpdate → install.ps1 релиза)
@@ -73,7 +72,7 @@ cd server && npx tsc --noEmit && npm test     # проверка типов и �
 cd client && npx tsc -b && npm run lint && npx vite build
 # разбор .ps1 без запуска (ошибки синтаксиса ломают CI job install-windows):
 powershell -NoProfile -Command "$e=$null;$t=$null;[System.Management.Automation.Language.Parser]::ParseFile('install.ps1',[ref]$t,[ref]$e);$e.Count"
-npx shellcheck -S error install.sh server/src/scripts/deploy-awg.sh server/src/scripts/deploy-xray.sh server/src/scripts/deploy-bridge.sh server/src/scripts/update-panel.sh server/test/docker/nodes.sh server/test/docker/entrypoint.sh
+npx shellcheck -S error install.sh server/src/scripts/deploy-awg.sh server/src/scripts/deploy-bridge.sh server/src/scripts/update-panel.sh server/test/docker/nodes.sh server/test/docker/entrypoint.sh
 server/test/docker/nodes.sh up                # реальные ноды в Docker для real-*.test.ts (без них эти тесты пропускаются)
 server/test/install/run.sh                    # install.sh целиком в чистом Ubuntu + перенос панели между двумя контейнерами + обновление с предыдущего релиза (Docker, ≈ 20 мин) — гонять при любой правке install.sh
 server/test/install/windows.ps1            # install.ps1/update-panel.ps1 целиком на Windows (CI job install-windows) — гонять при любой правке .ps1
@@ -293,7 +292,7 @@ CI на `main`. Подробно — [docs/releases.md](docs/releases.md).
     ключ: не отдаётся в API/гостю, только в ссылке, QR и подписке. Порт VLESS — `awg_port` (TCP), ключи Reality — `server_*_key`.
     Образ Xray — distroless без оболочки: в контейнере только `/usr/local/bin/xray …` без `sh -c`, контейнер с `--user 0:0`; конфиг
     без `geoip:`/`geosite:`, маршрутизация `IPIfNonMatch` (с `AsIs` блокировку частных сетей обходит домен на 127.0.0.1); новый конфиг
-    проверяется `xray run -test` до замены и перезапуска. `deploy-xray.sh` не трогает `amnezia-*` и `/opt/amnezia`, чужой `dementia-xray` без метки не удаляет.
+    проверяется `xray run -test` до замены и перезапуска. Установочный скрипт Xray и подбор SNI поставляет внешний runtime-плагин `vless-reality` через Protocol Provider SDK v3; без него установка/переустановка VLESS и `/reality-candidates` возвращают 409. Скрипт плагина не трогает `amnezia-*` и `/opt/amnezia`, чужой `dementia-xray` без метки не удаляется.
     VLESS-ноды не передаются партнёрам и не участвуют в проверке из стран и обновлении образов. `teardown` удаляет `dementia-xray`
     только при метке `/opt/dementia-xray/dementia.env`. Транспорт (`tcp`/`xhttp`) меняет только явное действие — «Сгенерировать новые» его
     сохраняет; с XHTTP flow пустой (`effectiveFlow`: Vision без VLESS Encryption работает только на RAW). Вход через CDN (`CdnService`) — второй inbound `vless-cdn` с сертификатом из БД прямо в config.json; `cdn_key` шифруется и не
@@ -330,7 +329,7 @@ CI на `main`. Подробно — [docs/releases.md](docs/releases.md).
     интегрируются через хуки Plugin SDK v2 (`registerReservedPorts`, `registerUninstallBlocker`, `registerNodeBadges`,
     `registerNodeTeardown`), а не через новые специальные ветки в ядре.
 
-55. **Плагины.** Манифест установленной версии закреплён в `installed_plugins.manifest_json` — операции на нодах не берут свежее описание из каталога. Runtime-бандлы проверяются по SHA-256 и хранятся в `plugin_bundles` (восстановление после переноса); `server.mjs` исполняется внутри процесса панели с правами root, `client.mjs` — в origin панели, поэтому runtime может поставлять только официальный репозиторий. `script_url` требует `script_sha256`; адреса — только https, кроме loopback. Гость видит `/api/plugins` без URL репозиториев. Удаление плагина запрещено, пока он используется нодами; для runtime-плагинов список таких нод даёт `registerUninstallBlocker`. Конфликты портов проверяются по общему реестру `getUsedPortsForServer`, включая резервы runtime-плагинов.
+55. **Плагины.** Манифест установленной версии закреплён в `installed_plugins.manifest_json` — операции на нодах не берут свежее описание из каталога. Runtime-бандлы проверяются по SHA-256 и хранятся в `plugin_bundles` (восстановление после переноса); Protocol Provider SDK v3 — единственный канал делегирования протокольной установки внешним плагинам; `server.mjs` исполняется внутри процесса панели с правами root, `client.mjs` — в origin панели, поэтому runtime может поставлять только официальный репозиторий. `script_url` требует `script_sha256`; адреса — только https, кроме loopback. Гость видит `/api/plugins` без URL репозиториев. Удаление плагина запрещено, пока он используется нодами; для runtime-плагинов список таких нод даёт `registerUninstallBlocker`. Конфликты портов проверяются по общему реестру `getUsedPortsForServer`, включая резервы runtime-плагинов.
 
 56. **Windows.** `install.ps1`/`update-panel.ps1` зеркалят контракты `install.sh`/`update-panel.sh` (`PANEL_UPDATE_REF`, аргументы update-panel, формат `status.json`, именование резервных копий БД): изменение поведения install.sh переносится в install.ps1 тем же коммитом. Файлы `.ps1` — UTF-8 **с BOM**, совместимы с Windows PowerShell 5.1 (без `??`, `&&`, тернарного оператора) и запускаются как файл, не через `iex`. Скачиваемые бинарники проверяются по SHA-256 (WinSW закреплён, MinGit — по digest GitHub, Node.js — по SHASUMS256). Каталог панели по ACL — только SYSTEM и Administrators.
 

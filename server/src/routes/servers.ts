@@ -19,9 +19,9 @@ import { ProbeService } from '../services/probe.service.js';
 import { EventService } from '../services/event.service.js';
 import { BridgeService } from '../services/bridge.service.js';
 import { ExtraPortsService, extraPortOwner, parseExtraPorts, validateExtraPorts } from '../services/extra-ports.service.js';
-import { RealityTargetsService, isValidDnsDomain } from '../services/reality-targets.service.js';
+import { pickVlessRealityTargets, generateVlessParamsWithProvider } from '../services/vless-protocol.service.js';
 import {
-  DEFAULT_VLESS_PORT, generateVlessParams, NODE_PROTOCOLS, NodeProtocol, nodeProtocol,
+  DEFAULT_VLESS_PORT, NODE_PROTOCOLS, NodeProtocol, nodeProtocol, isValidDnsDomain,
   validateVlessParams, vlessParamsFromRow, vlessParamsToColumns, XRAY_API_PORT, XRAY_CONF_PATH, XRAY_CONTAINER,
 } from '../utils/vless-params.js';
 
@@ -308,7 +308,7 @@ function insertServer(s: NewServer): number {
   const keyPair = AwgService.generateKeyPair();
   const psk = protocol === 'vless' ? null : AwgService.generatePresharedKey();
   const columns = protocol === 'vless'
-    ? { ...vlessParamsToColumns(generateVlessParams()), container_name: XRAY_CONTAINER, conf_path: XRAY_CONF_PATH }
+    ? { ...vlessParamsToColumns(generateVlessParamsWithProvider()), container_name: XRAY_CONTAINER, conf_path: XRAY_CONF_PATH }
     : paramsToColumns(AwgService.generateRandomParams());
   const result = db.prepare(`
     INSERT INTO servers (
@@ -442,7 +442,7 @@ serversRouter.put('/:id', asyncHandler(async (req, res) => {
     updates.protocol = protocol;
     if (protocol === 'vless') {
       const kp = AwgService.generateKeyPair();
-      const vp = generateVlessParams();
+      const vp = generateVlessParamsWithProvider();
       updates.server_public_key = kp.publicKey;
       updates.server_private_key = kp.privateKey;
       updates.preshared_key = null;
@@ -700,7 +700,10 @@ serversRouter.post('/:id/reality-candidates', asyncHandler(async (req, res) => {
     domain = raw;
   }
 
-  const result = await RealityTargetsService.checkCandidates(id, domain);
+  const result = await pickVlessRealityTargets(id, domain);
+  if (!result || typeof result !== 'object' || !Array.isArray((result as { candidates?: unknown }).candidates)) {
+    throw new HttpError(502, 'Плагин «VLESS Reality» вернул некорректный ответ подбора SNI');
+  }
   res.json(result);
 }));
 
@@ -715,7 +718,7 @@ serversRouter.post('/:id/randomize-params', asyncHandler(async (req, res) => {
   const currentVless = vlessParamsFromRow(server);
   const columns = nodeProtocol(server) === 'vless'
     ? vlessParamsToColumns({
-      ...generateVlessParams(),
+      ...generateVlessParamsWithProvider(),
       xray_transport: currentVless.xray_transport,
       xhttp_mode: currentVless.xhttp_mode,
     })

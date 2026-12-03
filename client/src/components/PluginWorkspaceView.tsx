@@ -277,8 +277,10 @@ const ExternalPluginMount: React.FC<{
   servers: Server[];
   readOnly: boolean;
   onOpenServer: (id: number) => void;
+  onInstallServer?: (server: Server) => void;
+  onEditParams?: (server: Server) => void;
   onChanged: () => void;
-}> = ({ plugin, servers, readOnly, onOpenServer, onChanged }) => {
+}> = ({ plugin, servers, readOnly, onOpenServer, onInstallServer, onEditParams, onChanged }) => {
   const hostRef = React.useRef<HTMLDivElement>(null);
   const { toast, confirm, alert } = useFeedback();
   const [error, setError] = useState<string | null>(null);
@@ -290,6 +292,8 @@ const ExternalPluginMount: React.FC<{
   const confirmRef = React.useRef(confirm);
   const alertRef = React.useRef(alert);
   const onOpenServerRef = React.useRef(onOpenServer);
+  const onInstallServerRef = React.useRef(onInstallServer);
+  const onEditParamsRef = React.useRef(onEditParams);
   const onChangedRef = React.useRef(onChanged);
   useEffect(() => {
     serversRef.current = servers;
@@ -297,6 +301,8 @@ const ExternalPluginMount: React.FC<{
     confirmRef.current = confirm;
     alertRef.current = alert;
     onOpenServerRef.current = onOpenServer;
+    onInstallServerRef.current = onInstallServer;
+    onEditParamsRef.current = onEditParams;
     onChangedRef.current = onChanged;
   });
 
@@ -329,6 +335,8 @@ const ExternalPluginMount: React.FC<{
           confirm: (...args: unknown[]) => (confirmRef.current as (...a: unknown[]) => unknown)(...args),
           alert: (...args: unknown[]) => (alertRef.current as (...a: unknown[]) => unknown)(...args),
           onOpenServer: (id: number) => onOpenServerRef.current(id),
+          onInstallServer: (server: Server) => onInstallServerRef.current?.(server),
+          onEditParams: (server: Server) => onEditParamsRef.current?.(server),
           onChanged: () => onChangedRef.current(),
         });
         if (typeof cleanup === 'function') unmount = cleanup;
@@ -400,21 +408,6 @@ export const PluginWorkspaceView: React.FC<PluginWorkspaceViewProps> = ({
   const vlessServers = servers.filter((s) => s.protocol === 'vless' && s.status !== 'uninstalled');
   const awgServers = servers.filter((s) => s.protocol !== 'vless' && s.status !== 'uninstalled');
   const uninstalledLocalServers = servers.filter((s) => s.remote_panel_id === null && s.status === 'uninstalled');
-
-  const handleInstallVlessOn = async (s: Server) => {
-    setBusyNodeId(s.id);
-    try {
-      const updated = s.protocol === 'vless'
-        ? s
-        : await api.updateServer(s.id, { protocol: 'vless', awg_port: 443 });
-      onChanged();
-      onInstallServer?.(updated);
-    } catch (err: any) {
-      toast(err.message, 'error');
-    } finally {
-      setBusyNodeId(null);
-    }
-  };
 
   // Нода добавлена как VLESS, но ещё не развёрнута: перед установкой/сканированием AWG протокол переключается в панели
   const switchToAwgIfVless = async (s: Server): Promise<Server> => {
@@ -525,12 +518,14 @@ export const PluginWorkspaceView: React.FC<PluginWorkspaceViewProps> = ({
 
       {/* Содержимое выбранной функции плагина */}
       <React.Suspense fallback={<div className="py-16 text-center text-xs text-faint">Загрузка раздела…</div>}>
-        {plugin.has_client_bundle ? (
+        {plugin.has_client_bundle && (plugin.id !== 'vless-reality' || currentSection === 'nodes') ? (
           <ExternalPluginMount
             plugin={plugin}
             servers={servers}
             readOnly={readOnly}
             onOpenServer={onOpenServer}
+            onInstallServer={onInstallServer}
+            onEditParams={onEditParams}
             onChanged={onChanged}
           />
         ) : currentSection === 'subscribers' ? (
@@ -645,78 +640,9 @@ export const PluginWorkspaceView: React.FC<PluginWorkspaceViewProps> = ({
             )}
           </div>
         ) : currentSection === 'nodes' && plugin.id === 'vless-reality' ? (
-          vlessServers.length === 0 && uninstalledLocalServers.length === 0 ? (
-            <div className="bg-card border border-line rounded-2xl p-8 text-center text-xs text-muted">
-              Нет доступных серверов. Добавьте сервер в разделе «Серверы», затем установите на него VLESS Reality здесь.
-            </div>
-          ) : (
-            <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4" role="list" aria-label="Ноды VLESS">
-              {vlessServers.map((s) => (
-                <div key={s.id} role="listitem" className="bg-card border border-line rounded-2xl p-4 space-y-3 text-xs">
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="min-w-0">
-                      <button type="button" data-guest-ok onClick={() => onOpenServer(s.id)} className="text-sm font-semibold text-ink hover:underline truncate block">
-                        {s.name}
-                      </button>
-                      <div className="text-xs font-mono text-faint mt-0.5 truncate">{s.host}:{s.awg_port}/tcp</div>
-                    </div>
-                    <ProtocolBadge protocol={s.protocol} />
-                  </div>
-                  <div className="text-xs text-muted space-y-1">
-                    {s.reality_sni && (
-                      <div className="truncate">
-                        SNI: <span className="font-mono text-ink">{s.reality_sni}</span>
-                      </div>
-                    )}
-                    {s.cdn_enabled && s.cdn_domain && (
-                      <div className="truncate">
-                        CDN: <span className="font-mono text-info">{s.cdn_domain}</span>
-                      </div>
-                    )}
-                  </div>
-                  <div className="pt-2 border-t border-line/70 flex items-center justify-between text-xs">
-                    <span className="text-faint font-mono">{s.active_client_count || 0} активн.</span>
-                    <div className="flex items-center gap-2">
-                      {!readOnly && onEditParams && (
-                        <button type="button" onClick={() => onEditParams(s)} className="text-muted hover:text-ink transition">
-                          Параметры
-                        </button>
-                      )}
-                      <button type="button" data-guest-ok onClick={() => onOpenServer(s.id)} className="inline-flex items-center gap-1 text-muted hover:text-ink transition">
-                        <span>Открыть</span>
-                        <ArrowRight className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
-                  </div>
-                </div>
-              ))}
-
-              {!readOnly && uninstalledLocalServers.map((s) => (
-                <div key={s.id} role="listitem" className="bg-card border border-line border-dashed rounded-2xl p-4 space-y-3 text-xs">
-                  <div className="min-w-0">
-                    <div className="flex items-center justify-between gap-2">
-                      <button type="button" data-guest-ok onClick={() => onOpenServer(s.id)} className="text-sm font-semibold text-ink hover:underline truncate">
-                        {s.name}
-                      </button>
-                      <span className="px-2 py-0.5 rounded-full bg-soft text-faint shrink-0">Без протокола</span>
-                    </div>
-                    <div className="font-mono text-faint mt-0.5 truncate">{s.host}</div>
-                  </div>
-                  <div className="pt-2 border-t border-line/70">
-                    <button
-                      type="button"
-                      disabled={busyNodeId === s.id}
-                      onClick={() => void handleInstallVlessOn(s)}
-                      className="inline-flex items-center gap-1 bg-brand text-on-accent font-semibold px-3 py-1.5 rounded-lg btn-press disabled:opacity-50"
-                    >
-                      <Play className="w-3 h-3 fill-current" />
-                      <span>{busyNodeId === s.id ? 'Подготовка…' : 'Установить VLESS Reality'}</span>
-                    </button>
-                  </div>
-                </div>
-              ))}
-            </div>
-          )
+          <div className="bg-card border border-line rounded-2xl p-8 text-center text-xs text-muted">
+            Клиентский модуль плагина VLESS Reality не загружен. Обновите или переустановите плагин в каталоге плагинов.
+          </div>
         ) : plugin.kind === 'docker-service' ? (
           <DockerPluginInstances plugin={plugin} servers={servers} readOnly={readOnly} onOpenServer={onOpenServer} />
         ) : (

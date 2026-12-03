@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import net from 'node:net';
 
 /**
  * Протокол ноды. `awg` — AmneziaWG (исходный), `vless` — VLESS + Reality (Xray-core) по TCP.
@@ -73,6 +74,19 @@ export interface VlessParams {
 }
 
 const HOSTNAME_RE = /^(?=.{1,253}$)(?!-)[a-z0-9-]{1,63}(?<!-)(\.(?!-)[a-z0-9-]{1,63}(?<!-))+$/i;
+
+/**
+ * Строгая валидация доменного имени для Reality SNI:
+ * не URL, не IP, без порта, схемы, путей и специальных символов.
+ */
+export function isValidDnsDomain(val: unknown): val is string {
+  if (typeof val !== 'string') return false;
+  const s = val.trim().toLowerCase();
+  if (!s || s.length > 253) return false;
+  if (net.isIP(s)) return false;
+  if (s.includes('/') || s.includes(':') || s.includes('?') || s.includes('#') || s.includes('@')) return false;
+  return HOSTNAME_RE.test(s);
+}
 const SHORT_ID_RE = /^([0-9a-f]{2}){0,8}$/;
 /** Путь XHTTP: только безопасные для URL и config.json символы (значение попадает в ссылки и YAML) */
 export const XHTTP_PATH_RE = /^\/[A-Za-z0-9._~\/-]{0,63}$/;
@@ -85,8 +99,9 @@ export function generateShortId(bytes = 8): string {
   return crypto.randomBytes(bytes).toString('hex');
 }
 
-export function generateVlessParams(): VlessParams {
-  const sni = DEFAULT_REALITY_TARGETS[crypto.randomInt(DEFAULT_REALITY_TARGETS.length)];
+export function generateVlessParams(targets: readonly string[] = DEFAULT_REALITY_TARGETS): VlessParams {
+  const list = targets.length > 0 ? targets : DEFAULT_REALITY_TARGETS;
+  const sni = list[crypto.randomInt(list.length)];
   return {
     reality_sni: sni,
     reality_dest: `${sni}:443`,

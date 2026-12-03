@@ -149,10 +149,17 @@ export const OFFICIAL_CATALOG: PluginCatalogDocument = {
         'Развёртывание контейнеров Xray (VLESS + Reality) по SSH: подбор сайтов маскировки SNI, генерация ключей и shortId, транспорт TCP и XHTTP, опциональный вход через Cloudflare CDN, выдача в общих подписках и клиентах.',
       author: 'Dementia Team',
       category: 'vpn',
-      version: '1.0.0',
-      kind: 'builtin',
+      version: '2.0.0',
+      kind: 'runtime',
       provides: ['vpn', 'subscribers', 'subscription', 'bridges', 'partners'],
       changelog: [
+        {
+          version: '2.0.0',
+          date: '2026-12-03',
+          changes: [
+            'VLESS Reality полностью перенесён во внешний runtime-плагин: установка Xray, подбор сайтов маскировки SNI, блокировка удаления и экран нод поставляются бандлами server.mjs и client.mjs.',
+          ],
+        },
         {
           version: '1.0.0',
           date: '2026-12-01',

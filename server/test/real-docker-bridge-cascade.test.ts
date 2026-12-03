@@ -118,6 +118,7 @@ describe.skipIf(!available)('XHTTP Reality на двух реальных SSH-х
     process.env.DEMENTIA_DATA_DIR = tmpDir;
     const { db, initDatabase } = await import('../src/db/index.js');
     initDatabase();
+    await (await import('./helpers/vless-runtime.js')).installOfficialVlessRuntime();
     const { SshService } = await import('../src/services/ssh.service.js');
     const { ProvisionService } = await import('../src/services/provision.service.js');
     const { BridgeService } = await import('../src/services/bridge.service.js');
@@ -169,6 +170,7 @@ describe.skipIf(!available)('XHTTP Reality на двух реальных SSH-х
       if (awgId) await m.ProvisionService.teardown(awgId).catch(() => {});
       if (vlessId) await m.ProvisionService.teardown(vlessId).catch(() => {});
       vi.restoreAllMocks();
+      await (await import('./helpers/vless-runtime.js')).removeOfficialVlessRuntime();
       m.db.close();
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }

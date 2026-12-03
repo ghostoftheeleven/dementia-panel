@@ -38,6 +38,7 @@ npx vitest run --coverage --coverage.provider=v8 --coverage.include='src/**'
 | `auth.test.ts`, `admin-auth-settings.test.ts`, `login-lockout.test.ts`, `auth-login-limits.test.ts` | Вход, сессии, смена пароля, блокировки, настройки панели и подписки |
 | `admin-servers.test.ts` | Админ-API серверов и клиентов: валидация, отсутствие секретов, удаление, конфиги/QR, импорт ключей Amnezia |
 | `rustdesk.test.ts` | Универсальные хуки runtime-плагина на примере контракта RustDesk: резервированные порты, бейджи ноды, блокировка удаления плагина и teardown ноды |
+| `helpers/vless-runtime.ts` | Docker-e2e загружает настоящий `server.mjs` официального `vless-reality`; unit-тесты ядра используют `PluginRuntime.registerTestProtocolProvider` |
 | `provision-service.test.ts` | `ProvisionService` с подменой SSH: синхронизация, применение, установка, опрос, TOFU, разбор вывода сканирования, подключение установленного AWG |
 | `federation-owner.test.ts`, `api-federation.test.ts`, `federation.test.ts` | Сторона владельца нод: изоляция партнёров, лимиты, приостановка, журнал, ограничения частоты |
 | `admin-remote-security.test.ts` | Подключение панелей партнёров (сторона получателя), раздел «Безопасность» |
