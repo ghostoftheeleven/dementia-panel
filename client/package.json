@@ -24,7 +24,7 @@
     "world-atlas": "^2.0.2"
   },
   "devDependencies": {
-    "@tailwindcss/postcss": "^4.3.3",
+    "@tailwindcss/postcss": "^4.3.5",
     "@testing-library/jest-dom": "^7.0.1",
     "@testing-library/react": "^16.3.3",
     "@types/d3-geo": "^3.1.1",
@@ -41,7 +41,7 @@
     "postcss": "^8.5.32",
     "tailwindcss": "^4.3.5",
     "typescript": "~7.0.2",
-    "vite": "^8.3.4",
+    "vite": "^8.3.7",
     "vitest": "^5.1.0"
   }
 }
