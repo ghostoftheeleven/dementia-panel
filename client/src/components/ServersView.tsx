@@ -3,7 +3,6 @@ import { Building2, Globe2, Map as MapIcon, LayoutGrid, ArrowRight, ArrowLeft } 
 import type { Bridge, CatalogPluginItem, Client, Server, Subscriber } from '../types';
 import { nodeKey, type Selection } from '../topology/model';
 import { TopologyMap } from './TopologyMap';
-import { ProtocolBadge } from './ProtocolBadge';
 import { NodeDetails } from './NodeDetails';
 import { NodeResources } from './NodeResources';
 import { NetworkOverview } from './NetworkOverview';
@@ -11,9 +10,6 @@ import { BridgeInspector, CountryInspector } from './TopologyInspectors';
 import { ProbesCard } from './ProbesCard';
 import { ProbeBadges } from './ProbeBadges';
 import { NodeCountry } from './NodeCountry';
-import { NodeExtraPorts } from './NodeExtraPorts';
-import { NodePlugins } from './NodePlugins';
-import { PluginServerSlots } from './PluginServerSlots';
 
 const TopologyGlobe = lazy(() => import('./TopologyGlobe').then(({ TopologyGlobe }) => ({ default: TopologyGlobe })));
 // Город тянет Three.js — грузится отдельным чанком, только когда выбран этот вид
@@ -173,8 +169,7 @@ export const ServersView: React.FC<ServersViewProps> = (props) => {
   // ===== Отдельная страница выбранного сервера =====
   if (activeServer) {
     const hasLocalResources = activeServer.remote_panel_id === null;
-    const hasPlugin = (id: string) => props.installedPlugins === undefined || props.installedPlugins.includes(id);
-    const showAwgTools = hasPlugin('amneziawg') || (activeServer.protocol === 'awg' && activeServer.status !== 'uninstalled');
+    const activeBadges = activeServer.plugin_badges ?? [];
     return (
       <div className="space-y-4">
         {mobileSubtabs}
@@ -192,15 +187,13 @@ export const ServersView: React.FC<ServersViewProps> = (props) => {
         </div>
 
         <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start">
-          {/* Левая колонка: управление нодой, параметры протокола и ресурсы */}
-          <div className="xl:col-span-7 space-y-4">
+          {/* Левая колонка: управление сервером и статистика ресурсов */}
+          <div className="xl:col-span-8 space-y-4">
             <div className="bg-card border border-line rounded-2xl p-4 sm:p-5">
               <NodeDetails
                 key={activeServer.id}
                 server={activeServer}
                 showResources={false}
-                onInstallServer={props.onInstallServer}
-                onEditParams={props.onEditParams}
                 onServerDeleted={(id) => {
                   onSelectServer(null);
                   props.onServerDeleted(id);
@@ -217,22 +210,28 @@ export const ServersView: React.FC<ServersViewProps> = (props) => {
             )}
           </div>
 
-          {/* Правая колонка: страна, запасные порты, слоты runtime-плагинов и Docker-плагины */}
-          <div className="xl:col-span-5 space-y-4">
+          {/* Правая колонка: расположение и сводка установленных сервисов */}
+          <div className="xl:col-span-4 space-y-4">
             <div className="bg-card border border-line rounded-2xl p-4 sm:p-5 space-y-3">
-              <h3 className="text-xs font-medium text-muted">Дополнительные сервисы и расположение</h3>
+              <h3 className="text-xs font-medium text-muted">Расположение и сервисы</h3>
               <NodeCountry key={`country-${activeServer.id}`} server={activeServer} readOnly={props.readOnly} onChanged={props.onServerChanged} />
-              {showAwgTools && (
-                <NodeExtraPorts key={`ports-${activeServer.id}`} server={activeServer} readOnly={props.readOnly} onChanged={props.onServerChanged} />
-              )}
-              <PluginServerSlots
-                key={`slots-${activeServer.id}`}
-                plugins={props.catalogPlugins ?? []}
-                server={activeServer}
-                readOnly={props.readOnly}
-                onChanged={props.onServerChanged}
-              />
-              <NodePlugins key={`plugins-${activeServer.id}`} server={activeServer} readOnly={props.readOnly} />
+              <div className="pt-2 border-t border-line/70 space-y-2 text-xs">
+                <div className="text-muted">Установленные сервисы</div>
+                {activeBadges.length > 0 ? (
+                  <div className="flex flex-wrap gap-1.5">
+                    {activeBadges.map((badge) => (
+                      <span key={badge} className="px-2.5 py-1 rounded-full bg-soft border border-line text-ink font-medium">
+                        {badge}
+                      </span>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="text-faint">На этом сервере сервисы плагинов пока не развёрнуты.</p>
+                )}
+                <p className="text-faint">
+                  Установка и настройка сервисов выполняется в разделах соответствующих плагинов в боковом меню.
+                </p>
+              </div>
             </div>
           </div>
         </div>
@@ -370,7 +369,11 @@ export const ServersView: React.FC<ServersViewProps> = (props) => {
                   </div>
                   <div className="text-xs font-mono text-faint mt-0.5 pl-4 truncate">{s.host}</div>
                 </div>
-                <ProtocolBadge protocol={s.protocol} />
+                {s.plugin_badges && s.plugin_badges.length > 0 && (
+                  <span className="shrink-0 max-w-36 truncate rounded-full bg-soft border border-line px-2 py-0.5 text-xs text-muted">
+                    {s.plugin_badges[0]}{s.plugin_badges.length > 1 ? ` +${s.plugin_badges.length - 1}` : ''}
+                  </span>
+                )}
               </div>
 
               {s.remote_panel_id === null ? (
@@ -394,9 +397,7 @@ export const ServersView: React.FC<ServersViewProps> = (props) => {
                   {s.probes && s.probes.length > 0 ? (
                     <ProbeBadges probes={s.probes} showRtt />
                   ) : (
-                    <span className="text-faint font-mono">
-                      {s.protocol === 'vless' ? `${s.awg_port}/tcp` : `${s.awg_port}/udp`}
-                    </span>
+                    <span className="text-faint font-mono">SSH :{s.ssh_port}</span>
                   )}
                 </div>
                 <span className="inline-flex items-center gap-1 text-muted group-hover:text-ink transition shrink-0">

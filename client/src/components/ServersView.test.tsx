@@ -88,21 +88,22 @@ describe('ServersView', () => {
     expect(onSelectServer).toHaveBeenCalledWith(2);
   });
 
-  it('страница выбранного сервера показывает детали, доп. сервисы и меню действий без списка пользователей', () => {
+  it('страница выбранного сервера показывает только функционал ядра (SSH, настройки, ресурсы, расположение) без настроек плагинов', () => {
     window.localStorage.clear();
     const { onSelectServer } = setup([server(1), server(2, { status: 'offline', last_error: 'timeout' })], 2);
 
     expect(screen.getByRole('heading', { name: 'node-2' })).toBeInTheDocument();
     expect(screen.getByText(/Последняя ошибка: timeout/)).toBeInTheDocument();
-    expect(screen.getByText('Дополнительные сервисы и расположение')).toBeInTheDocument();
-    // Списка клиентов/пользователей на странице сервера нет
+    expect(screen.getByText('Расположение и сервисы')).toBeInTheDocument();
+    // Списка клиентов/пользователей и настроек плагинов (AWG/VLESS/запасных портов) на странице сервера нет
     expect(screen.queryByPlaceholderText(/Поиск клиента/i)).toBeNull();
+    expect(screen.queryByText('Параметры AmneziaWG')).toBeNull();
+    expect(screen.queryByText('Запасные порты')).toBeNull();
 
-    // Второстепенные действия доступны в компактном меню
-    fireEvent.click(screen.getByRole('button', { name: 'Дополнительные действия' }));
-    expect(screen.getByRole('menuitem', { name: 'Настройки сервера' })).toBeInTheDocument();
-    expect(screen.getByRole('menuitem', { name: 'Тест SSH' })).toBeInTheDocument();
-    expect(screen.getByRole('menuitem', { name: 'Удалить сервер' })).toBeInTheDocument();
+    // Базовые действия ядра доступны прямо на странице сервера
+    expect(screen.getByRole('button', { name: 'Настройки сервера' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Тест SSH' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Удалить сервер' })).toBeInTheDocument();
 
     // Мобильные чипы подвкладок и кнопка возврата к обзору переключают сервер
     const tabs = screen.getByRole('tablist', { name: 'Переключение серверов' });
@@ -230,18 +231,15 @@ describe('VLESS Reality', () => {
     await waitFor(() => expect(onServerAdded).toHaveBeenCalledWith(node));
   });
 
-  it('показывает Reality и TCP на странице ноды, скрывает действия AmneziaWG', () => {
+  it('не показывает настройки VLESS Reality и AmneziaWG на странице сервера (они в меню плагинов)', () => {
     window.localStorage.clear();
-    const { onEditParams } = setup([node], node.id);
-    expect(screen.getByText('VLESS', { exact: true })).toBeInTheDocument();
-    expect(screen.getByText('443/tcp')).toBeInTheDocument();
-    expect(screen.getByText('www.microsoft.com')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Установить VLESS Reality' })).toBeInTheDocument();
-    for (const name of [/Перейти на/, /Сканировать/, /Параметры AWG/]) {
+    setup([node], node.id);
+    expect(screen.getByRole('heading', { name: 'node-1' })).toBeInTheDocument();
+    expect(screen.queryByText('VLESS', { exact: true })).not.toBeInTheDocument();
+    expect(screen.queryByText('www.microsoft.com')).not.toBeInTheDocument();
+    for (const name of [/Установить VLESS/, /Установить AmneziaWG/, /Параметры Reality/, /Параметры AWG/, /Синхронизация/, /Сканировать/]) {
       expect(screen.queryByRole('button', { name })).not.toBeInTheDocument();
     }
-    fireEvent.click(screen.getByRole('button', { name: 'Параметры Reality' }));
-    expect(onEditParams).toHaveBeenCalledWith(node);
   });
 
   it('подставляет сгенерированные параметры и сохраняет shortId массивом', async () => {
