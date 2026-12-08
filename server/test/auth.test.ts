@@ -34,6 +34,13 @@ describe('AuthService', () => {
     expect(AuthService.login('testadmin', 'wrongpass')).toBeNull();
   });
 
+  it('resetAdmin отклоняет логин вне USERNAME_PATTERN до записи в БД', () => {
+    const before = (db.prepare('SELECT COUNT(*) AS c FROM admins').get() as { c: number }).c;
+    expect(() => AuthService.resetAdmin('bad login', 'ValidPassword-1')).toThrow(/Логин администратора/);
+    expect((db.prepare('SELECT COUNT(*) AS c FROM admins').get() as { c: number }).c).toBe(before);
+    expect(db.prepare('SELECT 1 FROM admins WHERE username = ?').get('bad login')).toBeUndefined();
+  });
+
   it('смена пароля инвалидирует старые сессии и выдаёт новый токен', () => {
     AuthService.resetAdmin('admin_change', 'OldPass1234!');
     const firstLogin = AuthService.login('admin_change', 'OldPass1234!');

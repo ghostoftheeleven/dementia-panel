@@ -1,3 +1,12 @@
+import { readBodyLimited } from '../utils/http.js';
+
+/** Верхний предел скачиваемой из облака копии: ответ хранилища — внешние данные и не должен заполнить память панели */
+export const MAX_BACKUP_DOWNLOAD_BYTES = 1024 * 1024 * 1024;
+
+export function readBackupBody(response: Response, maxBytes = MAX_BACKUP_DOWNLOAD_BYTES): Promise<Buffer> {
+  return readBodyLimited(response, maxBytes, 'Архив резервной копии');
+}
+
 export interface RemoteBackup {
   id: string;
   name: string;
@@ -22,7 +31,7 @@ const segment = (value: string) => encodeURIComponent(value);
 
 export interface YandexSettings { username: string; password: string }
 export class YandexDiskStorage implements BackupStorage {
-  constructor(private settings: YandexSettings) {}
+  constructor(private settings: YandexSettings, private maxDownloadBytes = MAX_BACKUP_DOWNLOAD_BYTES) {}
   private request(path: string, method: string, body?: Buffer): Promise<Response> {
     return fetch(`https://webdav.yandex.ru${path}`, {
       method,
@@ -53,7 +62,7 @@ export class YandexDiskStorage implements BackupStorage {
   async download(id: string): Promise<Buffer> {
     this.validateId(id);
     const response = await checked(await this.request(`/dementia-panel/${segment(id)}`, 'GET'), [200]);
-    return Buffer.from(await response.arrayBuffer());
+    return readBackupBody(response, this.maxDownloadBytes);
   }
   async delete(id: string): Promise<void> {
     this.validateId(id);
@@ -67,7 +76,7 @@ export class YandexDiskStorage implements BackupStorage {
 export interface GoogleSettings { client_id: string; client_secret: string; refresh_token: string; folder_id?: string }
 export class GoogleDriveStorage implements BackupStorage {
   private accessToken: { value: string; expires: number } | null = null;
-  constructor(private settings: GoogleSettings) {}
+  constructor(private settings: GoogleSettings, private maxDownloadBytes = MAX_BACKUP_DOWNLOAD_BYTES) {}
   private async token(): Promise<string> {
     if (this.accessToken && this.accessToken.expires > Date.now() + 60000) return this.accessToken.value;
     const response = await fetch('https://oauth2.googleapis.com/token', {
@@ -111,7 +120,7 @@ export class GoogleDriveStorage implements BackupStorage {
   async download(id: string): Promise<Buffer> {
     this.validateId(id);
     const response = await checked(await this.request(`https://www.googleapis.com/drive/v3/files/${id}?alt=media`), [200]);
-    return Buffer.from(await response.arrayBuffer());
+    return readBackupBody(response, this.maxDownloadBytes);
   }
   async delete(id: string): Promise<void> {
     this.validateId(id);

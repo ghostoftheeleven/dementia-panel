@@ -35,6 +35,7 @@ export const SubscriptionModal: React.FC<SubscriptionModalProps> = ({
 
   useEffect(() => {
     if (!subUrl) return;
+    let cancelled = false;
 
     QRCode.toDataURL(subUrl, {
       errorCorrectionLevel: 'M',
@@ -42,8 +43,13 @@ export const SubscriptionModal: React.FC<SubscriptionModalProps> = ({
       width: 300,
       color: { dark: '#000000', light: '#ffffff' },
     })
-      .then((image) => setQr({ url: subUrl, image }))
+      .then((image) => {
+        if (!cancelled) setQr({ url: subUrl, image });
+      })
       .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
   }, [subUrl]);
 
   if (!isOpen || !subscriber) return null;

@@ -51,7 +51,7 @@ function broadcast(): void {
   pendingScopes.clear();
   pendingFull = false;
 
-  for (const client of [...clients]) {
+  for (const client of Array.from(clients)) {
     if (client.ws.readyState !== WebSocket.OPEN) {
       clients.delete(client);
     } else if (!client.valid()) {
@@ -67,7 +67,7 @@ function startPinger(): void {
   if (pinger) return;
   // Обрыв без закрытия (спящий ноутбук, пропавший Wi-Fi) иначе держал бы сокет вечно
   pinger = setInterval(() => {
-    for (const client of [...clients]) {
+    for (const client of Array.from(clients)) {
       if (!client.alive) {
         client.ws.terminate();
         clients.delete(client);
@@ -121,7 +121,7 @@ export class LiveService {
 
   /** Сразу закрывает сокеты, чья сессия больше не действительна (выход, отзыв сессии, смена пароля или логина) */
   static dropInvalid(): void {
-    for (const client of [...clients]) {
+    for (const client of Array.from(clients)) {
       if (client.ws.readyState === WebSocket.OPEN && client.valid()) continue;
       if (client.ws.readyState === WebSocket.OPEN) client.ws.close(4401, 'session expired');
       clients.delete(client);
@@ -140,7 +140,7 @@ export class LiveService {
     }
     pendingScopes.clear();
     pendingFull = false;
-    for (const client of [...clients]) {
+    for (const client of Array.from(clients)) {
       if (client.ws.readyState === WebSocket.OPEN) {
         client.ws.close(1001, 'server shutting down');
       }

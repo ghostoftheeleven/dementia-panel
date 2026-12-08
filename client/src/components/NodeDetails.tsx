@@ -5,6 +5,7 @@ import {
   KeyRound,
   Pencil,
   AlertTriangle,
+  Copy,
 } from 'lucide-react';
 import type { Server } from '../types';
 import { api } from '../api';
@@ -12,6 +13,7 @@ import { ProbeBadges } from './ProbeBadges';
 import { NodeResources } from './NodeResources';
 import { useFeedback } from './ui/feedback-context';
 import { SERVER_INDICATOR_BADGE, SERVER_INDICATOR_LABEL, serverIndicator } from '../serverHealth';
+import { copyToClipboard } from '../utils';
 
 interface NodeDetailsProps {
   server: Server;
@@ -51,6 +53,15 @@ export const NodeDetails: React.FC<NodeDetailsProps> = ({
     } finally {
       setBusySsh(false);
     }
+  };
+
+  const canCopySsh = server.remote_panel_id === null && typeof server.ssh_user === 'string' && typeof server.ssh_port === 'number';
+  const handleCopySsh = async () => {
+    if (!canCopySsh) return;
+    const user = server.ssh_user || 'root';
+    const command = server.ssh_port === 22 ? `ssh ${user}@${server.host}` : `ssh -p ${server.ssh_port} ${user}@${server.host}`;
+    if (await copyToClipboard(command)) toast('Команда SSH скопирована', 'success');
+    else toast('Не удалось скопировать команду SSH', 'error');
   };
 
   const handleDelete = async () => {
@@ -107,7 +118,21 @@ export const NodeDetails: React.FC<NodeDetailsProps> = ({
               {SERVER_INDICATOR_LABEL[indicator]}
             </span>
           </div>
-          <div className="text-xs text-muted mt-0.5 font-mono break-all">{server.host}</div>
+          <div className="flex items-center gap-2 mt-0.5 min-w-0">
+            <div className="text-xs text-muted font-mono break-all min-w-0">{server.host}</div>
+            {canCopySsh && (
+              <button
+                type="button"
+                onClick={handleCopySsh}
+                aria-label="Скопировать команду SSH"
+                title="Скопировать команду SSH"
+                className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-paper hover:bg-soft border border-line text-xs text-muted hover:text-ink transition shrink-0"
+              >
+                <Copy className="w-3 h-3" />
+                <span>SSH</span>
+              </button>
+            )}
+          </div>
         </div>
       </div>
 

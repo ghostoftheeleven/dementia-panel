@@ -53,6 +53,7 @@ backupsRouter.get('/:id/download', asyncHandler(async (req, res) => {
   if (!file) throw new HttpError(404, 'Резервная копия не найдена');
   const data = await BackupService.download(file.id);
   res.setHeader('content-type', 'application/octet-stream');
+  res.setHeader('content-length', String(data.length));
   res.setHeader('content-disposition', contentDisposition('attachment', file.name));
   res.send(data);
 }));

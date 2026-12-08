@@ -143,6 +143,9 @@ export class AuthService {
   }
 
   static resetAdmin(username: string, password: string, options: { resetTotp?: boolean } = {}): void {
+    if (!USERNAME_PATTERN.test(username)) {
+      throw new Error('Логин администратора может содержать только латинские буквы, цифры и символы . _ @ - (1–64 символа)');
+    }
     const { hash, salt } = this.hashPassword(password);
     transaction(() => {
       const admin = db.prepare('SELECT id FROM admins ORDER BY id LIMIT 1').get() as { id: number } | undefined;

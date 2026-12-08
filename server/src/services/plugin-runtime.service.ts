@@ -621,7 +621,7 @@ export class PluginRuntime {
   }
 
   static async shutdown(): Promise<void> {
-    for (const id of [...loaded.keys()]) {
+    for (const id of Array.from(loaded.keys())) {
       await this.unloadPlugin(id);
     }
   }

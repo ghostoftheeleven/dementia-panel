@@ -89,7 +89,7 @@ export function isValidDnsDomain(val: unknown): val is string {
 }
 const SHORT_ID_RE = /^([0-9a-f]{2}){0,8}$/;
 /** Путь XHTTP: только безопасные для URL и config.json символы (значение попадает в ссылки и YAML) */
-export const XHTTP_PATH_RE = /^\/[A-Za-z0-9._~\/-]{0,63}$/;
+export const XHTTP_PATH_RE = /^\/[A-Za-z0-9._~/-]{0,63}$/;
 
 export function generateXhttpPath(): string {
   return `/${crypto.randomBytes(8).toString('hex')}`;

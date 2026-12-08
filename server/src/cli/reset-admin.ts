@@ -10,7 +10,7 @@
  * случайным и показывается один раз. Пароль, переданный через окружение, не выводится.
  */
 import { db, initDatabase } from '../db/index.js';
-import { AuthService, MIN_PASSWORD_LENGTH } from '../services/auth.service.js';
+import { AuthService, MIN_PASSWORD_LENGTH, USERNAME_PATTERN } from '../services/auth.service.js';
 
 const providedPassword = process.env.PANEL_PASSWORD || '';
 
@@ -22,6 +22,10 @@ if (providedPassword && providedPassword.length < MIN_PASSWORD_LENGTH) {
 initDatabase();
 const existing = db.prepare('SELECT username FROM admins ORDER BY id LIMIT 1').get() as { username: string } | undefined;
 const username = process.env.PANEL_USER || existing?.username || AuthService.randomLogin();
+if (!USERNAME_PATTERN.test(username)) {
+  console.error('Логин администратора может содержать только латинские буквы, цифры и символы . _ @ - (1–64 символа)');
+  process.exit(1);
+}
 const password = providedPassword || AuthService.randomPassword();
 // PANEL_RESET_2FA=1 — ещё и отключить двухфакторную аутентификацию (потерян аутентификатор и коды восстановления)
 const resetTotp = process.env.PANEL_RESET_2FA === '1' || process.argv.includes('--reset-2fa');

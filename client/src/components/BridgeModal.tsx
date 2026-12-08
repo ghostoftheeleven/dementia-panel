@@ -185,15 +185,17 @@ export const BridgeModal: React.FC<BridgeModalProps> = ({ isOpen, bridge, server
                   {linkable.map((s) => {
                     const checked = serverIds.includes(s.id);
                     return (
-                      <div
+                      <button
                         key={s.id}
+                        type="button"
+                        aria-pressed={checked}
                         onClick={() => toggle(s.id)}
-                        className={`flex items-center gap-3 p-2.5 rounded-xl border border-line cursor-pointer select-none ${checked ? 'bg-soft text-ink' : 'bg-paper text-muted'}`}
+                        className={`flex w-full items-center gap-3 p-2.5 rounded-xl border border-line text-left transition focus:outline-none focus:border-brand ${checked ? 'bg-soft text-ink' : 'bg-paper text-muted hover:text-ink'}`}
                       >
                         {checked ? <CheckSquare className="w-4 h-4 text-ok" /> : <Square className="w-4 h-4 text-faint" />}
                         <span className="text-sm">{s.name}</span>
                         <span className="ml-auto text-xs font-mono text-faint">{s.host}</span>
-                      </div>
+                      </button>
                     );
                   })}
                 </div>

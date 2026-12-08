@@ -6,6 +6,7 @@ import { api } from '../api';
 import { useFeedback } from './ui/feedback-context';
 import { NodeUpdatesCard } from './NodeUpdatesCard';
 import { pluginApiFetch } from './plugin-runtime-client';
+import { copyToClipboard } from '../utils';
 
 
 const SubscribersList = React.lazy(() => import('./SubscribersList').then((m) => ({ default: m.SubscribersList })));
@@ -136,11 +137,9 @@ const DockerPluginInstances: React.FC<{
     }
   };
 
-  const copy = (value: string, label: string) => {
-    navigator.clipboard?.writeText(value).then(
-      () => toast(`Скопировано: ${label}`, 'success'),
-      () => toast('Не удалось скопировать', 'error'),
-    );
+  const copy = async (value: string, label: string) => {
+    if (await copyToClipboard(value)) toast(`Скопировано: ${label}`, 'success');
+    else toast('Не удалось скопировать', 'error');
   };
 
   return (

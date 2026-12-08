@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { AlertTriangle, ChevronLeft, ChevronRight, Info, RefreshCw, XCircle } from 'lucide-react';
+import { AlertTriangle, ChevronLeft, ChevronRight, Download, Info, RefreshCw, Search, XCircle } from 'lucide-react';
 import { api } from '../api';
 import type { EventLevel, EventsPage } from '../types';
 import { parseServerDate } from '../utils';
@@ -10,6 +10,7 @@ const colors = { info: 'text-info bg-info-soft', warning: 'text-warn bg-warn-sof
 
 export const EventsView: React.FC = () => {
   const [level, setLevel] = useState<EventLevel | ''>('');
+  const [query, setQuery] = useState('');
   const [offset, setOffset] = useState(0);
   const [page, setPage] = useState<EventsPage>({ items: [], total: 0 });
   const [loading, setLoading] = useState(true);
@@ -36,6 +37,27 @@ export const EventsView: React.FC = () => {
 
   useEffect(() => { void Promise.resolve().then(load); }, [load]);
 
+  const normalizedQuery = query.trim().toLowerCase();
+  const filteredEvents = page.items.filter((event) => {
+    if (!normalizedQuery) return true;
+    return [event.message, event.type, event.entity_kind ?? '']
+      .join(' ')
+      .toLowerCase()
+      .includes(normalizedQuery);
+  });
+
+  const exportJson = () => {
+    const blob = new Blob([JSON.stringify(filteredEvents, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `dementia-events-${new Date().toISOString().slice(0, 10)}.json`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(url);
+  };
+
   return (
     <section data-guest-ok className="bg-card border border-line rounded-2xl p-6 space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -43,14 +65,35 @@ export const EventsView: React.FC = () => {
           <h2 className="font-display text-xl font-bold text-ink">Журнал событий</h2>
           <p className="text-sm text-muted mt-1">Последние 5000 событий панели</p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <label className="relative">
+            <span className="sr-only">Поиск событий</span>
+            <Search className="w-4 h-4 text-faint absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <input
+              type="search"
+              aria-label="Поиск событий"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="Текст или категория"
+              className="w-48 sm:w-64 bg-paper border border-line rounded-xl pl-9 pr-3 py-2 text-xs text-ink placeholder-faint focus:outline-none focus:border-brand transition"
+            />
+          </label>
           <select aria-label="Уровень событий" value={level} onChange={(e) => { setLevel(e.target.value as EventLevel | ''); setOffset(0); }} className="bg-paper border border-line rounded-xl px-3 py-2 text-sm text-ink">
             <option value="">Все уровни</option>
             <option value="info">Информация</option>
             <option value="warning">Предупреждения</option>
             <option value="error">Ошибки</option>
           </select>
-          <button onClick={() => void load()} className="p-2 rounded-full bg-paper text-muted hover:text-ink" title="Обновить"><RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} /></button>
+          <button
+            type="button"
+            onClick={exportJson}
+            disabled={filteredEvents.length === 0}
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-paper hover:bg-soft border border-line text-xs text-muted hover:text-ink transition disabled:opacity-40"
+          >
+            <Download className="w-3.5 h-3.5" />
+            <span>Экспорт JSON</span>
+          </button>
+          <button type="button" onClick={() => void load()} className="p-2 rounded-full bg-paper text-muted hover:text-ink" title="Обновить"><RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} /></button>
         </div>
       </div>
 
@@ -65,7 +108,7 @@ export const EventsView: React.FC = () => {
       )}
 
       <div className="divide-y divide-line border-y border-line">
-        {page.items.map((event) => {
+        {filteredEvents.map((event) => {
           const Icon = icons[event.level];
           return (
             <div key={event.id} className="py-3 flex items-start gap-3">
@@ -82,7 +125,7 @@ export const EventsView: React.FC = () => {
             </div>
           );
         })}
-        {!loading && page.items.length === 0 && <div className="py-12 text-center text-sm text-muted">{error ? 'События не загрузились' : 'Событий пока нет'}</div>}
+        {!loading && filteredEvents.length === 0 && <div className="py-12 text-center text-sm text-muted">{error ? 'События не загрузились' : normalizedQuery ? 'По запросу ничего не найдено' : 'Событий пока нет'}</div>}
       </div>
 
       <div className="flex items-center justify-between text-sm text-muted">

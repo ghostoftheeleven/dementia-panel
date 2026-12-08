@@ -80,7 +80,7 @@ function errorMessage(err: unknown): string {
 export async function cfFetch<T = unknown>(token: string, url: string, init: RequestInit = {}): Promise<CloudflareResponse<T>> {
   const res = await fetch(`https://api.cloudflare.com/client/v4${url}`, {
     ...init,
-    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json', ...(init.headers || {}) },
+    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json', ...init.headers },
     signal: AbortSignal.timeout(20000),
   });
   return await res.json() as CloudflareResponse<T>;

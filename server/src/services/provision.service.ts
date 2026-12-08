@@ -606,7 +606,7 @@ export class ProvisionService {
         `ports=${shellQuote([port, cdnPort].filter(Boolean).join(' '))}`,
         `c=${shellQuote(XRAY_CONTAINER)}`,
         `marker=${shellQuote(`${XRAY_CONF_DIR}/dementia.env`)}`,
-        'if docker ps -a --format "{{.Names}}" 2>/dev/null | grep -Eq "^${c}\$"; then',
+        'if docker ps -a --format "{{.Names}}" 2>/dev/null | grep -Eq "^${c}$"; then',
         '  if [ ! -f "$marker" ]; then echo "FOREIGN_CONTAINER"; exit 0; fi',
         'fi',
         'listening=0',

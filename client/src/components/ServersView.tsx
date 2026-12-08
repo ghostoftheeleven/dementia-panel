@@ -1,5 +1,5 @@
 import React, { lazy, Suspense, useEffect, useRef, useState } from 'react';
-import { Building2, Globe2, Map as MapIcon, LayoutGrid, ArrowRight, ArrowLeft } from 'lucide-react';
+import { Building2, Globe2, Map as MapIcon, LayoutGrid, ArrowRight, ArrowLeft, Search } from 'lucide-react';
 import type { Bridge, CatalogPluginItem, Client, Server, Subscriber } from '../types';
 import { nodeKey, type Selection } from '../topology/model';
 import { TopologyMap } from './TopologyMap';
@@ -11,11 +11,13 @@ import { ProbesCard } from './ProbesCard';
 import { ProbeBadges } from './ProbeBadges';
 import { NodeCountry } from './NodeCountry';
 import { SERVER_INDICATOR_DOT, SERVER_INDICATOR_LABEL, serverIndicator, serverReachable } from '../serverHealth';
+import { countryName } from '../utils';
 
 const TopologyGlobe = lazy(() => import('./TopologyGlobe').then(({ TopologyGlobe }) => ({ default: TopologyGlobe })));
 // Город тянет Three.js — грузится отдельным чанком, только когда выбран этот вид
 const TopologyCity = lazy(() => import('./TopologyCity').then(({ TopologyCity }) => ({ default: TopologyCity })));
 type ViewMode = 'overview' | 'map' | 'globe' | 'city';
+type ServerStatusFilter = 'all' | 'ok' | 'attention' | 'bad';
 const VIEW_KEY = 'dementia.servers.view.v2';
 
 function readMode(): ViewMode {
@@ -101,6 +103,8 @@ export const ServersView: React.FC<ServersViewProps> = (props) => {
   const { servers, bridges, subscribers, selectedServerId, onSelectServer } = props;
   const [mode, setMode] = useState<ViewMode>(readMode);
   const [selection, setSelection] = useState<Selection | null>(null);
+  const [serverQuery, setServerQuery] = useState('');
+  const [statusFilter, setStatusFilter] = useState<ServerStatusFilter>('all');
   const inspectorRef = useRef<HTMLDivElement>(null);
 
   const changeMode = (next: ViewMode) => {
@@ -301,6 +305,31 @@ export const ServersView: React.FC<ServersViewProps> = (props) => {
     return pct > bestPct ? s : best;
   }, null);
 
+  const normalizedServerQuery = serverQuery.trim().toLowerCase();
+  const matchesServerQuery = (server: Server): boolean => {
+    if (!normalizedServerQuery) return true;
+    const countryText = server.country ? `${server.country} ${countryName(server.country)}`.toLowerCase() : '';
+    return [server.name, server.host, countryText].some((value) => value.toLowerCase().includes(normalizedServerQuery));
+  };
+  const attentionServer = (server: Server): boolean => ['warn', 'idle', 'installing'].includes(serverIndicator(server));
+  const queryMatchedServers = servers.filter(matchesServerQuery);
+  const statusCounts: Record<ServerStatusFilter, number> = {
+    all: queryMatchedServers.length,
+    ok: queryMatchedServers.filter((s) => serverIndicator(s) === 'ok').length,
+    attention: queryMatchedServers.filter(attentionServer).length,
+    bad: queryMatchedServers.filter((s) => serverIndicator(s) === 'bad').length,
+  };
+  const visibleServers = queryMatchedServers.filter((server) => {
+    if (statusFilter === 'all') return true;
+    if (statusFilter === 'ok') return serverIndicator(server) === 'ok';
+    if (statusFilter === 'bad') return serverIndicator(server) === 'bad';
+    return attentionServer(server);
+  });
+  const resetServerFilters = () => {
+    setServerQuery('');
+    setStatusFilter('all');
+  };
+
   if (mode === 'overview') {
     return (
       <div className="space-y-5">
@@ -309,6 +338,47 @@ export const ServersView: React.FC<ServersViewProps> = (props) => {
         <div className="flex items-center justify-between gap-3 flex-wrap">
           {toggle}
         </div>
+
+        {servers.length >= 2 && (
+          <div className="bg-card border border-line rounded-2xl p-3 flex flex-col lg:flex-row lg:items-center gap-3">
+            <label className="relative flex-1 min-w-0">
+              <span className="sr-only">Поиск серверов</span>
+              <Search className="w-4 h-4 text-faint absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="search"
+                value={serverQuery}
+                onChange={(e) => setServerQuery(e.target.value)}
+                placeholder="Имя, хост или страна"
+                className="w-full bg-paper border border-line rounded-lg pl-9 pr-3 py-2 text-xs text-ink placeholder-faint focus:outline-none focus:border-brand transition"
+              />
+            </label>
+            <div className="flex items-center gap-1.5 overflow-x-auto" role="group" aria-label="Фильтр серверов по статусу">
+              {([
+                ['all', 'Все'],
+                ['ok', 'В сети'],
+                ['attention', 'Внимание'],
+                ['bad', 'Нет связи'],
+              ] as const).map(([id, label]) => {
+                const active = statusFilter === id;
+                return (
+                  <button
+                    key={id}
+                    type="button"
+                    aria-label={label}
+                    aria-pressed={active}
+                    onClick={() => setStatusFilter(id)}
+                    className={`shrink-0 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs border transition ${
+                      active ? 'bg-soft-2 border-line text-ink font-medium' : 'bg-paper border-line text-muted hover:text-ink'
+                    }`}
+                  >
+                    <span>{label}</span>
+                    <span aria-hidden="true" className="font-mono tabular-nums text-faint">{statusCounts[id]}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
 
         {/* Компактная сводка */}
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
@@ -353,8 +423,9 @@ export const ServersView: React.FC<ServersViewProps> = (props) => {
         </div>
 
         {/* Карточки серверов */}
+        {visibleServers.length > 0 ? (
         <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4" role="list" aria-label="Список серверов">
-          {servers.map((s) => (
+          {visibleServers.map((s) => (
             <button
               key={s.id}
               type="button"
@@ -411,6 +482,19 @@ export const ServersView: React.FC<ServersViewProps> = (props) => {
             </button>
           ))}
         </div>
+        ) : servers.length > 0 ? (
+          <div className="bg-card border border-line rounded-2xl p-8 text-center space-y-3">
+            <p className="text-sm text-ink">Ничего не найдено</p>
+            <p className="text-xs text-muted">Измените поисковый запрос или выберите другой статус.</p>
+            <button
+              type="button"
+              onClick={resetServerFilters}
+              className="px-4 py-2 rounded-lg bg-soft hover:bg-soft-2 border border-line text-xs font-medium text-ink transition"
+            >
+              Сбросить фильтр
+            </button>
+          </div>
+        ) : null}
 
         <ProbesCard onChanged={props.onServerChanged} />
       </div>

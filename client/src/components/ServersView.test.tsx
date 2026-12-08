@@ -88,6 +88,33 @@ describe('ServersView', () => {
     expect(onSelectServer).toHaveBeenCalledWith(2);
   });
 
+  it('ищет серверы по имени, хосту и стране и фильтрует по статусу', () => {
+    window.localStorage.clear();
+    setup([
+      server(1, { name: 'de-frankfurt', host: '198.51.100.10', country: 'de' }),
+      server(2, { name: 'ru-moscow', host: '203.0.113.20', country: 'ru', status: 'offline' }),
+    ]);
+    const list = () => screen.getByRole('list', { name: 'Список серверов' });
+    expect(within(list()).getByText('de-frankfurt')).toBeInTheDocument();
+    expect(within(list()).getByText('ru-moscow')).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText('Поиск серверов'), { target: { value: 'германия' } });
+    expect(within(list()).getByText('de-frankfurt')).toBeInTheDocument();
+    expect(within(list()).queryByText('ru-moscow')).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Нет связи' }));
+    expect(screen.getByText('Ничего не найдено')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Сбросить фильтр' }));
+    expect(within(list()).getByText('ru-moscow')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Нет связи' }));
+    expect(within(list()).getByText('ru-moscow')).toBeInTheDocument();
+    expect(within(list()).queryByText('de-frankfurt')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'В сети' }));
+    expect(within(list()).getByText('de-frankfurt')).toBeInTheDocument();
+    expect(within(list()).queryByText('ru-moscow')).toBeNull();
+  });
+
   it('рисует зелёный без VPN, жёлтый при <10% свободного диска и красный при потере связи', () => {
     window.localStorage.clear();
     setup([

@@ -7,7 +7,7 @@ import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { db, initDatabase, setSetting } from '../src/db/index.js';
 import { PanelArchiveService } from '../src/services/panel-archive.service.js';
 import { BackupService } from '../src/services/backup.service.js';
-import { GoogleDriveStorage, YandexDiskStorage } from '../src/services/backup-storage.js';
+import { GoogleDriveStorage, YandexDiskStorage, readBackupBody } from '../src/services/backup-storage.js';
 import { openArchive, sealArchive } from '../src/utils/migration-archive.js';
 
 beforeAll(() => initDatabase());
@@ -38,6 +38,29 @@ describe('архив резервной копии', () => {
 });
 
 describe('облачные хранилища', () => {
+  it('ограничивает размер скачиваемой копии по Content-Length и по фактическому потоку', async () => {
+    await expect(readBackupBody(new Response('ok', { headers: { 'content-length': '101' } }), 100)).rejects.toThrow(/слишком большой/);
+
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new Uint8Array(60));
+        controller.enqueue(new Uint8Array(60));
+        controller.close();
+      },
+    });
+    await expect(readBackupBody(new Response(stream), 100)).rejects.toThrow(/слишком большой/);
+    await expect(readBackupBody(new Response(new Uint8Array(100)), 100)).resolves.toHaveLength(100);
+  });
+
+  it('скачивание из Яндекс Диска использует переопределяемый лимит размера', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(new Response('01234567890', { status: 200, headers: { 'content-length': '11' } }));
+    vi.stubGlobal('fetch', fetchMock);
+    const storage = new YandexDiskStorage({ username: 'user', password: 'app-password' }, 10);
+    await expect(storage.download('dementia-2026-01-01T00-00-00Z.dpm')).rejects.toThrow(/слишком большой/);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock.mock.calls[0][1].method).toBe('GET');
+  });
+
   it('Яндекс Диск использует WebDAV и Basic-авторизацию', async () => {
     const fetchMock = vi.fn()
       .mockResolvedValueOnce(new Response('', { status: 201 }))

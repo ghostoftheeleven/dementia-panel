@@ -92,6 +92,7 @@ function readStoredStatus(): StoredStatus {
     to: versionOrNull(raw.to),
     started_at: isoOrNull(raw.started_at),
     finished_at: isoOrNull(raw.finished_at),
+    // oxlint-disable-next-line no-control-regex
     message: typeof raw.message === 'string' ? raw.message.replace(/[\u0000-\u001f\u007f]/g, ' ').slice(0, 500) : null,
   };
   if (status.state === 'running') {
@@ -129,6 +130,7 @@ function readLogTail(): string {
     fs.readSync(fd, buffer, 0, length, size - length);
     const lines = buffer
       .toString('utf-8')
+      // oxlint-disable-next-line no-control-regex
       .replace(/\x1b\[[0-9;?]*[A-Za-z]/g, '')
       .replace(/\r(?!\n)/g, '\n')
       .trimEnd()
@@ -261,6 +263,7 @@ export class UpdateService {
       const psq = (value: string) => `'${value.replace(/'/g, "''")}'`;
       for (const arg of args) {
         // Значения встраиваются в текст команды PowerShell: кавычки и управляющие символы сломали бы экранирование
+        // oxlint-disable-next-line no-control-regex
         if (/["\u0000-\u001f\u007f]/.test(arg)) throw new Error('Недопустимые символы в параметрах обновления');
       }
       const ps = powershellExe();

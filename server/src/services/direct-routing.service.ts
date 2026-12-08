@@ -50,6 +50,7 @@ export function countryDomains(country: string): string[] {
 function normalizeDomain(raw: string): string {
   let value = raw.trim().toLowerCase().replace(/^\*?\./, '').replace(/\.$/, '');
   if (!value) return '';
+  // oxlint-disable-next-line no-control-regex
   if (/[^\x00-\x7f]/.test(value)) {
     try {
       value = new URL(`http://${value}`).hostname;

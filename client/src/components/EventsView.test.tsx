@@ -50,6 +50,39 @@ describe('EventsView', () => {
     expect(screen.getByText('событие-2')).toBeInTheDocument();
   });
 
+  it('ищет по тексту и категории, экспортирует отфильтрованные события в JSON', async () => {
+    api.getEvents.mockResolvedValue({
+      items: [
+        event(1, { type: 'backup.created', message: 'Резервная копия загружена' }),
+        event(2, { type: 'node.synced', message: 'Нода синхронизирована' }),
+      ],
+      total: 2,
+    });
+    const createObjectURL = vi.fn<(blob: Blob) => string>(() => 'blob:events');
+    const revokeObjectURL = vi.fn<(url: string) => void>();
+    Object.defineProperty(URL, 'createObjectURL', { configurable: true, writable: true, value: createObjectURL });
+    Object.defineProperty(URL, 'revokeObjectURL', { configurable: true, writable: true, value: revokeObjectURL });
+    const anchorClick = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+
+    render(<EventsView />);
+    expect(await screen.findByText('Резервная копия загружена')).toBeInTheDocument();
+    expect(screen.getByText('Нода синхронизирована')).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText('Поиск событий'), { target: { value: 'backup' } });
+    expect(screen.getByText('Резервная копия загружена')).toBeInTheDocument();
+    expect(screen.queryByText('Нода синхронизирована')).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Экспорт JSON' }));
+    expect(anchorClick).toHaveBeenCalledTimes(1);
+    expect(createObjectURL).toHaveBeenCalledTimes(1);
+    const blob = createObjectURL.mock.calls[0][0] as Blob;
+    const exported = JSON.parse(await blob.text()) as PanelEvent[];
+    expect(exported).toHaveLength(1);
+    expect(exported[0]).toMatchObject({ type: 'backup.created', message: 'Резервная копия загружена' });
+    expect(revokeObjectURL).toHaveBeenCalledWith('blob:events');
+    anchorClick.mockRestore();
+  });
+
   it('показывает ошибку загрузки и повторяет запрос по кнопке', async () => {
     api.getEvents.mockRejectedValueOnce(new Error('Ошибка загрузки событий (HTTP 500)'));
     render(<EventsView />);

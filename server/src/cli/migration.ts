@@ -44,6 +44,7 @@ function parseArgs(argv: string[]): { command: string; flags: Record<string, str
 /** Значение для скрипта: без управляющих символов, в одну строку */
 const out = (key: string, value: string | number | boolean | null | undefined) => {
   const text = value === null || value === undefined ? '' : String(value === true ? 1 : value === false ? 0 : value);
+  // oxlint-disable-next-line no-control-regex
   console.log(`@@${key}=${text.replace(/[\x00-\x1f\x7f]/g, ' ').trim()}`);
 };
 
