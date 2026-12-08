@@ -84,6 +84,9 @@ export interface ServerRow {
   fail_count: number;
   last_error: string | null;
   last_seen: string | null;
+  monitor_status: string;
+  monitor_fail_count: number;
+  monitor_error: string | null;
   remote_panel_id: number | null;
   remote_node_id: number | null;
   node_awg_go: string | null;

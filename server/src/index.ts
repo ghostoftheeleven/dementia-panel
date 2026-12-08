@@ -7,8 +7,6 @@ import type { TLSSocket } from 'node:tls';
 import express, { Request } from 'express';
 import { WebSocketServer, WebSocket } from 'ws';
 import { initDatabase, db } from './db/index.js';
-import type { ServerRow } from './db/types.js';
-import { ServerMetricsService } from './services/server-metrics.service.js';
 import { AuthService, type SessionUser } from './services/auth.service.js';
 import { requireAuth } from './middleware/auth.middleware.js';
 import { loginIpLimiter, loginUserLimiter, migrationCodeLimiter, reauthLimiter, subscriptionIpLimiter } from './middleware/rate-limit.js';
@@ -373,14 +371,7 @@ async function statsLoop() {
     const servers = db.prepare("SELECT id, name, status FROM servers WHERE status IN ('online', 'offline', 'error', 'uninstalled') AND remote_panel_id IS NULL").all() as { id: number; name: string; status: string }[];
     await mapLimit(servers, 5, async (s) => {
       if (shuttingDown) return;
-      if (s.status === 'uninstalled') {
-        const row = db.prepare('SELECT * FROM servers WHERE id = ?').get(s.id) as ServerRow | undefined;
-        if (row && !row.remote_panel_id) {
-          await ServerMetricsService.collect(row.id, row.name, ProvisionService.getCredentials(row));
-        }
-      } else {
-        await ProvisionService.fetchServerStats(s.id);
-      }
+      await ProvisionService.fetchServerStats(s.id);
       LiveService.notify('servers');
     });
     if (shuttingDown) return;

@@ -20,6 +20,7 @@ import { PanelVersion } from './PanelVersion';
 import { BrandMark } from './BrandMark';
 import { InstallAppButton } from './InstallAppButton';
 import { ModalShell } from './ui/Modal';
+import { SERVER_INDICATOR_DOT, SERVER_INDICATOR_LABEL, serverIndicator, serverReachable } from '../serverHealth';
 
 export type AppTab = 'servers' | 'providers' | 'plugins' | 'events' | 'security' | 'docs' | 'plugin';
 
@@ -66,12 +67,8 @@ const CORE_TABS: { id: CoreTabId; label: string; group: CoreNavGroup; icon: Luci
 /** Разделы ядра, доступные гостю (безопасность скрыта) */
 const GUEST_CORE_TABS: CoreTabId[] = ['servers', 'plugins', 'events', 'docs'];
 
-const serverStatusDot = (status: Server['status']): string => {
-  if (status === 'online') return 'bg-ok';
-  if (status === 'installing') return 'bg-warn animate-pulse';
-  if (status === 'error' || status === 'offline') return 'bg-bad';
-  return 'bg-faint';
-};
+const serverStatusDot = (server: Server): string => SERVER_INDICATOR_DOT[serverIndicator(server)];
+const serverStatusLabel = (server: Server): string => SERVER_INDICATOR_LABEL[serverIndicator(server)];
 
 export const Navbar: React.FC<NavbarProps> = ({
   servers,
@@ -94,7 +91,7 @@ export const Navbar: React.FC<NavbarProps> = ({
   onLogout,
   children,
 }) => {
-  const onlineCount = servers.filter((s) => s.status === 'online').length;
+  const onlineCount = servers.filter(serverReachable).length;
   const vlessCount = servers.filter((s) => s.protocol === 'vless').length;
 
   const coreTabs = CORE_TABS.filter(({ id }) => !readOnly || GUEST_CORE_TABS.includes(id));
@@ -181,6 +178,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                             onSelectServer?.(s.id);
                           }}
                           aria-current={srvActive ? 'page' : undefined}
+                          aria-label={`${s.name}: ${serverStatusLabel(s)}`}
                           className={`w-full flex items-center justify-between gap-2 px-2 py-1 rounded-md text-xs transition text-left ${
                             srvActive
                               ? 'bg-soft text-ink font-medium'
@@ -188,7 +186,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                           }`}
                         >
                           <span className="flex items-center gap-2 min-w-0">
-                            <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${serverStatusDot(s.status)}`} />
+                            <span aria-hidden="true" title={serverStatusLabel(s)} className={`w-1.5 h-1.5 rounded-full shrink-0 ${serverStatusDot(s)}`} />
                             <span className="truncate">{s.name}</span>
                           </span>
                           {maxLoad >= 90 && (
@@ -548,11 +546,12 @@ export const Navbar: React.FC<NavbarProps> = ({
                       setMenuOpen(false);
                     }}
                     aria-current={srvActive ? 'page' : undefined}
+                    aria-label={`${s.name}: ${serverStatusLabel(s)}`}
                     className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-xs text-left transition ${
                       srvActive ? 'bg-soft text-ink font-medium' : 'text-muted hover:text-ink hover:bg-soft/60'
                     }`}
                   >
-                    <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${serverStatusDot(s.status)}`} />
+                    <span aria-hidden="true" title={serverStatusLabel(s)} className={`w-1.5 h-1.5 rounded-full shrink-0 ${serverStatusDot(s)}`} />
                     <span className="truncate">{s.name}</span>
                   </button>
                 );

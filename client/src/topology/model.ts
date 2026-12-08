@@ -1,4 +1,5 @@
 import type { Bridge, BridgeLink, ProbeResult, Server, Subscriber } from '../types';
+import { serverIndicator, serverReachable } from '../serverHealth';
 
 /** Выдаётся ли нода через мост пользователям его страны (как BridgeService.routesFor): main/always — всегда, auto — когда «нужен мост» */
 export function linkInUse(link: Pick<BridgeLink, 'mode' | 'active' | 'cascade_pending'>): boolean {
@@ -69,17 +70,10 @@ export const nodeKey = (kind: TopoKind, id: number | string): string => (kind ==
 const TAU = Math.PI * 2;
 
 function serverHealth(s: Server): Health {
-  switch (s.status) {
-    case 'online':
-      return 'ok';
-    case 'installing':
-      return 'warn';
-    case 'offline':
-    case 'error':
-      return 'fail';
-    default:
-      return 'idle';
-  }
+  const indicator = serverIndicator(s);
+  if (indicator === 'bad') return 'fail';
+  if (indicator === 'installing') return 'warn';
+  return indicator;
 }
 
 function bridgeHealth(b: Bridge): Health {
@@ -200,8 +194,8 @@ export function buildTopology(servers: Server[], bridges: Bridge[], subscribers:
       from: 'panel',
       to: nodeKey('server', s.id),
       health,
-      flow: s.status === 'online',
-      dashed: s.status !== 'online',
+      flow: serverReachable(s),
+      dashed: !serverReachable(s),
       weight: (s.active_client_count || 0) / activeMax,
       title: `Панель → ${s.name}`,
     });

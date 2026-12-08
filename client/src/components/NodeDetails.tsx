@@ -11,6 +11,7 @@ import { api } from '../api';
 import { ProbeBadges } from './ProbeBadges';
 import { NodeResources } from './NodeResources';
 import { useFeedback } from './ui/feedback-context';
+import { SERVER_INDICATOR_BADGE, SERVER_INDICATOR_LABEL, serverIndicator } from '../serverHealth';
 
 interface NodeDetailsProps {
   server: Server;
@@ -22,22 +23,6 @@ interface NodeDetailsProps {
   onEditServer: (server: Server) => void;
   onServerChanged: () => void;
 }
-
-const STATUS_LABELS: Record<Server['status'], string> = {
-  online: 'В сети',
-  installing: 'Идёт установка',
-  offline: 'Недоступен',
-  error: 'Ошибка',
-  uninstalled: 'Подключён',
-};
-
-const STATUS_CLASS: Record<Server['status'], string> = {
-  online: 'bg-ok-soft text-ok',
-  installing: 'bg-warn-soft text-warn',
-  error: 'bg-bad-soft text-bad',
-  offline: 'bg-bad-soft text-bad',
-  uninstalled: 'bg-soft text-muted',
-};
 
 const actionButton =
   'flex items-center gap-1.5 bg-soft hover:bg-soft-2 text-ink text-xs font-medium px-3 py-2 rounded-lg border border-line transition disabled:opacity-50';
@@ -105,6 +90,7 @@ export const NodeDetails: React.FC<NodeDetailsProps> = ({
 
   const partner = server.remote_panel_id !== null;
   const badges = server.plugin_badges ?? [];
+  const indicator = serverIndicator(server);
 
   return (
     <div className="space-y-4">
@@ -116,9 +102,9 @@ export const NodeDetails: React.FC<NodeDetailsProps> = ({
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-2 flex-wrap">
             <h2 className="text-base font-semibold text-ink tracking-tight break-all">{server.name}</h2>
-            <span className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-xs font-medium ${STATUS_CLASS[server.status]}`}>
+            <span className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-xs font-medium ${SERVER_INDICATOR_BADGE[indicator]}`}>
               <span className="w-1.5 h-1.5 rounded-full bg-current" />
-              {STATUS_LABELS[server.status]}
+              {SERVER_INDICATOR_LABEL[indicator]}
             </span>
           </div>
           <div className="text-xs text-muted mt-0.5 font-mono break-all">{server.host}</div>
@@ -175,11 +161,17 @@ export const NodeDetails: React.FC<NodeDetailsProps> = ({
       {/* Системные ресурсы и графики истории */}
       {showResources && <NodeResources server={server} />}
 
-      {/* Ошибка соединения / состояния */}
-      {server.last_error && server.status !== 'uninstalled' && (
+      {/* Ошибка связи с хостом и ошибка установленного сервиса — это независимые состояния */}
+      {server.monitor_error && indicator === 'bad' && (
+        <div className="bg-bad-soft border border-line rounded-xl p-3 flex items-start gap-2 text-xs text-bad">
+          <AlertTriangle className="w-4 h-4 flex-shrink-0 mt-0.5" />
+          <p className="break-all">Ошибка связи: {server.monitor_error}</p>
+        </div>
+      )}
+      {server.last_error && server.status !== 'uninstalled' && server.last_error !== server.monitor_error && (
         <div className="bg-warn-soft border border-line rounded-xl p-3 flex items-start gap-2 text-xs text-warn">
           <AlertTriangle className="w-4 h-4 flex-shrink-0 mt-0.5" />
-          <p className="break-all">Последняя ошибка: {server.last_error}</p>
+          <p className="break-all">Последняя ошибка сервиса: {server.last_error}</p>
         </div>
       )}
 

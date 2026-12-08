@@ -13,6 +13,15 @@ import { getServer, insertServer, insertSubscriber } from './helpers/db.js';
 import { stubSsh } from './helpers/ssh-stub.js';
 
 const TEST_DEPLOY_SCRIPT = '#!/bin/sh\n# external-test-deploy-xray\n';
+const metricsStdout = [
+  'CPU 100 0 50 850 0 0 0 0',
+  'LOAD 0.50',
+  'CORES 2',
+  'MEM MemTotal 2097152',
+  'MEM MemAvailable 1048576',
+  'DISK 20000000000 6000000000 14000000000',
+].join('\n');
+const healthyMetrics = (command: string) => command.includes('/proc/stat');
 const testVlessProvider: ProtocolProvider = {
   getDeployScript: () => TEST_DEPLOY_SCRIPT,
   getDefaultRealityTargets: () => ['provider-example.com'],
@@ -351,6 +360,7 @@ describe('сбор статистики трафика (fetchServerStats / apply
     });
 
     stubSsh((call) => {
+      if (healthyMetrics(call.command)) return { stdout: metricsStdout };
       if (call.command.includes('statsquery')) {
         return { stdout: statsPayload };
       }
@@ -512,7 +522,9 @@ describe('сбор информации о ноде (fetchNodeInfo)', () => {
 describe('команды на VLESS-ноде без оболочки в контейнере', () => {
   it('версия Xray и статистика вызывают бинарник напрямую', async () => {
     const serverId = insertVlessServer({ status: 'online' });
-    const ssh = stubSsh(() => ({ stdout: 'XRAY Xray 25.1.1 (Xray, Penetrates Everything.)\n' }));
+    const ssh = stubSsh((call) => healthyMetrics(call.command)
+      ? { stdout: metricsStdout }
+      : { stdout: 'XRAY Xray 25.1.1 (Xray, Penetrates Everything.)\n' });
     await ProvisionService.fetchNodeInfo(getServer(serverId));
     await ProvisionService.fetchServerStats(serverId);
     const commands = ssh.calls.map((call) => call.command).join('\n');

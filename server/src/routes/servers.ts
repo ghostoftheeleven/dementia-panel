@@ -24,6 +24,7 @@ import {
   DEFAULT_VLESS_PORT, NODE_PROTOCOLS, NodeProtocol, nodeProtocol, isValidDnsDomain,
   validateVlessParams, vlessParamsFromRow, vlessParamsToColumns, XRAY_API_PORT, XRAY_CONF_PATH, XRAY_CONTAINER,
 } from '../utils/vless-params.js';
+import { serverIndicator } from '../utils/server-health.js';
 
 export const serversRouter = Router();
 
@@ -61,6 +62,8 @@ export function serializeServer(s: ServerRow & { client_count?: number; active_c
   const remotePanel = s.remote_panel_id
     ? (db.prepare('SELECT name, status FROM remote_panels WHERE id = ?').get(s.remote_panel_id) as Pick<RemotePanelRow, 'name' | 'status'> | undefined)
     : null;
+  const metrics = s.remote_panel_id ? null : ServerMetricsService.latest(s.id);
+  const installing = ProvisionService.isInstalling(s.id);
   return {
     ...rest,
     ...params,
@@ -78,12 +81,13 @@ export function serializeServer(s: ServerRow & { client_count?: number; active_c
     extra_ports_active: ExtraPortsService.activePorts(s),
     needs_sync: Boolean(s.needs_sync),
     needs_apply: Boolean(s.needs_apply),
-    installing: ProvisionService.isInstalling(s.id),
+    installing,
+    indicator: serverIndicator({ ...s, installing }, metrics),
     node_update: s.remote_panel_id ? null : NodeUpdateService.state(s.id),
     // Доступность из выбранных стран (пусто, пока проверка выключена)
     probes: ProbeService.resultsFor(s.id),
     // Последний снимок системных ресурсов ноды (ЦП, ОЗУ, диск); для партнёрских нод без SSH — null
-    metrics: s.remote_panel_id ? null : ServerMetricsService.latest(s.id),
+    metrics,
     // Сервисы внешних runtime-плагинов, работающие на этой ноде
     plugin_badges: PluginRuntime.getNodeBadges(s),
   };

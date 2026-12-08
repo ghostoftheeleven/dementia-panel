@@ -10,6 +10,7 @@ import { BridgeInspector, CountryInspector } from './TopologyInspectors';
 import { ProbesCard } from './ProbesCard';
 import { ProbeBadges } from './ProbeBadges';
 import { NodeCountry } from './NodeCountry';
+import { SERVER_INDICATOR_DOT, SERVER_INDICATOR_LABEL, serverIndicator, serverReachable } from '../serverHealth';
 
 const TopologyGlobe = lazy(() => import('./TopologyGlobe').then(({ TopologyGlobe }) => ({ default: TopologyGlobe })));
 // Город тянет Three.js — грузится отдельным чанком, только когда выбран этот вид
@@ -52,12 +53,12 @@ interface ServersViewProps {
   onOpenBridges: () => void;
 }
 
-const statusDot = (status: Server['status']): string => {
-  if (status === 'online') return 'bg-ok';
-  if (status === 'installing') return 'bg-warn animate-pulse';
-  if (status === 'error' || status === 'offline') return 'bg-bad';
-  return 'bg-faint';
-};
+const statusDot = (server: Server): string => SERVER_INDICATOR_DOT[serverIndicator(server)];
+const statusLabel = (server: Server): string => SERVER_INDICATOR_LABEL[serverIndicator(server)];
+const cardError = (server: Server): string | null =>
+  serverIndicator(server) === 'bad'
+    ? server.monitor_error ?? server.last_error
+    : server.status !== 'uninstalled' ? server.last_error : null;
 
 const pctTone = (pct: number | null | undefined): string => {
   if (pct === null || pct === undefined) return 'text-faint';
@@ -150,6 +151,7 @@ export const ServersView: React.FC<ServersViewProps> = (props) => {
             key={s.id}
             type="button"
             role="tab"
+            aria-label={`${s.name}: ${statusLabel(s)}`}
             aria-selected={isCurrent}
             onClick={() => onSelectServer(s.id)}
             className={`shrink-0 flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs border transition ${
@@ -158,7 +160,7 @@ export const ServersView: React.FC<ServersViewProps> = (props) => {
                 : 'bg-card border-line text-muted hover:text-ink'
             }`}
           >
-            <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${statusDot(s.status)}`} />
+            <span aria-hidden="true" title={statusLabel(s)} className={`w-1.5 h-1.5 rounded-full shrink-0 ${statusDot(s)}`} />
             <span className="max-w-36 truncate">{s.name}</span>
           </button>
         );
@@ -286,8 +288,8 @@ export const ServersView: React.FC<ServersViewProps> = (props) => {
   );
 
   // Сводные метрики для обзора
-  const onlineCount = servers.filter((s) => s.status === 'online').length;
-  const offlineCount = servers.filter((s) => s.status === 'offline' || s.status === 'error').length;
+  const onlineCount = servers.filter(serverReachable).length;
+  const offlineCount = servers.filter((s) => serverIndicator(s) === 'bad').length;
   const cpuValues = servers.map((s) => s.metrics?.cpu_percent).filter((v): v is number => v !== null && v !== undefined);
   const avgCpu = cpuValues.length > 0 ? Math.round(cpuValues.reduce((a, b) => a + b, 0) / cpuValues.length) : null;
   const ramValues = servers.map((s) => s.metrics?.ram_percent).filter((v): v is number => v !== null && v !== undefined);
@@ -357,6 +359,7 @@ export const ServersView: React.FC<ServersViewProps> = (props) => {
               key={s.id}
               type="button"
               role="listitem"
+              aria-label={`Сервер ${s.name}: ${statusLabel(s)}`}
               data-guest-ok
               onClick={() => onSelectServer(s.id)}
               className="group text-left bg-card border border-line hover:border-muted/50 rounded-2xl p-4 space-y-3.5 transition cursor-pointer"
@@ -364,7 +367,7 @@ export const ServersView: React.FC<ServersViewProps> = (props) => {
               <div className="flex items-start justify-between gap-2">
                 <div className="min-w-0">
                   <div className="flex items-center gap-2">
-                    <span className={`w-2 h-2 rounded-full shrink-0 ${statusDot(s.status)}`} />
+                    <span aria-hidden="true" title={statusLabel(s)} className={`w-2 h-2 rounded-full shrink-0 ${statusDot(s)}`} />
                     <span className="text-sm font-semibold text-ink truncate">{s.name}</span>
                   </div>
                   <div className="text-xs font-mono text-faint mt-0.5 pl-4 truncate">{s.host}</div>
@@ -388,8 +391,8 @@ export const ServersView: React.FC<ServersViewProps> = (props) => {
                 </div>
               )}
 
-              {s.last_error && s.status !== 'uninstalled' && (
-                <div className="text-xs text-bad truncate">{s.last_error}</div>
+              {cardError(s) && (
+                <div className="text-xs text-bad truncate">{cardError(s)}</div>
               )}
 
               <div className="pt-2.5 border-t border-line/70 flex items-center justify-between gap-2 text-xs">

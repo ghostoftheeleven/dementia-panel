@@ -42,6 +42,8 @@ export interface Subscriber {
 }
 
 export type ServerStatus = 'uninstalled' | 'installing' | 'online' | 'offline' | 'error';
+export type ServerMonitorStatus = 'pending' | 'online' | 'offline' | 'error';
+export type ServerIndicator = 'ok' | 'warn' | 'bad' | 'idle' | 'installing';
 
 export type NodeProtocol = 'awg' | 'vless';
 
@@ -198,6 +200,12 @@ export interface Server {
   remote_panel_name: string | null;
   remote_panel_status: string | null;
   status: ServerStatus;
+  /** Базовая связность хоста по SSH/метрикам, независимо от того, установлен ли на нём VPN-плагин */
+  monitor_status?: ServerMonitorStatus;
+  monitor_fail_count?: number;
+  monitor_error?: string | null;
+  /** Вычисленный сервером цветовой индикатор: ok/warn/bad/idle/installing */
+  indicator?: ServerIndicator;
   needs_sync: boolean;
   needs_apply: boolean;
   installing: boolean;

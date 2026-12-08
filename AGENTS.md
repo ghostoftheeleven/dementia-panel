@@ -332,6 +332,8 @@ CI на `main`. Подробно — [docs/releases.md](docs/releases.md).
 
 56. **Windows.** `install.ps1`/`update-panel.ps1` зеркалят контракты `install.sh`/`update-panel.sh` (`PANEL_UPDATE_REF`, аргументы update-panel, формат `status.json`, именование резервных копий БД): изменение поведения install.sh переносится в install.ps1 тем же коммитом. Файлы `.ps1` — UTF-8 **с BOM**, совместимы с Windows PowerShell 5.1 (без `??`, `&&`, тернарного оператора) и запускаются как файл, не через `iex`. Скачиваемые бинарники проверяются по SHA-256 (WinSW закреплён, MinGit — по digest GitHub, Node.js — по SHASUMS256). Каталог панели по ACL — только SYSTEM и Administrators.
 
+57. **Цветовая связность сервера — не lifecycle VPN.** `servers.status` по-прежнему означает установку/состояние развёрнутого сервиса; зелёный/жёлтый/красный индикатор вычисляется из `monitor_status` и дисковых метрик (`utils/server-health.ts`, клиентский `serverHealth.ts`). Не переводите чистый сервер без VPN в `online` только потому, что SSH работает, и не используйте `status === 'online'` как признак доступности хоста в общих индикаторах.
+
 ## Чек-лист перед коммитом
 
 - [ ] `cd server && npx tsc --noEmit && npm test` (при правках провижининга, федерации, WebSocket/HTTPS — с поднятыми нодами `nodes.sh up`)

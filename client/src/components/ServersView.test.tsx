@@ -88,12 +88,27 @@ describe('ServersView', () => {
     expect(onSelectServer).toHaveBeenCalledWith(2);
   });
 
+  it('рисует зелёный без VPN, жёлтый при <10% свободного диска и красный при потере связи', () => {
+    window.localStorage.clear();
+    setup([
+      server(1, { status: 'uninstalled', monitor_status: 'online' }),
+      server(2, { status: 'uninstalled', monitor_status: 'online', metrics: { disk_total: 100, disk_free: 9, disk_percent: 91 } as any }),
+      server(3, { status: 'offline', monitor_status: 'offline', monitor_error: 'timeout', metrics: { disk_total: 100, disk_free: 1, disk_percent: 99 } as any }),
+    ]);
+    const list = screen.getByRole('list', { name: 'Список серверов' });
+    expect(within(list).getByTitle('В сети')).toHaveClass('bg-ok');
+    expect(within(list).getByTitle('Мало места на диске')).toHaveClass('bg-warn');
+    expect(within(list).getByTitle('Нет связи')).toHaveClass('bg-bad');
+    expect(within(list).getByRole('listitem', { name: 'Сервер node-1: В сети' })).toBeInTheDocument();
+    expect(within(list).getByText('timeout')).toBeInTheDocument();
+  });
+
   it('страница выбранного сервера показывает только функционал ядра (SSH, настройки, ресурсы, расположение) без настроек плагинов', () => {
     window.localStorage.clear();
-    const { onSelectServer } = setup([server(1), server(2, { status: 'offline', last_error: 'timeout' })], 2);
+    const { onSelectServer } = setup([server(1), server(2, { status: 'offline', monitor_status: 'offline', monitor_error: 'timeout' })], 2);
 
     expect(screen.getByRole('heading', { name: 'node-2' })).toBeInTheDocument();
-    expect(screen.getByText(/Последняя ошибка: timeout/)).toBeInTheDocument();
+    expect(screen.getByText(/Ошибка связи: timeout/)).toBeInTheDocument();
     expect(screen.getByText('Расположение и сервисы')).toBeInTheDocument();
     // Списка клиентов/пользователей и настроек плагинов (AWG/VLESS/запасных портов) на странице сервера нет
     expect(screen.queryByPlaceholderText(/Поиск клиента/i)).toBeNull();
@@ -107,7 +122,7 @@ describe('ServersView', () => {
 
     // Мобильные чипы подвкладок и кнопка возврата к обзору переключают сервер
     const tabs = screen.getByRole('tablist', { name: 'Переключение серверов' });
-    expect(within(tabs).getByRole('tab', { name: 'node-2' })).toHaveAttribute('aria-selected', 'true');
+    expect(within(tabs).getByRole('tab', { name: 'node-2: Нет связи' })).toHaveAttribute('aria-selected', 'true');
     fireEvent.click(within(tabs).getByRole('tab', { name: 'Обзор' }));
     expect(onSelectServer).toHaveBeenCalledWith(null);
   });

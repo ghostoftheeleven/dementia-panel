@@ -1090,15 +1090,72 @@ export class ProvisionService {
   // Мониторинг
   // ==============================================================================
 
+  /** Успешный базовый опрос хоста: SSH работает, системные метрики прочитаны и сохранены */
+  private static noteMonitorSuccess(server: ServerRow): void {
+    db.prepare(`
+      UPDATE servers
+      SET monitor_status = 'online', monitor_fail_count = 0, monitor_error = NULL, last_seen = datetime('now'),
+        last_error = CASE WHEN status = 'uninstalled' THEN NULL ELSE last_error END
+      WHERE id = ?
+    `).run(server.id);
+  }
+
+  /** Неудача базового опроса хоста (безотносительно к тому, какие сервисы на нём установлены) */
+  private static noteMonitorFailure(server: ServerRow, message: string, cause?: unknown): void {
+    if (cause instanceof HostKeyMismatchError) {
+      db.prepare("UPDATE servers SET monitor_status = 'error', monitor_fail_count = 0, monitor_error = ? WHERE id = ?").run(message, server.id);
+      return;
+    }
+    db.prepare(`
+      UPDATE servers
+      SET monitor_fail_count = monitor_fail_count + 1, monitor_error = ?,
+        monitor_status = CASE WHEN monitor_fail_count + 1 >= ? THEN 'offline' ELSE monitor_status END
+      WHERE id = ?
+    `).run(message, OFFLINE_THRESHOLD, server.id);
+  }
+
+  /** Совместимое состояние VPN-ноды (`status`): потеря связи по-прежнему переводит её в offline после трёх опросов */
+  private static notePollFailure(server: ServerRow, err: unknown): void {
+    const message = errorMessage(err);
+    if (err instanceof HostKeyMismatchError) {
+      db.prepare("UPDATE servers SET status = 'error', last_error = ? WHERE id = ?").run(message, server.id);
+      return;
+    }
+    db.prepare(`
+      UPDATE servers SET fail_count = fail_count + 1, last_error = ?,
+        status = CASE WHEN fail_count + 1 >= ? THEN 'offline' ELSE status END
+      WHERE id = ?
+    `).run(message, OFFLINE_THRESHOLD, server.id);
+    if (server.status !== 'offline' && server.fail_count + 1 >= OFFLINE_THRESHOLD) {
+      EventService.log('error', 'server.offline', `Нода «${server.name}» недоступна: ${message}`, { kind: 'server', id: server.id });
+    }
+  }
+
   /**
-   * Poll live interface stats (rx/tx, handshake), accumulate traffic and update server status
+   * Опрос ноды: сначала базовые системные метрики по SSH (они определяют связность любого сервера, даже без VPN),
+   * затем — если VPN развёрнут — статистика его интерфейса с накоплением трафика.
    */
   static async fetchServerStats(serverId: number): Promise<void> {
     const server = db.prepare('SELECT * FROM servers WHERE id = ?').get(serverId) as ServerRow | undefined;
-    if (!server || server.remote_panel_id || server.status === 'uninstalled' || server.status === 'installing' || installing.has(serverId)) return;
+    if (!server || server.remote_panel_id || server.status === 'installing' || installing.has(serverId)) return;
+
+    const credentials = this.getCredentials(server);
+    const vpnDeployed = server.deployed_port !== null;
+    const metrics = await ServerMetricsService.collectDetailed(serverId, server.name, credentials);
+    if (!metrics.ok) {
+      const message = metrics.error || 'Нода не отвечает на запрос системных метрик';
+      this.noteMonitorFailure(server, message, metrics.cause);
+      // Для чистого сервера без VPN lifecycle-статус специально остаётся `uninstalled`: `status !== 'uninstalled'`
+      // используется другими частями панели как признак установленного сервиса. Красный индикатор даёт monitor_status.
+      if (vpnDeployed) this.notePollFailure(server, metrics.cause ?? new Error(message));
+      return;
+    }
+
+    // У чистого сервера VPN ещё не развёрнут (`deployed_port` пуст): успешные метрики — это весь его опрос.
+    this.noteMonitorSuccess(server);
+    if (!vpnDeployed) return;
 
     try {
-      const credentials = this.getCredentials(server);
       const isVless = nodeProtocol(server) === 'vless';
       const c = this.container(server);
 
@@ -1133,8 +1190,6 @@ export class ProvisionService {
       `).run(serverId);
       if (!wasOnline) EventService.log('info', 'server.online', `Нода «${server.name}» снова доступна`, { kind: 'server', id: serverId });
 
-      await ServerMetricsService.collect(serverId, server.name, credentials);
-
       const infoAge = server.node_info_at ? Date.now() - Date.parse(server.node_info_at) : Infinity;
       if (!(infoAge < NODE_INFO_TTL_MS)) await this.fetchNodeInfo(server);
 
@@ -1145,19 +1200,7 @@ export class ProvisionService {
         this.requestSync(serverId).catch(() => {});
       }
     } catch (err) {
-      const message = errorMessage(err);
-      if (err instanceof HostKeyMismatchError) {
-        db.prepare("UPDATE servers SET status = 'error', last_error = ? WHERE id = ?").run(message, serverId);
-        return;
-      }
-      db.prepare(`
-        UPDATE servers SET fail_count = fail_count + 1, last_error = ?,
-          status = CASE WHEN fail_count + 1 >= ? THEN 'offline' ELSE status END
-        WHERE id = ?
-      `).run(message, OFFLINE_THRESHOLD, serverId);
-      if (server.status !== 'offline' && server.fail_count + 1 >= OFFLINE_THRESHOLD) {
-        EventService.log('error', 'server.offline', `Нода «${server.name}» недоступна: ${message}`, { kind: 'server', id: serverId });
-      }
+      this.notePollFailure(server, err);
     }
   }
 

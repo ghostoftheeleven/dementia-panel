@@ -148,6 +148,37 @@ describe('ServerMetricsService: сбор, API и уведомления в Teleg
     expect(badRange.status).toBe(400);
   });
 
+  it('API отдаёт зелёный/жёлтый/красный indicator независимо от lifecycle-статуса VPN', async () => {
+    const server = await addServer('indicator-node');
+    db.prepare("UPDATE servers SET monitor_status = 'online' WHERE id = ?").run(server.id);
+    ServerMetricsService.record(server.id, server.name, {
+      cpu_percent: 20,
+      load_1m: 0.4,
+      cpu_cores: 2,
+      ram_total: 2_000_000_000,
+      ram_used: 500_000_000,
+      ram_free: 1_500_000_000,
+      ram_percent: 25,
+      disk_total: 20_000_000_000,
+      disk_used: 18_200_000_000,
+      disk_free: 1_800_000_000,
+      disk_percent: 91,
+    });
+
+    let res = await admin.api(`/api/servers/${server.id}`);
+    expect(res.status).toBe(200);
+    expect(res.body).toMatchObject({ status: 'uninstalled', monitor_status: 'online', indicator: 'warn' });
+
+    db.prepare("UPDATE servers SET monitor_status = 'offline' WHERE id = ?").run(server.id);
+    res = await admin.api(`/api/servers/${server.id}`);
+    expect(res.body.indicator).toBe('bad');
+
+    db.prepare("UPDATE servers SET monitor_status = 'online' WHERE id = ?").run(server.id);
+    db.prepare('UPDATE server_metrics SET disk_free = 5_000_000_000, disk_percent = 75 WHERE server_id = ?').run(server.id);
+    res = await admin.api(`/api/servers/${server.id}`);
+    expect(res.body.indicator).toBe('ok');
+  });
+
   it('отправляет уведомление в Telegram при перегрузке с антиспамом и гистерезисом восстановления', async () => {
     const server = await addServer('alert-node');
     const deliverSpy = vi.spyOn(TelegramService, 'deliverEvent').mockResolvedValue();

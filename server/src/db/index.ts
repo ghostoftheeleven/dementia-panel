@@ -686,6 +686,37 @@ const migrations: Array<() => void> = [
       );
     `);
   },
+
+  // v29: независимое состояние базового мониторинга хоста. `servers.status` по-прежнему описывает развёрнутый
+  // VPN/операции с ним, а зелёный/красный индикатор сервера не должен зависеть от того, установлен ли AmneziaWG.
+  () => {
+    addColumn('servers', "monitor_status TEXT NOT NULL DEFAULT 'pending'");
+    addColumn('servers', 'monitor_fail_count INTEGER NOT NULL DEFAULT 0');
+    addColumn('servers', 'monitor_error TEXT');
+
+    // Уже работающие до обновления ноды считаем доступными по их прежнему состоянию опроса. Для чистых серверов
+    // без VPN учитываем ранее собранные системные метрики: они уже доказали, что хост отвечает по SSH.
+    db.exec(`
+      UPDATE servers
+      SET monitor_status = CASE
+        WHEN remote_panel_id IS NOT NULL THEN 'pending'
+        WHEN status IN ('online', 'offline', 'error') THEN status
+        ELSE 'pending'
+      END,
+      monitor_fail_count = fail_count,
+      monitor_error = last_error
+      WHERE remote_panel_id IS NULL;
+
+      UPDATE servers
+      SET monitor_status = 'online',
+          monitor_fail_count = 0,
+          monitor_error = NULL,
+          last_seen = COALESCE(last_seen, (SELECT MAX(recorded_at) FROM server_metrics WHERE server_metrics.server_id = servers.id))
+      WHERE remote_panel_id IS NULL
+        AND status = 'uninstalled'
+        AND EXISTS (SELECT 1 FROM server_metrics WHERE server_metrics.server_id = servers.id);
+    `);
+  },
 ];
 
 /** Версия схемы, которую умеет эта сборка панели (число миграций) */

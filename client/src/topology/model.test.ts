@@ -96,6 +96,22 @@ describe('buildTopology', () => {
     expect(t.edges.every((e) => e.flow === false)).toBe(true);
   });
 
+  it('здоровье ноды на карте не зависит от установленного VPN: чистая нода зелёная, диск — жёлтым, потеря связи — красным', () => {
+    const t = buildTopology([
+      server(1, { status: 'uninstalled', monitor_status: 'online' }),
+      server(2, { status: 'uninstalled', monitor_status: 'online', metrics: { disk_total: 100, disk_free: 9, disk_percent: 91 } as any }),
+      server(3, { status: 'offline', monitor_status: 'offline', metrics: { disk_total: 100, disk_free: 1, disk_percent: 99 } as any }),
+    ], [], []);
+    const node = (id: number) => t.nodes.find((n) => n.key === `server:${id}`)!;
+    const edge = (id: number) => t.edges.find((e) => e.key === `panel>server:${id}`)!;
+    expect(node(1).health).toBe('ok');
+    expect(edge(1).flow).toBe(true);
+    expect(node(2).health).toBe('warn');
+    expect(edge(2).flow).toBe(true);
+    expect(node(3).health).toBe('fail');
+    expect(edge(3).flow).toBe(false);
+  });
+
   it('работает без нод', () => {
     const t = buildTopology([], [], []);
     expect(t.nodes).toHaveLength(1);

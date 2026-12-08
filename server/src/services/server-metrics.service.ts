@@ -258,19 +258,32 @@ export class ServerMetricsService {
   }
 
   /**
+   * Собирает системные метрики с ноды по SSH и возвращает результат проверки.
+   * Сам вызов не меняет статус ноды: решение принимает ProvisionService, потому что для чистого сервера
+   * без VPN этот же запрос является базовой проверкой связи.
+   */
+  static async collectDetailed(serverId: number, serverName: string, credentials: SshCredentials): Promise<{ ok: boolean; error: string | null; cause?: unknown }> {
+    try {
+      const result = await SshService.executeCommand(credentials, METRICS_COMMAND, { timeoutMs: 15000 });
+      if (result.code !== 0) {
+        return { ok: false, error: `Не удалось прочитать системные метрики: ${result.stderr.trim() || `код ${result.code}`}` };
+      }
+      if (!result.stdout.trim()) return { ok: false, error: 'Нода не вернула системные метрики' };
+      const parsed = parseServerMetrics(result.stdout, this.prevCpu.get(serverId));
+      if (!parsed) return { ok: false, error: 'Нода вернула системные метрики в неизвестном формате' };
+      if (parsed.cpuSample) this.prevCpu.set(serverId, parsed.cpuSample);
+      this.record(serverId, serverName, parsed.snapshot);
+      return { ok: true, error: null };
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err), cause: err };
+    }
+  }
+
+  /**
    * Собирает системные метрики с ноды по SSH. Ошибка не влияет на статус ноды.
    */
   static async collect(serverId: number, serverName: string, credentials: SshCredentials): Promise<void> {
-    try {
-      const result = await SshService.executeCommand(credentials, METRICS_COMMAND, { timeoutMs: 15000 });
-      if (result.code !== 0 || !result.stdout.trim()) return;
-      const parsed = parseServerMetrics(result.stdout, this.prevCpu.get(serverId));
-      if (!parsed) return;
-      if (parsed.cpuSample) this.prevCpu.set(serverId, parsed.cpuSample);
-      this.record(serverId, serverName, parsed.snapshot);
-    } catch {
-      // временный сбой сбора метрик не должен ломать опрос ноды
-    }
+    await this.collectDetailed(serverId, serverName, credentials);
   }
 
   static latest(serverId: number): ServerMetricsPoint | null {

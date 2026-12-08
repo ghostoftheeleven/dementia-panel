@@ -134,7 +134,7 @@ describe('Navbar: разделение ядра панели и меню пла�
     const onSelectServer = vi.fn();
     render(
       <Navbar
-        servers={[{ id: 10, name: 'de-fra-01', status: 'online' } as any]}
+        servers={[{ id: 10, name: 'de-fra-01', status: 'uninstalled', monitor_status: 'online' } as any]}
         bridges={[]}
         subscribers={[]}
         live="ws"
@@ -150,7 +150,8 @@ describe('Navbar: разделение ядра панели и меню пла�
       />,
     );
     const subtabs = screen.getByLabelText('Подвкладки серверов');
-    fireEvent.click(within(subtabs).getByRole('button', { name: 'de-fra-01' }));
+    expect(within(subtabs).getByTitle('В сети')).toHaveClass('bg-ok');
+    fireEvent.click(within(subtabs).getByRole('button', { name: 'de-fra-01: В сети' }));
     expect(onSelectTab).toHaveBeenCalledWith('servers');
     expect(onSelectServer).toHaveBeenCalledWith(10);
   });

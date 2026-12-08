@@ -31,6 +31,17 @@ const deployed = (calls: { command: string; input?: string }[]) => calls.filter(
 
 const dumpLine = (key: string, rx: number, tx: number) => `${key}\t(none)\t1.2.3.4:5\t10.8.0.2/32\t1700000000\t${rx}\t${tx}\toff`;
 
+/** Минимальный корректный ответ системных метрик: теперь это первая проверка связности любой ноды */
+const metricsStdout = [
+  'CPU 100 0 50 850 0 0 0 0',
+  'LOAD 0.50',
+  'CORES 2',
+  'MEM MemTotal 2097152',
+  'MEM MemAvailable 1048576',
+  'DISK 20000000000 6000000000 14000000000',
+].join('\n');
+const healthyMetrics = (command: string) => command.includes('/proc/stat');
+
 describe('синхронизация пиров (doSync)', () => {
   it('отправляет на ноду конфиг только с активными клиентами и сбрасывает needs_sync', async () => {
     const serverId = insertServer();
@@ -323,7 +334,10 @@ describe('версии ПО AmneziaWG на ноде', () => {
 
   it('опрос ноды читает версии один раз и сохраняет их; повтор — после установки', async () => {
     const serverId = insertServer({ containerName: 'amnezia-awg2', managedBy: 'amnezia' });
-    const ssh = stubSsh((call) => (call.command.includes('amneziawg-go --version') ? { stdout: REAL_OUTPUT } : { stdout: 'iface' }));
+    const ssh = stubSsh((call) => {
+      if (healthyMetrics(call.command)) return { stdout: metricsStdout };
+      return call.command.includes('amneziawg-go --version') ? { stdout: REAL_OUTPUT } : { stdout: 'iface' };
+    });
 
     await ProvisionService.fetchServerStats(serverId);
     await ProvisionService.fetchServerStats(serverId);
@@ -343,6 +357,7 @@ describe('версии ПО AmneziaWG на ноде', () => {
   it('ошибка чтения версий не влияет на статус ноды', async () => {
     const serverId = insertServer();
     stubSsh((call) => {
+      if (healthyMetrics(call.command)) return { stdout: metricsStdout };
       if (call.command.includes('amneziawg-go --version')) throw new Error('connection reset');
       return { stdout: 'iface' };
     });
@@ -358,11 +373,14 @@ describe('опрос ноды (fetchServerStats)', () => {
     const serverId = insertServer({ status: 'offline' });
     const client = insertClient(serverId);
     db.prepare('UPDATE servers SET fail_count = 2 WHERE id = ?').run(serverId);
-    const ssh = stubSsh((call) => (call.command.includes(' show ') ? { stdout: `iface\n${dumpLine(client.publicKey, 1000, 2000)}` } : {}));
+    const ssh = stubSsh((call) => {
+      if (healthyMetrics(call.command)) return { stdout: metricsStdout };
+      return call.command.includes(' show ') ? { stdout: `iface\n${dumpLine(client.publicKey, 1000, 2000)}` } : {};
+    });
 
     await ProvisionService.fetchServerStats(serverId);
 
-    expect(ssh.calls[0].command).toContain("docker exec 'amnezia-awg' awg show awg0 dump");
+    expect(ssh.calls.find((c) => c.command.includes('awg show'))?.command).toContain("docker exec 'amnezia-awg' awg show awg0 dump");
     expect(getServer(serverId)).toMatchObject({ status: 'online', fail_count: 0 });
     expect(db.prepare('SELECT total_rx, total_tx FROM clients WHERE id = ?').get(client.id)).toEqual({ total_rx: 1000, total_tx: 2000 });
   });
@@ -376,11 +394,11 @@ describe('опрос ноды (fetchServerStats)', () => {
     await ProvisionService.fetchServerStats(serverId);
     expect(getServer(serverId).status).toBe('online');
     await ProvisionService.fetchServerStats(serverId);
-    expect(getServer(serverId)).toMatchObject({ status: 'offline', fail_count: 3, last_error: 'timeout' });
+    expect(getServer(serverId)).toMatchObject({ status: 'offline', fail_count: 3, last_error: 'timeout', monitor_status: 'offline', monitor_fail_count: 3 });
 
     vi.restoreAllMocks();
     const sync = vi.spyOn(ProvisionService, 'requestSync').mockResolvedValue({ success: true });
-    stubSsh(() => ({ stdout: 'iface' }));
+    stubSsh((call) => healthyMetrics(call.command) ? { stdout: metricsStdout } : { stdout: 'iface' });
     await ProvisionService.fetchServerStats(serverId);
     expect(getServer(serverId)).toMatchObject({ status: 'online', fail_count: 0 });
     expect(sync).toHaveBeenCalledWith(serverId);
@@ -398,18 +416,19 @@ describe('опрос ноды (fetchServerStats)', () => {
     expect(getServer(serverId).last_error).toContain('Ключ SSH-хоста изменился');
   });
 
-  it('при ненулевом коде интерфейс считается недоступным', async () => {
+  it('при ненулевом коде интерфейс считается недоступным, но связность хоста остаётся зелёной', async () => {
     const serverId = insertServer();
-    stubSsh(() => ({ code: 1, stderr: 'Unable to access interface' }));
+    stubSsh((call) => healthyMetrics(call.command) ? { stdout: metricsStdout } : { code: 1, stderr: 'Unable to access interface' });
     await ProvisionService.fetchServerStats(serverId);
     expect(getServer(serverId).last_error).toContain('Интерфейс awg0 недоступен');
     expect(getServer(serverId).fail_count).toBe(1);
+    expect(getServer(serverId)).toMatchObject({ monitor_status: 'online', monitor_fail_count: 0, monitor_error: null });
   });
 
   it('при needs_apply опрос запускает применение, а не синхронизацию', async () => {
     const serverId = insertServer();
     db.prepare('UPDATE servers SET needs_apply = 1, needs_sync = 1 WHERE id = ?').run(serverId);
-    stubSsh(() => ({ stdout: 'iface' }));
+    stubSsh((call) => healthyMetrics(call.command) ? { stdout: metricsStdout } : { stdout: 'iface' });
     const apply = vi.spyOn(ProvisionService, 'requestApply').mockResolvedValue({ success: true });
     const sync = vi.spyOn(ProvisionService, 'requestSync').mockResolvedValue({ success: true });
 
@@ -419,14 +438,36 @@ describe('опрос ноды (fetchServerStats)', () => {
     expect(sync).not.toHaveBeenCalled();
   });
 
-  it('нода партнёра, неустановленный и устанавливаемый сервер не опрашиваются', async () => {
-    const ssh = stubSsh();
-    const uninstalled = insertServer({ status: 'uninstalled' });
-    const installing = insertServer({ status: 'installing' });
+  it('чистый сервер без VPN опрашивается по системным метрикам и остаётся uninstalled', async () => {
+    const ssh = stubSsh((call) => healthyMetrics(call.command) ? { stdout: metricsStdout } : {});
+    const uninstalled = insertServer({ status: 'uninstalled', deployedPort: null });
+    const installing = insertServer({ status: 'installing', deployedPort: null });
     await ProvisionService.fetchServerStats(uninstalled);
     await ProvisionService.fetchServerStats(installing);
     await ProvisionService.fetchServerStats(424242);
-    expect(ssh.calls).toHaveLength(0);
+
+    expect(ssh.calls).toHaveLength(1);
+    expect(ssh.calls[0].command).toContain('/proc/stat');
+    expect(ssh.calls[0].command).not.toContain('docker exec');
+    expect(getServer(uninstalled)).toMatchObject({ status: 'uninstalled', monitor_status: 'online', monitor_fail_count: 0 });
+  });
+
+  it('чистый сервер без VPN краснеет после трёх потерь связи, но lifecycle-статус остаётся uninstalled', async () => {
+    const serverId = insertServer({ status: 'uninstalled', deployedPort: null });
+    stubSsh(() => {
+      throw new Error('timeout');
+    });
+
+    await ProvisionService.fetchServerStats(serverId);
+    await ProvisionService.fetchServerStats(serverId);
+    expect(getServer(serverId)).toMatchObject({ status: 'uninstalled', monitor_status: 'pending', monitor_fail_count: 2 });
+    await ProvisionService.fetchServerStats(serverId);
+    expect(getServer(serverId)).toMatchObject({ status: 'uninstalled', monitor_status: 'offline', monitor_fail_count: 3, monitor_error: 'timeout' });
+
+    vi.restoreAllMocks();
+    stubSsh((call) => healthyMetrics(call.command) ? { stdout: metricsStdout } : {});
+    await ProvisionService.fetchServerStats(serverId);
+    expect(getServer(serverId)).toMatchObject({ status: 'uninstalled', monitor_status: 'online', monitor_fail_count: 0, monitor_error: null });
   });
 });
 

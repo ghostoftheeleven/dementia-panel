@@ -43,6 +43,7 @@ SQLite (`node:sqlite`, Node ≥ 22.13), файл `data/dementia.db`, режим 
 | v26 | Система плагинов: таблицы `plugin_repos`, `installed_plugins`, `server_plugin_instances` + автоактивация `amneziawg`/`vless-reality`/`rustdesk` для существующих нод |
 | v27 | Постоянная ссылка на публичный репозиторий официального каталога плагинов (`plugin_repos.url` для `official`) |
 | v28 | Таблица `plugin_bundles` — проверенные по SHA-256 runtime-бандлы плагинов (`server.mjs`/`client.mjs`) в БД: переживают перенос панели и потерю `data/plugins`, см. [plugins.md](plugins.md) |
+| v29 | Базовый мониторинг хоста независимо от VPN/плагинов: `servers.monitor_status`, `monitor_fail_count`, `monitor_error`; существующие ноды наследуют прежнее состояние опроса, чистые серверы с уже собранными метриками считаются доступными |
 
 ## Таблицы
 
@@ -61,7 +62,8 @@ SQLite (`node:sqlite`, Node ≥ 22.13), файл `data/dementia.db`, режим 
 | `needs_sync`, `needs_apply` | Изменения ещё не доставлены на ноду (повторяются фоновым опросом) |
 | `applied_baseline` | JSON колонок порта/подсети/параметров, заведомо работающих на ноде (последнее успешное применение). По ним откатываются неудачные правки; секреты в снимок не входят. NULL — база ещё неизвестна (инвариант 28) |
 | `rustdesk_public_key` | Публичный ключ RustDesk Server из `id_ed25519.pub`; NULL — RustDesk Server не установлен/ещё не опрошен. Приватный ключ не передаётся в панель. Поле сохранено для внешнего runtime-плагина RustDesk; ядро не использует его в прикладной логике |
-| `last_error`, `fail_count`, `last_seen` | Состояние опроса; 3 неудачи подряд → `offline` |
+| `last_error`, `fail_count`, `last_seen` | Состояние опроса развёрнутого VPN/lifecycle-статуса; 3 неудачи подряд → `offline`. `last_seen` обновляется и успешным базовым мониторингом хоста |
+| `monitor_status`, `monitor_fail_count`, `monitor_error` | Базовая связность хоста по SSH/системным метрикам, независимо от установленных плагинов: `pending`/`online`/`offline`/`error`; 3 неудачи подряд → `offline`. По ним вычисляется цветовой `indicator` в API |
 | `container_name`, `iface`, `conf_path`, `awg_tool` | Где AmneziaWG на ноде (`amnezia-awg`/`awg0`/`/opt/amnezia/awg/awg0.conf`/`awg` у панели) |
 | `managed_by` | `dementia` — контейнер панели, `amnezia` — контейнер приложения Amnezia, `partner` — нода партнёра |
 | `sub_name`, `sub_order` | Отображаемое имя и порядок в подписке |

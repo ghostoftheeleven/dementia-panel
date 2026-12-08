@@ -3,6 +3,7 @@ import { AlertTriangle, CheckCircle2 } from 'lucide-react';
 import type { Bridge, Server } from '../types';
 import { countryName } from '../utils';
 import type { Selection } from '../topology/model';
+import { serverIndicator, serverReachable } from '../serverHealth';
 
 interface NetworkOverviewProps {
   servers: Server[];
@@ -26,8 +27,9 @@ function collectAttention(servers: Server[], bridges: Bridge[]): Attention[] {
   const items: Attention[] = [];
   for (const s of servers) {
     const target: Selection = { kind: 'server', id: s.id };
-    if (s.status === 'offline' || s.status === 'error') {
-      items.push({ key: `down-${s.id}`, level: 'bad', text: `${s.name}: нет связи${s.last_error ? ` — ${s.last_error}` : ''}`, target });
+    if (serverIndicator(s) === 'bad') {
+      const error = s.monitor_error ?? s.last_error;
+      items.push({ key: `down-${s.id}`, level: 'bad', text: `${s.name}: нет связи${error ? ` — ${error}` : ''}`, target });
     }
     if (s.status !== 'uninstalled' && (s.needs_apply || s.needs_sync)) {
       items.push({ key: `sync-${s.id}`, level: 'warn', text: `${s.name}: изменения ещё не доставлены на ноду`, target });
@@ -50,7 +52,7 @@ function collectAttention(servers: Server[], bridges: Bridge[]): Attention[] {
 }
 
 export const NetworkOverview: React.FC<NetworkOverviewProps> = ({ servers, bridges, onSelect, showMapHint = true }) => {
-  const online = servers.filter((s) => s.status === 'online').length;
+  const online = servers.filter(serverReachable).length;
   const peers = servers.reduce((acc, s) => acc + (s.active_client_count || 0), 0);
   const total = servers.reduce((acc, s) => acc + (s.client_count || 0), 0);
   const attention = collectAttention(servers, bridges);

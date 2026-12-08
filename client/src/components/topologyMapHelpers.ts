@@ -31,8 +31,8 @@ export interface ScreenRect {
 
 export const HEALTH_COLOR: Record<Health, string> = {
   ok: 'var(--color-ok)',
-  warn: 'var(--color-orange)',
-  fail: 'var(--color-pink)',
+  warn: 'var(--color-warn)',
+  fail: 'var(--color-bad)',
   idle: 'var(--color-faint)',
 };
 
@@ -124,8 +124,8 @@ export function edgeGeometry(a: TopoNode, b: TopoNode, curve: boolean): Geometry
 }
 
 export function edgeStroke(edge: TopoEdge): string {
-  if (edge.health === 'fail') return 'var(--color-pink)';
-  if (edge.health === 'warn') return 'var(--color-orange)';
+  if (edge.health === 'fail') return 'var(--color-bad)';
+  if (edge.health === 'warn') return 'var(--color-warn)';
   if (edge.kind === 'bridge-server' || edge.kind === 'country-bridge') return edge.health === 'ok' ? 'var(--color-violet)' : 'var(--color-faint)';
   if (edge.kind === 'panel-server') return edge.health === 'ok' ? 'var(--color-brand)' : 'var(--color-faint)';
   return edge.health === 'ok' ? 'var(--color-info)' : 'var(--color-faint)';
