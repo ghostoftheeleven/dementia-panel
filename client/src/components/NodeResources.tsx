@@ -199,6 +199,7 @@ export const NodeResources: React.FC<NodeResourcesProps> = ({ server }) => {
             <div className="pt-2 border-t border-line/70 space-y-1.5">
               <svg
                 viewBox={`0 0 ${CHART_W} ${CHART_H}`}
+                preserveAspectRatio="none"
                 className="w-full h-24 block select-none"
                 role="img"
                 aria-label="График загрузки ЦП, ОЗУ и диска"
@@ -206,8 +207,8 @@ export const NodeResources: React.FC<NodeResourcesProps> = ({ server }) => {
                 onMouseLeave={() => setHoverIdx(null)}
               >
                 {/* Сетка 50% и порог тревоги 90% */}
-                <line x1={PAD_X} x2={CHART_W - PAD_X} y1={CHART_H / 2} y2={CHART_H / 2} stroke="var(--color-line)" strokeWidth="1" />
-                <line
+                <line vectorEffect="non-scaling-stroke" x1={PAD_X} x2={CHART_W - PAD_X} y1={CHART_H / 2} y2={CHART_H / 2} stroke="var(--color-line)" strokeWidth="1" />
+                <line vectorEffect="non-scaling-stroke"
                   x1={PAD_X}
                   x2={CHART_W - PAD_X}
                   y1={thresholdY}
@@ -219,17 +220,17 @@ export const NodeResources: React.FC<NodeResourcesProps> = ({ server }) => {
                 />
 
                 {diskLine && (
-                  <polyline fill="none" stroke="var(--color-ok)" strokeWidth="1.5" strokeLinejoin="round" strokeLinecap="round" points={diskLine} />
+                  <polyline vectorEffect="non-scaling-stroke" fill="none" stroke="var(--color-ok)" strokeWidth="1.5" strokeLinejoin="round" strokeLinecap="round" points={diskLine} />
                 )}
                 {ramLine && (
-                  <polyline fill="none" stroke="var(--color-violet)" strokeWidth="1.5" strokeLinejoin="round" strokeLinecap="round" points={ramLine} />
+                  <polyline vectorEffect="non-scaling-stroke" fill="none" stroke="var(--color-violet)" strokeWidth="1.5" strokeLinejoin="round" strokeLinecap="round" points={ramLine} />
                 )}
                 {cpuLine && (
-                  <polyline fill="none" stroke="var(--color-info)" strokeWidth="1.6" strokeLinejoin="round" strokeLinecap="round" points={cpuLine} />
+                  <polyline vectorEffect="non-scaling-stroke" fill="none" stroke="var(--color-info)" strokeWidth="1.6" strokeLinejoin="round" strokeLinecap="round" points={cpuLine} />
                 )}
 
                 {safeHover !== null && (
-                  <line
+                  <line vectorEffect="non-scaling-stroke"
                     x1={PAD_X + (safeHover / (points.length - 1)) * (CHART_W - PAD_X * 2)}
                     x2={PAD_X + (safeHover / (points.length - 1)) * (CHART_W - PAD_X * 2)}
                     y1={PAD_Y}

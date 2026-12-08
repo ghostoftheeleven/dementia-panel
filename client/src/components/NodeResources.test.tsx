@@ -57,7 +57,10 @@ describe('NodeResources', () => {
     expect(screen.getByText('24.5%')).toBeInTheDocument();
     expect(screen.getByText('50.0%')).toBeInTheDocument();
     expect(screen.getByText('30.0%')).toBeInTheDocument();
-    expect(await screen.findByRole('img', { name: 'График загрузки ЦП, ОЗУ и диска' })).toBeInTheDocument();
+    const chart = await screen.findByRole('img', { name: 'График загрузки ЦП, ОЗУ и диска' });
+    expect(chart).toBeInTheDocument();
+    expect(chart).toHaveClass('w-full');
+    expect(chart).toHaveAttribute('preserveAspectRatio', 'none');
 
     fireEvent.click(screen.getByRole('button', { name: '7д' }));
     await waitFor(() => expect(api.getServerMetrics).toHaveBeenCalledWith(5, '7d'));
