@@ -246,6 +246,25 @@ describe('VLESS Reality', () => {
     await waitFor(() => expect(onServerAdded).toHaveBeenCalledWith(node));
   });
 
+  it('в режиме редактирования не показывает и не отправляет VPN-порт/подсеть', async () => {
+    vi.mocked(api.updateServer).mockClear().mockResolvedValueOnce(node);
+    render(
+      <FeedbackProvider>
+        <AddServerModal isOpen onClose={vi.fn()} onServerAdded={vi.fn()} editingServer={node} onServerUpdated={vi.fn()} />
+      </FeedbackProvider>,
+    );
+    expect(screen.queryByLabelText('Порт протокола (UDP)')).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('Порт (TCP)')).not.toBeInTheDocument();
+    expect(screen.queryByText('Подсеть клиентов')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Сохранить сервер' }));
+    await waitFor(() => expect(api.updateServer).toHaveBeenCalled());
+    const update = vi.mocked(api.updateServer).mock.lastCall?.[1] as Record<string, unknown>;
+    expect(update).toMatchObject({ name: node.name, host: node.host, ssh_port: 22, ssh_user: 'root' });
+    expect(update).not.toHaveProperty('awg_port');
+    expect(update).not.toHaveProperty('subnet');
+  });
+
   it('не показывает настройки VLESS Reality и AmneziaWG на странице сервера (они в меню плагинов)', () => {
     window.localStorage.clear();
     setup([node], node.id);

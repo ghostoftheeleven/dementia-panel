@@ -376,6 +376,11 @@ function containerNameFor(pluginId: string): string {
 
 const MAX_SCRIPT_BYTES = 512 * 1024;
 
+/** Операции установки/обновления/удаления одного плагина выполняются последовательно */
+export function runPluginExclusive<T>(pluginId: string, fn: () => Promise<T>): Promise<T> {
+  return runExclusive(`plugin:${pluginId}`, fn);
+}
+
 function officialCatalogUrl(): string {
   return process.env.DEMENTIA_OFFICIAL_PLUGINS_URL?.trim() || OFFICIAL_CATALOG_URL;
 }
@@ -613,116 +618,107 @@ export class PluginService {
     return Boolean(db.prepare('SELECT 1 FROM installed_plugins WHERE id = ? AND enabled = 1').get(id));
   }
 
-  /**
-   * Для обратной совместимости: при прямом API-создании AWG/VLESS гарантирует,
-   * что соответствующий встроенный плагин активирован в installed_plugins.
-   */
-  static ensureBuiltinInstalled(id: 'amneziawg' | 'vless-reality'): void {
-    const manifest = OFFICIAL_CATALOG.plugins.find((p) => p.id === id);
-    if (!manifest) return;
-    db.prepare(`
-      INSERT OR IGNORE INTO installed_plugins (id, repo_id, version, enabled, manifest_json)
-      VALUES (?, ?, ?, 1, ?)
-    `).run(manifest.id, OFFICIAL_REPO_ID, manifest.version, JSON.stringify(manifest));
-  }
-
   static async installPlugin(id: string): Promise<CatalogPluginItem> {
-    const item = this.getPlugin(id);
-    const now = new Date().toISOString();
-    const manifest: PluginManifest = {
-      id: item.id,
-      name: item.name,
-      short_description: item.short_description,
-      description: item.description,
-      author: item.author,
-      category: item.category,
-      version: item.version,
-      kind: item.kind,
-      provides: item.provides,
-      docker: item.docker,
-      runtime: item.runtime,
-      changelog: item.changelog,
-    };
+    return runPluginExclusive(id, async () => {
+      const item = this.getPlugin(id);
+      const now = new Date().toISOString();
+      const manifest: PluginManifest = {
+        id: item.id,
+        name: item.name,
+        short_description: item.short_description,
+        description: item.description,
+        author: item.author,
+        category: item.category,
+        version: item.version,
+        kind: item.kind,
+        provides: item.provides,
+        docker: item.docker,
+        runtime: item.runtime,
+        changelog: item.changelog,
+      };
 
-    if (manifest.kind === 'runtime' && !manifest.runtime) {
-      throw new HttpError(400, 'Каталог не содержит runtime-бандлы плагина. Обновите официальный репозиторий плагинов.');
-    }
-    if (manifest.runtime) {
-      await PluginRuntime.installBundles(item.id, item.version, manifest.runtime);
-    }
+      if (manifest.kind === 'runtime' && !manifest.runtime) {
+        throw new HttpError(400, 'Каталог не содержит runtime-бандлы плагина. Обновите официальный репозиторий плагинов.');
+      }
+      if (manifest.runtime) {
+        await PluginRuntime.installBundles(item.id, item.version, manifest.runtime);
+      }
 
-    db.prepare(`
-      INSERT INTO installed_plugins (id, repo_id, version, enabled, manifest_json, installed_at, updated_at)
-      VALUES (?, ?, ?, 1, ?, ?, ?)
-      ON CONFLICT(id) DO UPDATE SET
-        repo_id = excluded.repo_id,
-        version = excluded.version,
-        enabled = 1,
-        manifest_json = excluded.manifest_json,
-        updated_at = excluded.updated_at
-    `).run(item.id, item.repo_id, item.version, JSON.stringify(manifest), now, now);
+      db.prepare(`
+        INSERT INTO installed_plugins (id, repo_id, version, enabled, manifest_json, installed_at, updated_at)
+        VALUES (?, ?, ?, 1, ?, ?, ?)
+        ON CONFLICT(id) DO UPDATE SET
+          repo_id = excluded.repo_id,
+          version = excluded.version,
+          enabled = 1,
+          manifest_json = excluded.manifest_json,
+          updated_at = excluded.updated_at
+      `).run(item.id, item.repo_id, item.version, JSON.stringify(manifest), now, now);
 
-    EventService.log('info', 'plugin.installed', `Установлен плагин «${item.name}» (${item.version})`);
-    return this.getPlugin(id);
+      EventService.log('info', 'plugin.installed', `Установлен плагин «${item.name}» (${item.version})`);
+      return this.getPlugin(id);
+    });
   }
 
   static async uninstallPlugin(id: string): Promise<void> {
-    const inst = db.prepare('SELECT * FROM installed_plugins WHERE id = ?').get(id) as InstalledPluginRow | undefined;
-    if (!inst) throw new HttpError(404, 'Плагин не установлен');
+    return runPluginExclusive(id, async () => {
+      const inst = db.prepare('SELECT * FROM installed_plugins WHERE id = ?').get(id) as InstalledPluginRow | undefined;
+      if (!inst) throw new HttpError(404, 'Плагин не установлен');
 
-    // Плагин нельзя отключить, пока он используется нодами: сервисы на них остались бы без управления.
-    // Проверка протокольных нод выполняется ядром для любой версии манифеста (builtin или runtime),
-    // а дополнительные блокирующие ноды runtime-плагины сообщают через PluginRuntime.registerUninstallBlocker.
-    const namesOf = (rows: { name: string }[]) => rows.map((r) => `«${r.name}»`).join(', ');
-    let installedKind: string | undefined;
-    try {
-      installedKind = (JSON.parse(inst.manifest_json) as { kind?: string }).kind;
-    } catch {
-      installedKind = undefined;
-    }
-
-    if (id === 'amneziawg' || id === 'vless-reality') {
-      const rows = id === 'amneziawg'
-        ? db
-          .prepare("SELECT name FROM servers WHERE (protocol IS NULL OR protocol = 'awg') AND status != 'uninstalled' ORDER BY id LIMIT 5")
-          .all() as unknown as { name: string }[]
-        : db
-          .prepare("SELECT name FROM servers WHERE protocol = 'vless' AND status != 'uninstalled' ORDER BY id LIMIT 5")
-          .all() as unknown as { name: string }[];
-      if (rows.length > 0) {
-        const label = id === 'amneziawg' ? 'Сначала удалите ноды AmneziaWG' : 'Сначала удалите ноды VLESS';
-        throw new HttpError(409, `${label}: ${namesOf(rows)}`);
+      // Плагин нельзя отключить, пока он используется нодами: сервисы на них остались бы без управления.
+      // Проверка протокольных нод выполняется ядром для любой версии манифеста (builtin или runtime),
+      // а дополнительные блокирующие ноды runtime-плагины сообщают через PluginRuntime.registerUninstallBlocker.
+      const namesOf = (rows: { name: string }[]) => rows.map((r) => `«${r.name}»`).join(', ');
+      let installedKind: string | undefined;
+      try {
+        installedKind = (JSON.parse(inst.manifest_json) as { kind?: string }).kind;
+      } catch {
+        installedKind = undefined;
       }
-    }
 
-    // Если серверный runtime-модуль не загрузился, его хуки недоступны и панель не может узнать,
-    // какие ноды он обслуживает. Удаление в таком состоянии запрещено (fail-closed), иначе сервисы
-    // остались бы на нодах без управляющего плагина.
-    if (installedKind === 'runtime' && !PluginRuntime.hasLoadedServer(id)) {
-      throw new HttpError(409, 'Нельзя удалить runtime-плагин: его серверный модуль не загружен. Перезапустите панель или переустановите плагин, затем повторите удаление.');
-    }
+      if (id === 'amneziawg' || id === 'vless-reality') {
+        const rows = id === 'amneziawg'
+          ? db
+            .prepare("SELECT name FROM servers WHERE (protocol IS NULL OR protocol = 'awg') AND status != 'uninstalled' ORDER BY id LIMIT 5")
+            .all() as unknown as { name: string }[]
+          : db
+            .prepare("SELECT name FROM servers WHERE protocol = 'vless' AND status != 'uninstalled' ORDER BY id LIMIT 5")
+            .all() as unknown as { name: string }[];
+        if (rows.length > 0) {
+          const label = id === 'amneziawg' ? 'Сначала удалите ноды AmneziaWG' : 'Сначала удалите ноды VLESS';
+          throw new HttpError(409, `${label}: ${namesOf(rows)}`);
+        }
+      }
 
-    const rows = db
-      .prepare(`
-        SELECT srv.id AS serverId, srv.name FROM server_plugin_instances spi
-        JOIN servers srv ON srv.id = spi.server_id
-        WHERE spi.plugin_id = ? ORDER BY srv.id LIMIT 5
-      `)
-      .all(id) as unknown as { serverId: number; name: string }[];
-    const blockers = PluginRuntime.getUninstallBlockers(id);
-    const seen = new Set<number>();
-    const usedOn = [...rows, ...blockers].filter((row) => {
-      if (seen.has(row.serverId)) return false;
-      seen.add(row.serverId);
-      return true;
-    }).slice(0, 5);
-    if (usedOn.length > 0) {
-      throw new HttpError(409, `Сначала удалите плагин с нод: ${namesOf(usedOn)}`);
-    }
+      // Если серверный runtime-модуль не загрузился, его хуки недоступны и панель не может узнать,
+      // какие ноды он обслуживает. Удаление в таком состоянии запрещено (fail-closed), иначе сервисы
+      // остались бы на нодах без управляющего плагина.
+      if (installedKind === 'runtime' && !PluginRuntime.hasLoadedServer(id)) {
+        throw new HttpError(409, 'Нельзя удалить runtime-плагин: его серверный модуль не загружен. Перезапустите панель или переустановите плагин, затем повторите удаление.');
+      }
 
-    await PluginRuntime.removeBundles(id);
-    db.prepare('DELETE FROM installed_plugins WHERE id = ?').run(id);
-    EventService.log('info', 'plugin.uninstalled', `Отключён плагин «${id}»`);
+      const rows = db
+        .prepare(`
+          SELECT srv.id AS serverId, srv.name FROM server_plugin_instances spi
+          JOIN servers srv ON srv.id = spi.server_id
+          WHERE spi.plugin_id = ? ORDER BY srv.id LIMIT 5
+        `)
+        .all(id) as unknown as { serverId: number; name: string }[];
+      const blockers = PluginRuntime.getUninstallBlockers(id);
+      const seen = new Set<number>();
+      const usedOn = [...rows, ...blockers].filter((row) => {
+        if (seen.has(row.serverId)) return false;
+        seen.add(row.serverId);
+        return true;
+      }).slice(0, 5);
+      if (usedOn.length > 0) {
+        throw new HttpError(409, `Сначала удалите плагин с нод: ${namesOf(usedOn)}`);
+      }
+
+      await PluginRuntime.removeBundles(id);
+      db.prepare('DELETE FROM installed_plugins WHERE id = ?').run(id);
+      EventService.log('info', 'plugin.uninstalled', `Отключён плагин «${id}»`);
+    });
   }
 
   // ============================================================================

@@ -235,6 +235,91 @@ describe('CdnService.enable / disable', () => {
     expect(calls.some((c) => c.method === 'DELETE' && c.path.endsWith(`/dns_records/${RECORD}`))).toBe(true);
   });
 
+  it('при смене домена старая DNS-запись сохраняется до успешной переустановки', async () => {
+    const failingId = vlessNode();
+    const successId = vlessNode();
+    const { reinstall } = prepare();
+    const oldFailing = { id: 'b'.repeat(32), type: 'A', name: 'old.example.com', content: NODE_IP, proxied: true, ttl: 1 };
+    const oldSuccess = { id: 'd'.repeat(32), type: 'A', name: 'old2.example.com', content: NODE_IP, proxied: true, ttl: 1 };
+    const records = new Map<string, any>([[oldFailing.id, { ...oldFailing }], [oldSuccess.id, { ...oldSuccess }]]);
+    for (const [id, old] of [[failingId, oldFailing], [successId, oldSuccess]] as const) {
+      db.prepare(`UPDATE servers SET cdn_enabled = 1, cdn_domain = ?, cdn_port = 8443, cdn_zone = ?, cdn_record = ?, cdn_origin_ip = ?,
+        cdn_cert = ?, cdn_key = ? WHERE id = ?`).run(old.name, ZONE, old.id, NODE_IP, cert.cert, encryptSecret(cert.private), id);
+    }
+
+    const calls: { path: string; method: string; body: any }[] = [];
+    const realFetch = globalThis.fetch;
+    vi.stubGlobal('fetch', vi.fn(async (url: any, init?: RequestInit) => {
+      if (String(url).startsWith(env.baseUrl)) return realFetch(url, init);
+      const path = String(url).replace('https://api.cloudflare.com/client/v4', '');
+      const method = init?.method ?? 'GET';
+      const body = init?.body ? JSON.parse(String(init.body)) : null;
+      calls.push({ path, method, body });
+      let result: any;
+      if (path.startsWith('/zones?')) {
+        result = [{ id: ZONE, name: 'example.com' }];
+      } else if (path.includes('?name=')) {
+        const name = new URL(String(url)).searchParams.get('name');
+        result = [...records.values()].filter((r) => r.name === name);
+      } else if (method === 'POST') {
+        result = { id: RECORD, type: 'A', name: body.name, content: body.content, proxied: body.proxied, ttl: body.ttl };
+        records.set(RECORD, result);
+      } else {
+        const id = path.split('/').pop() ?? '';
+        if (method === 'DELETE') records.delete(id);
+        else if (method === 'PATCH') records.set(id, { ...records.get(id), ...body });
+        result = method === 'DELETE' ? { id } : records.get(id);
+      }
+      return Response.json({ success: true, result });
+    }));
+
+    reinstall.mockResolvedValueOnce({ success: false, error: 'SSH недоступен' });
+    const failed = await admin.api(`/api/servers/${failingId}/cdn`, 'POST', { domain: DOMAIN });
+    expect(failed.status).toBe(502);
+    expect(records.get(oldFailing.id)).toMatchObject(oldFailing);
+    expect(records.has(RECORD)).toBe(false);
+    expect(row(failingId)).toMatchObject({ cdn_domain: oldFailing.name, cdn_record: oldFailing.id });
+
+    reinstall.mockResolvedValue({ success: true });
+    const ok = await admin.api(`/api/servers/${successId}/cdn`, 'POST', { domain: DOMAIN });
+    expect(ok.status).toBe(200);
+    expect(records.has(oldSuccess.id)).toBe(false);
+    expect(records.get(RECORD)).toMatchObject({ name: DOMAIN, content: NODE_IP, proxied: true });
+    expect(calls.some((c) => c.method === 'DELETE' && c.path.endsWith(`/dns_records/${oldSuccess.id}`))).toBe(true);
+  });
+
+  it('при обрыве ответа создания DNS находит запись по имени и удаляет её при откате', async () => {
+    const id = vlessNode();
+    prepare();
+    let record: any = null;
+    const calls: { path: string; method: string }[] = [];
+    const realFetch = globalThis.fetch;
+    vi.stubGlobal('fetch', vi.fn(async (url: any, init?: RequestInit) => {
+      if (String(url).startsWith(env.baseUrl)) return realFetch(url, init);
+      const path = String(url).replace('https://api.cloudflare.com/client/v4', '');
+      const method = init?.method ?? 'GET';
+      calls.push({ path, method });
+      let result: any;
+      if (path.startsWith('/zones?')) result = [{ id: ZONE, name: 'example.com' }];
+      else if (path.includes('?name=')) result = record ? [record] : [];
+      else if (method === 'POST') {
+        // Cloudflare уже создал запись, но ответ до панели не дошёл.
+        record = { id: RECORD, type: 'A', name: DOMAIN, content: NODE_IP, proxied: true, ttl: 1 };
+        throw new Error('socket hang up');
+      } else if (method === 'DELETE') { record = null; result = { id: RECORD }; }
+      else result = record;
+      return Response.json({ success: true, result });
+    }));
+
+    const res = await admin.api(`/api/servers/${id}/cdn`, 'POST', { domain: DOMAIN });
+    expect(res.status).toBe(502);
+    expect(res.body.error).toContain('Cloudflare');
+    expect(row(id)).toMatchObject({ cdn_enabled: 0, cdn_domain: null, cdn_record: null });
+    expect(calls.filter((c) => c.path.includes('?name=')).length).toBeGreaterThanOrEqual(2);
+    expect(calls.some((c) => c.method === 'DELETE' && c.path.endsWith(`/dns_records/${RECORD}`))).toBe(true);
+    expect(record).toBeNull();
+  });
+
   it('не трогает чужую запись, домен панели и неверные порты', async () => {
     const id = vlessNode();
     prepare();

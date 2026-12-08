@@ -139,6 +139,35 @@ export const ProbesCard: React.FC<{ onChanged?: () => void }> = ({ onChanged }) 
 
   const resultsFor = (serverId: number) => overview.results.filter((r) => r.server_id === serverId);
 
+  const probeMethod = (s: ProbesOverview['servers'][number]) => (
+    <>
+      {!s.remote_panel_id && (
+        <div className="text-ink mb-1">
+          Заглушка на ноде{' '}
+          <span className="text-faint">
+            {s.stub_port ? `· порт ${s.stub_port}` : '· поставится при первой проверке'}
+          </span>
+        </div>
+      )}
+      <div className="flex items-center gap-2">
+        <span className="text-faint">{s.remote_panel_id ? 'TCP-порт' : 'запасной TCP-порт'}</span>
+        <input
+          type="number"
+          min={1}
+          max={65535}
+          placeholder="—"
+          value={ports[s.id] ?? ''}
+          onChange={(e) => setPorts({ ...ports, [s.id]: e.target.value })}
+          className={`${inputClass} w-20`}
+        />
+      </div>
+    </>
+  );
+
+  const probeResult = (s: ProbesOverview['servers'][number]) => (
+    resultsFor(s.id).length > 0 ? <ProbeBadges probes={resultsFor(s.id)} showRtt /> : <span className="text-faint">нет данных</span>
+  );
+
   return (
     <div className="bg-card border border-line rounded-2xl shadow-pop">
       <button
@@ -309,52 +338,50 @@ export const ProbesCard: React.FC<{ onChanged?: () => void }> = ({ onChanged }) 
             {overview.servers.length === 0 ? (
               <p className="text-xs text-faint">Установленных нод пока нет.</p>
             ) : (
-              <div className="border border-line rounded-xl overflow-hidden">
-                <table className="w-full text-xs text-left">
-                  <thead className="bg-paper text-muted">
-                    <tr>
-                      <th className="p-2.5 font-medium">Нода</th>
-                      <th className="p-2.5 font-medium">Способ проверки</th>
-                      <th className="p-2.5 font-medium">Результат</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-line bg-paper">
-                    {overview.servers.map((s) => (
-                      <tr key={s.id}>
-                        <td className="p-2.5">
-                          <div className="text-ink font-medium">{s.name}</div>
-                          <div className="text-xs font-mono text-faint">{s.host}</div>
-                        </td>
-                        <td className="p-2.5">
-                          {!s.remote_panel_id && (
-                            <div className="text-ink mb-1">
-                              Заглушка на ноде{' '}
-                              <span className="text-faint">
-                                {s.stub_port ? `· порт ${s.stub_port}` : '· поставится при первой проверке'}
-                              </span>
-                            </div>
-                          )}
-                          <div className="flex items-center gap-2">
-                            <span className="text-faint">{s.remote_panel_id ? 'TCP-порт' : 'запасной TCP-порт'}</span>
-                            <input
-                              type="number"
-                              min={1}
-                              max={65535}
-                              placeholder="—"
-                              value={ports[s.id] ?? ''}
-                              onChange={(e) => setPorts({ ...ports, [s.id]: e.target.value })}
-                              className={`${inputClass} w-20`}
-                            />
-                          </div>
-                        </td>
-                        <td className="p-2.5">
-                          {resultsFor(s.id).length > 0 ? <ProbeBadges probes={resultsFor(s.id)} showRtt /> : <span className="text-faint">нет данных</span>}
-                        </td>
+              <>
+                <div className="hidden md:block border border-line rounded-xl overflow-hidden">
+                  <table className="w-full text-xs text-left">
+                    <thead className="bg-paper text-muted">
+                      <tr>
+                        <th className="p-2.5 font-medium">Нода</th>
+                        <th className="p-2.5 font-medium">Способ проверки</th>
+                        <th className="p-2.5 font-medium">Результат</th>
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
+                    </thead>
+                    <tbody className="divide-y divide-line bg-paper">
+                      {overview.servers.map((s) => (
+                        <tr key={s.id}>
+                          <td className="p-2.5">
+                            <div className="text-ink font-medium">{s.name}</div>
+                            <div className="text-xs font-mono text-faint break-all">{s.host}</div>
+                          </td>
+                          <td className="p-2.5">{probeMethod(s)}</td>
+                          <td className="p-2.5">{probeResult(s)}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+
+                <div className="md:hidden space-y-2">
+                  {overview.servers.map((s) => (
+                    <article key={s.id} className="border border-line rounded-xl bg-paper p-3 space-y-3">
+                      <div className="min-w-0">
+                        <div className="text-ink font-medium break-words">{s.name}</div>
+                        <div className="text-xs font-mono text-faint break-all">{s.host}</div>
+                      </div>
+                      <div className="space-y-1.5">
+                        <div className="text-xs font-medium text-muted">Способ проверки</div>
+                        {probeMethod(s)}
+                      </div>
+                      <div className="space-y-1.5">
+                        <div className="text-xs font-medium text-muted">Результат</div>
+                        {probeResult(s)}
+                      </div>
+                    </article>
+                  ))}
+                </div>
+              </>
             )}
             <p className="text-xs text-faint">
               Нода считается доступной с узла страны, если его запрос (TCP или UDP) записан в журнале самой ноды. Знак ⚑ — узлы получили

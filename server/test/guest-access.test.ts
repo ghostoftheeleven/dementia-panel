@@ -48,7 +48,7 @@ describe('Гостевой доступ (только просмотр)', () => 
     // This suite checks guest permissions, not the live GitHub release service.
     vi.spyOn(VersionService, 'getInfo').mockResolvedValue({
       current: PANEL_VERSION, latest: null, latest_url: null, published_at: null, update_available: false,
-      releases_url: 'https://github.com/team-ph4r0s/dementia-panel/releases', checked_at: null, check_enabled: false, error: null,
+      releases_url: 'https://github.com/ghostoftheeleven/dementia-panel/releases', checked_at: null, check_enabled: false, error: null,
     });
     env = await startTestServer();
     admin = createAdminApi(env, 'guest_test_admin', ADMIN_PASSWORD);

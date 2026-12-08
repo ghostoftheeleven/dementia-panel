@@ -330,9 +330,8 @@ echo -e "\n${CYAN}[3/7] Развертывание кодовой базы в ${
 # Новый код скачивается, пока панель ещё работает: при ошибке (нет сети, локальные правки) она остаётся запущенной
 if [ -d "$CODE_DIR/.git" ]; then
   echo "Обновление существующей установки..."
-  # Репозиторий переименован и перенесён в организацию (ghostoftheeleven/demension-panel → team-ph4r0s/dementia-panel):
-  # GitHub перенаправляет старые адреса, но храним новый
-  if git -c safe.directory="$CODE_DIR" -C "$CODE_DIR" remote get-url origin 2>/dev/null | grep -qE 'ghostoftheeleven/(demension|dementia)-panel'; then
+  # GitHub перенаправляет прежние расположения репозитория, но в origin храним канонический адрес
+  if git -c safe.directory="$CODE_DIR" -C "$CODE_DIR" remote get-url origin 2>/dev/null | grep -qE '(team-ph4r0s/dementia[-]panel|ghostoftheeleven/demension-panel)'; then
     git -c safe.directory="$CODE_DIR" -C "$CODE_DIR" remote set-url origin "$REPO_URL" || true
   fi
   # safe.directory: каталог мог быть скопирован из клона обычного пользователя, а установщик работает от root.
@@ -424,9 +423,20 @@ if [ -d "$INSTALL_DIR/.git" ]; then
 elif [ -f "$(pwd)/package.json" ] && [ -d "$(pwd)/server" ] && [ "$(pwd)" != "$INSTALL_DIR" ]; then
   echo "Копирование текущей директории в ${INSTALL_DIR}..."
   mkdir -p "$INSTALL_DIR"
-  # ./. копирует содержимое каталога, включая скрытые файлы, но не родительский каталог
-  cp -a ./. "$INSTALL_DIR/"
-  rm -rf "$INSTALL_DIR/server/node_modules" "$INSTALL_DIR/client/node_modules"
+  # tar есть в чистом Ubuntu, в отличие от rsync. Копируем содержимое текущего каталога без рабочих
+  # артефактов и секретов: иначе локальная БД, node_modules или .env разработчика попали бы на сервер.
+  tar_excludes=(
+    --exclude=./.git
+    --exclude=node_modules
+    --exclude=./data
+    --exclude=./server/data
+    --exclude=./service
+    # Без каталога в шаблоне tar исключает такие имена на любом уровне (как /XF у robocopy):
+    # корневые .env/.env.local и server/.env/server/.env.local не должны попасть в установку.
+    --exclude=.env
+    --exclude=.env.local
+  )
+  tar "${tar_excludes[@]}" -cf - . | tar -xf - -C "$INSTALL_DIR"
 elif [ ! -f "$INSTALL_DIR/server/package.json" ]; then
   echo "Клонирование репозитория..."
   git clone "$REPO_URL" "$INSTALL_DIR"

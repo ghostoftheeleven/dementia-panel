@@ -128,6 +128,20 @@ const Probe: React.FC<{ onResult: (v: unknown) => void }> = ({ onResult }) => {
   );
 };
 
+const ParallelProbe: React.FC<{ onResult: (v: unknown) => void }> = ({ onResult }) => {
+  const { confirm } = useFeedback();
+  return (
+    <button
+      onClick={() => {
+        void confirm({ message: 'Первый вопрос', title: 'Первый' }).then((v) => onResult(['first', v]));
+        void confirm({ message: 'Второй вопрос', title: 'Второй' }).then((v) => onResult(['second', v]));
+      }}
+    >
+      два вопроса
+    </button>
+  );
+};
+
 describe('Feedback', () => {
   it('показывает тост (ошибка — role=alert) и закрывает его вручную', () => {
     render(<FeedbackProvider><Probe onResult={() => {}} /></FeedbackProvider>);
@@ -154,6 +168,23 @@ describe('Feedback', () => {
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Отмена' })); });
 
     expect(results).toEqual([true, false, false]);
+  });
+
+  it('параллельные confirm ставятся в очередь и оба промиса завершаются', async () => {
+    const results: unknown[] = [];
+    render(<FeedbackProvider><ParallelProbe onResult={(v) => results.push(v)} /></FeedbackProvider>);
+
+    fireEvent.click(screen.getByText('два вопроса'));
+    expect(screen.getByRole('dialog', { name: 'Первый' })).toHaveTextContent('Первый вопрос');
+    expect(screen.queryByRole('dialog', { name: 'Второй' })).toBeNull();
+
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Подтвердить' })); });
+    expect(results).toEqual([['first', true]]);
+    expect(screen.getByRole('dialog', { name: 'Второй' })).toHaveTextContent('Второй вопрос');
+
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Отмена' })); });
+    expect(results).toEqual([['first', true], ['second', false]]);
+    expect(screen.queryByRole('dialog')).toBeNull();
   });
 
   it('alert ждёт нажатия «Понятно»', async () => {

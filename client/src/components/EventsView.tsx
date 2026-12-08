@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { AlertTriangle, ChevronLeft, ChevronRight, Info, RefreshCw, XCircle } from 'lucide-react';
 import { api } from '../api';
 import type { EventLevel, EventsPage } from '../types';
+import { parseServerDate } from '../utils';
 
 const labels: Record<EventLevel, string> = { info: 'Информация', warning: 'Предупреждение', error: 'Ошибка' };
 const icons = { info: Info, warning: AlertTriangle, error: XCircle };
@@ -75,7 +76,7 @@ export const EventsView: React.FC = () => {
                   <div className="text-sm text-ink break-words">{event.message}</div>
                   <div className="text-xs text-faint mt-1 font-mono break-words">{event.type}{event.entity_kind ? ` · ${event.entity_kind} #${event.entity_id}` : ''}</div>
                 </div>
-                <time className="block mt-1 sm:mt-0 text-xs text-muted whitespace-nowrap">{new Date(`${event.created_at}Z`).toLocaleString('ru-RU')}</time>
+                <time className="block mt-1 sm:mt-0 text-xs text-muted whitespace-nowrap">{parseServerDate(event.created_at).toLocaleString('ru-RU')}</time>
               </div>
               <span className="sr-only">{labels[event.level]}</span>
             </div>

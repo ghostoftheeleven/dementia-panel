@@ -2,7 +2,7 @@
 # Dementia Panel - установка на Windows (Windows PowerShell 5.1+)
 #
 # Интерактивно (PowerShell от администратора):
-#   Invoke-WebRequest -UseBasicParsing https://raw.githubusercontent.com/team-ph4r0s/dementia-panel/main/install.ps1 -OutFile "$env:TEMP\dementia-install.ps1"
+#   Invoke-WebRequest -UseBasicParsing https://raw.githubusercontent.com/ghostoftheeleven/dementia-panel/main/install.ps1 -OutFile "$env:TEMP\dementia-install.ps1"
 #   powershell -NoProfile -ExecutionPolicy Bypass -File "$env:TEMP\dementia-install.ps1"
 # Локально из клона репозитория:
 #   .\install.ps1
@@ -59,7 +59,7 @@ function AskSecret($varName, $prompt) {
 
 # --- Константы ---
 $InstallDir = if ($env:DEMENTIA_INSTALL_DIR) { $env:DEMENTIA_INSTALL_DIR } else { "$env:SystemDrive\dementia-panel" }
-$RepoUrl = 'https://github.com/team-ph4r0s/dementia-panel.git'
+$RepoUrl = 'https://github.com/ghostoftheeleven/dementia-panel.git'
 $ServiceId = 'dementia'
 $ServiceDir = Join-Path $InstallDir 'service'
 $LogDir = Join-Path $ServiceDir 'logs'
@@ -155,10 +155,41 @@ function Open-FirewallPort($port) { # правило брандмауэра: б�
   New-NetFirewallRule -Name $name -DisplayName "Dementia Panel TCP $port" -Direction Inbound -Protocol TCP -LocalPort $port -Action Allow -Profile Any -ErrorAction Stop | Out-Null
 }
 
+function Set-RestrictedAcl {
+  param([Parameter(Mandatory = $true)][System.IO.FileSystemInfo]$Item)
+  $acl = $Item.GetAccessControl()
+  # Отключаем наследование без копирования унаследованных ACE и удаляем все явные правила,
+  # включая оставшиеся от прежних установок/пользователей. Затем остаются только два разрешённых SID.
+  $acl.SetAccessRuleProtection($true, $false)
+  foreach ($existing in @($acl.Access)) { [void]$acl.RemoveAccessRuleAll($existing) }
+  $inheritance = [System.Security.AccessControl.InheritanceFlags]::None
+  if ($Item.PSIsContainer) {
+    $inheritance = [System.Security.AccessControl.InheritanceFlags]::ContainerInherit -bor [System.Security.AccessControl.InheritanceFlags]::ObjectInherit
+  }
+  $propagation = [System.Security.AccessControl.PropagationFlags]::None
+  foreach ($sidText in @('S-1-5-18', 'S-1-5-32-544')) {
+    $sid = New-Object System.Security.Principal.SecurityIdentifier($sidText)
+    $rule = New-Object System.Security.AccessControl.FileSystemAccessRule(
+      $sid,
+      [System.Security.AccessControl.FileSystemRights]::FullControl,
+      $inheritance,
+      $propagation,
+      [System.Security.AccessControl.AccessControlType]::Allow
+    )
+    [void]$acl.AddAccessRule($rule)
+  }
+  $Item.SetAccessControl($acl)
+}
+
 function Lock-InstallAcl { # данные, .env и журналы — только SYSTEM и администраторам (SID, а не локализованные имена)
   if (Test-Path $InstallDir) {
-    & icacls $InstallDir /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' 2>&1 | Out-Null
-    if ($LASTEXITCODE -ne 0) { throw "Не удалось ограничить доступ к $InstallDir." }
+    try {
+      Set-RestrictedAcl -Item (Get-Item -LiteralPath $InstallDir -Force)
+      # У уже существующих дочерних файлов могли быть свои явные ACE; наследование само их не очищает.
+      Get-ChildItem -LiteralPath $InstallDir -Force -Recurse | ForEach-Object { Set-RestrictedAcl -Item $_ }
+    } catch {
+      throw "Не удалось ограничить доступ к $InstallDir. $($_.Exception.Message)"
+    }
   }
 }
 
@@ -391,7 +422,7 @@ Lock-InstallAcl # до клонирования/копирования: всё �
 if (Test-Path (Join-Path $InstallDir '.git')) {
   Write-Host 'Обновление существующей установки...'
   $remote = & $GitExe '-c' "safe.directory=$($InstallDir -replace '\\','/')" '-C' $InstallDir remote get-url origin 2>$null
-  if ($remote -eq 'https://github.com/ghostoftheeleven/demension-panel.git') {
+  if ($remote -match 'team-ph4r0s/dementia[-]panel|ghostoftheeleven/demension-panel') {
     Invoke-Git @('remote', 'set-url', 'origin', $RepoUrl) | Out-Null
   }
   if ($env:PANEL_UPDATE_REF) {

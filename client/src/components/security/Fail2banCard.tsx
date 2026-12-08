@@ -138,39 +138,64 @@ export const Fail2banCard: React.FC<{ f2bStatus: Fail2banStatus | null; onReload
           </div>
 
           {f2bStatus?.currentlyBanned && f2bStatus.currentlyBanned.length > 0 ? (
-            <div className="border border-line rounded-2xl overflow-hidden">
-              <table className="w-full text-left text-xs">
-                <thead className="bg-paper text-muted">
-                  <tr>
-                    <th className="p-3 font-medium">Заблокированный IP адрес</th>
-                    <th className="p-3 font-medium">Статус</th>
-                    <th className="p-3 font-medium text-right">Действие</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-line bg-paper">
-                  {f2bStatus.currentlyBanned.map((ip) => (
-                    <tr key={ip} className="hover:bg-soft">
-                      <td className="p-3 font-mono font-medium text-bad flex items-center gap-2">
-                        <Ban className="w-3.5 h-3.5 text-bad" />
-                        <span>{ip}</span>
-                      </td>
-                      <td className="p-3 text-muted">
-                        Заблокирован (попытки перебора)
-                      </td>
-                      <td className="p-3 text-right">
-                        <button
-                          onClick={() => handleUnban(ip)}
-                          className="inline-flex items-center gap-1 px-2.5 py-1 text-xs bg-soft hover:bg-soft-2 text-ink rounded-lg transition border border-line"
-                        >
-                          <Unlock className="w-3 h-3 text-ok" />
-                          <span>Разблокировать</span>
-                        </button>
-                      </td>
+            <>
+              <div className="hidden md:block border border-line rounded-2xl overflow-hidden">
+                <table className="w-full text-left text-xs">
+                  <thead className="bg-paper text-muted">
+                    <tr>
+                      <th className="p-3 font-medium">Заблокированный IP адрес</th>
+                      <th className="p-3 font-medium">Статус</th>
+                      <th className="p-3 font-medium text-right">Действие</th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+                  </thead>
+                  <tbody className="divide-y divide-line bg-paper">
+                    {f2bStatus.currentlyBanned.map((ip) => (
+                      <tr key={ip} className="hover:bg-soft">
+                        <td className="p-3 font-mono font-medium text-bad">
+                          <span className="inline-flex items-center gap-2">
+                            <Ban className="w-3.5 h-3.5 text-bad" />
+                            <span>{ip}</span>
+                          </span>
+                        </td>
+                        <td className="p-3 text-muted">
+                          Заблокирован (попытки перебора)
+                        </td>
+                        <td className="p-3 text-right">
+                          <button
+                            onClick={() => handleUnban(ip)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 text-xs bg-soft hover:bg-soft-2 text-ink rounded-lg transition border border-line"
+                          >
+                            <Unlock className="w-3 h-3 text-ok" />
+                            <span>Разблокировать</span>
+                          </button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+
+              <div className="md:hidden space-y-2">
+                {f2bStatus.currentlyBanned.map((ip) => (
+                  <article key={ip} className="border border-line rounded-2xl bg-paper p-3 space-y-3">
+                    <div className="flex items-start gap-2 min-w-0">
+                      <Ban className="w-4 h-4 text-bad shrink-0 mt-0.5" />
+                      <div className="min-w-0">
+                        <div className="font-mono font-medium text-bad break-all">{ip}</div>
+                        <div className="text-xs text-muted mt-1">Заблокирован (попытки перебора)</div>
+                      </div>
+                    </div>
+                    <button
+                      onClick={() => handleUnban(ip)}
+                      className="w-full min-h-10 inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs bg-soft hover:bg-soft-2 text-ink rounded-lg transition border border-line"
+                    >
+                      <Unlock className="w-3.5 h-3.5 text-ok" />
+                      <span>Разблокировать</span>
+                    </button>
+                  </article>
+                ))}
+              </div>
+            </>
           ) : (
             <div className="p-6 bg-paper border border-dashed border-line rounded-2xl text-center text-xs text-faint">
               В настоящее время нет заблокированных IP-адресов. Защита работает в штатном режиме.

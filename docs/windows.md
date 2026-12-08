@@ -13,7 +13,7 @@
 В PowerShell от администратора:
 
 ```powershell
-Invoke-WebRequest -UseBasicParsing https://raw.githubusercontent.com/team-ph4r0s/dementia-panel/main/install.ps1 -OutFile "$env:TEMP\dementia-install.ps1"
+Invoke-WebRequest -UseBasicParsing https://raw.githubusercontent.com/ghostoftheeleven/dementia-panel/main/install.ps1 -OutFile "$env:TEMP\dementia-install.ps1"
 powershell -NoProfile -ExecutionPolicy Bypass -File "$env:TEMP\dementia-install.ps1"
 ```
 

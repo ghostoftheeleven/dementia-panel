@@ -60,3 +60,14 @@ export function countryName(code: string): string {
 export const COMMON_COUNTRIES = [
   'ru', 'by', 'kz', 'uz', 'kg', 'tj', 'tm', 'az', 'am', 'ge', 'ua', 'md', 'tr', 'ir', 'cn', 'in', 'pk', 'ae', 'sa', 'eg', 'vn', 'id', 'mm',
 ];
+
+/**
+ * Дата/время, пришедшее с сервера. SQLite datetime('now') хранит UTC как `YYYY-MM-DD HH:MM:SS`;
+ * Safari считает такую строку невалидной, а браузерная интерпретация без Z была бы локальным временем.
+ * Нормализуем её в ISO-8601 UTC (`...T...Z`), а уже корректный ISO не трогаем.
+ */
+export function parseServerDate(value: string): Date {
+  const text = value.trim();
+  const sqliteUtc = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}(?:\.\d{1,6})?$/.test(text);
+  return new Date(sqliteUtc ? `${text.replace(' ', 'T')}Z` : text);
+}

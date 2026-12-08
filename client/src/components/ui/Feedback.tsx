@@ -50,6 +50,25 @@ export const FeedbackProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const [dialog, setDialog] = useState<DialogState | null>(null);
   const nextId = useRef(1);
+  const activeDialog = useRef<DialogState | null>(null);
+  const dialogQueue = useRef<DialogState[]>([]);
+
+  const enqueueDialog = useCallback((item: DialogState) => {
+    dialogQueue.current.push(item);
+    if (!activeDialog.current) {
+      activeDialog.current = dialogQueue.current.shift() ?? null;
+      setDialog(activeDialog.current);
+    }
+  }, []);
+
+  // При размонтировании провайдера (выход, перезагрузка данных) никто не сможет закрыть окно —
+  // завершаем активный и все ожидающие промисы отрицательным результатом.
+  useEffect(() => () => {
+    activeDialog.current?.resolve(false);
+    for (const item of dialogQueue.current) item.resolve(false);
+    activeDialog.current = null;
+    dialogQueue.current = [];
+  }, []);
 
   const dismiss = useCallback((id: number) => setToasts((list) => list.filter((t) => t.id !== id)), []);
 
@@ -62,7 +81,7 @@ export const FeedbackProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       confirm: (options) =>
         new Promise<boolean>((resolve) => {
           const o: ConfirmOptions = typeof options === 'string' ? { message: options } : options;
-          setDialog({
+          enqueueDialog({
             kind: 'confirm',
             title: o.title ?? 'Подтвердите действие',
             message: o.message,
@@ -74,15 +93,16 @@ export const FeedbackProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         }),
       alert: (message, title = 'Сообщение панели') =>
         new Promise<void>((resolve) => {
-          setDialog({ kind: 'alert', title, message, confirmLabel: 'Понятно', cancelLabel: '', danger: false, resolve: () => resolve() });
+          enqueueDialog({ kind: 'alert', title, message, confirmLabel: 'Понятно', cancelLabel: '', danger: false, resolve: () => resolve() });
         }),
     }),
-    []
+    [enqueueDialog]
   );
 
   const close = (result: boolean) => {
-    dialog?.resolve(result);
-    setDialog(null);
+    activeDialog.current?.resolve(result);
+    activeDialog.current = dialogQueue.current.shift() ?? null;
+    setDialog(activeDialog.current);
   };
 
   return (

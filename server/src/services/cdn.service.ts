@@ -163,74 +163,130 @@ export class CdnService {
 
     const before = this.snapshot(server);
     let dnsChange: DnsChange | null = null;
+    let dnsWriteAttempted = false;
+    let dnsBase = '';
+    let previousRecord: CloudflareDnsRecord | null = null;
 
     await SslService.exclusive(async () => {
-      let zones: { id: string; name: string }[];
-      try { zones = await SslService.getCloudflareZones(token); }
-      catch { throw new HttpError(400, 'Не удалось прочитать зоны Cloudflare. Проверьте токен и право Zone:Read.'); }
-      const zone = zones.filter((z) => domain === z.name || domain.endsWith(`.${z.name}`)).sort((a, b) => b.name.length - a.name.length)[0];
-      if (!zone || !CF_ID_RE.test(zone.id)) throw new HttpError(400, 'DNS-зона домена не найдена в Cloudflare. Нужны права Zone:Read и DNS:Edit.');
+      let zone: { id: string; name: string } | undefined;
+      try {
+        try { zone = (await SslService.getCloudflareZones(token)).filter((z) => domain === z.name || domain.endsWith(`.${z.name}`)).sort((a, b) => b.name.length - a.name.length)[0]; }
+        catch { throw new HttpError(400, 'Не удалось прочитать зоны Cloudflare. Проверьте токен и право Zone:Read.'); }
+        if (!zone || !CF_ID_RE.test(zone.id)) throw new HttpError(400, 'DNS-зона домена не найдена в Cloudflare. Нужны права Zone:Read и DNS:Edit.');
 
-      const base = `/zones/${zone.id}/dns_records`;
-      const records = await this.api<CloudflareDnsRecord[]>(token, `${base}?name=${encodeURIComponent(domain)}&per_page=100`);
-      if (!Array.isArray(records) || records.length >= 100) throw new HttpError(502, 'Cloudflare вернул некорректный список DNS-записей');
-      const addresses = records.filter((r) => ['A', 'AAAA', 'CNAME'].includes(r.type));
-      const owned = (r: CloudflareDnsRecord) => r.id === server.cdn_record && zone.id === server.cdn_zone;
-      if (addresses.length > 1 || addresses.some((r) => r.type !== 'A' || (r.content !== ip && !owned(r)))) {
-        throw new HttpError(409, 'Для этого имени уже есть другая A/AAAA/CNAME-запись. Выберите свободный поддомен; записи не изменены.');
-      }
-      const previous = addresses[0] ?? null;
-      if (previous && !CF_ID_RE.test(previous.id)) throw new HttpError(502, 'Cloudflare вернул некорректный ID записи');
-
-      // Сертификат: прежний, если он на это имя и не истекает, иначе новый через DNS-01
-      let cert = server.cdn_cert as string | null;
-      let key = server.cdn_key as string | null;
-      if (!certificateCovers(cert, domain) || !decryptSecret(key)) {
-        if (!email) throw new HttpError(400, 'Для выпуска сертификата укажите email Let’s Encrypt');
-        try {
-          const issued = await SslService.obtainDns01Certificate(domain, email, token, zone.id);
-          cert = issued.cert;
-          key = encryptSecret(issued.key);
-        } catch {
-          throw new HttpError(502, 'Не удалось выпустить сертификат. Проверьте домен, email и право токена DNS:Edit.');
+        dnsBase = `/zones/${zone.id}/dns_records`;
+        const records = await this.api<CloudflareDnsRecord[]>(token, `${dnsBase}?name=${encodeURIComponent(domain)}&per_page=100`);
+        if (!Array.isArray(records) || records.length >= 100) throw new HttpError(502, 'Cloudflare вернул некорректный список DNS-записей');
+        const addresses = records.filter((r) => ['A', 'AAAA', 'CNAME'].includes(r.type));
+        const owned = (r: CloudflareDnsRecord) => r.id === server.cdn_record && zone!.id === server.cdn_zone;
+        if (addresses.length > 1 || addresses.some((r) => r.type !== 'A' || (r.content !== ip && !owned(r)))) {
+          throw new HttpError(409, 'Для этого имени уже есть другая A/AAAA/CNAME-запись. Выберите свободный поддомен; записи не изменены.');
         }
-      }
+        previousRecord = addresses[0] ?? null;
+        if (previousRecord && !CF_ID_RE.test(previousRecord.id)) throw new HttpError(502, 'Cloudflare вернул некорректный ID записи');
 
-      this.assertDedicatedDomain(domain, serverId); // за время выпуска могли добавить ноду с этим именем
-      const record = await this.api<CloudflareDnsRecord>(token, previous ? `${base}/${previous.id}` : base, {
-        method: previous ? 'PATCH' : 'POST',
-        body: JSON.stringify(previous
-          ? { ...(previous.content !== ip ? { content: ip } : {}), proxied: true, ttl: 1 }
-          : { type: 'A', name: domain, content: ip, proxied: true, ttl: 1 }),
-      });
-      if (!record?.id || !CF_ID_RE.test(record.id)) throw new HttpError(502, 'Cloudflare не подтвердил DNS-запись');
-      dnsChange = { zone: zone.id, id: record.id, previous };
-      if (record.proxied !== true || record.type !== 'A' || record.content !== ip) {
-        await this.rollbackDns(token, dnsChange);
-        throw new HttpError(502, 'Cloudflare не подтвердил включение проксирования для нужного адреса');
-      }
+        // Сертификат: прежний, если он на это имя и не истекает, иначе новый через DNS-01
+        let cert = server.cdn_cert as string | null;
+        let key = server.cdn_key as string | null;
+        if (!certificateCovers(cert, domain) || !decryptSecret(key)) {
+          if (!email) throw new HttpError(400, 'Для выпуска сертификата укажите email Let’s Encrypt');
+          try {
+            const issued = await SslService.obtainDns01Certificate(domain, email, token, zone.id);
+            cert = issued.cert;
+            key = encryptSecret(issued.key);
+          } catch {
+            throw new HttpError(502, 'Не удалось выпустить сертификат. Проверьте домен, email и право токена DNS:Edit.');
+          }
+        }
 
-      // Старая запись другого имени (смена домена) удаляется, если она наша
-      if (server.cdn_record && server.cdn_zone && server.cdn_domain && server.cdn_domain !== domain) {
-        await this.deleteOwnedRecord(token, server).catch(() => {});
-      }
+        this.assertDedicatedDomain(domain, serverId); // за время выпуска могли добавить ноду с этим именем
+        dnsWriteAttempted = true;
+        const record = await this.api<CloudflareDnsRecord>(token, previousRecord ? `${dnsBase}/${previousRecord.id}` : dnsBase, {
+          method: previousRecord ? 'PATCH' : 'POST',
+          body: JSON.stringify(previousRecord
+            ? { ...(previousRecord.content !== ip ? { content: ip } : {}), proxied: true, ttl: 1 }
+            : { type: 'A', name: domain, content: ip, proxied: true, ttl: 1 }),
+        });
+        if (!record?.id || !CF_ID_RE.test(record.id)) throw new HttpError(502, 'Cloudflare не подтвердил DNS-запись');
+        dnsChange = { zone: zone.id, id: record.id, previous: previousRecord };
+        if (record.proxied !== true || record.type !== 'A' || record.content !== ip) {
+          throw new HttpError(502, 'Cloudflare не подтвердил включение проксирования для нужного адреса');
+        }
 
-      this.write(serverId, {
-        cdn_enabled: 1, cdn_domain: domain, cdn_port: port, cdn_address: address || null, cdn_zone: zone.id,
-        cdn_record: record.id, cdn_origin_ip: ip, cdn_cert: cert, cdn_key: key,
-        cdn_expires_at: cert ? certificateExpiry(cert) : null, cdn_error: null,
-      });
+        this.write(serverId, {
+          cdn_enabled: 1, cdn_domain: domain, cdn_port: port, cdn_address: address || null, cdn_zone: zone.id,
+          cdn_record: record.id, cdn_origin_ip: ip, cdn_cert: cert, cdn_key: key,
+          cdn_expires_at: cert ? certificateExpiry(cert) : null, cdn_error: null,
+        });
+      } catch (error) {
+        // Любая ошибка после начала DNS-мутации не должна оставлять полупроксированную запись.
+        // Если ответ POST/PATCH оборвался до record.id, ищем запись повторно по точному имени.
+        let change = dnsChange;
+        if (!change && dnsWriteAttempted && zone && dnsBase) {
+          change = await this.findDnsChangeForRollback(token, zone.id, domain, ip, previousRecord).catch(() => null);
+        }
+        let rollbackFailed = false;
+        if (change) {
+          try { await this.rollbackDns(token, change); }
+          catch { rollbackFailed = true; }
+        }
+        try { this.write(serverId, before); } catch { /* БД могла быть недоступна — первичная ошибка важнее */ }
+        if (rollbackFailed) {
+          throw new HttpError(502, 'Настройка входа через CDN не завершена; прежние настройки восстановлены. Не удалось откатить DNS — проверьте запись домена в Cloudflare.');
+        }
+        throw error;
+      }
     });
 
-    if (server.status !== 'uninstalled') {
-      const result = await ProvisionService.requestReinstall(serverId);
-      if (!result.success) {
-        this.write(serverId, before);
-        if (dnsChange) await this.rollbackDns(token, dnsChange).catch(() => {});
-        throw new HttpError(502, `Не удалось включить вход через CDN на ноде: ${result.error}. Прежние настройки восстановлены.`);
+    try {
+      if (server.status !== 'uninstalled') {
+        const result = await ProvisionService.requestReinstall(serverId);
+        if (!result.success) {
+          throw new HttpError(502, `Не удалось включить вход через CDN на ноде: ${result.error}. Прежние настройки восстановлены.`);
+        }
       }
+    } catch (error) {
+      // requestReinstall обычно возвращает success:false, но может и выбросить исключение до/во время SSH.
+      // В обоих случаях состояние БД и DNS обязано вернуться к снимку до enable().
+      try { this.write(serverId, before); } catch { /* первичная ошибка важнее */ }
+      let rollbackFailed = false;
+      if (dnsChange) {
+        try { await this.rollbackDns(token, dnsChange); }
+        catch { rollbackFailed = true; }
+      }
+      if (rollbackFailed) {
+        const message = error instanceof Error ? error.message : String(error);
+        throw new HttpError(502, `${message} Не удалось откатить DNS — проверьте запись домена в Cloudflare.`);
+      }
+      throw error;
+    }
+
+    // Старая запись другого имени (смена домена) удаляется только после успешной перенастройки:
+    // до этого она нужна для полного отката на прежний CDN-вход. Ошибка очистки не отменяет включение.
+    if (server.cdn_record && server.cdn_zone && server.cdn_domain && server.cdn_domain !== domain) {
+      await SslService.exclusive(() => this.deleteOwnedRecord(token, server)).catch(() => {});
     }
     EventService.log('info', 'server.cdn_enabled', `Вход через CDN ${domain}:${port} для ноды «${server.name}»`, { kind: 'server', id: serverId });
+  }
+
+  /**
+   * Повторный поиск записи для отката, когда запрос создания/обновления оборвался до ответа Cloudflare.
+   * Откатываем только A-запись точного имени, которая уже указывает на нужный IP ноды.
+   */
+  private static async findDnsChangeForRollback(
+    token: string,
+    zone: string,
+    domain: string,
+    ip: string,
+    previous: CloudflareDnsRecord | null,
+  ): Promise<DnsChange | null> {
+    const records = await this.api<CloudflareDnsRecord[]>(token, `/zones/${zone}/dns_records?name=${encodeURIComponent(domain)}&per_page=100`);
+    if (!Array.isArray(records)) return null;
+    const candidates = records.filter((r) => r.type === 'A' && r.name === domain && r.content === ip && CF_ID_RE.test(r.id));
+    const record = previous
+      ? candidates.find((r) => r.id === previous.id) ?? null
+      : candidates[0] ?? null;
+    return record ? { zone, id: record.id, previous } : null;
   }
 
   private static async rollbackDns(token: string, change: DnsChange): Promise<void> {

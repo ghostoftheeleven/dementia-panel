@@ -7,7 +7,6 @@ import { useFeedback } from './ui/feedback-context';
 import { NodeUpdatesCard } from './NodeUpdatesCard';
 import { pluginApiFetch } from './plugin-runtime-client';
 
-export { PluginServerSlots } from './PluginServerSlots';
 
 const SubscribersList = React.lazy(() => import('./SubscribersList').then((m) => ({ default: m.SubscribersList })));
 const SubscriptionSettingsView = React.lazy(() => import('./SubscriptionSettingsView').then((m) => ({ default: m.SubscriptionSettingsView })));

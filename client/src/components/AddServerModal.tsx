@@ -1,8 +1,7 @@
 import React, { useState } from 'react';
-import { X, Server, Key, Lock, Shield } from 'lucide-react';
+import { X, Server, Key, Lock } from 'lucide-react';
 import { api } from '../api';
 import type { Server as ServerType, ServerUpdate } from '../types';
-import { useFeedback } from './ui/feedback-context';
 import { ModalShell } from './ui/Modal';
 
 interface AddServerModalProps {
@@ -21,7 +20,6 @@ export const AddServerModal: React.FC<AddServerModalProps> = ({
   editingServer = null,
   onServerUpdated,
 }) => {
-  const { confirm } = useFeedback();
   const [name, setName] = useState('');
   const [host, setHost] = useState('');
   const [sshPort, setSshPort] = useState('22');
@@ -29,16 +27,11 @@ export const AddServerModal: React.FC<AddServerModalProps> = ({
   const [authType, setAuthType] = useState<'password' | 'key'>('password');
   const [sshPassword, setSshPassword] = useState('');
   const [sshKey, setSshKey] = useState('');
-  const [awgPort, setAwgPort] = useState('51820');
-  const [subnet, setSubnet] = useState('10.8.0.1/24');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [resetHostKey, setResetHostKey] = useState(false);
 
   const editing = Boolean(editingServer);
-  const vless = editingServer?.protocol === 'vless';
-  const hasDeployedVpn = Boolean(editingServer && editingServer.status !== 'uninstalled');
-  const hasClients = (editingServer?.client_count || 0) > 0;
 
   const openKey = isOpen ? `open:${editingServer?.id ?? 'new'}` : 'closed';
   const [filledFor, setFilledFor] = useState('closed');
@@ -52,8 +45,6 @@ export const AddServerModal: React.FC<AddServerModalProps> = ({
       setAuthType(editingServer?.has_ssh_key ? 'key' : 'password');
       setSshPassword('');
       setSshKey('');
-      setAwgPort(String(editingServer?.awg_port ?? 51820));
-      setSubnet(editingServer?.subnet ?? '10.8.0.1/24');
       setResetHostKey(false);
       setError(null);
     }
@@ -75,9 +66,6 @@ export const AddServerModal: React.FC<AddServerModalProps> = ({
           host,
           ssh_port: parseInt(sshPort, 10),
           ssh_user: sshUser,
-          // Порт и подсеть редактируются и у неразвёрнутого сервера: подтверждение о пересоздании контейнера нужно только развёрнутому
-          awg_port: parseInt(awgPort, 10),
-          ...(!vless && { subnet }),
         };
         const secret = authType === 'password' ? sshPassword : sshKey;
         if (secret || authType !== currentAuth) {
@@ -86,12 +74,6 @@ export const AddServerModal: React.FC<AddServerModalProps> = ({
           else update.ssh_key = sshKey;
         }
         if (resetHostKey) update.reset_host_key = true;
-        if (hasDeployedVpn && update.awg_port !== editingServer.awg_port) {
-          if (!(await confirm(`Смена порта пересоздаст контейнер ${vless ? 'Xray' : 'AmneziaWG'} на сервере, а клиентам потребуется обновить конфигурацию. Продолжить?`))) {
-            setLoading(false);
-            return;
-          }
-        }
         const updated = await api.updateServer(editingServer.id, update);
         onServerUpdated?.(updated);
         onClose();
@@ -253,47 +235,6 @@ export const AddServerModal: React.FC<AddServerModalProps> = ({
             <p className="text-xs text-warn">
               * Для пользователя, отличного от root, нужен sudo без пароля (NOPASSWD).
             </p>
-          )}
-
-          {editing && (
-            <div className="pt-2 border-t border-line">
-              <div className="flex items-center gap-1.5 text-xs font-medium text-ok mb-2">
-                <Shield className="w-3.5 h-3.5" />
-                <span>{vless ? 'Параметры VLESS Reality' : 'Параметры AmneziaWG'}</span>
-              </div>
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label htmlFor="server-vpn-port" className="block text-xs font-medium text-muted mb-1">
-                    {vless ? 'Порт (TCP)' : 'Порт протокола (UDP)'}
-                  </label>
-                  <input
-                    type="number"
-                    id="server-vpn-port"
-                    min={vless ? 1 : undefined}
-                    max={vless ? 65535 : undefined}
-                    required={vless}
-                    value={awgPort}
-                    onChange={(e) => setAwgPort(e.target.value)}
-                    className="w-full bg-paper border border-line rounded-xl px-3.5 py-2 text-ink focus:outline-none focus:border-brand transition text-sm"
-                  />
-                </div>
-                {!vless && (
-                  <div>
-                    <label className="block text-xs font-medium text-muted mb-1">
-                      Подсеть клиентов
-                    </label>
-                    <input
-                      type="text"
-                      value={subnet}
-                      disabled={hasClients}
-                      title={hasClients ? 'Подсеть нельзя менять, пока на сервере есть клиенты' : undefined}
-                      onChange={(e) => setSubnet(e.target.value)}
-                      className="w-full bg-paper border border-line rounded-xl px-3.5 py-2 text-ink focus:outline-none focus:border-brand transition text-sm"
-                    />
-                  </div>
-                )}
-              </div>
-            </div>
           )}
 
           {editing && editingServer?.host_key && (

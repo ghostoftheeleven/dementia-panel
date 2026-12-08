@@ -29,7 +29,7 @@ const selectClass = 'bg-paper border border-line rounded-xl px-2.5 py-1.5 text-i
 /**
  * Привязка нод к мосту: какие ноды и в каком режиме. Изменения применяются на мосту одной кнопкой.
  */
-const BridgeLinks: React.FC<{ bridge: Bridge; servers: Server[]; onChanged: () => void }> = ({ bridge, servers, onChanged }) => {
+export const BridgeLinks: React.FC<{ bridge: Bridge; servers: Server[]; onChanged: () => void }> = ({ bridge, servers, onChanged }) => {
   const initial = useCallback(() => Object.fromEntries(bridge.links.map((l) => [l.server_id, l.mode])) as Record<number, BridgeLinkMode>, [bridge.links]);
   const [modes, setModes] = useState<Record<number, BridgeLinkMode>>(initial);
   const [saving, setSaving] = useState(false);
@@ -54,12 +54,12 @@ const BridgeLinks: React.FC<{ bridge: Bridge; servers: Server[]; onChanged: () =
         Object.entries(modes).map(([id, mode]) => ({ server_id: Number(id), mode }))
       );
       setDirty(false);
+      onChanged();
     } catch (err: any) {
+      // Ошибка сохранения не считается применённой: несохранённое состояние и кнопка остаются.
       setError(err.message);
-      setDirty(false);
     } finally {
       setSaving(false);
-      onChanged();
     }
   };
 

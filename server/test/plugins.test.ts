@@ -5,8 +5,9 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { db, initDatabase } from '../src/db/index.js';
-import { validateCatalog } from '../src/services/plugin.service.js';
+import { PluginService, validateCatalog } from '../src/services/plugin.service.js';
 import { PluginRuntime, pluginsDir } from '../src/services/plugin-runtime.service.js';
+import { OFFICIAL_CATALOG } from '../src/plugins/official-catalog.js';
 import { ProvisionService } from '../src/services/provision.service.js';
 import { AuthService } from '../src/services/auth.service.js';
 import { createAdminApi } from './helpers/api.js';
@@ -62,12 +63,12 @@ describe('Система плагинов и сторонние репозито
     expect(initial.body.catalog.some((p: { kind: string }) => p.kind === 'builtin')).toBe(false);
     expect(initial.body.catalog.find((p: { id: string }) => p.id === 'amneziawg')).toMatchObject({
       kind: 'runtime',
-      version: '2.0.0',
+      version: '2.1.2',
       provides: ['vpn', 'subscribers', 'subscription', 'bridges', 'partners'],
     });
     expect(initial.body.catalog.find((p: { id: string }) => p.id === 'vless-reality')).toMatchObject({
       kind: 'runtime',
-      version: '2.0.0',
+      version: '2.1.3',
       provides: ['vpn', 'subscribers', 'subscription', 'bridges', 'partners'],
     });
 
@@ -83,6 +84,67 @@ describe('Система плагинов и сторонние репозито
     expect(del.status).toBe(200);
     const afterDel = await admin.api('/api/plugins');
     expect(afterDel.body.installed_ids).not.toContain('privatebin');
+  });
+
+  it('стартовый официальный каталог проходит строгую валидацию и содержит бандлы у всех runtime-плагинов', () => {
+    const validated = validateCatalog(OFFICIAL_CATALOG, true);
+    expect(validated.plugins.length).toBeGreaterThan(0);
+    for (const plugin of validated.plugins.filter((p) => p.kind === 'runtime')) {
+      expect(plugin.runtime?.server_url, plugin.id).toBeTruthy();
+      expect(plugin.runtime?.client_url, plugin.id).toBeTruthy();
+      expect(plugin.runtime?.server_sha256).toMatch(/^[0-9a-f]{64}$/);
+      expect(plugin.runtime?.client_sha256).toMatch(/^[0-9a-f]{64}$/);
+    }
+    expect(validated.plugins.find((p) => p.id === 'midnight-protocol')).toMatchObject({ kind: 'runtime', version: '2.2.4' });
+  });
+
+  it('операции install/uninstall одного плагина сериализуются per-plugin mutex', async () => {
+    const manifest = {
+      id: 'mutex-runtime',
+      name: 'Mutex Runtime',
+      short_description: 'test',
+      description: 'test',
+      author: 'Dementia Team',
+      category: 'utility',
+      version: '1.0.0',
+      kind: 'runtime',
+      runtime: {
+        server_url: 'https://example.com/server.mjs',
+        server_sha256: '0'.repeat(64),
+      },
+      changelog: [],
+    };
+    db.prepare(`
+      INSERT INTO plugin_repos (id, name, url, description, builtin, cached_catalog, created_at)
+      VALUES ('repo-mutex', 'Mutex Repo', 'https://example.com/catalog.json', '', 0, ?, datetime('now'))
+    `).run(JSON.stringify({ schema_version: 1, name: 'Mutex Repo', description: '', plugins: [manifest] }));
+
+    let active = 0;
+    let maxActive = 0;
+    const track = async () => {
+      active += 1;
+      maxActive = Math.max(maxActive, active);
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      active -= 1;
+    };
+    vi.spyOn(PluginRuntime, 'installBundles').mockImplementation(track);
+
+    await Promise.all([
+      PluginService.installPlugin('mutex-runtime'),
+      PluginService.installPlugin('mutex-runtime'),
+    ]);
+    expect(maxActive).toBe(1);
+
+    // install и uninstall тоже используют один ключ очереди, а не только два одинаковых install.
+    active = 0;
+    maxActive = 0;
+    vi.spyOn(PluginRuntime, 'hasLoadedServer').mockReturnValue(true);
+    vi.spyOn(PluginRuntime, 'removeBundles').mockImplementation(track);
+    await Promise.all([
+      PluginService.installPlugin('mutex-runtime'),
+      PluginService.uninstallPlugin('mutex-runtime'),
+    ]);
+    expect(maxActive).toBe(1);
   });
 
   it('подключает сторонний репозиторий, обновляет индекс, видит новую версию и запускает Docker-плагин на ноде', async () => {
@@ -282,40 +344,6 @@ describe('Система плагинов и сторонние репозито
     });
     expect(ssh.calls).toHaveLength(0);
     expect(db.prepare('SELECT status FROM servers WHERE id = ?').get(serverId)).toEqual({ status: 'uninstalled' });
-  });
-
-  it('разворачивает официальный плагин Midnight Protocol с загрузкой скрипта, read-only контейнером и очисткой при удалении', async () => {
-    const inst = await admin.api('/api/plugins/midnight-protocol/install', 'POST');
-    expect(inst.status).toBe(200);
-    expect(inst.body.name).toBe('Midnight Protocol');
-
-    const srv = await admin.api('/api/servers', 'POST', {
-      name: 'mp-node',
-      host: '198.51.100.88',
-      ssh_user: 'root',
-      ssh_password: 'secret',
-    });
-    expect(srv.status).toBe(201);
-
-    const ssh = stubSsh(() => ({ stdout: 'ok\n' }));
-    const runRes = await admin.api(`/api/servers/${srv.body.id}/plugins/midnight-protocol`, 'POST');
-    expect(runRes.status).toBe(200);
-    expect(runRes.body.status).toBe('running');
-    expect(runRes.body.outputs[0].label).toBe('Веб-анализатор');
-    expect(runRes.body.outputs[0].value).toMatch(/^http:\/\/198\.51\.100\.88:8091\/\?token=[0-9a-f]{16}$/);
-    expect(runRes.body.outputs[1].label).toBe('Токен доступа');
-
-    // Первый SSH-вызов — загрузка midnight-protocol.py через stdin, второй — docker run с --read-only и --tmpfs
-    expect(ssh.calls[0].command).toContain('/opt/dementia-plugins/midnight-protocol/app.py');
-    expect(ssh.calls[0].input).toContain('Midnight Protocol');
-    expect(ssh.calls[1].command).toContain('--read-only');
-    expect(ssh.calls[1].command).toContain('--tmpfs /tmp:rw,noexec,nosuid,size=128m');
-    expect(ssh.calls[1].command).toContain('python:3.12-alpine');
-
-    const rmRes = await admin.api(`/api/servers/${srv.body.id}/plugins/midnight-protocol`, 'DELETE');
-    expect(rmRes.status).toBe(200);
-    expect(ssh.calls[2].command).toContain('rm -rf');
-    expect(ssh.calls[2].command).toContain('/opt/dementia-plugins/midnight-protocol');
   });
 
   it('синхронизирует официальный каталог по постоянной ссылке из внешнего репозитория', async () => {
@@ -604,24 +632,6 @@ describe('Закреплённый манифест и целостность с
       await remote.close();
       await new Promise<void>((resolve) => scriptSrv.close(() => resolve()));
     }
-  });
-
-  it('midnight-protocol (script_url без sha) использует встроенный скрипт панели, не скачивая script_url', async () => {
-    expect((await admin.api('/api/plugins/midnight-protocol/install', 'POST')).status).toBe(200);
-    const nodeId = await createNode('mp-pin-node', '198.51.100.80');
-
-    const fetchSpy = vi.spyOn(globalThis, 'fetch');
-    const ssh = stubSsh(() => ({ stdout: 'ok\n' }));
-    const runRes = await admin.api(`/api/servers/${nodeId}/plugins/midnight-protocol`, 'POST');
-    expect(runRes.status).toBe(200);
-
-    const bundled = fs.readFileSync(
-      path.join(path.dirname(fileURLToPath(import.meta.url)), '../src/scripts/midnight-protocol.py'),
-      'utf8',
-    );
-    expect(ssh.calls[0].input).toBe(bundled);
-    // fetch вызывался только для самого API-запроса теста — к script_url обращений не было
-    expect(fetchSpy.mock.calls.filter((c) => String(c[0]).includes('dementia-plugins')).length).toBe(0);
   });
 
   it('отклоняет http-репозиторий вне loopback', async () => {
