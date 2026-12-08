@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import WebSocket from 'ws';
 import { downloadMigrationArchive, notifyMigrationFinished } from '../src/services/migration-client.js';
-import { deriveMigrationKeys, openArchive } from '../src/utils/migration-archive.js';
+import { deriveMigrationKeys, migrationRequestHeaders, openArchive } from '../src/utils/migration-archive.js';
 import { PANEL_PASSWORD, startPanel, type PanelProcess } from './helpers/panel-process.js';
 
 /**
@@ -17,7 +17,7 @@ const prepare = async (tls = false) => {
   expect(reply.status).toBe(200);
   return JSON.parse(reply.body).code as string;
 };
-const archiveHeaders = (code: string) => ({ 'X-Migration-Auth': deriveMigrationKeys(code).auth });
+const archiveHeaders = (code: string) => migrationRequestHeaders(code, 'GET', '/api/migration/archive', null);
 const newServer = { name: 'process-node', host: '203.0.113.60', ssh_password: 'x' };
 
 beforeAll(async () => {
@@ -98,7 +98,13 @@ describe('HTTPS (самоподписанный сертификат на IP) и
     code = await prepare(true);
   }, 60000);
 
-  it('по HTTPS архив забирается, несмотря на самоподписанный сертификат (данные зашифрованы кодом); клиент сообщает об этом', async () => {
+  it('молчаливого понижения проверки TLS нет: самоподписанный сертификат отклоняется без явного разрешения', async () => {
+    delete process.env.MIGRATION_ALLOW_SELF_SIGNED;
+    await expect(downloadMigrationArchive(`https://127.0.0.1:${panel.port}`, code)).rejects.toThrow(/MIGRATION_ALLOW_SELF_SIGNED/);
+  }, 60000);
+
+  it('с MIGRATION_ALLOW_SELF_SIGNED=1 архив по HTTPS забирается; клиент сообщает о непроверенном TLS', async () => {
+    process.env.MIGRATION_ALLOW_SELF_SIGNED = '1';
     const { archive, insecureTls } = await downloadMigrationArchive(`https://127.0.0.1:${panel.port}`, code);
     expect(insecureTls).toBe(true);
     const { manifest, files } = openArchive(archive, deriveMigrationKeys(code).encKey);

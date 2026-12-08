@@ -1,13 +1,15 @@
 import http from 'node:http';
 import https from 'node:https';
-import { deriveMigrationKeys, MigrationArchiveError } from '../utils/migration-archive.js';
+import { migrationRequestHeaders, MigrationArchiveError } from '../utils/migration-archive.js';
 
 /**
  * Перенос панели — сетевой клиент новой панели: забирает архив у прежней и сообщает ей о завершении.
  * Не импортирует БД (выполняется до запуска службы).
  *
- * Данные архива зашифрованы ключом из кода переноса, а запросы подписаны производной от кода, поэтому проверка TLS-сертификата
- * прежней панели не обязательна: самоподписанный сертификат (панель на IP) допускается после неудачной строгой проверки.
+ * Данные архива зашифрованы ключом из кода переноса, а каждый запрос подписан HMAC-SHA256 от производной кода,
+ * поэтому даже по обычному HTTP перехват не даёт ничего полезного. TLS-сертификат прежней панели проверяется строго;
+ * для заведомо самоподписанного сертификата (панель на IP без домена) нужно явно разрешить непроверенный TLS
+ * переменной окружения MIGRATION_ALLOW_SELF_SIGNED=1 — молчаливого понижения проверки нет.
  */
 
 const MAX_ARCHIVE_BYTES = 1024 * 1024 * 1024;
@@ -57,11 +59,21 @@ function rawRequest(url: URL, method: string, headers: Record<string, string>, b
   });
 }
 
+function allowInsecureTls(): boolean {
+  return process.env.MIGRATION_ALLOW_SELF_SIGNED === '1';
+}
+
 async function panelRequest(url: URL, method: string, headers: Record<string, string>, body: string | null = null): Promise<RawResponse> {
+  const insecure = url.protocol === 'https:' && allowInsecureTls();
   try {
-    return await rawRequest(url, method, headers, body, false);
+    return await rawRequest(url, method, headers, body, insecure);
   } catch (err: any) {
-    if (url.protocol === 'https:' && TLS_CERT_ERRORS.has(err?.code)) return rawRequest(url, method, headers, body, true);
+    if (url.protocol === 'https:' && !insecure && TLS_CERT_ERRORS.has(err?.code)) {
+      throw new MigrationArchiveError(
+        'Прежняя панель использует сертификат, который нельзя проверить (самоподписанный или просроченный). '
+        + 'Если это ожидаемо (панель на IP без домена), повторите перенос с MIGRATION_ALLOW_SELF_SIGNED=1'
+      );
+    }
     throw err;
   }
 }
@@ -89,16 +101,16 @@ function describeFailure(res: RawResponse): string {
     // не JSON
   }
   if (res.status === 404) return 'Это не панель Dementia нужной версии (метод переноса не найден): обновите прежнюю панель до v0.1.1 или новее';
+  if (res.status === 403) return 'Неверный или просроченный код переноса';
   return message || `HTTP ${res.status}`;
 }
 
 /** Скачивает зашифрованный архив у прежней панели по коду переноса */
 export async function downloadMigrationArchive(from: string, code: string): Promise<{ archive: Buffer; insecureTls: boolean }> {
-  const { auth } = deriveMigrationKeys(code);
   const url = new URL('/api/migration/archive', parsePanelUrl(from).origin);
   let res: RawResponse;
   try {
-    res = await panelRequest(url, 'GET', { 'X-Migration-Auth': auth });
+    res = await panelRequest(url, 'GET', migrationRequestHeaders(code, 'GET', '/api/migration/archive', null));
   } catch (err: any) {
     throw new MigrationArchiveError(`Не удалось подключиться к прежней панели ${url.origin}: ${err.code || err.message}`);
   }
@@ -108,11 +120,11 @@ export async function downloadMigrationArchive(from: string, code: string): Prom
 
 /** Сообщает прежней панели, что новая запущена: та замораживается и перенаправляет ссылки подписок на newUrl */
 export async function notifyMigrationFinished(from: string, code: string, newUrl: string): Promise<void> {
-  const { auth } = deriveMigrationKeys(code);
   const url = new URL('/api/migration/finish', parsePanelUrl(from).origin);
+  const body = JSON.stringify({ newUrl });
   let res: RawResponse;
   try {
-    res = await panelRequest(url, 'POST', { 'X-Migration-Auth': auth }, JSON.stringify({ newUrl }));
+    res = await panelRequest(url, 'POST', migrationRequestHeaders(code, 'POST', '/api/migration/finish', body), body);
   } catch (err: any) {
     throw new MigrationArchiveError(`Не удалось связаться с прежней панелью: ${err.code || err.message}`);
   }

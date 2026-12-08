@@ -58,14 +58,14 @@ if [ "${SKIP_MIGRATION:-}" != 1 ]; then
   fi
 
   CODE="$(docker exec "$OLD" cat /tmp/migration-code | tr -d '[:space:]')"
-  AUTH="$(docker exec "$OLD" cat /tmp/migration-auth | tr -d '[:space:]')"
+  SIGNKEY="$(docker exec "$OLD" cat /tmp/migration-signkey | tr -d '[:space:]')"
   SECRET_KEY="$(docker exec "$OLD" cat /tmp/old-secret-key | tr -d '[:space:]')"
   SUB_TOKEN="$(docker exec "$OLD" cat /tmp/sub-token | tr -d '[:space:]')"
 
   echo
   echo "################ Перенос панели: новый сервер"
   docker_run --rm --network "$NET" \
-    -e MIGRATION_CODE="$CODE" -e MIGRATION_AUTH="$AUTH" -e EXPECT_SECRET_KEY="$SECRET_KEY" -e EXPECT_SUB_TOKEN="$SUB_TOKEN" \
+    -e MIGRATION_CODE="$CODE" -e MIGRATION_SIGNKEY="$SIGNKEY" -e EXPECT_SECRET_KEY="$SECRET_KEY" -e EXPECT_SUB_TOKEN="$SUB_TOKEN" \
     ubuntu:24.04 bash /harness/migration-new.sh || STATUS=1
 
   echo

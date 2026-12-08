@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import { db, getSetting, setSetting } from '../db/index.js';
 import { HttpError } from '../utils/http.js';
-import { deriveMigrationKeys, generateMigrationCode, hashAuth } from '../utils/migration-archive.js';
+import { deriveMigrationKeys, generateMigrationCode, signMigrationRequest } from '../utils/migration-archive.js';
 import { decryptSecret, encryptSecret } from './secrets.service.js';
 import { PanelArchiveService } from './panel-archive.service.js';
 
@@ -28,6 +28,7 @@ export const EXPORT_LOCK_MS = 2 * 60 * 60 * 1000;
 const KEYS = [
   'migration_state',
   'migration_key',
+  'migration_sign_key',
   'migration_auth_hash',
   'migration_expires_at',
   'migration_exported_at',
@@ -88,11 +89,11 @@ export class MigrationService {
     if (state === 'exporting') throw new HttpError(409, 'Архив уже передан на новый сервер: завершите или отмените текущий перенос');
 
     const code = generateMigrationCode();
-    const { encKey, auth } = deriveMigrationKeys(code);
+    const { encKey, signKey } = deriveMigrationKeys(code);
     const expiresAt = new Date(Date.now() + PREPARED_TTL_MS).toISOString();
     setSetting('migration_state', 'prepared');
     setSetting('migration_key', encryptSecret(encKey.toString('base64')));
-    setSetting('migration_auth_hash', hashAuth(auth));
+    setSetting('migration_sign_key', encryptSecret(signKey.toString('base64')));
     setSetting('migration_expires_at', expiresAt);
     setSetting('migration_exported_at', null);
     return { code, expiresAt };
@@ -103,15 +104,40 @@ export class MigrationService {
     clearMigrationSettings();
   }
 
-  /** Проверяет доказательство знания кода (заголовок X-Migration-Auth) */
-  static verifyAuth(auth: string): boolean {
+  /** Окно действия метки времени подписи (защита от перехвата и повторного использования запроса) */
+  static readonly SIGNATURE_WINDOW_MS = 5 * 60 * 1000;
+
+  /** nonce уже использованных подписей: перехваченный запрос нельзя повторить */
+  private static usedNonces = new Map<string, number>();
+
+  /**
+   * Проверяет HMAC-SHA256 подпись запроса новой панели. Подпись покрывает метод, путь, метку времени,
+   * nonce и sha256 тела, поэтому перехваченный запрос нельзя ни повторить (nonce одноразовый, время ограничено),
+   * ни изменить (например подменить newUrl в /finish).
+   */
+  static verifySignature(method: string, path: string, timestamp: string, nonce: string, bodySha256: string, signature: string): boolean {
     const state = this.getState();
     if (state !== 'prepared' && state !== 'exporting') return false;
-    const stored = getSetting('migration_auth_hash');
-    if (!stored) return false;
-    const a = Buffer.from(hashAuth(auth), 'hex');
-    const b = Buffer.from(stored, 'hex');
-    return a.length === b.length && crypto.timingSafeEqual(a, b);
+    if (!/^\d{10,16}$/.test(timestamp) || !/^[0-9a-f]{32}$/.test(nonce) || !/^[0-9a-f]{64}$/.test(signature)) return false;
+    const now = Date.now();
+    const ts = Number(timestamp);
+    if (!Number.isFinite(ts) || Math.abs(now - ts) > this.SIGNATURE_WINDOW_MS) return false;
+
+    // чистим устаревшие nonce за пределами окна подписи
+    for (const [key, at] of this.usedNonces) {
+      if (now - at > this.SIGNATURE_WINDOW_MS) this.usedNonces.delete(key);
+    }
+    if (this.usedNonces.has(nonce)) return false;
+
+    const signKeyB64 = decryptSecret(getSetting('migration_sign_key'));
+    const signKey = signKeyB64 ? Buffer.from(signKeyB64, 'base64') : null;
+    if (!signKey || signKey.length !== 32) return false;
+    const expected = signMigrationRequest(signKey, method, path, timestamp, nonce, bodySha256);
+    const a = Buffer.from(expected, 'hex');
+    const b = Buffer.from(signature, 'hex');
+    if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return false;
+    this.usedNonces.set(nonce, now);
+    return true;
   }
 
   /**
@@ -151,6 +177,7 @@ export class MigrationService {
     setSetting('migration_migrated_at', new Date().toISOString());
     setSetting('migration_new_url', origin);
     setSetting('migration_key', null);
+    setSetting('migration_sign_key', null);
     setSetting('migration_auth_hash', null);
     setSetting('migration_expires_at', null);
     db.exec('DELETE FROM sessions');

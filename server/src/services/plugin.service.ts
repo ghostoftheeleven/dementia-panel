@@ -419,6 +419,7 @@ export class PluginService {
     try {
       response = await fetch(url, {
         headers: { accept: 'application/json' },
+        redirect: 'error',
         signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
       });
     } catch (err) {
@@ -670,8 +671,8 @@ export class PluginService {
     if (!inst) throw new HttpError(404, 'Плагин не установлен');
 
     // Плагин нельзя отключить, пока он используется нодами: сервисы на них остались бы без управления.
-    // Для старых builtin-манифестов остаётся прямая проверка протокола; runtime-плагины сообщают
-    // блокирующие ноды сами через PluginRuntime.registerUninstallBlocker.
+    // Проверка протокольных нод выполняется ядром для любой версии манифеста (builtin или runtime),
+    // а дополнительные блокирующие ноды runtime-плагины сообщают через PluginRuntime.registerUninstallBlocker.
     const namesOf = (rows: { name: string }[]) => rows.map((r) => `«${r.name}»`).join(', ');
     let installedKind: string | undefined;
     try {
@@ -679,37 +680,44 @@ export class PluginService {
     } catch {
       installedKind = undefined;
     }
-    const legacyProtocolPlugin = (id === 'amneziawg' || id === 'vless-reality') && installedKind === 'builtin';
-    if (legacyProtocolPlugin) {
+
+    if (id === 'amneziawg' || id === 'vless-reality') {
       const rows = id === 'amneziawg'
         ? db
-          .prepare("SELECT name FROM servers WHERE (protocol IS NULL OR protocol = 'awg') AND status != 'uninstalled' AND remote_panel_id IS NULL ORDER BY id LIMIT 5")
+          .prepare("SELECT name FROM servers WHERE (protocol IS NULL OR protocol = 'awg') AND status != 'uninstalled' ORDER BY id LIMIT 5")
           .all() as unknown as { name: string }[]
         : db
-          .prepare("SELECT name FROM servers WHERE protocol = 'vless' AND status != 'uninstalled' AND remote_panel_id IS NULL ORDER BY id LIMIT 5")
+          .prepare("SELECT name FROM servers WHERE protocol = 'vless' AND status != 'uninstalled' ORDER BY id LIMIT 5")
           .all() as unknown as { name: string }[];
       if (rows.length > 0) {
         const label = id === 'amneziawg' ? 'Сначала удалите ноды AmneziaWG' : 'Сначала удалите ноды VLESS';
         throw new HttpError(409, `${label}: ${namesOf(rows)}`);
       }
-    } else {
-      const rows = db
-        .prepare(`
-          SELECT srv.id AS serverId, srv.name FROM server_plugin_instances spi
-          JOIN servers srv ON srv.id = spi.server_id
-          WHERE spi.plugin_id = ? ORDER BY srv.id LIMIT 5
-        `)
-        .all(id) as unknown as { serverId: number; name: string }[];
-      const blockers = PluginRuntime.getUninstallBlockers(id);
-      const seen = new Set<number>();
-      const usedOn = [...rows, ...blockers].filter((row) => {
-        if (seen.has(row.serverId)) return false;
-        seen.add(row.serverId);
-        return true;
-      }).slice(0, 5);
-      if (usedOn.length > 0) {
-        throw new HttpError(409, `Сначала удалите плагин с нод: ${namesOf(usedOn)}`);
-      }
+    }
+
+    // Если серверный runtime-модуль не загрузился, его хуки недоступны и панель не может узнать,
+    // какие ноды он обслуживает. Удаление в таком состоянии запрещено (fail-closed), иначе сервисы
+    // остались бы на нодах без управляющего плагина.
+    if (installedKind === 'runtime' && !PluginRuntime.hasLoadedServer(id)) {
+      throw new HttpError(409, 'Нельзя удалить runtime-плагин: его серверный модуль не загружен. Перезапустите панель или переустановите плагин, затем повторите удаление.');
+    }
+
+    const rows = db
+      .prepare(`
+        SELECT srv.id AS serverId, srv.name FROM server_plugin_instances spi
+        JOIN servers srv ON srv.id = spi.server_id
+        WHERE spi.plugin_id = ? ORDER BY srv.id LIMIT 5
+      `)
+      .all(id) as unknown as { serverId: number; name: string }[];
+    const blockers = PluginRuntime.getUninstallBlockers(id);
+    const seen = new Set<number>();
+    const usedOn = [...rows, ...blockers].filter((row) => {
+      if (seen.has(row.serverId)) return false;
+      seen.add(row.serverId);
+      return true;
+    }).slice(0, 5);
+    if (usedOn.length > 0) {
+      throw new HttpError(409, `Сначала удалите плагин с нод: ${namesOf(usedOn)}`);
     }
 
     await PluginRuntime.removeBundles(id);
@@ -867,7 +875,7 @@ export class PluginService {
       let buf: Buffer | null = null;
       let networkError: string | null = null;
       try {
-        const resp = await fetch(spec.script_url, { signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) });
+        const resp = await fetch(spec.script_url, { redirect: 'error', signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) });
         if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
         buf = await readBodyLimited(resp, MAX_SCRIPT_BYTES, 'Скрипт плагина');
       } catch (err) {

@@ -4,6 +4,7 @@ import { migrationCodeLimiter, reauthLimiter } from '../middleware/rate-limit.js
 import { AuthService } from '../services/auth.service.js';
 import { MigrationService } from '../services/migration.service.js';
 import { asyncHandler, contentDisposition, HttpError } from '../utils/http.js';
+import { sha256Hex } from '../utils/migration-archive.js';
 
 /**
  * Перенос панели на другой сервер (docs/migration.md). Часть маршрутов публичная: новый сервер ещё не имеет сессии и
@@ -18,10 +19,16 @@ function requireMigrationAuth(req: Request, res: Response, next: NextFunction) {
     res.setHeader('Retry-After', Math.ceil(blockedMs / 1000));
     return res.status(429).json({ error: `Слишком много неверных кодов. Повторите через ${Math.ceil(blockedMs / 60000)} мин.` });
   }
-  const auth = req.get('x-migration-auth') ?? '';
-  if (!/^[0-9a-f]{64}$/.test(auth) || !MigrationService.verifyAuth(auth)) {
+  // Каждый запрос подписан HMAC-SHA256 от ключа, производного от кода переноса: метод, путь, метка времени,
+  // одноразовый nonce и sha256 тела. Статичного доказательства нет — перехваченный запрос переиспользовать нельзя.
+  const timestamp = req.get('x-migration-timestamp') ?? '';
+  const nonce = req.get('x-migration-nonce') ?? '';
+  const signature = req.get('x-migration-signature') ?? '';
+  const body = (req as unknown as { rawBody?: Buffer }).rawBody ?? Buffer.alloc(0);
+  const path = req.baseUrl + req.path;
+  if (!MigrationService.verifySignature(req.method, path, timestamp, nonce, sha256Hex(body), signature)) {
     migrationCodeLimiter.registerFailure(ip);
-    return res.status(403).json({ error: 'Неверный или просроченный код переноса' });
+    return res.status(403).json({ error: 'Неверная или просроченная подпись запроса переноса' });
   }
   migrationCodeLimiter.reset(ip);
   next();

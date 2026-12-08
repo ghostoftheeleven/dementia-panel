@@ -10,10 +10,12 @@ import { SslService } from '../src/services/ssl.service.js';
 import {
   deriveMigrationKeys,
   generateMigrationCode,
-  hashAuth,
+  migrationRequestHeaders,
   normalizeMigrationCode,
   openArchive,
   sealArchive,
+  sha256Hex,
+  signMigrationRequest,
   MigrationArchiveError,
   type ArchiveContent,
 } from '../src/utils/migration-archive.js';
@@ -30,6 +32,24 @@ import { startTestServer, type TestEnv } from './test-app.js';
 let env: TestEnv;
 let api: ReturnType<typeof createAdminApi>['api'];
 const ADMIN_PASSWORD = 'MigAdminPass-1';
+
+/** Подписанные заголовки запроса новой панели к прежней (HMAC от кода переноса) */
+function migHeaders(code: string, method: string, path: string, body?: string): Record<string, string> {
+  return migrationRequestHeaders(code, method, path, body ?? null);
+}
+
+/** Подписанный запрос к публичным методам переноса */
+function migRequest(path: string, code: string, method: 'GET' | 'POST' = 'GET', body?: string) {
+  const headers: Record<string, string> = migHeaders(code, method, path, body);
+  if (body !== undefined) headers['Content-Type'] = 'application/json';
+  return env.request(path, { method, headers, ...(body !== undefined ? { body } : {}) });
+}
+
+function resetMigrationLimiter() {
+  migrationCodeLimiter.reset('127.0.0.1');
+  migrationCodeLimiter.reset('::ffff:127.0.0.1');
+  migrationCodeLimiter.reset('::1');
+}
 
 beforeAll(async () => {
   initDatabase();
@@ -150,7 +170,7 @@ describe('прежняя панель: выдача кода, архив, бло
     // Код нигде не хранится: в settings только ключ шифрования (зашифрованный) и SHA-256 доказательства
     const stored = db.prepare("SELECT key, value FROM settings WHERE key LIKE 'migration\\_%' ESCAPE '\\'").all() as any[];
     expect(JSON.stringify(stored)).not.toContain(code.replace(/-/g, ''));
-    expect(getSetting('migration_auth_hash')).toBe(hashAuth(auth));
+    expect(getSetting('migration_sign_key')).toMatch(/^enc:v1:/);
     expect(getSetting('migration_key')).toMatch(/^enc:v1:/);
     expect((await api('/api/migration/status')).body.state).toBe('prepared');
   });
@@ -158,22 +178,22 @@ describe('прежняя панель: выдача кода, архив, бло
   it('архив по коду: без заголовка и с чужим кодом — 403, после 10 неудач с адреса — 429 даже с верным кодом', async () => {
     const url = '/api/migration/archive';
     expect((await env.request(url)).status).toBe(403);
-    expect((await env.request(url, { headers: { 'X-Migration-Auth': 'zz' } })).status).toBe(403);
-    expect((await env.request(url, { headers: { 'X-Migration-Auth': deriveMigrationKeys(generateMigrationCode()).auth } })).status).toBe(403);
-    // Сам код (а не производная) заголовком не принимается
-    expect((await env.request(url, { headers: { 'X-Migration-Auth': code } })).status).toBe(403);
+    // Мусорная подпись не принимается
+    expect((await env.request(url, { headers: { 'X-Migration-Timestamp': Date.now().toString(), 'X-Migration-Nonce': '0'.repeat(32), 'X-Migration-Signature': '0'.repeat(64) } })).status).toBe(403);
+    // Подпись от другого кода не принимается
+    expect((await env.request(url, { headers: migHeaders(generateMigrationCode(), 'GET', url) })).status).toBe(403);
+    // Статичный заголовок доказательства больше не принимается вовсе
+    expect((await env.request(url, { headers: { 'X-Migration-Auth': auth } })).status).toBe(403);
     expect(MigrationService.getState()).toBe('prepared');
 
     for (let i = 0; i < 6; i++) await env.request(url);
-    const blocked = await env.request(url, { headers: { 'X-Migration-Auth': auth } });
+    const blocked = await env.request(url, { headers: migHeaders(code, 'GET', url) });
     expect(blocked.status).toBe(429);
-    migrationCodeLimiter.reset('127.0.0.1');
-    migrationCodeLimiter.reset('::ffff:127.0.0.1');
-    migrationCodeLimiter.reset('::1');
+    resetMigrationLimiter();
   });
 
   it('верный код отдаёт зашифрованный архив: в нём БД, ключ шифрования и сертификат, но нет сессий и служебных данных', async () => {
-    const res = await env.request('/api/migration/archive', { headers: { 'X-Migration-Auth': auth } });
+    const res = await migRequest('/api/migration/archive', code);
     expect(res.status).toBe(200);
     expect(res.headers.get('content-type')).toContain('application/octet-stream');
     expect(res.headers.get('cache-control')).toBe('no-store');
@@ -222,19 +242,23 @@ describe('прежняя панель: выдача кода, архив, бло
     expect((await api('/api/migration/cancel', 'POST')).status).toBe(200);
     expect(MigrationService.getState()).toBe('idle');
     expect(MigrationService.isBackgroundPaused()).toBe(false);
-    expect((await env.request('/api/migration/archive', { headers: { 'X-Migration-Auth': auth } })).status).toBe(403);
+    expect((await migRequest('/api/migration/archive', code)).status).toBe(403);
     expect(db.prepare("SELECT COUNT(*) AS c FROM settings WHERE key LIKE 'migration\\_%' ESCAPE '\\'").get()).toMatchObject({ c: 0 });
-    migrationCodeLimiter.reset('127.0.0.1');
-    migrationCodeLimiter.reset('::ffff:127.0.0.1');
-    migrationCodeLimiter.reset('::1');
+    resetMigrationLimiter();
   });
 
   it('без выданного кода архив собрать нельзя; просроченный код не принимается', async () => {
     expect(() => MigrationService.buildArchive()).toThrow(/не подготовлен/);
 
     const fresh = MigrationService.prepare();
+    const ok = migHeaders(fresh.code, 'GET', '/api/migration/archive');
+    expect(MigrationService.verifySignature('GET', '/api/migration/archive', ok['X-Migration-Timestamp'], ok['X-Migration-Nonce'], sha256Hex(''), ok['X-Migration-Signature'])).toBe(true);
+    MigrationService.cancel();
+
+    const expired = MigrationService.prepare();
     setSetting('migration_expires_at', new Date(Date.now() - 1000).toISOString());
-    expect(MigrationService.verifyAuth(deriveMigrationKeys(fresh.code).auth)).toBe(false);
+    const h = migHeaders(expired.code, 'GET', '/api/migration/archive');
+    expect(MigrationService.verifySignature('GET', '/api/migration/archive', h['X-Migration-Timestamp'], h['X-Migration-Nonce'], sha256Hex(''), h['X-Migration-Signature'])).toBe(false);
     expect(MigrationService.getState()).toBe('idle');
   });
 
@@ -244,39 +268,33 @@ describe('прежняя панель: выдача кода, архив, бло
     expect(MigrationService.getState()).toBe('exporting');
     setSetting('migration_expires_at', new Date(Date.now() - 1000).toISOString());
     expect(MigrationService.getState()).toBe('idle');
-    expect(MigrationService.verifyAuth(deriveMigrationKeys(fresh.code).auth)).toBe(false);
+    const h = migHeaders(fresh.code, 'GET', '/api/migration/archive');
+    expect(MigrationService.verifySignature('GET', '/api/migration/archive', h['X-Migration-Timestamp'], h['X-Migration-Nonce'], sha256Hex(''), h['X-Migration-Signature'])).toBe(false);
   });
 
 
   it('отклоняет некорректный адрес новой панели (400)', async () => {
     const fresh = MigrationService.prepare();
-    const freshAuth = deriveMigrationKeys(fresh.code).auth;
+    MigrationService.buildArchive();
     for (const bad of ['javascript:alert(1)', 'ftp://panel.example.com', 'https://user:pass@panel.example.com/', 'не адрес']) {
-      const res = await env.request('/api/migration/finish', {
-        method: 'POST',
-        headers: { 'X-Migration-Auth': freshAuth, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ newUrl: bad }),
-      });
+      const body = JSON.stringify({ newUrl: bad });
+      const res = await migRequest('/api/migration/finish', fresh.code, 'POST', body);
       expect(res.status).toBe(400);
       expect(((await res.json()) as any).error).toContain('Некорректный адрес новой панели');
     }
     MigrationService.cancel();
+    resetMigrationLimiter();
   });
 
   it('завершение: панель замораживается — вход и API дают 410, ссылки подписок перенаправляются на новый адрес', async () => {
     const fresh = MigrationService.prepare();
-    const freshAuth = deriveMigrationKeys(fresh.code).auth;
     const subToken = (db.prepare('SELECT token FROM subscribers LIMIT 1').get() as any).token;
 
     // finish до передачи архива не принимается
-    expect((await env.request('/api/migration/finish', { method: 'POST', headers: { 'X-Migration-Auth': freshAuth, 'Content-Type': 'application/json' }, body: '{}' })).status).toBe(409);
+    expect((await migRequest('/api/migration/finish', fresh.code, 'POST', '{}')).status).toBe(409);
 
     MigrationService.buildArchive();
-    const finish = await env.request('/api/migration/finish', {
-      method: 'POST',
-      headers: { 'X-Migration-Auth': freshAuth, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ newUrl: 'https://new.example.com:3001/ignored/path' }),
-    });
+    const finish = await migRequest('/api/migration/finish', fresh.code, 'POST', JSON.stringify({ newUrl: 'https://new.example.com:3001/ignored/path' }));
     expect(finish.status).toBe(200);
     expect(MigrationService.getState()).toBe('migrated');
     expect(getSetting('migration_new_url')).toBe('https://new.example.com:3001');
@@ -295,13 +313,71 @@ describe('прежняя панель: выдача кода, архив, бло
     expect(redirect.headers.get('location')).toBe(`https://new.example.com:3001/sub/${subToken}?format=clash`);
 
     // Повторное завершение и выдача нового кода у замороженной панели невозможны
-    expect((await env.request('/api/migration/archive', { headers: { 'X-Migration-Auth': freshAuth } })).status).toBe(410);
+    expect((await migRequest('/api/migration/archive', fresh.code)).status).toBe(410);
     expect(() => MigrationService.prepare()).toThrow(/уже перенесена/);
 
     // Снятие заморозки (CLI resume) возвращает обычную работу
     MigrationService.cancel();
     expect(MigrationService.getState()).toBe('idle');
     expect((await env.request(`/sub/${subToken}`)).status).toBe(200);
+  });
+});
+
+describe('подпись запросов переноса: защита от active MITM', () => {
+  it('повтор запроса с тем же nonce отклоняется (replay), а новая подпись работает', async () => {
+    const fresh = MigrationService.prepare();
+    const headers = migHeaders(fresh.code, 'GET', '/api/migration/archive');
+    expect((await env.request('/api/migration/archive', { headers })).status).toBe(200);
+    // Перехваченный запрос нельзя повторить: nonce одноразовый
+    expect((await env.request('/api/migration/archive', { headers })).status).toBe(403);
+    // Свежая подпись с новым nonce снова работает
+    expect((await migRequest('/api/migration/archive', fresh.code)).status).toBe(200);
+    MigrationService.cancel();
+    resetMigrationLimiter();
+  });
+
+  it('подмена тела finish (другой newUrl) с перехваченной подписью отклоняется', async () => {
+    const fresh = MigrationService.prepare();
+    MigrationService.buildArchive();
+    // Атакующий перехватил запрос finish с безобидным адресом и подменил newUrl на свой
+    const intercepted = migHeaders(fresh.code, 'POST', '/api/migration/finish', JSON.stringify({ newUrl: 'https://honest.example.com' }));
+    const forged = await env.request('/api/migration/finish', {
+      method: 'POST',
+      headers: { ...intercepted, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ newUrl: 'https://attacker.example.com' }),
+    });
+    expect(forged.status).toBe(403);
+    expect(MigrationService.getState()).toBe('exporting');
+    MigrationService.cancel();
+    resetMigrationLimiter();
+  });
+
+  it('подпись с меткой времени вне окна ±5 минут отклоняется', async () => {
+    const fresh = MigrationService.prepare();
+    const { signKey } = deriveMigrationKeys(fresh.code);
+    const staleTs = (Date.now() - 6 * 60 * 1000).toString();
+    const nonce = 'ab'.repeat(16);
+    const sig = signMigrationRequest(signKey, 'GET', '/api/migration/archive', staleTs, nonce, sha256Hex(''));
+    const res = await env.request('/api/migration/archive', {
+      headers: { 'X-Migration-Timestamp': staleTs, 'X-Migration-Nonce': nonce, 'X-Migration-Signature': sig },
+    });
+    expect(res.status).toBe(403);
+    MigrationService.cancel();
+    resetMigrationLimiter();
+  });
+
+  it('подпись подлинная: sha256 тела считается от точных байт, метод и путь входят в подпись', async () => {
+    const fresh = MigrationService.prepare();
+    const h = migHeaders(fresh.code, 'POST', '/api/migration/finish', '{"a":1}');
+    // тот же запрос, но для другого пути — подпись не сходится
+    expect(MigrationService.verifySignature('POST', '/api/migration/archive', h['X-Migration-Timestamp'], h['X-Migration-Nonce'], sha256Hex('{"a":1}'), h['X-Migration-Signature'])).toBe(false);
+    // другой метод — тоже
+    expect(MigrationService.verifySignature('GET', '/api/migration/finish', h['X-Migration-Timestamp'], h['X-Migration-Nonce'], sha256Hex('{"a":1}'), h['X-Migration-Signature'])).toBe(false);
+    // изменённое тело — тоже
+    expect(MigrationService.verifySignature('POST', '/api/migration/finish', h['X-Migration-Timestamp'], h['X-Migration-Nonce'], sha256Hex('{"a":2}'), h['X-Migration-Signature'])).toBe(false);
+    // всё совпадает — принимается
+    expect(MigrationService.verifySignature('POST', '/api/migration/finish', h['X-Migration-Timestamp'], h['X-Migration-Nonce'], sha256Hex('{"a":1}'), h['X-Migration-Signature'])).toBe(true);
+    MigrationService.cancel();
   });
 });
 

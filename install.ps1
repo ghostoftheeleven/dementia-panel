@@ -439,6 +439,11 @@ if ($Update) {
   }
 }
 
+# Вся оставшаяся установка — в едином try/finally: при ошибке миграции, отмене замены данных,
+# terminating error при настройке сертификата или сборке остановленная служба гарантированно поднимается обратно
+# (если панель не дошла до успешного /api/health и обновлением не управляет update-panel.ps1) — паритет с trap в install.sh.
+try {
+
 if (-not (Test-Path (Join-Path $InstallDir '.git'))) {
   $scriptDir = $PSScriptRoot
   if ((Test-Path (Join-Path $scriptDir 'package.json')) -and (Test-Path (Join-Path $scriptDir 'server')) -and ((Resolve-Path $scriptDir).Path -ne (Resolve-Path $InstallDir).Path)) {
@@ -843,4 +848,8 @@ if ($MigrateMode) {
 } else {
   Write-Warn2 'Первый вход по http:// передаёт пароль открытым текстом: сразу включите HTTPS в разделе «Безопасность»'
   Write-Warn2 "или откройте панель через SSH-туннель: ssh -L ${PanelPort}:127.0.0.1:${PanelPort} <пользователь>@$serverIp  →  http://127.0.0.1:$PanelPort"
+}
+
+} finally {
+  Restore-StoppedService
 }

@@ -658,6 +658,122 @@ describe('Закреплённый манифест и целостность с
       await new Promise<void>((resolve) => srv.close(() => resolve()));
     }
   });
+
+  it('не следует 302-редиректу при загрузке каталога (SSRF через redirect отклоняется)', async () => {
+    let followed = 0;
+    const srv = http.createServer((req, res) => {
+      if (req.url === '/internal-metadata') {
+        followed++;
+        res.end('secret');
+        return;
+      }
+      res.writeHead(302, { location: '/internal-metadata' });
+      res.end();
+    });
+    await new Promise<void>((resolve) => srv.listen(0, '127.0.0.1', resolve));
+    const port = (srv.address() as { port: number }).port;
+
+    try {
+      const res = await admin.api('/api/plugins/repos', 'POST', { url: `http://127.0.0.1:${port}/catalog.json` });
+      expect(res.status).toBe(502);
+      expect(res.body.error).toContain('Не удалось загрузить каталог');
+      expect(followed).toBe(0);
+    } finally {
+      await new Promise<void>((resolve) => srv.close(() => resolve()));
+    }
+  });
+
+  it('не следует 302-редиректу при загрузке docker.script_url', async () => {
+    let followed = 0;
+    const scriptSrv = http.createServer((req, res) => {
+      if (req.url === '/internal-metadata') {
+        followed++;
+        res.end('print("secret")\n');
+        return;
+      }
+      res.writeHead(302, { location: '/internal-metadata' });
+      res.end();
+    });
+    await new Promise<void>((resolve) => scriptSrv.listen(0, '127.0.0.1', resolve));
+    const scriptPort = (scriptSrv.address() as { port: number }).port;
+
+    const remote = await startCatalogServer(() => dockerCatalog(echoPlugin({
+      image: 'python:3.12-alpine',
+      ports: [{ host: 9094, container: 8090, protocol: 'tcp' }],
+      script_url: `http://127.0.0.1:${scriptPort}/app.py`,
+      script_sha256: '0'.repeat(64),
+    })));
+
+    try {
+      expect((await admin.api('/api/plugins/repos', 'POST', { url: remote.url })).status).toBe(201);
+      expect((await admin.api('/api/plugins/community.echo/install', 'POST')).status).toBe(200);
+      const nodeId = await createNode('script-redirect-node', '198.51.100.85');
+      const ssh = stubSsh(() => ({ stdout: 'ok\n' }));
+      const runRes = await admin.api(`/api/servers/${nodeId}/plugins/community.echo`, 'POST');
+      expect(runRes.status).toBe(502);
+      expect(runRes.body.error).toContain('Не удалось загрузить скрипт плагина');
+      expect(followed).toBe(0);
+      expect(ssh.calls.length).toBe(0);
+    } finally {
+      await remote.close();
+      await new Promise<void>((resolve) => scriptSrv.close(() => resolve()));
+    }
+  });
+
+  it('не следует 302-редиректу при загрузке runtime-бандла', async () => {
+    let followed = 0;
+    const srv = http.createServer((req, res) => {
+      if (req.url === '/server.mjs') {
+        res.writeHead(302, { location: '/internal-metadata' });
+        res.end();
+        return;
+      }
+      if (req.url === '/internal-metadata') {
+        followed++;
+        res.end('export function register() {}\n');
+        return;
+      }
+      const addr = srv.address() as { port: number };
+      const base = `http://127.0.0.1:${addr.port}`;
+      res.setHeader('content-type', 'application/json');
+      res.end(JSON.stringify({
+        schema_version: 1,
+        name: 'Official Runtime Redirect Test',
+        description: 'test',
+        plugins: [{
+          id: 'redirect-runtime',
+          name: 'Redirect Runtime',
+          short_description: 'test',
+          description: 'test',
+          author: 'Dementia Team',
+          category: 'utility',
+          version: '1.0.0',
+          kind: 'runtime',
+          runtime: {
+            server_url: `${base}/server.mjs`,
+            server_sha256: '0'.repeat(64),
+          },
+          changelog: [],
+        }],
+      }));
+    });
+    await new Promise<void>((resolve) => srv.listen(0, '127.0.0.1', resolve));
+    const addr = srv.address() as { port: number };
+    const prev = process.env.DEMENTIA_OFFICIAL_PLUGINS_URL;
+    process.env.DEMENTIA_OFFICIAL_PLUGINS_URL = `http://127.0.0.1:${addr.port}/catalog.json`;
+
+    try {
+      expect((await admin.api('/api/plugins/repos/official/sync', 'POST')).status).toBe(200);
+      const inst = await admin.api('/api/plugins/redirect-runtime/install', 'POST');
+      expect(inst.status).toBe(502);
+      expect(inst.body.error).toContain('Не удалось скачать redirect-runtime/server.mjs');
+      expect(followed).toBe(0);
+    } finally {
+      if (prev === undefined) delete process.env.DEMENTIA_OFFICIAL_PLUGINS_URL;
+      else process.env.DEMENTIA_OFFICIAL_PLUGINS_URL = prev;
+      await new Promise<void>((resolve) => srv.close(() => resolve()));
+    }
+  });
 });
 
 describe('Защита отключения плагинов и конфликты портов', () => {
@@ -738,7 +854,7 @@ describe('Защита отключения плагинов и конфликт
       insertServer({ name: 'awg-guard-node', status: 'online' });
       const del = await admin.api('/api/plugins/amneziawg', 'DELETE');
       expect(del.status).toBe(409);
-      expect(del.body.error).toContain('Сначала удалите плагин с нод');
+      expect(del.body.error).toContain('Сначала удалите ноды AmneziaWG');
       expect(del.body.error).toContain('awg-guard-node');
 
       db.prepare("UPDATE servers SET status = 'uninstalled' WHERE name = 'awg-guard-node'").run();
@@ -819,6 +935,65 @@ describe('Защита отключения плагинов и конфликт
     } finally {
       await remote.close();
     }
+  });
+
+  it('не даёт удалить runtime-плагин, если его серверный модуль не загрузился (fail-closed)', async () => {
+    db.prepare(`
+      INSERT INTO installed_plugins (id, repo_id, version, enabled, manifest_json)
+      VALUES ('unloaded-runtime', 'official', '1.0.0', 1, ?)
+    `).run(JSON.stringify({
+      id: 'unloaded-runtime',
+      name: 'Unloaded Runtime',
+      short_description: 'test',
+      description: 'test',
+      author: 'Dementia Team',
+      category: 'utility',
+      version: '1.0.0',
+      kind: 'runtime',
+      runtime: { server_url: 'https://example.com/server.mjs', server_sha256: '0'.repeat(64) },
+      changelog: [],
+    }));
+
+    const del = await admin.api('/api/plugins/unloaded-runtime', 'DELETE');
+    expect(del.status).toBe(409);
+    expect(del.body.error).toContain('серверный модуль не загружен');
+    expect(db.prepare("SELECT id FROM installed_plugins WHERE id = 'unloaded-runtime'").get()).toBeTruthy();
+  });
+
+  it('amneziawg и vless-reality нельзя удалить при используемых нодах независимо от kind манифеста', async () => {
+    const installRow = db.prepare(`
+      INSERT INTO installed_plugins (id, repo_id, version, enabled, manifest_json)
+      VALUES (?, 'official', '2.0.0', 1, ?)
+    `);
+    const runtimeManifest = (id: string) => JSON.stringify({
+      id,
+      name: id,
+      short_description: 'test',
+      description: 'test',
+      author: 'Dementia Team',
+      category: 'vpn',
+      version: '2.0.0',
+      kind: 'runtime',
+      runtime: { server_url: 'https://example.com/server.mjs', server_sha256: '0'.repeat(64) },
+      changelog: [],
+    });
+
+    installRow.run('amneziawg', runtimeManifest('amneziawg'));
+    const awgNode = insertServer({ name: 'awg-in-use-node', status: 'online' });
+    let del = await admin.api('/api/plugins/amneziawg', 'DELETE');
+    expect(del.status).toBe(409);
+    expect(del.body.error).toContain('Сначала удалите ноды AmneziaWG');
+    expect(del.body.error).toContain('awg-in-use-node');
+    db.prepare("UPDATE servers SET status = 'uninstalled' WHERE id = ?").run(awgNode);
+
+    installRow.run('vless-reality', runtimeManifest('vless-reality'));
+    const vlessNode = insertServer({ name: 'vless-in-use-node', status: 'online' });
+    db.prepare("UPDATE servers SET protocol = 'vless' WHERE id = ?").run(vlessNode);
+    del = await admin.api('/api/plugins/vless-reality', 'DELETE');
+    expect(del.status).toBe(409);
+    expect(del.body.error).toContain('Сначала удалите ноды VLESS');
+    expect(del.body.error).toContain('vless-in-use-node');
+    db.prepare("UPDATE servers SET status = 'uninstalled' WHERE id = ?").run(vlessNode);
   });
 });
 

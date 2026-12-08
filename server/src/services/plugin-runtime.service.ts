@@ -167,7 +167,7 @@ function verifySha256(buf: Buffer, expectedHex: string, label: string): void {
 async function downloadVerifiedBundle(url: string, expectedSha256: string, label: string): Promise<Buffer> {
   let response: Response;
   try {
-    response = await fetch(url, { signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) });
+    response = await fetch(url, { redirect: 'error', signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) });
   } catch (err) {
     throw new HttpError(502, `Не удалось скачать ${label}: ${err instanceof Error ? err.message : 'сетевая ошибка'}`);
   }

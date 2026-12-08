@@ -1,6 +1,6 @@
 #!/bin/bash
 # «Новый сервер» для проверки переноса панели: install.sh забирает данные у прежней панели (контейнер mig-old, см.
-# migration-old.sh). Переменные окружения от run.sh: MIGRATION_CODE, MIGRATION_AUTH, EXPECT_SECRET_KEY, EXPECT_SUB_TOKEN.
+# migration-old.sh). Переменные окружения от run.sh: MIGRATION_CODE, MIGRATION_SIGNKEY, EXPECT_SECRET_KEY, EXPECT_SUB_TOKEN.
 #
 #   S1  интерактивный перенос из файла в псевдотерминале (вопросы, скрытый ввод кода, сертификат на IP) — прежняя панель не трогается
 #   S2  неверный код и отказ заменить данные: ничего не меняется
@@ -20,7 +20,16 @@ STRIP() { sed 's/\x1b\[[0-9;]*m//g'; }
 login_status() { curl -s -o /tmp/login.json -w '%{http_code}' -X POST "$1/api/auth/login" -H 'Content-Type: application/json' -d "{\"username\":\"$ADMIN\",\"password\":\"$PASSWORD\"}"; }
 
 section "S0. Архив переноса файлом (так делает кнопка «Скачать архив файлом»)"
-curl -fsS -H "X-Migration-Auth: $MIGRATION_AUTH" http://mig-old:3001/api/migration/archive -o /root/migration.dpm || fail "архив не получен"
+# Запрос подписан HMAC-SHA256 от ключа, производного от кода переноса (так же подписывает CLI новой панели)
+TS=$(date +%s%3N)
+NONCE=$(openssl rand -hex 16)
+BODYHASH=$(printf '' | openssl dgst -sha256 -hex | sed 's/^.* //')
+SIG=$(printf 'GET
+/api/migration/archive
+%s
+%s
+%s' "$TS" "$NONCE" "$BODYHASH" | openssl dgst -sha256 -mac HMAC -macopt hexkey:"$MIGRATION_SIGNKEY" -hex | sed 's/^.* //')
+curl -fsS -H "X-Migration-Timestamp: $TS" -H "X-Migration-Nonce: $NONCE" -H "X-Migration-Signature: $SIG" http://mig-old:3001/api/migration/archive -o /root/migration.dpm || fail "архив не получен"
 [ "$(head -c 8 /root/migration.dpm)" = "DMPANEL1" ] || fail "файл не похож на архив переноса"
 grep_q "seed-ssh-password" /root/migration.dpm && fail "SSH-пароль виден в архиве открытым текстом"
 ls -l /root/migration.dpm

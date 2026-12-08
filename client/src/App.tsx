@@ -91,6 +91,32 @@ export const App: React.FC = () => {
     live,
     loadData,
   } = usePanelData({ user, isGuest });
+  // Выход, 401 или смена пользователя/роли: закрываем все модальные окна и стираем выбор прежней сессии
+  // (QR-коды, открытые карточки клиентов и серверов не должны показаться следующему пользователю вкладки).
+  const identity = user ? `${user.id}:${user.role}` : null;
+  const prevIdentityRef = useRef<string | null>(identity);
+  useEffect(() => {
+    if (prevIdentityRef.current === identity) return;
+    prevIdentityRef.current = identity;
+    setIsAddServerOpen(false);
+    setInstallModalServer(null);
+    setParamsModalServer(null);
+    setIsAddClientOpen(false);
+    setQrModalClientId(null);
+    setQrData(null);
+    setIsAddSubscriberOpen(false);
+    setEditingSubscriber(null);
+    setSubscriptionModalSubId(null);
+    setEditingServer(null);
+    setIsAccountOpen(false);
+    setActivePluginId(null);
+    setActivePluginSection(null);
+    setCatalogFocusPluginId(null);
+    setActiveTab('servers');
+    // Все перечисленные выше состояния — стабильные сеттеры useState, зависимостей не требуется
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [identity]);
+
   const mainRef = useRef<HTMLElement>(null);
   useGuestLock(isGuest, mainRef);
 

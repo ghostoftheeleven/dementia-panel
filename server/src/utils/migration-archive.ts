@@ -69,12 +69,39 @@ export function normalizeMigrationCode(input: string): string | null {
   return raw;
 }
 
-export function deriveMigrationKeys(code: string): { encKey: Buffer; auth: string } {
+export function deriveMigrationKeys(code: string): { encKey: Buffer; auth: string; signKey: Buffer } {
   const normalized = normalizeMigrationCode(code);
   if (!normalized) throw new MigrationArchiveError('Некорректный код переноса: ожидается 25 символов вида XXXXX-XXXXX-XXXXX-XXXXX-XXXXX');
   const ikm = Buffer.from(normalized, 'utf8');
   const derive = (info: string) => Buffer.from(crypto.hkdfSync('sha256', ikm, KDF_SALT, info, 32));
-  return { encKey: derive('enc'), auth: derive('auth').toString('hex') };
+  return { encKey: derive('enc'), auth: derive('auth').toString('hex'), signKey: derive('sign') };
+}
+
+export function sha256Hex(data: Buffer | string): string {
+  return crypto.createHash('sha256').update(data).digest('hex');
+}
+
+/**
+ * Подпись запроса к прежней панели: HMAC-SHA256 от канонической строки
+ * `method\npath\ntimestamp\nnonce\nsha256(body)`. Подпись привязана к телу (для /finish — к newUrl),
+ * времени и одноразовому nonce, поэтому перехваченный запрос нельзя переиспользовать или изменить.
+ */
+export function signMigrationRequest(signKey: Buffer, method: string, path: string, timestamp: string, nonce: string, bodySha256: string): string {
+  const canonical = [method.toUpperCase(), path, timestamp, nonce, bodySha256].join('\n');
+  return crypto.createHmac('sha256', signKey).update(canonical, 'utf8').digest('hex');
+}
+
+/** Заголовки подписи для одного запроса новой панели к прежней */
+export function migrationRequestHeaders(code: string, method: string, path: string, body: Buffer | string | null): Record<string, string> {
+  const { signKey } = deriveMigrationKeys(code);
+  const timestamp = Date.now().toString();
+  const nonce = crypto.randomBytes(16).toString('hex');
+  const bodySha256 = sha256Hex(body ?? '');
+  return {
+    'X-Migration-Timestamp': timestamp,
+    'X-Migration-Nonce': nonce,
+    'X-Migration-Signature': signMigrationRequest(signKey, method, path, timestamp, nonce, bodySha256),
+  };
 }
 
 /** Значение для сравнения: на прежней панели хранится только SHA-256 доказательства */

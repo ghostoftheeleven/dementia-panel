@@ -104,6 +104,28 @@ export function usePanelData({ user, isGuest }: UsePanelDataOptions) {
     }
   };
 
+  // Выход из учётной записи, 401 или смена пользователя/роли: все данные прежней сессии стираются сразу,
+  // чтобы следующий пользователь в той же вкладке никогда их не увидел даже на один кадр.
+  const identity = user ? `${user.id}:${user.role}` : null;
+  const prevIdentityRef = useRef<string | null>(identity);
+  useEffect(() => {
+    if (prevIdentityRef.current === identity) return;
+    prevIdentityRef.current = identity;
+    setServers([]);
+    setSelectedServerId(null);
+    setClients([]);
+    setSubscribers([]);
+    setBridges([]);
+    setInstalledPlugins([]);
+    setCatalogPlugins([]);
+    setPublicUrl(null);
+    setSubscriptionUrl(null);
+    setPanelIpChange(null);
+    setMigrationState('idle');
+    setLoading(true);
+    setOffline(false);
+  }, [identity]);
+
   const loadersRef = useRef({ loadData, loadClients });
   useEffect(() => {
     loadersRef.current = { loadData, loadClients };
