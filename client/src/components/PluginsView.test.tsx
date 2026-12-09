@@ -98,4 +98,56 @@ describe('PluginsView', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Добавить' }));
     await waitFor(() => expect(api.addPluginRepo).toHaveBeenCalledWith('https://example.com/catalog.json'));
   });
+
+  it('последовательно обновляет все плагины, показывает прогресс и продолжает после ошибки', async () => {
+    const first = {
+      ...sampleOverview.catalog[0],
+      id: 'first-plugin',
+      name: 'First Plugin',
+      version: '1.1.0',
+      installed: true,
+      enabled: true,
+      installed_version: '1.0.0',
+      update_available: true,
+    };
+    const second = {
+      ...first,
+      id: 'second-plugin',
+      name: 'Second Plugin',
+    };
+    vi.mocked(api.getPlugins).mockResolvedValue({
+      ...sampleOverview,
+      installed_ids: ['first-plugin', 'second-plugin'],
+      catalog: [first, second],
+    });
+
+    let finishFirst!: (value: typeof first) => void;
+    let failSecond!: (error: Error) => void;
+    const firstUpdate = new Promise<typeof first>((resolve) => { finishFirst = resolve; });
+    const secondUpdate = new Promise<typeof second>((_resolve, reject) => { failSecond = reject; });
+    vi.mocked(api.installPlugin).mockClear().mockImplementation((id) =>
+      id === 'first-plugin' ? firstUpdate : secondUpdate,
+    );
+
+    render(
+      <FeedbackProvider>
+        <PluginsView />
+      </FeedbackProvider>,
+    );
+
+    const updateAll = await screen.findByRole('button', { name: 'Обновить все (2)' });
+    fireEvent.click(updateAll);
+
+    await waitFor(() => expect(api.installPlugin).toHaveBeenCalledWith('first-plugin'));
+    expect(api.installPlugin).not.toHaveBeenCalledWith('second-plugin');
+    expect(screen.getByRole('button', { name: /Обновление 0\/2/ })).toBeDisabled();
+
+    finishFirst(first);
+    await waitFor(() => expect(api.installPlugin).toHaveBeenCalledWith('second-plugin'));
+    expect(screen.getByRole('button', { name: /Обновление 1\/2/ })).toBeDisabled();
+
+    failSecond(new Error('registry unavailable'));
+    expect(await screen.findByText('Обновлено: 1, не удалось: 1')).toBeInTheDocument();
+    expect(vi.mocked(api.installPlugin).mock.calls.map(([id]) => id)).toEqual(['first-plugin', 'second-plugin']);
+  });
 });

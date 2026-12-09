@@ -239,6 +239,42 @@ describe('ServersView', () => {
     expect(screen.getByRole('button', { name: /Нода node-1/ })).toBeInTheDocument();
     window.localStorage.clear();
   });
+
+  it('сортирует серверы по имени, состоянию, ЦП и диску и запоминает выбор', () => {
+    window.localStorage.clear();
+    setup([
+      server(1, {
+        name: 'z-bad', status: 'offline', monitor_status: 'offline',
+        metrics: { cpu_percent: null, disk_percent: 90 } as any,
+      }),
+      server(2, {
+        name: 'a-ok', monitor_status: 'online',
+        metrics: { cpu_percent: 40, disk_percent: 40 } as any,
+      }),
+      server(3, {
+        name: 'm-warn', monitor_status: 'online',
+        metrics: { cpu_percent: 80, disk_total: 100, disk_free: 5, disk_percent: null } as any,
+      }),
+    ]);
+    const cardNames = () =>
+      within(screen.getByRole('list', { name: 'Список серверов' }))
+        .getAllByRole('listitem')
+        .map((el) => el.getAttribute('aria-label')?.match(/Сервер (.+?):/)?.[1]);
+
+    expect(cardNames()).toEqual(['a-ok', 'm-warn', 'z-bad']);
+
+    const sort = screen.getByLabelText('Сортировка серверов');
+    fireEvent.change(sort, { target: { value: 'status' } });
+    expect(cardNames()).toEqual(['z-bad', 'm-warn', 'a-ok']);
+    expect(window.localStorage.getItem('dementia.servers.sort.v1')).toBe('status');
+
+    fireEvent.change(sort, { target: { value: 'cpu' } });
+    expect(cardNames()).toEqual(['m-warn', 'a-ok', 'z-bad']);
+
+    fireEvent.change(sort, { target: { value: 'disk' } });
+    expect(cardNames()).toEqual(['z-bad', 'a-ok', 'm-warn']);
+    window.localStorage.removeItem('dementia.servers.sort.v1');
+  });
 });
 
 describe('VLESS Reality', () => {

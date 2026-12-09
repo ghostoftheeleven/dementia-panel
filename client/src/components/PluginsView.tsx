@@ -43,6 +43,7 @@ export const PluginsView: React.FC<PluginsViewProps> = ({ readOnly = false, init
   const [search, setSearch] = useState('');
   const [selectedId, setSelectedId] = useState<string | null>(initialPluginId);
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [updateProgress, setUpdateProgress] = useState<{ done: number; total: number } | null>(null);
   const [repoUrl, setRepoUrl] = useState('');
   const [addingRepo, setAddingRepo] = useState(false);
 
@@ -96,6 +97,11 @@ export const PluginsView: React.FC<PluginsViewProps> = ({ readOnly = false, init
     });
   }, [catalog, category, search]);
 
+  const updatablePlugins = useMemo(
+    () => catalog.filter((p) => p.installed && p.update_available),
+    [catalog],
+  );
+
   const handleInstall = async (plugin: CatalogPluginItem) => {
     setBusyId(plugin.id);
     try {
@@ -110,6 +116,34 @@ export const PluginsView: React.FC<PluginsViewProps> = ({ readOnly = false, init
       toast(err.message, 'error');
     } finally {
       setBusyId(null);
+    }
+  };
+
+  const handleUpdateAll = async () => {
+    if (updateProgress || updatablePlugins.length === 0) return;
+    const total = updatablePlugins.length;
+    let updated = 0;
+    let failed = 0;
+    setUpdateProgress({ done: 0, total });
+    try {
+      for (const plugin of updatablePlugins) {
+        try {
+          await api.installPlugin(plugin.id);
+          updated += 1;
+        } catch {
+          failed += 1;
+        }
+        setUpdateProgress({ done: updated + failed, total });
+      }
+      await load();
+      onChanged?.();
+      if (failed === 0) {
+        toast(`Обновлены все плагины (${updated})`, 'success');
+      } else {
+        toast(`Обновлено: ${updated}, не удалось: ${failed}`, updated > 0 ? 'info' : 'error');
+      }
+    } finally {
+      setUpdateProgress(null);
     }
   };
 
@@ -191,7 +225,7 @@ export const PluginsView: React.FC<PluginsViewProps> = ({ readOnly = false, init
 
   // ===== Страничка отдельного плагина =====
   if (selected) {
-    const isBusy = busyId === selected.id;
+    const isBusy = busyId === selected.id || updateProgress !== null;
     return (
       <div className="space-y-5">
         <button
@@ -375,6 +409,21 @@ export const PluginsView: React.FC<PluginsViewProps> = ({ readOnly = false, init
 
         {tab === 'catalog' && (
           <div className="flex items-center gap-2 flex-wrap">
+            {!readOnly && updatablePlugins.length >= 2 && (
+              <button
+                type="button"
+                disabled={updateProgress !== null || busyId !== null}
+                onClick={handleUpdateAll}
+                className="inline-flex items-center gap-1.5 bg-brand text-on-accent font-semibold text-xs px-3.5 py-2 rounded-lg btn-press disabled:opacity-50"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${updateProgress ? 'animate-spin' : ''}`} />
+                <span>
+                  {updateProgress
+                    ? `Обновление ${updateProgress.done}/${updateProgress.total}…`
+                    : `Обновить все (${updatablePlugins.length})`}
+                </span>
+              </button>
+            )}
             <div className="relative">
               <Search className="w-3.5 h-3.5 text-faint absolute left-3 top-1/2 -translate-y-1/2" />
               <input

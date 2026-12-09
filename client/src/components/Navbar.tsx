@@ -1,20 +1,15 @@
 import React, { useState } from 'react';
 import {
   Plus,
-  Server as ServerIcon,
+  Command,
   LogOut,
   KeyRound,
-  Lock,
-  ScrollText,
-  BookOpen,
   Eye,
   Menu,
   X,
-  CreditCard,
-  Puzzle,
 } from 'lucide-react';
-import type { LucideIcon } from 'lucide-react';
 import type { Server, Bridge, Subscriber, AdminUser, CatalogPluginItem } from '../types';
+import { CORE_TABS, GUEST_CORE_TABS, type AppTab, type CoreNavGroup, type CoreTabId } from '../navigation';
 import { defaultPluginSection, getPluginIcon, getPluginMenu, type PluginSectionId } from '../plugins/menu';
 import { PanelVersion } from './PanelVersion';
 import { BrandMark } from './BrandMark';
@@ -22,7 +17,7 @@ import { InstallAppButton } from './InstallAppButton';
 import { ModalShell } from './ui/Modal';
 import { SERVER_INDICATOR_DOT, SERVER_INDICATOR_LABEL, serverIndicator, serverReachable } from '../serverHealth';
 
-export type AppTab = 'servers' | 'providers' | 'plugins' | 'events' | 'security' | 'docs' | 'plugin';
+export type { AppTab } from '../navigation';
 
 /** ws — статусы приходят по WebSocket, poll — панель опрашивает сервер раз в 15 секунд */
 export type LiveMode = 'ws' | 'poll';
@@ -44,6 +39,8 @@ interface NavbarProps {
   onSelectTab: (tab: AppTab) => void;
   onSelectServer?: (id: number | null) => void;
   onSelectPlugin?: (pluginId: string, section?: PluginSectionId | null) => void;
+  /** Открыть палитру Ctrl+K / ⌘K (обработчик живёт в App, где есть вся навигация) */
+  onOpenCommandPalette?: () => void;
   onAddServer: () => void;
   onAddSubscriber: () => void;
   onOpenAccount: () => void;
@@ -51,21 +48,6 @@ interface NavbarProps {
   /** Основное содержимое справа от сайдбара (баннеры + <main>) */
   children?: React.ReactNode;
 }
-
-type CoreNavGroup = 'Сеть' | 'Система';
-type CoreTabId = Exclude<AppTab, 'plugin'>;
-
-const CORE_TABS: { id: CoreTabId; label: string; group: CoreNavGroup; icon: LucideIcon }[] = [
-  { id: 'servers', label: 'Серверы', group: 'Сеть', icon: ServerIcon },
-  { id: 'providers', label: 'Провайдеры', group: 'Сеть', icon: CreditCard },
-  { id: 'plugins', label: 'Каталог плагинов', group: 'Система', icon: Puzzle },
-  { id: 'events', label: 'События', group: 'Система', icon: ScrollText },
-  { id: 'security', label: 'Безопасность', group: 'Система', icon: Lock },
-  { id: 'docs', label: 'Документация', group: 'Система', icon: BookOpen },
-];
-
-/** Разделы ядра, доступные гостю (безопасность скрыта) */
-const GUEST_CORE_TABS: CoreTabId[] = ['servers', 'plugins', 'events', 'docs'];
 
 const serverStatusDot = (server: Server): string => SERVER_INDICATOR_DOT[serverIndicator(server)];
 const serverStatusLabel = (server: Server): string => SERVER_INDICATOR_LABEL[serverIndicator(server)];
@@ -85,6 +67,7 @@ export const Navbar: React.FC<NavbarProps> = ({
   onSelectTab,
   onSelectServer,
   onSelectPlugin,
+  onOpenCommandPalette,
   onAddServer,
   onAddSubscriber,
   onOpenAccount,
@@ -93,6 +76,7 @@ export const Navbar: React.FC<NavbarProps> = ({
 }) => {
   const onlineCount = servers.filter(serverReachable).length;
   const vlessCount = servers.filter((s) => s.protocol === 'vless').length;
+  const pluginUpdatesCount = installedCatalogPlugins.filter((p) => p.installed && p.update_available).length;
 
   const coreTabs = CORE_TABS.filter(({ id }) => !readOnly || GUEST_CORE_TABS.includes(id));
   const currentCore = CORE_TABS.find((t) => t.id === activeTab) ?? CORE_TABS[0];
@@ -119,6 +103,7 @@ export const Navbar: React.FC<NavbarProps> = ({
 
   const coreBadge = (id: CoreTabId): number | null => {
     if (id === 'servers' && servers.length > 0) return servers.length;
+    if (id === 'plugins' && pluginUpdatesCount > 0) return pluginUpdatesCount;
     return null;
   };
 
@@ -160,7 +145,16 @@ export const Navbar: React.FC<NavbarProps> = ({
                     <span className="truncate">{label}</span>
                   </span>
                   {badge !== null && (
-                    <span className="text-xs font-mono text-faint shrink-0">{badge}</span>
+                    <span
+                      title={id === 'plugins' ? `Доступны обновления плагинов: ${badge}` : undefined}
+                      className={`text-xs font-mono tabular-nums shrink-0 ${
+                        id === 'plugins'
+                          ? 'px-1.5 py-0.5 rounded-md bg-info-soft text-info'
+                          : 'text-faint'
+                      }`}
+                    >
+                      {badge}
+                    </span>
                   )}
                 </button>
 
@@ -227,6 +221,23 @@ export const Navbar: React.FC<NavbarProps> = ({
           </div>
         )}
       </div>
+
+      {onOpenCommandPalette && (
+        <div className="px-3 pb-2">
+          <button
+            type="button"
+            data-guest-ok
+            onClick={onOpenCommandPalette}
+            className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg border border-line bg-card/70 text-muted hover:text-ink hover:bg-soft transition text-left"
+          >
+            <span className="flex items-center gap-2 min-w-0">
+              <Command className="w-3.5 h-3.5 text-faint shrink-0" />
+              <span className="truncate text-xs">Быстрый переход</span>
+            </span>
+            <kbd className="font-mono text-xs text-faint shrink-0">⌘K</kbd>
+          </button>
+        </div>
+      )}
 
       {/* Навигация: отдельно ядро панели, отдельно установленные плагины со своими меню */}
       <nav aria-label="Разделы панели" className="flex-1 overflow-y-auto px-3 py-2 space-y-5">
@@ -468,6 +479,24 @@ export const Navbar: React.FC<NavbarProps> = ({
         </div>
 
         <div className="flex-1 overflow-y-auto px-3 py-3 space-y-3">
+          {onOpenCommandPalette && (
+            <button
+              type="button"
+              data-guest-ok
+              onClick={() => {
+                setMenuOpen(false);
+                onOpenCommandPalette();
+              }}
+              className="w-full flex items-center justify-between gap-2 px-3 py-2.5 rounded-lg border border-line bg-card text-muted hover:text-ink hover:bg-soft transition text-left"
+            >
+              <span className="flex items-center gap-2.5 min-w-0">
+                <Command className="w-4 h-4 text-faint shrink-0" />
+                <span className="truncate text-sm font-medium">Быстрый переход</span>
+              </span>
+              <kbd className="font-mono text-xs text-faint shrink-0">⌘K</kbd>
+            </button>
+          )}
+
           <div className="grid grid-cols-2 gap-1.5" aria-label="Сводка панели">
             {([
               ['Серверы', `${onlineCount}/${servers.length}`, 'Серверы в сети'],

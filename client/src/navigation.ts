@@ -1,0 +1,25 @@
+import {
+  BookOpen,
+  CreditCard,
+  Lock,
+  Puzzle,
+  ScrollText,
+  Server as ServerIcon,
+} from 'lucide-react';
+import type { LucideIcon } from 'lucide-react';
+
+export type AppTab = 'servers' | 'providers' | 'plugins' | 'events' | 'security' | 'docs' | 'plugin';
+export type CoreNavGroup = 'Сеть' | 'Система';
+export type CoreTabId = Exclude<AppTab, 'plugin'>;
+
+export const CORE_TABS: { id: CoreTabId; label: string; group: CoreNavGroup; icon: LucideIcon }[] = [
+  { id: 'servers', label: 'Серверы', group: 'Сеть', icon: ServerIcon },
+  { id: 'providers', label: 'Провайдеры', group: 'Сеть', icon: CreditCard },
+  { id: 'plugins', label: 'Каталог плагинов', group: 'Система', icon: Puzzle },
+  { id: 'events', label: 'События', group: 'Система', icon: ScrollText },
+  { id: 'security', label: 'Безопасность', group: 'Система', icon: Lock },
+  { id: 'docs', label: 'Документация', group: 'Система', icon: BookOpen },
+];
+
+/** Разделы ядра, доступные гостю (безопасность скрыта) */
+export const GUEST_CORE_TABS: CoreTabId[] = ['servers', 'plugins', 'events', 'docs'];

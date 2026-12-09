@@ -11,7 +11,9 @@ import { SubscriptionModal } from './components/SubscriptionModal';
 import { AccountModal } from './components/AccountModal';
 import { QrCodeModal } from './components/QrCodeModal';
 import { LoginView } from './components/LoginView';
+import { CommandPalette } from './components/CommandPalette';
 import { useGuestLock } from './guestLock';
+import { useCommandPaletteShortcut } from './hooks/useCommandPaletteShortcut';
 import { useFeedback } from './components/ui/feedback-context';
 import type { Server, Client, Subscriber, QrCodeData, AdminUser } from './types';
 import { api, getToken } from './api';
@@ -51,6 +53,7 @@ export const App: React.FC = () => {
   const [activePluginId, setActivePluginId] = useState<string | null>(null);
   const [activePluginSection, setActivePluginSection] = useState<PluginSectionId | null>(null);
   const [catalogFocusPluginId, setCatalogFocusPluginId] = useState<string | null>(null);
+  const [isCommandPaletteOpen, setIsCommandPaletteOpen] = useState(false);
 
   // Modals state
   const [isAddServerOpen, setIsAddServerOpen] = useState(false);
@@ -112,6 +115,7 @@ export const App: React.FC = () => {
     setActivePluginId(null);
     setActivePluginSection(null);
     setCatalogFocusPluginId(null);
+    setIsCommandPaletteOpen(false);
     setActiveTab('servers');
     // Все перечисленные выше состояния — стабильные сеттеры useState, зависимостей не требуется
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -138,6 +142,8 @@ export const App: React.FC = () => {
     window.addEventListener('auth_unauthorized', handleUnauthorized);
     return () => window.removeEventListener('auth_unauthorized', handleUnauthorized);
   }, [checkAuth]);
+
+  useCommandPaletteShortcut(Boolean(user), () => setIsCommandPaletteOpen(true));
 
   if (authChecking) {
     return (
@@ -246,6 +252,7 @@ export const App: React.FC = () => {
         setSelectedServerId(id);
       }}
       onSelectPlugin={(pluginId, section) => openPlugin(pluginId, section)}
+      onOpenCommandPalette={() => setIsCommandPaletteOpen(true)}
       onAddServer={() => setIsAddServerOpen(true)}
       onAddSubscriber={() => {
         setEditingSubscriber(null);
@@ -475,6 +482,25 @@ export const App: React.FC = () => {
         </div>
         </React.Suspense>
       </main>
+
+      {isCommandPaletteOpen && (
+        <CommandPalette
+          servers={servers}
+          installedCatalogPlugins={installedCatalogPlugins}
+          readOnly={isGuest}
+          onClose={() => setIsCommandPaletteOpen(false)}
+          onSelectServer={(id) => {
+            if (id !== selectedServerId) setClients([]);
+            setSelectedServerId(id);
+            setActiveTab('servers');
+          }}
+          onSelectTab={(tab) => {
+            if (tab === 'plugins') setCatalogFocusPluginId(null);
+            setActiveTab(tab);
+          }}
+          onSelectPlugin={(pluginId) => openPlugin(pluginId)}
+        />
+      )}
 
       {/* Modals */}
       <AddServerModal

@@ -18,7 +18,17 @@ const TopologyGlobe = lazy(() => import('./TopologyGlobe').then(({ TopologyGlobe
 const TopologyCity = lazy(() => import('./TopologyCity').then(({ TopologyCity }) => ({ default: TopologyCity })));
 type ViewMode = 'overview' | 'map' | 'globe' | 'city';
 type ServerStatusFilter = 'all' | 'ok' | 'attention' | 'bad';
+type ServerSort = 'name' | 'status' | 'cpu' | 'disk';
 const VIEW_KEY = 'dementia.servers.view.v2';
+const SORT_KEY = 'dementia.servers.sort.v1';
+const nameCollator = new Intl.Collator('ru', { sensitivity: 'base' });
+const STATUS_SORT_RANK: Record<ReturnType<typeof serverIndicator>, number> = {
+  bad: 0,
+  warn: 1,
+  idle: 2,
+  installing: 3,
+  ok: 4,
+};
 
 function readMode(): ViewMode {
   let stored: string | null = null;
@@ -29,6 +39,38 @@ function readMode(): ViewMode {
   }
   if (stored === 'overview' || stored === 'map' || stored === 'globe' || stored === 'city') return stored;
   return 'overview';
+}
+
+function readSort(): ServerSort {
+  let stored: string | null = null;
+  try {
+    stored = window.localStorage.getItem(SORT_KEY);
+  } catch {
+    // без localStorage — сортировка по имени
+  }
+  if (stored === 'status' || stored === 'cpu' || stored === 'disk') return stored;
+  return 'name';
+}
+
+const compareServerNames = (a: Server, b: Server): number =>
+  nameCollator.compare(a.name, b.name) || a.id - b.id;
+
+const compareMetricDesc = (a: Server, b: Server, key: 'cpu_percent' | 'disk_percent'): number => {
+  const av = a.metrics?.[key];
+  const bv = b.metrics?.[key];
+  if ((av === null || av === undefined) && (bv === null || bv === undefined)) return compareServerNames(a, b);
+  if (av === null || av === undefined) return 1;
+  if (bv === null || bv === undefined) return -1;
+  return bv - av || compareServerNames(a, b);
+};
+
+function compareServers(a: Server, b: Server, sort: ServerSort): number {
+  if (sort === 'status') {
+    return STATUS_SORT_RANK[serverIndicator(a)] - STATUS_SORT_RANK[serverIndicator(b)] || compareServerNames(a, b);
+  }
+  if (sort === 'cpu') return compareMetricDesc(a, b, 'cpu_percent');
+  if (sort === 'disk') return compareMetricDesc(a, b, 'disk_percent');
+  return compareServerNames(a, b);
 }
 
 interface ServersViewProps {
@@ -105,7 +147,17 @@ export const ServersView: React.FC<ServersViewProps> = (props) => {
   const [selection, setSelection] = useState<Selection | null>(null);
   const [serverQuery, setServerQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<ServerStatusFilter>('all');
+  const [serverSort, setServerSort] = useState<ServerSort>(readSort);
   const inspectorRef = useRef<HTMLDivElement>(null);
+
+  const changeSort = (next: ServerSort) => {
+    setServerSort(next);
+    try {
+      window.localStorage.setItem(SORT_KEY, next);
+    } catch {
+      // без запоминания сортировка работает до перезагрузки страницы
+    }
+  };
 
   const changeMode = (next: ViewMode) => {
     setMode(next);
@@ -324,7 +376,7 @@ export const ServersView: React.FC<ServersViewProps> = (props) => {
     if (statusFilter === 'ok') return serverIndicator(server) === 'ok';
     if (statusFilter === 'bad') return serverIndicator(server) === 'bad';
     return attentionServer(server);
-  });
+  }).sort((a, b) => compareServers(a, b, serverSort));
   const resetServerFilters = () => {
     setServerQuery('');
     setStatusFilter('all');
@@ -351,6 +403,20 @@ export const ServersView: React.FC<ServersViewProps> = (props) => {
                 placeholder="Имя, хост или страна"
                 className="w-full bg-paper border border-line rounded-lg pl-9 pr-3 py-2 text-xs text-ink placeholder-faint focus:outline-none focus:border-brand transition"
               />
+            </label>
+            <label className="flex items-center gap-2 text-xs text-faint shrink-0">
+              <span>Сортировка</span>
+              <select
+                aria-label="Сортировка серверов"
+                value={serverSort}
+                onChange={(e) => changeSort(e.target.value as ServerSort)}
+                className="bg-paper border border-line rounded-lg px-2.5 py-2 text-xs text-ink focus:outline-none focus:border-brand transition"
+              >
+                <option value="name">По имени</option>
+                <option value="status">Проблемные сверху</option>
+                <option value="cpu">По ЦП</option>
+                <option value="disk">По диску</option>
+              </select>
             </label>
             <div className="flex items-center gap-1.5 overflow-x-auto" role="group" aria-label="Фильтр серверов по статусу">
               {([

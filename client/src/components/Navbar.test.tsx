@@ -45,6 +45,7 @@ function setup(readOnly = false, installedCatalogPlugins: CatalogPluginItem[] = 
     installedCatalogPlugins,
     onSelectTab: vi.fn(),
     onSelectPlugin: vi.fn(),
+    onOpenCommandPalette: vi.fn(),
     onAddServer: vi.fn(),
     onAddSubscriber: vi.fn(),
     onOpenAccount: vi.fn(),
@@ -127,6 +128,15 @@ describe('Navbar: разделение ядра панели и меню пла�
     const props = setup();
     fireEvent.click(screen.getByRole('button', { name: 'Добавить: Нода' }));
     expect(props.onAddServer).toHaveBeenCalled();
+  });
+
+  it('показывает бейдж обновлений у каталога плагинов и кнопку быстрого перехода', () => {
+    const props = setup(false, [{ ...awgPlugin, version: '1.1.0', update_available: true }]);
+    const catalog = screen.getByRole('button', { name: /Каталог плагинов/ });
+    expect(within(catalog).getByText('1')).toHaveClass('bg-info-soft', 'text-info', 'font-mono', 'tabular-nums');
+
+    fireEvent.click(screen.getByRole('button', { name: /Быстрый переход/ }));
+    expect(props.onOpenCommandPalette).toHaveBeenCalled();
   });
 
   it('показывает подвкладки серверов в сайдбаре и переключает выбранный сервер', () => {
