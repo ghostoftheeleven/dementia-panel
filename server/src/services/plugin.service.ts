@@ -8,6 +8,7 @@ import {
   OFFICIAL_CATALOG,
   OFFICIAL_CATALOG_URL,
   OFFICIAL_REPO_ID,
+  type DockerInputSpec,
   type DockerServiceSpec,
   type PluginCatalogDocument,
   type PluginCategory,
@@ -21,7 +22,8 @@ import { shellQuote } from '../utils/net.js';
 import { SshService } from './ssh.service.js';
 import { ProvisionService, runExclusive } from './provision.service.js';
 import { EventService } from './event.service.js';
-import { PluginRuntime, getUsedPortsForServer } from './plugin-runtime.service.js';
+import { PluginRuntime, getUsedPortsForServer, type PluginMenuItem } from './plugin-runtime.service.js';
+import { decryptSecret, encryptSecret } from './secrets.service.js';
 
 export interface PluginRepoRow {
   id: string;
@@ -66,6 +68,8 @@ export interface CatalogPluginItem extends PluginManifest {
   update_available: boolean;
   /** Установлен и проверен клиентский ESM-бандл (client.mjs) */
   has_client_bundle?: boolean;
+  /** Декларативное меню, зарегистрированное загруженным runtime-плагином */
+  menu?: PluginMenuItem[];
 }
 
 export interface PluginRepoInfo {
@@ -95,6 +99,9 @@ const VERSION_RE = /^\d+\.\d+\.\d+([-.][a-zA-Z0-9.]+)?$/;
 const DOCKER_IMAGE_RE = /^[a-z0-9][a-z0-9._/:@-]{1,180}$/i;
 const ENV_KEY_RE = /^[A-Z_][A-Z0-9_]{0,63}$/;
 const VOLUME_RE = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}:\/[a-zA-Z0-9._/-]{1,120}$/;
+const MEMORY_LIMIT_RE = /^\d+[kmg]$/i;
+const CPUS_RE = /^\d+(\.\d+)?$/;
+const CAP_DROP_RE = /^[A-Z_]{2,32}$/;
 const CATEGORIES: ReadonlySet<string> = new Set(['vpn', 'service', 'network', 'utility']);
 const KINDS: ReadonlySet<string> = new Set(['builtin', 'docker-service', 'runtime']);
 const MAX_CATALOG_BYTES = 2 * 1024 * 1024;
@@ -108,6 +115,58 @@ function compareVersions(a: string, b: string): number {
     if (diff !== 0) return diff;
   }
   return a === b ? 0 : a > b ? 1 : -1;
+}
+
+function validateDockerInputs(raw: unknown): DockerInputSpec[] | undefined {
+  if (raw === undefined) return undefined;
+  if (!Array.isArray(raw) || raw.length > 16) {
+    throw new HttpError(400, 'Поле docker.inputs должно быть массивом (до 16 полей)');
+  }
+  const seen = new Set<string>();
+  return raw.map((item) => {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) throw new HttpError(400, 'Некорректный элемент docker.inputs');
+    const input = item as Record<string, unknown>;
+    const key = typeof input.key === 'string' ? input.key : '';
+    if (!ENV_KEY_RE.test(key)) throw new HttpError(400, `Некорректный ключ параметра docker.inputs: ${key || '(пустой)'}`);
+    if (seen.has(key)) throw new HttpError(400, `Дублирующийся ключ параметра docker.inputs: ${key}`);
+    seen.add(key);
+    const label = typeof input.label === 'string' ? input.label.trim() : '';
+    if (!label || label.length > 80) throw new HttpError(400, `У параметра ${key} должна быть подпись до 80 символов`);
+    const type = input.type;
+    if (type !== 'text' && type !== 'number' && type !== 'password' && type !== 'boolean') {
+      throw new HttpError(400, `Неизвестный тип параметра ${key}`);
+    }
+    if (input.default !== undefined && (typeof input.default !== 'string' || input.default.length > 512)) {
+      throw new HttpError(400, `Некорректное значение по умолчанию параметра ${key}`);
+    }
+    if (input.placeholder !== undefined && (typeof input.placeholder !== 'string' || input.placeholder.length > 128)) {
+      throw new HttpError(400, `Некорректный placeholder параметра ${key}`);
+    }
+    if (input.required !== undefined && typeof input.required !== 'boolean') {
+      throw new HttpError(400, `required параметра ${key} должен быть boolean`);
+    }
+    const hasMin = input.min !== undefined;
+    const hasMax = input.max !== undefined;
+    if ((hasMin || hasMax) && type !== 'number') throw new HttpError(400, `min/max допустимы только для числового параметра (${key})`);
+    const min = hasMin ? Number(input.min) : undefined;
+    const max = hasMax ? Number(input.max) : undefined;
+    if ((hasMin && !Number.isFinite(min)) || (hasMax && !Number.isFinite(max))) {
+      throw new HttpError(400, `min/max параметра ${key} должны быть числами`);
+    }
+    if (min !== undefined && max !== undefined && min > max) {
+      throw new HttpError(400, `min больше max у параметра ${key}`);
+    }
+    return {
+      key,
+      label,
+      type,
+      default: input.default as string | undefined,
+      placeholder: input.placeholder as string | undefined,
+      required: input.required === true ? true : undefined,
+      min,
+      max,
+    };
+  });
 }
 
 function validateDockerSpec(raw: unknown): DockerServiceSpec {
@@ -190,8 +249,45 @@ function validateDockerSpec(raw: unknown): DockerServiceSpec {
     script_sha256 = d.script_sha256.toLowerCase();
   }
   const read_only = d.read_only === true ? true : undefined;
+  const inputs = validateDockerInputs(d.inputs);
 
-  return { image: d.image.trim(), ports, env, volumes, network_mode, command, script_url, script_sha256, read_only, output };
+  let memory_limit: string | undefined;
+  if (d.memory_limit !== undefined) {
+    if (typeof d.memory_limit !== 'string' || !MEMORY_LIMIT_RE.test(d.memory_limit.trim())) {
+      throw new HttpError(400, 'docker.memory_limit должен иметь формат 128m, 512k или 2g');
+    }
+    memory_limit = d.memory_limit.trim().toLowerCase();
+  }
+
+  let cpus: string | undefined;
+  if (d.cpus !== undefined) {
+    if (typeof d.cpus !== 'string' || !CPUS_RE.test(d.cpus.trim())) {
+      throw new HttpError(400, 'docker.cpus должен быть числом от 0.1 до 32');
+    }
+    const cpuValue = Number(d.cpus.trim());
+    if (!Number.isFinite(cpuValue) || cpuValue < 0.1 || cpuValue > 32) {
+      throw new HttpError(400, 'docker.cpus должен быть в диапазоне 0.1–32');
+    }
+    cpus = d.cpus.trim();
+  }
+
+  let cap_drop: string[] | undefined;
+  if (d.cap_drop !== undefined) {
+    if (!Array.isArray(d.cap_drop) || d.cap_drop.length > 16) {
+      throw new HttpError(400, 'docker.cap_drop должен быть массивом (до 16 capabilities)');
+    }
+    const seenCaps = new Set<string>();
+    cap_drop = d.cap_drop.map((cap) => {
+      if (typeof cap !== 'string' || !CAP_DROP_RE.test(cap)) {
+        throw new HttpError(400, `Некорректная capability в docker.cap_drop: ${String(cap)}`);
+      }
+      if (seenCaps.has(cap)) throw new HttpError(400, `Дублирующаяся capability в docker.cap_drop: ${cap}`);
+      seenCaps.add(cap);
+      return cap;
+    });
+  }
+
+  return { image: d.image.trim(), ports, env, volumes, network_mode, command, script_url, script_sha256, read_only, inputs, memory_limit, cpus, cap_drop, output };
 }
 
 export function validateManifest(raw: unknown, allowBuiltin = false): PluginManifest {
@@ -335,11 +431,70 @@ function renderTemplate(template: string, vars: { host: string; port: string; en
     .replace(/\{\{env\.([A-Z0-9_]+)\}\}/g, (_, key: string) => vars.env[key] ?? '');
 }
 
+function inputValueText(value: unknown): string {
+  if (value === undefined || value === null) return '';
+  if (typeof value !== 'string') throw new HttpError(400, 'Значение текстового параметра должно быть строкой');
+  if (value.length > 512) throw new HttpError(400, 'Значение параметра слишком длинное (максимум 512 символов)');
+  return value;
+}
+
+function inputValueNumber(spec: DockerInputSpec, value: unknown): string {
+  if (value === undefined || value === null || value === '') return '';
+  const numeric = typeof value === 'number' ? value : typeof value === 'string' && value.trim() ? Number(value.trim()) : Number.NaN;
+  if (!Number.isFinite(numeric)) throw new HttpError(400, `Параметр «${spec.label}» должен быть числом`);
+  if ((spec.min !== undefined && numeric < spec.min) || (spec.max !== undefined && numeric > spec.max)) {
+    const range = spec.min !== undefined && spec.max !== undefined ? `от ${spec.min} до ${spec.max}` : spec.min !== undefined ? `не меньше ${spec.min}` : `не больше ${spec.max}`;
+    throw new HttpError(400, `Параметр «${spec.label}» должен быть ${range}`);
+  }
+  return String(numeric);
+}
+
+function inputValueBoolean(value: unknown): string {
+  if (value === undefined || value === null || value === '') return '0';
+  if (typeof value === 'boolean') return value ? '1' : '0';
+  if (typeof value === 'string') {
+    const clean = value.trim().toLowerCase();
+    if (['1', 'true', 'yes', 'on'].includes(clean)) return '1';
+    if (['0', 'false', 'no', 'off'].includes(clean)) return '0';
+  }
+  throw new HttpError(400, 'Значение параметра boolean должно быть true или false');
+}
+
+function normalizeDockerInputValues(
+  specInputs: DockerInputSpec[] | undefined,
+  rawInputs: unknown,
+  previousInputs?: Record<string, string>,
+): Record<string, string> {
+  if (rawInputs !== undefined && (!rawInputs || typeof rawInputs !== 'object' || Array.isArray(rawInputs))) {
+    throw new HttpError(400, 'Поле inputs должно быть объектом');
+  }
+  const rawObject = (rawInputs ?? {}) as Record<string, unknown>;
+  const specs = specInputs ?? [];
+  const declared = new Set(specs.map((item) => item.key));
+  for (const key of Object.keys(rawObject)) {
+    if (!declared.has(key)) throw new HttpError(400, `Неизвестный параметр плагина: ${key}`);
+  }
+  const normalized: Record<string, string> = {};
+  for (const spec of specs) {
+    const hasRaw = Object.prototype.hasOwnProperty.call(rawObject, spec.key);
+    const hasPrevious = Boolean(previousInputs && Object.prototype.hasOwnProperty.call(previousInputs, spec.key));
+    const rawValue = hasRaw ? rawObject[spec.key] : hasPrevious ? previousInputs![spec.key] : spec.default;
+    let value: string;
+    if (spec.type === 'number') value = inputValueNumber(spec, rawValue);
+    else if (spec.type === 'boolean') value = inputValueBoolean(rawValue);
+    else value = inputValueText(rawValue);
+    if (spec.required && value === '') throw new HttpError(400, `Заполните обязательный параметр «${spec.label}»`);
+    normalized[spec.key] = value;
+  }
+  return normalized;
+}
+
 function resolveEnv(
   specEnv: Record<string, string> | undefined,
   host: string,
   port: string,
   previousEnv?: Record<string, string>,
+  inputs: Record<string, string> = {},
 ): Record<string, string> {
   const resolved: Record<string, string> = {};
   for (const [key, rawVal] of Object.entries(specEnv ?? {})) {
@@ -349,13 +504,76 @@ function resolveEnv(
       continue;
     }
     let val = rawVal.replaceAll('{{host}}', host).replaceAll('{{port}}', port);
+    val = val.replace(/\{\{input\.([A-Z0-9_]+)\}\}/g, (_, inputKey: string) => inputs[inputKey] ?? '');
     val = val.replace(/\{\{secret:(\d+)\}\}/g, (_, lenStr: string) => {
       const len = Math.min(64, Math.max(8, Number.parseInt(lenStr, 10) || 16));
       return crypto.randomBytes(len).toString('hex').slice(0, len);
     });
     resolved[key] = val;
   }
+  // Одноимённый input управляет env-ключом целиком; посторонние input без шаблона в контейнер не попадают
+  for (const [key, value] of Object.entries(inputs)) {
+    if (Object.prototype.hasOwnProperty.call(resolved, key)) resolved[key] = value;
+  }
   return resolved;
+}
+
+interface StoredInstanceConfig {
+  env: Record<string, string>;
+  inputs: Record<string, string>;
+}
+
+function copyStringMap(target: Record<string, string>, raw: unknown): void {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return;
+  for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
+    if (ENV_KEY_RE.test(key) && typeof value === 'string') target[key] = value;
+  }
+}
+
+function decryptConfigValue(value: string): string {
+  if (!value) return '';
+  try {
+    return decryptSecret(value) ?? '';
+  } catch {
+    return '';
+  }
+}
+
+function copyEncryptedMap(target: Record<string, string>, raw: unknown): void {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return;
+  for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
+    if (ENV_KEY_RE.test(key) && typeof value === 'string') target[key] = decryptConfigValue(value);
+  }
+}
+
+function encryptConfigMap(values: Record<string, string>): Record<string, string> {
+  const result: Record<string, string> = {};
+  for (const [key, value] of Object.entries(values)) {
+    result[key] = value === '' ? '' : encryptSecret(value) ?? '';
+  }
+  return result;
+}
+
+function readInstanceConfig(configJson: string): StoredInstanceConfig {
+  const result: StoredInstanceConfig = { env: {}, inputs: {} };
+  try {
+    const parsed = JSON.parse(configJson) as Record<string, unknown>;
+    // env/inputs без суффикса — совместимость с установками до SDK v4
+    copyStringMap(result.env, parsed.env);
+    copyStringMap(result.inputs, parsed.inputs);
+    copyEncryptedMap(result.env, parsed.env_enc);
+    copyEncryptedMap(result.inputs, parsed.inputs_enc);
+  } catch {
+    // повреждённый config_json трактуется как пустой; при следующей установке он будет перезаписан
+  }
+  return result;
+}
+
+function writeInstanceConfig(config: StoredInstanceConfig): string {
+  return JSON.stringify({
+    env_enc: encryptConfigMap(config.env),
+    inputs_enc: encryptConfigMap(config.inputs),
+  });
 }
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -564,6 +782,7 @@ export class PluginService {
         if (seen.has(manifest.id)) continue;
         seen.add(manifest.id);
         const inst = installedMap.get(manifest.id);
+        const runtimeMenu = PluginRuntime.getPluginMenu(manifest.id);
         items.push({
           ...manifest,
           repo_id: repo.id,
@@ -574,6 +793,7 @@ export class PluginService {
           installed_version: inst?.version ?? null,
           update_available: inst ? compareVersions(manifest.version, inst.version) > 0 : false,
           has_client_bundle: Boolean(inst && inst.enabled && PluginRuntime.getClientBundlePath(manifest.id)),
+          ...(runtimeMenu.length > 0 ? { menu: runtimeMenu } : {}),
         });
       }
     }
@@ -588,6 +808,7 @@ export class PluginService {
         parsed = null;
       }
       if (!parsed || !parsed.id) continue;
+      const runtimeMenu = PluginRuntime.getPluginMenu(parsed.id);
       items.push({
         ...parsed,
         repo_id: inst.repo_id,
@@ -597,6 +818,7 @@ export class PluginService {
         enabled: Boolean(inst.enabled),
         installed_version: inst.version,
         update_available: false,
+        ...(runtimeMenu.length > 0 ? { menu: runtimeMenu } : {}),
       });
     }
 
@@ -764,14 +986,7 @@ export class PluginService {
       const row = instMap.get(plugin.id);
       const spec = this.installedManifest(plugin.id)?.docker ?? plugin.docker!;
       const primaryPort = String(spec.ports?.[0]?.host ?? '');
-      let env: Record<string, string> = {};
-      if (row) {
-        try {
-          env = (JSON.parse(row.config_json) as { env?: Record<string, string> }).env ?? {};
-        } catch {
-          env = {};
-        }
-      }
+      const env = row ? readInstanceConfig(row.config_json).env : {};
       const outputs = row
         ? (spec.output ?? []).map((o) => ({
             label: o.label,
@@ -799,7 +1014,11 @@ export class PluginService {
     });
   }
 
-  static async installOnServer(serverId: number, pluginId: string): Promise<ServerPluginInstanceInfo> {
+  static async installOnServer(serverId: number, pluginId: string, rawInputs?: unknown): Promise<ServerPluginInstanceInfo> {
+    return this.installOnServerInternal(serverId, pluginId, rawInputs, false);
+  }
+
+  private static async installOnServerInternal(serverId: number, pluginId: string, rawInputs: unknown, pullFirst: boolean): Promise<ServerPluginInstanceInfo> {
     const server = db.prepare('SELECT * FROM servers WHERE id = ?').get(serverId) as ServerRow | undefined;
     if (!server) throw new HttpError(404, 'Сервер не найден');
     if (server.remote_panel_id) throw new HttpError(400, 'Нельзя устанавливать плагины на ноду партнёра');
@@ -816,15 +1035,10 @@ export class PluginService {
     const existingRow = db
       .prepare('SELECT config_json FROM server_plugin_instances WHERE server_id = ? AND plugin_id = ?')
       .get(serverId, plugin.id) as { config_json: string } | undefined;
-    let previousEnv: Record<string, string> | undefined;
-    if (existingRow) {
-      try {
-        previousEnv = (JSON.parse(existingRow.config_json) as { env?: Record<string, string> }).env ?? undefined;
-      } catch {
-        previousEnv = undefined;
-      }
-    }
-    const env = resolveEnv(spec.env, server.host, primaryPort, previousEnv);
+    const previousConfig = existingRow ? readInstanceConfig(existingRow.config_json) : undefined;
+    const inputs = normalizeDockerInputValues(spec.inputs, rawInputs, previousConfig?.inputs);
+    const env = resolveEnv(spec.env, server.host, primaryPort, previousConfig?.env, inputs);
+    const instanceConfig: StoredInstanceConfig = { env, inputs };
     assertPluginPortsFree(server, spec, plugin.id);
     const bundled = BUNDLED_PLUGIN_SCRIPTS[plugin.id];
     const hasScript = Boolean(spec.script_url || bundled);
@@ -841,6 +1055,9 @@ export class PluginService {
     if (useReadOnly) {
       runArgs.push('--read-only', '--tmpfs /tmp:rw,noexec,nosuid,size=128m');
     }
+    if (spec.memory_limit) runArgs.push(`--memory ${shellQuote(spec.memory_limit)}`);
+    if (spec.cpus) runArgs.push(`--cpus ${shellQuote(spec.cpus)}`);
+    for (const cap of spec.cap_drop ?? []) runArgs.push(`--cap-drop ${shellQuote(cap)}`);
     if (spec.network_mode === 'host') {
       runArgs.push('--network host');
     } else {
@@ -901,6 +1118,13 @@ export class PluginService {
     const sudo = SshService.sudo(credentials);
 
     await runExclusive(serverId, async () => {
+      if (pullFirst) {
+        const pull = await SshService.executeCommand(credentials, `${sudo}docker pull ${shellQuote(spec.image)}`, { timeoutMs: 300_000 });
+        if (pull.code !== 0) {
+          const errText = pull.stderr.trim() || `код ${pull.code}`;
+          throw new HttpError(502, `Не удалось обновить образ «${spec.image}»: ${errText}`);
+        }
+      }
       if (scriptContent !== null) {
         const uploadCmd = `${sudo}mkdir -p ${shellQuote(hostDir)} && ${sudo}tee ${shellQuote(`${hostDir}/app.py`)} >/dev/null && ${sudo}chmod 644 ${shellQuote(`${hostDir}/app.py`)}`;
         const up = await SshService.executeCommand(credentials, uploadCmd, { input: scriptContent, timeoutMs: 30_000 });
@@ -920,7 +1144,7 @@ export class PluginService {
           INSERT INTO server_plugin_instances (server_id, plugin_id, container_name, config_json, status, last_error, updated_at)
           VALUES (?, ?, ?, ?, 'error', ?, datetime('now'))
           ON CONFLICT(server_id, plugin_id) DO UPDATE SET status = 'error', last_error = excluded.last_error, updated_at = excluded.updated_at
-        `).run(serverId, plugin.id, container, JSON.stringify({ env }), errText);
+        `).run(serverId, plugin.id, container, writeInstanceConfig(instanceConfig), errText);
         throw new HttpError(502, `Не удалось запустить «${plugin.name}»: ${errText}`);
       }
 
@@ -933,11 +1157,75 @@ export class PluginService {
           status = 'running',
           last_error = NULL,
           updated_at = excluded.updated_at
-      `).run(serverId, plugin.id, container, JSON.stringify({ env }));
+      `).run(serverId, plugin.id, container, writeInstanceConfig(instanceConfig));
     });
 
-    EventService.log('info', 'server.plugin.installed', `На ноду «${server.name}» установлен плагин «${plugin.name}»`, { kind: 'server', id: serverId });
+    EventService.log(
+      'info',
+      pullFirst ? 'server.plugin.updated' : 'server.plugin.installed',
+      pullFirst ? `На ноде «${server.name}» обновлён плагин «${plugin.name}»` : `На ноду «${server.name}» установлен плагин «${plugin.name}»`,
+      { kind: 'server', id: serverId },
+    );
     return this.listServerPlugins(serverId).find((p) => p.plugin_id === plugin.id)!;
+  }
+
+  private static dockerInstanceContext(serverId: number, pluginId: string): {
+    server: ServerRow;
+    plugin: CatalogPluginItem;
+    spec: DockerServiceSpec;
+    row: ServerPluginInstanceRow;
+  } {
+    const server = db.prepare('SELECT * FROM servers WHERE id = ?').get(serverId) as ServerRow | undefined;
+    if (!server) throw new HttpError(404, 'Сервер не найден');
+    if (server.remote_panel_id) throw new HttpError(400, 'Это нода партнёра');
+    const plugin = this.getPlugin(pluginId);
+    if (!plugin.installed || !plugin.enabled) throw new HttpError(400, 'Сначала установите плагин в каталоге панели');
+    if (plugin.kind !== 'docker-service' || !plugin.docker) throw new HttpError(400, 'Этот плагин управляется встроенным модулем панели');
+    const row = db.prepare('SELECT * FROM server_plugin_instances WHERE server_id = ? AND plugin_id = ?').get(serverId, pluginId) as ServerPluginInstanceRow | undefined;
+    if (!row) throw new HttpError(400, 'Плагин не установлен на этой ноде');
+    return { server, plugin, spec: this.installedManifest(plugin.id)?.docker ?? plugin.docker, row };
+  }
+
+  static async restartOnServer(serverId: number, pluginId: string): Promise<ServerPluginInstanceInfo> {
+    const { server, plugin, row } = this.dockerInstanceContext(serverId, pluginId);
+    const credentials = ProvisionService.getCredentials(server);
+    const sudo = SshService.sudo(credentials);
+
+    await runExclusive(serverId, async () => {
+      const res = await SshService.executeCommand(credentials, `${sudo}docker restart ${shellQuote(row.container_name)}`, { timeoutMs: 60_000 });
+      if (res.code !== 0) {
+        const errText = res.stderr.trim() || `код ${res.code}`;
+        db.prepare("UPDATE server_plugin_instances SET status = 'error', last_error = ?, updated_at = datetime('now') WHERE server_id = ? AND plugin_id = ?").run(errText, serverId, pluginId);
+        throw new HttpError(502, `Не удалось перезапустить «${plugin.name}»: ${errText}`);
+      }
+      db.prepare("UPDATE server_plugin_instances SET status = 'running', last_error = NULL, updated_at = datetime('now') WHERE server_id = ? AND plugin_id = ?").run(serverId, pluginId);
+    });
+
+    EventService.log('info', 'server.plugin.restarted', `На ноде «${server.name}» перезапущен плагин «${plugin.name}»`, { kind: 'server', id: serverId });
+    return this.listServerPlugins(serverId).find((p) => p.plugin_id === plugin.id)!;
+  }
+
+  /** docker pull + переустановка контейнера с сохранением {{secret:N}} и inputs из config_json */
+  static async updateOnServer(serverId: number, pluginId: string): Promise<ServerPluginInstanceInfo> {
+    this.dockerInstanceContext(serverId, pluginId);
+    return this.installOnServerInternal(serverId, pluginId, undefined, true);
+  }
+
+  static async logsOnServer(serverId: number, pluginId: string, tail = 100): Promise<{ logs: string }> {
+    const { server, row } = this.dockerInstanceContext(serverId, pluginId);
+    const safeTail = Math.min(500, Math.max(1, Number.isFinite(tail) ? Math.trunc(tail) : 100));
+    const credentials = ProvisionService.getCredentials(server);
+    const sudo = SshService.sudo(credentials);
+    const res = await runExclusive(serverId, () => SshService.executeCommand(
+      credentials,
+      `${sudo}docker logs --tail ${safeTail} ${shellQuote(row.container_name)} 2>&1`,
+      { timeoutMs: 30_000 },
+    ));
+    if (res.code !== 0) {
+      const detail = `${res.stdout}\n${res.stderr}`.trim() || `код ${res.code}`;
+      throw new HttpError(502, `Не удалось получить логи плагина: ${detail}`);
+    }
+    return { logs: res.stdout };
   }
 
   static async checkOnServer(serverId: number, pluginId: string): Promise<ServerPluginInstanceInfo> {

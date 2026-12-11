@@ -253,7 +253,27 @@ serversRouter.get('/:id/plugins', (req, res) => {
 serversRouter.post('/:id/plugins/:pluginId', asyncHandler(async (req, res) => {
   const id = parseId(req.params.id);
   getLocalServerOr404(id);
-  res.json(await PluginService.installOnServer(id, String(req.params.pluginId)));
+  const inputs = req.body && typeof req.body === 'object' ? (req.body as { inputs?: unknown }).inputs : undefined;
+  res.json(await PluginService.installOnServer(id, String(req.params.pluginId), inputs));
+}));
+
+serversRouter.post('/:id/plugins/:pluginId/restart', asyncHandler(async (req, res) => {
+  const id = parseId(req.params.id);
+  getLocalServerOr404(id);
+  res.json(await PluginService.restartOnServer(id, String(req.params.pluginId)));
+}));
+
+serversRouter.post('/:id/plugins/:pluginId/update', asyncHandler(async (req, res) => {
+  const id = parseId(req.params.id);
+  getLocalServerOr404(id);
+  res.json(await PluginService.updateOnServer(id, String(req.params.pluginId)));
+}));
+
+serversRouter.get('/:id/plugins/:pluginId/logs', asyncHandler(async (req, res) => {
+  const id = parseId(req.params.id);
+  getLocalServerOr404(id);
+  const rawTail = typeof req.query.tail === 'string' ? Number(req.query.tail) : 100;
+  res.json(await PluginService.logsOnServer(id, String(req.params.pluginId), rawTail));
 }));
 
 serversRouter.post('/:id/plugins/:pluginId/check', asyncHandler(async (req, res) => {

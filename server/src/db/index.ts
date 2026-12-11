@@ -717,6 +717,46 @@ const migrations: Array<() => void> = [
         AND EXISTS (SELECT 1 FROM server_metrics WHERE server_metrics.server_id = servers.id);
     `);
   },
+
+  // v30: встроенный Uptime-мониторинг (HTTP/HTTPS, TCP, DNS) и история проверок.
+  () => {
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS uptime_monitors (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        name TEXT NOT NULL,
+        type TEXT NOT NULL CHECK (type IN ('http', 'tcp', 'dns')),
+        target TEXT NOT NULL,
+        port INTEGER,
+        interval_sec INTEGER NOT NULL DEFAULT 60,
+        timeout_ms INTEGER NOT NULL DEFAULT 10000,
+        expected_status INTEGER NOT NULL DEFAULT 200,
+        keyword TEXT,
+        check_ssl INTEGER NOT NULL DEFAULT 1,
+        server_id INTEGER REFERENCES servers(id) ON DELETE SET NULL,
+        notify_telegram INTEGER NOT NULL DEFAULT 1,
+        enabled INTEGER NOT NULL DEFAULT 1,
+        status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'up', 'down')),
+        last_checked_at TEXT,
+        last_latency_ms INTEGER,
+        last_error TEXT,
+        ssl_expires_at TEXT,
+        fail_count INTEGER NOT NULL DEFAULT 0,
+        created_at TEXT NOT NULL DEFAULT (datetime('now'))
+      );
+
+      CREATE TABLE IF NOT EXISTS uptime_checks (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        monitor_id INTEGER NOT NULL REFERENCES uptime_monitors(id) ON DELETE CASCADE,
+        status TEXT NOT NULL CHECK (status IN ('up', 'down')),
+        latency_ms INTEGER,
+        error TEXT,
+        checked_at TEXT NOT NULL DEFAULT (datetime('now'))
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_uptime_checks_monitor_time
+        ON uptime_checks (monitor_id, checked_at DESC);
+    `);
+  },
 ];
 
 /** Версия схемы, которую умеет эта сборка панели (число миграций) */

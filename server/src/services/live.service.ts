@@ -7,7 +7,7 @@ import { WebSocket } from 'ws';
  * данные обычными защищёнными запросами. В сообщении нет данных — ни секретов, ни состояния нод, поэтому его нечем утечь, а
  * гостевой доступ (инвариант 41) не затрагивается: гость WebSocket не открывает и продолжает опрашивать API.
  */
-export type LiveScope = 'servers' | 'clients' | 'subscribers' | 'bridges' | 'settings' | 'migration' | 'security' | 'other';
+export type LiveScope = 'servers' | 'clients' | 'subscribers' | 'bridges' | 'settings' | 'migration' | 'security' | 'uptime' | 'other';
 
 interface LiveClient {
   ws: WebSocket;
@@ -32,6 +32,7 @@ export function scopesForApiPath(apiPath: string): LiveScope[] {
   if (normalized === '/subscribers' || normalized.startsWith('/subscribers/')) return ['subscribers', 'servers'];
   if (normalized === '/bridges' || normalized.startsWith('/bridges/')) return ['bridges', 'servers'];
   if (normalized === '/probes' || normalized.startsWith('/probes/')) return ['servers', 'bridges'];
+  if (normalized === '/uptime' || normalized.startsWith('/uptime/')) return ['uptime'];
   if (normalized === '/settings' || normalized.startsWith('/settings/') || normalized === '/subscription-settings' || normalized.startsWith('/subscription-settings/')) {
     return ['settings'];
   }

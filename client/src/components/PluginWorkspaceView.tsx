@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Copy, Play, Puzzle, RefreshCw, Trash2 } from 'lucide-react';
+import { Copy, Download, Play, Puzzle, RefreshCw, RotateCcw, ScrollText, Trash2 } from 'lucide-react';
 import type { Bridge, CatalogPluginItem, Server, ServerPluginInstanceInfo, Subscriber } from '../types';
 import { getPluginIcon, getPluginMenu, type PluginSectionId } from '../plugins/menu';
 import { api } from '../api';
@@ -7,6 +7,7 @@ import { useFeedback } from './ui/feedback-context';
 import { NodeUpdatesCard } from './NodeUpdatesCard';
 import { pluginApiFetch } from './plugin-runtime-client';
 import { copyToClipboard } from '../utils';
+import { ModalShell } from './ui/Modal';
 
 
 const SubscribersList = React.lazy(() => import('./SubscribersList').then((m) => ({ default: m.SubscribersList })));
@@ -56,6 +57,24 @@ const DockerPluginInstances: React.FC<{
   const [instances, setInstances] = useState<Record<number, ServerPluginInstanceInfo>>({});
   const [loading, setLoading] = useState(true);
   const [busyServerId, setBusyServerId] = useState<number | null>(null);
+  const [inputDrafts, setInputDrafts] = useState<Record<number, Record<string, string | boolean>>>({});
+  const [logsModal, setLogsModal] = useState<{ server: Server; logs: string; loading: boolean } | null>(null);
+  const dockerInputs = plugin.docker?.inputs ?? [];
+
+  const defaultInputValues = (): Record<string, string | boolean> => Object.fromEntries(dockerInputs.map((input) => [
+    input.key,
+    input.type === 'boolean' ? ['1', 'true', 'yes', 'on'].includes((input.default ?? '').toLowerCase()) : (input.default ?? ''),
+  ]));
+  const inputValuesFor = (serverId: number): Record<string, string | boolean> => ({
+    ...defaultInputValues(),
+    ...(inputDrafts[serverId] ?? {}),
+  });
+  const setInputValue = (serverId: number, key: string, value: string | boolean) => {
+    setInputDrafts((prev) => ({
+      ...prev,
+      [serverId]: { ...defaultInputValues(), ...(prev[serverId] ?? {}), [key]: value },
+    }));
+  };
 
   useEffect(() => {
     let cancelled = false;
@@ -92,7 +111,11 @@ const DockerPluginInstances: React.FC<{
   const handleInstall = async (server: Server) => {
     setBusyServerId(server.id);
     try {
-      const updated = await api.installServerPlugin(server.id, plugin.id);
+      const updated = await api.installServerPlugin(
+        server.id,
+        plugin.id,
+        dockerInputs.length > 0 ? inputValuesFor(server.id) : undefined,
+      );
       setInstances((prev) => ({ ...prev, [server.id]: updated }));
       toast(`«${plugin.name}» запущен на «${server.name}»`, 'success');
     } catch (err: any) {
@@ -112,6 +135,53 @@ const DockerPluginInstances: React.FC<{
     } finally {
       setBusyServerId(null);
     }
+  };
+
+  const handleRestart = async (server: Server) => {
+    setBusyServerId(server.id);
+    try {
+      const updated = await api.restartServerPlugin(server.id, plugin.id);
+      setInstances((prev) => ({ ...prev, [server.id]: updated }));
+      toast(`«${plugin.name}» перезапущен на «${server.name}»`, 'success');
+    } catch (err: any) {
+      toast(err.message, 'error');
+    } finally {
+      setBusyServerId(null);
+    }
+  };
+
+  const handleUpdate = async (server: Server) => {
+    const ok = await confirm({
+      title: `Обновить образ «${plugin.name}» на «${server.name}»?`,
+      message: 'Панель скачает свежий Docker-образ и пересоздаст контейнер с сохранением параметров и секретов.',
+      confirmLabel: 'Обновить',
+    });
+    if (!ok) return;
+    setBusyServerId(server.id);
+    try {
+      const updated = await api.updateServerPlugin(server.id, plugin.id);
+      setInstances((prev) => ({ ...prev, [server.id]: updated }));
+      toast(`Образ «${plugin.name}» обновлён на «${server.name}»`, 'success');
+    } catch (err: any) {
+      toast(err.message, 'error');
+    } finally {
+      setBusyServerId(null);
+    }
+  };
+
+  const refreshLogs = async (server: Server) => {
+    try {
+      const result = await api.getServerPluginLogs(server.id, plugin.id, 200);
+      setLogsModal((prev) => prev && prev.server.id === server.id ? { ...prev, logs: result.logs, loading: false } : prev);
+    } catch (err: any) {
+      toast(err.message, 'error');
+      setLogsModal((prev) => prev && prev.server.id === server.id ? { ...prev, loading: false } : prev);
+    }
+  };
+
+  const openLogs = (server: Server) => {
+    setLogsModal({ server, logs: '', loading: true });
+    void refreshLogs(server);
   };
 
   const handleRemove = async (server: Server, item: ServerPluginInstanceInfo) => {
@@ -211,6 +281,33 @@ const DockerPluginInstances: React.FC<{
                           <button
                             type="button"
                             disabled={isBusy}
+                            onClick={() => openLogs(s)}
+                            title="Логи контейнера"
+                            className="p-1.5 bg-soft hover:bg-soft-2 border border-line rounded-lg text-muted hover:text-ink transition disabled:opacity-50"
+                          >
+                            <ScrollText className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() => handleRestart(s)}
+                            title="Перезапустить контейнер"
+                            className="p-1.5 bg-soft hover:bg-soft-2 border border-line rounded-lg text-muted hover:text-ink transition disabled:opacity-50"
+                          >
+                            <RotateCcw className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() => handleUpdate(s)}
+                            title="Обновить образ и пересоздать контейнер"
+                            className="p-1.5 bg-soft hover:bg-soft-2 border border-line rounded-lg text-muted hover:text-ink transition disabled:opacity-50"
+                          >
+                            <Download className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            disabled={isBusy}
                             onClick={() => handleCheck(s)}
                             title="Проверить статус"
                             className="p-1.5 bg-soft hover:bg-soft-2 border border-line rounded-lg text-muted hover:text-ink transition disabled:opacity-50"
@@ -231,6 +328,47 @@ const DockerPluginInstances: React.FC<{
                     </div>
                   )}
                 </div>
+
+                {(!item || item.status === 'not_installed') && dockerInputs.length > 0 && !readOnly && (
+                  <div className="space-y-2.5 pt-3 border-t border-line/70">
+                    <div className="text-faint">Параметры установки</div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                      {dockerInputs.map((input) => {
+                        const values = inputValuesFor(s.id);
+                        if (input.type === 'boolean') {
+                          return (
+                            <label key={input.key} className="flex items-center gap-2 bg-paper border border-line rounded-lg px-3 py-2 text-muted">
+                              <input
+                                type="checkbox"
+                                checked={values[input.key] === true}
+                                disabled={isBusy}
+                                onChange={(event) => setInputValue(s.id, input.key, event.target.checked)}
+                              />
+                              <span>{input.label}{input.required ? ' *' : ''}</span>
+                            </label>
+                          );
+                        }
+                        return (
+                          <label key={input.key} className="block text-faint">
+                            <span>{input.label}{input.required ? ' *' : ''}</span>
+                            <input
+                              type={input.type === 'password' ? 'password' : input.type === 'number' ? 'number' : 'text'}
+                              value={String(values[input.key] ?? '')}
+                              min={input.min}
+                              max={input.max}
+                              placeholder={input.placeholder}
+                              required={input.required}
+                              disabled={isBusy}
+                              autoComplete={input.type === 'password' ? 'new-password' : 'off'}
+                              onChange={(event) => setInputValue(s.id, input.key, event.target.value)}
+                              className="mt-1 w-full bg-paper border border-line rounded-lg px-3 py-2 text-xs text-ink focus:border-brand focus:outline-none disabled:opacity-50"
+                            />
+                          </label>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
 
                 {item?.last_error && <p className="text-bad break-all">{item.last_error}</p>}
 
@@ -259,6 +397,42 @@ const DockerPluginInstances: React.FC<{
           })}
         </div>
       )}
+
+      {logsModal && (
+        <ModalShell label={`Логи плагина «${plugin.name}»`} onClose={() => setLogsModal(null)}>
+          <div className="w-full max-w-3xl max-h-[85vh] flex flex-col bg-card border border-line rounded-xl shadow-2xl overflow-hidden">
+            <div className="flex items-center justify-between gap-3 px-4 py-3 border-b border-line">
+              <div className="min-w-0">
+                <h3 className="text-sm font-medium text-ink">Логи «{plugin.name}»</h3>
+                <p className="text-xs text-muted font-mono truncate">{logsModal.server.name}</p>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  disabled={logsModal.loading}
+                  onClick={() => {
+                    setLogsModal((prev) => prev ? { ...prev, loading: true } : prev);
+                    void refreshLogs(logsModal.server);
+                  }}
+                  className="p-1.5 bg-soft hover:bg-soft-2 border border-line rounded-lg text-muted hover:text-ink transition disabled:opacity-50"
+                  title="Обновить логи"
+                  data-autofocus
+                >
+                  <RefreshCw className={`w-4 h-4 ${logsModal.loading ? 'animate-spin' : ''}`} />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setLogsModal(null)}
+                  className="px-3 py-1.5 bg-soft hover:bg-soft-2 border border-line rounded-lg text-muted hover:text-ink transition"
+                >
+                  Закрыть
+                </button>
+              </div>
+            </div>
+            <pre className="flex-1 overflow-auto p-4 font-mono text-xs leading-relaxed text-muted whitespace-pre-wrap break-all">{logsModal.logs || (logsModal.loading ? 'Загрузка логов…' : 'Логи пусты')}</pre>
+          </div>
+        </ModalShell>
+      )}
     </div>
   );
 };
@@ -275,7 +449,9 @@ const ExternalPluginMount: React.FC<{
   onInstallServer?: (server: Server) => void;
   onEditParams?: (server: Server) => void;
   onChanged: () => void;
-}> = ({ plugin, servers, readOnly, onOpenServer, onInstallServer, onEditParams, onChanged }) => {
+  section: PluginSectionId;
+  onNavigateSection: (section: PluginSectionId) => void;
+}> = ({ plugin, servers, readOnly, onOpenServer, onInstallServer, onEditParams, onChanged, section, onNavigateSection }) => {
   const hostRef = React.useRef<HTMLDivElement>(null);
   const { toast, confirm, alert } = useFeedback();
   const [error, setError] = useState<string | null>(null);
@@ -290,6 +466,7 @@ const ExternalPluginMount: React.FC<{
   const onInstallServerRef = React.useRef(onInstallServer);
   const onEditParamsRef = React.useRef(onEditParams);
   const onChangedRef = React.useRef(onChanged);
+  const onNavigateSectionRef = React.useRef(onNavigateSection);
   useEffect(() => {
     serversRef.current = servers;
     toastRef.current = toast;
@@ -299,6 +476,7 @@ const ExternalPluginMount: React.FC<{
     onInstallServerRef.current = onInstallServer;
     onEditParamsRef.current = onEditParams;
     onChangedRef.current = onChanged;
+    onNavigateSectionRef.current = onNavigateSection;
   });
 
   useEffect(() => {
@@ -333,6 +511,8 @@ const ExternalPluginMount: React.FC<{
           onInstallServer: (server: Server) => onInstallServerRef.current?.(server),
           onEditParams: (server: Server) => onEditParamsRef.current?.(server),
           onChanged: () => onChangedRef.current(),
+          section,
+          onNavigateSection: (nextSection: string) => onNavigateSectionRef.current(nextSection),
         });
         if (typeof cleanup === 'function') unmount = cleanup;
         setLoading(false);
@@ -352,7 +532,7 @@ const ExternalPluginMount: React.FC<{
       }
       if (el) el.innerHTML = '';
     };
-  }, [plugin.id, plugin.installed_version, plugin.version, readOnly]);
+  }, [plugin.id, plugin.installed_version, plugin.version, readOnly, section]);
 
   return (
     <div className="space-y-3">
@@ -396,7 +576,8 @@ export const PluginWorkspaceView: React.FC<PluginWorkspaceViewProps> = ({
   const menu = getPluginMenu(plugin, readOnly);
   const currentSection = menu.some((m) => m.id === activeSection) ? activeSection : (menu[0]?.id ?? 'instances');
   const externalNodesSection = currentSection === 'nodes' && (plugin.id === 'amneziawg' || plugin.id === 'vless-reality');
-  const externalWorkspace = plugin.has_client_bundle && (currentSection === 'main' || externalNodesSection);
+  const customRuntimeWorkspace = plugin.kind === 'runtime' && plugin.id !== 'amneziawg' && plugin.id !== 'vless-reality';
+  const externalWorkspace = plugin.has_client_bundle && (currentSection === 'main' || externalNodesSection || customRuntimeWorkspace);
 
   const vlessServers = servers.filter((s) => s.protocol === 'vless' && s.status !== 'uninstalled');
   const badgeFor = (id: PluginSectionId): number | null => {
@@ -485,6 +666,8 @@ export const PluginWorkspaceView: React.FC<PluginWorkspaceViewProps> = ({
             onInstallServer={onInstallServer}
             onEditParams={onEditParams}
             onChanged={onChanged}
+            section={currentSection}
+            onNavigateSection={onSelectSection}
           />
         ) : currentSection === 'subscribers' ? (
           <SubscribersList

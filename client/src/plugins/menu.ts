@@ -1,5 +1,8 @@
 import {
+  Activity,
   Box,
+  Database,
+  Globe,
   Handshake,
   Monitor,
   Palette,
@@ -7,7 +10,9 @@ import {
   RefreshCw,
   ScanSearch,
   Server as ServerIcon,
+  Settings,
   Shield,
+  Terminal,
   Users,
   Waypoints,
   Zap,
@@ -15,15 +20,8 @@ import {
 import type { LucideIcon } from 'lucide-react';
 import type { CatalogPluginItem } from '../types';
 
-export type PluginSectionId =
-  | 'subscribers'
-  | 'subscription'
-  | 'bridges'
-  | 'partners'
-  | 'updates'
-  | 'nodes'
-  | 'instances'
-  | 'main';
+/** Встроенные разделы известны ядру; runtime-плагины могут объявлять собственные строковые id через registerMenu */
+export type PluginSectionId = string;
 
 export interface PluginMenuItem {
   id: PluginSectionId;
@@ -45,6 +43,9 @@ const BUILTIN_MENUS: Record<string, PluginMenuItem[]> = {
     { id: 'nodes', label: 'Ноды VLESS', icon: ServerIcon, guestAllowed: true },
     { id: 'subscribers', label: 'Пользователи и подписки', icon: Users, guestAllowed: true },
     { id: 'subscription', label: 'Оформление подписки', icon: Palette, guestAllowed: false },
+    { id: 'bridges', label: 'Мосты', icon: Waypoints, guestAllowed: true },
+    { id: 'partners', label: 'Партнёры', icon: Handshake, guestAllowed: true },
+    { id: 'updates', label: 'Обновления образов', icon: RefreshCw, guestAllowed: false },
   ],
 };
 
@@ -52,18 +53,64 @@ const DOCKER_DEFAULT_MENU: PluginMenuItem[] = [
   { id: 'instances', label: 'Серверы', icon: Box, guestAllowed: true },
 ];
 
-export function getPluginMenu(plugin: Pick<CatalogPluginItem, 'id' | 'kind' | 'category'>, readOnly = false): PluginMenuItem[] {
+const STRING_ICONS: Record<string, LucideIcon> = {
+  activity: Activity,
+  box: Box,
+  database: Database,
+  globe: Globe,
+  handshake: Handshake,
+  monitor: Monitor,
+  palette: Palette,
+  puzzle: Puzzle,
+  'refresh-cw': RefreshCw,
+  refreshcw: RefreshCw,
+  'scan-search': ScanSearch,
+  scansearch: ScanSearch,
+  server: ServerIcon,
+  settings: Settings,
+  shield: Shield,
+  terminal: Terminal,
+  users: Users,
+  waypoints: Waypoints,
+  zap: Zap,
+};
+
+function iconFromString(name: string | undefined): LucideIcon {
+  if (!name) return Puzzle;
+  const key = name.trim().toLowerCase().replaceAll('_', '-');
+  return STRING_ICONS[key] ?? STRING_ICONS[key.replaceAll('-', '')] ?? Puzzle;
+}
+
+function runtimeMenu(plugin: Pick<CatalogPluginItem, 'menu'>): PluginMenuItem[] {
+  if (!Array.isArray(plugin.menu)) return [];
+  return plugin.menu.slice(0, 12).flatMap((item) => {
+    if (!item || typeof item.id !== 'string' || typeof item.label !== 'string' || !item.label.trim()) return [];
+    return [{
+      id: item.id,
+      label: item.label.trim(),
+      icon: iconFromString(item.icon),
+      guestAllowed: item.guestAllowed === true,
+    }];
+  });
+}
+
+type PluginMenuSource = Pick<CatalogPluginItem, 'id' | 'kind' | 'category' | 'menu'>;
+
+export function getPluginMenu(plugin: PluginMenuSource, readOnly = false): PluginMenuItem[] {
+  const declaredRuntimeMenu = plugin.kind === 'runtime' ? runtimeMenu(plugin) : [];
   const items = BUILTIN_MENUS[plugin.id]
-    ?? (plugin.kind === 'docker-service'
-      ? DOCKER_DEFAULT_MENU
-      : plugin.kind === 'runtime'
-        ? [{ id: 'main' as const, label: 'Управление', icon: getPluginIcon(plugin), guestAllowed: true }]
-        : []);
+    ?? (declaredRuntimeMenu.length > 0
+      ? declaredRuntimeMenu
+      : plugin.kind === 'docker-service'
+        ? DOCKER_DEFAULT_MENU
+        : plugin.kind === 'runtime'
+          ? [{ id: 'main' as const, label: 'Управление', icon: getPluginIcon(plugin), guestAllowed: true }]
+          : []);
   return readOnly ? items.filter((item) => item.guestAllowed) : items;
 }
 
 export function defaultPluginSection(
-  plugin: Pick<CatalogPluginItem, 'id' | 'kind' | 'category'>,
+  plugin: PluginMenuSource,
   readOnly = false,
 ): PluginSectionId | null {
   return getPluginMenu(plugin, readOnly)[0]?.id ?? null;

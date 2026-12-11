@@ -21,6 +21,8 @@ import { buildClashDirectRules } from './direct-routing.service.js';
 import { XrayService } from './xray.service.js';
 import { parseExtraPorts } from '../utils/extra-ports.js';
 import { nodeProtocol } from '../utils/vless-params.js';
+import { AcmeDnsService } from './acme-dns.service.js';
+import { TelegramService } from './telegram.service.js';
 
 export interface SubscriptionFormatterInput {
   format: string;
@@ -58,6 +60,13 @@ const SHA256_RE = /^[0-9a-f]{64}$/i;
 
 export const pluginsDir = path.join(dataDir, 'plugins');
 
+export interface PluginMenuItem {
+  id: string;
+  label: string;
+  icon?: string;
+  guestAllowed?: boolean;
+}
+
 export interface PluginServerContext {
   pluginId: string;
   version: string;
@@ -94,7 +103,23 @@ export interface PluginServerContext {
     buildSingboxOutbound: typeof XrayService.buildSingboxOutbound;
     buildMihomoProxy: typeof XrayService.buildMihomoProxy;
   };
+  /** Общий ACME v2 DNS-01/Cloudflare TLS-сервис панели */
+  tls: {
+    validateCloudflareToken: typeof AcmeDnsService.validateCloudflareToken;
+    getPanelCloudflareToken: typeof AcmeDnsService.getPanelCloudflareToken;
+    issueDns01Cert: typeof AcmeDnsService.issueDns01Cert;
+    checkCertExpiry: typeof AcmeDnsService.checkCertExpiry;
+    deployCertToNode: typeof AcmeDnsService.deployCertToNode;
+  };
+  /** Произвольные уведомления администратору в Telegram; false означает, что Telegram выключен или не настроен */
+  telegram: {
+    notify: typeof TelegramService.notify;
+  };
   registerSubscriptionFormatter: (format: string, handler: SubscriptionFormatterFn) => void;
+  /** Хук перед созданием резервной копии; ошибки хуков логируются и не отменяют backup */
+  registerBackupHook: (handler: () => void | Promise<void>) => void;
+  /** Декларативные подвкладки рабочей области runtime-плагина */
+  registerMenu: (items: PluginMenuItem[]) => void;
   scheduleInterval: (fn: () => void | Promise<void>, ms: number) => void;
   /** Порты ноды, занятые ядром и другими плагинами (сам плагин из списка исключён) */
   getUsedPorts: (server: ServerRow) => Set<number>;
@@ -118,6 +143,7 @@ type NodeTeardownHandler = (server: ServerRow) => Promise<void>;
 type ReservedPortsHandler = (server: ServerRow) => number[];
 type UninstallBlockerHandler = () => { serverId: number; name: string }[];
 type NodeBadgesHandler = (server: ServerRow) => string[];
+type BackupHookHandler = () => void | Promise<void>;
 
 interface LoadedPluginState {
   id: string;
@@ -130,6 +156,8 @@ interface LoadedPluginState {
   uninstallBlockers: UninstallBlockerHandler[];
   nodeBadges: NodeBadgesHandler[];
   protocolProviders: Map<string, ProtocolProvider>;
+  backupHooks: BackupHookHandler[];
+  menu: Map<string, Required<PluginMenuItem>>;
   dispose?: () => void | Promise<void>;
 }
 
@@ -143,6 +171,22 @@ function normalizeProtocolName(protocol: string): string {
 
 function validProtocolProvider(provider: ProtocolProvider | null): provider is ProtocolProvider {
   return Boolean(provider && typeof provider.getDeployScript === 'function');
+}
+
+function normalizePluginMenuItems(items: PluginMenuItem[]): Required<PluginMenuItem>[] {
+  if (!Array.isArray(items)) return [];
+  const result = new Map<string, Required<PluginMenuItem>>();
+  for (const raw of items.slice(0, 12)) {
+    if (!raw || typeof raw !== 'object') continue;
+    const id = typeof raw.id === 'string' ? raw.id.trim().toLowerCase() : '';
+    const label = typeof raw.label === 'string' ? raw.label.trim().slice(0, 64) : '';
+    if (!/^[a-z0-9][a-z0-9._-]{0,31}$/.test(id) || !label) continue;
+    const icon = typeof raw.icon === 'string' && /^[a-z0-9][a-z0-9-]{0,31}$/i.test(raw.icon.trim())
+      ? raw.icon.trim().slice(0, 32)
+      : '';
+    result.set(id, { id, label, icon, guestAllowed: raw.guestAllowed === true });
+  }
+  return [...result.values()];
 }
 
 function safeSegment(value: string): string {
@@ -408,6 +452,8 @@ export class PluginRuntime {
     const uninstallBlockers: UninstallBlockerHandler[] = [];
     const nodeBadges: NodeBadgesHandler[] = [];
     const protocolProviders = new Map<string, ProtocolProvider>();
+    const backupHooks: BackupHookHandler[] = [];
+    const menu = new Map<string, Required<PluginMenuItem>>();
     const { ProvisionService } = await import('./provision.service.js');
     const ctx: PluginServerContext = {
       pluginId,
@@ -439,10 +485,26 @@ export class PluginRuntime {
         buildSingboxOutbound: XrayService.buildSingboxOutbound.bind(XrayService),
         buildMihomoProxy: XrayService.buildMihomoProxy.bind(XrayService),
       },
+      tls: {
+        validateCloudflareToken: AcmeDnsService.validateCloudflareToken.bind(AcmeDnsService),
+        getPanelCloudflareToken: AcmeDnsService.getPanelCloudflareToken.bind(AcmeDnsService),
+        issueDns01Cert: AcmeDnsService.issueDns01Cert.bind(AcmeDnsService),
+        checkCertExpiry: AcmeDnsService.checkCertExpiry.bind(AcmeDnsService),
+        deployCertToNode: AcmeDnsService.deployCertToNode.bind(AcmeDnsService),
+      },
+      telegram: {
+        notify: TelegramService.notify.bind(TelegramService),
+      },
       registerSubscriptionFormatter(format, handler) {
         if (typeof format === 'string' && /^[a-z0-9_-]{1,32}$/i.test(format) && typeof handler === 'function') {
           formatters.set(format.toLowerCase(), handler);
         }
+      },
+      registerBackupHook(handler) {
+        if (typeof handler === 'function') backupHooks.push(handler);
+      },
+      registerMenu(items) {
+        for (const item of normalizePluginMenuItems(items)) menu.set(item.id, item);
       },
       getUsedPorts: (server) => new Set(getUsedPortsForServer(server, pluginId).map((item) => item.port)),
       registerNodeTeardown: (handler) => {
@@ -484,6 +546,8 @@ export class PluginRuntime {
       uninstallBlockers,
       nodeBadges,
       protocolProviders,
+      backupHooks,
+      menu,
       dispose: typeof dispose === 'function' ? dispose : undefined,
     });
   }
@@ -577,6 +641,32 @@ export class PluginRuntime {
       }
     }
     return result;
+  }
+
+  /** Backup hooks всех загруженных runtime-плагинов: выполняются последовательно, ошибка одного не отменяет резервную копию */
+  static async runBackupHooks(): Promise<void> {
+    for (const [pluginId, state] of loaded.entries()) {
+      for (const handler of state.backupHooks) {
+        try {
+          await handler();
+        } catch (err) {
+          const message = err instanceof Error ? err.message : 'неизвестная ошибка';
+          console.error(`[PLUGIN:${pluginId}] Ошибка backup hook:`, err);
+          try {
+            EventService.log('warning', 'plugin.backup_hook.failed', `Хук резервного копирования плагина «${pluginId}» завершился ошибкой: ${message}`);
+          } catch {
+            // журнал событий не должен мешать резервному копированию
+          }
+        }
+      }
+    }
+  }
+
+  /** Декларативное меню, зарегистрированное runtime-плагином */
+  static getPluginMenu(pluginId: string): PluginMenuItem[] {
+    const state = loaded.get(pluginId);
+    if (!state) return [];
+    return [...state.menu.values()].map((item) => ({ ...item }));
   }
 
   static async removeBundles(pluginId: string): Promise<void> {

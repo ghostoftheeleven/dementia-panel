@@ -20,6 +20,8 @@ import { telegramRouter } from '../src/routes/telegram.js';
 import { backupsRouter } from '../src/routes/backups.js';
 import { nodeUpdatesRouter } from '../src/routes/node-updates.js';
 import { providersRouter } from '../src/routes/providers.js';
+import { uptimeRouter } from '../src/routes/uptime.js';
+import { UptimeService } from '../src/services/uptime.service.js';
 import { pluginsRouter } from '../src/routes/plugins.js';
 import { PluginRuntime } from '../src/services/plugin-runtime.service.js';
 import { migrationGuard, subscriptionFreeze } from '../src/middleware/migration-guard.js';
@@ -50,6 +52,13 @@ export function createTestApp() {
   // Перенос панели на другой сервер
   app.use('/api/migration', migrationRouter);
 
+  // Публичная статус-страница Uptime-мониторинга
+  app.get('/api/uptime/public', (_req, res) => {
+    const status = UptimeService.getPublicStatus();
+    if (!status) return res.status(404).json({ error: 'Публичная статус-страница отключена' });
+    res.json(status);
+  });
+
   // Клиентские ESM-бандлы установленных плагинов
   app.get('/plugin-assets/:id/client.mjs', (req, res) => {
     const filePath = PluginRuntime.getClientBundlePath(String(req.params.id));
@@ -75,6 +84,7 @@ export function createTestApp() {
   protectedApi.use('/backups', backupsRouter);
   protectedApi.use('/node-updates', nodeUpdatesRouter);
   protectedApi.use('/providers', providersRouter);
+  protectedApi.use('/uptime', uptimeRouter);
   protectedApi.use('/version', versionRouter);
   protectedApi.use('/plugins', pluginsRouter);
   protectedApi.use('/p', PluginRuntime.router());

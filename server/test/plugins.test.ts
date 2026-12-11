@@ -4,7 +4,7 @@ import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
-import { db, initDatabase } from '../src/db/index.js';
+import { db, getSetting, initDatabase } from '../src/db/index.js';
 import { PluginService, validateCatalog } from '../src/services/plugin.service.js';
 import { PluginRuntime, pluginsDir } from '../src/services/plugin-runtime.service.js';
 import { OFFICIAL_CATALOG } from '../src/plugins/official-catalog.js';
@@ -14,6 +14,7 @@ import { createAdminApi } from './helpers/api.js';
 import { insertServer } from './helpers/db.js';
 import { stubSsh } from './helpers/ssh-stub.js';
 import { startTestServer } from './test-app.js';
+import { decryptSecret } from '../src/services/secrets.service.js';
 
 let env: Awaited<ReturnType<typeof startTestServer>>;
 let admin: ReturnType<typeof createAdminApi>;
@@ -63,12 +64,12 @@ describe('Система плагинов и сторонние репозито
     expect(initial.body.catalog.some((p: { kind: string }) => p.kind === 'builtin')).toBe(false);
     expect(initial.body.catalog.find((p: { id: string }) => p.id === 'amneziawg')).toMatchObject({
       kind: 'runtime',
-      version: '2.1.2',
+      version: '2.2.0',
       provides: ['vpn', 'subscribers', 'subscription', 'bridges', 'partners'],
     });
     expect(initial.body.catalog.find((p: { id: string }) => p.id === 'vless-reality')).toMatchObject({
       kind: 'runtime',
-      version: '2.1.3',
+      version: '2.2.0',
       provides: ['vpn', 'subscribers', 'subscription', 'bridges', 'partners'],
     });
 
@@ -95,7 +96,8 @@ describe('Система плагинов и сторонние репозито
       expect(plugin.runtime?.server_sha256).toMatch(/^[0-9a-f]{64}$/);
       expect(plugin.runtime?.client_sha256).toMatch(/^[0-9a-f]{64}$/);
     }
-    expect(validated.plugins.find((p) => p.id === 'midnight-protocol')).toMatchObject({ kind: 'runtime', version: '2.2.4' });
+    expect(validated.plugins.find((p) => p.id === 'midnight-protocol')).toMatchObject({ kind: 'runtime', version: '2.3.0' });
+    expect(validated.plugins.find((p) => p.id === 'caddy-manager')).toMatchObject({ kind: 'runtime', version: '1.0.0' });
   });
 
   it('операции install/uninstall одного плагина сериализуются per-plugin mutex', async () => {
@@ -934,13 +936,15 @@ describe('Защита отключения плагинов и конфликт
       expect((await admin.api(`/api/servers/${nodeId}/plugins/community.echo`, 'POST')).status).toBe(200);
       const first = db.prepare('SELECT config_json FROM server_plugin_instances WHERE server_id = ? AND plugin_id = ?')
         .get(nodeId, 'community.echo') as { config_json: string };
-      const firstToken = (JSON.parse(first.config_json) as { env: { ECHO_TOKEN: string } }).env.ECHO_TOKEN;
+      const firstParsed = JSON.parse(first.config_json) as { env_enc: Record<string, string> };
+      const firstToken = decryptSecret(firstParsed.env_enc.ECHO_TOKEN);
       expect(firstToken).toMatch(/^[0-9a-f]{16}$/);
 
       expect((await admin.api(`/api/servers/${nodeId}/plugins/community.echo`, 'POST')).status).toBe(200);
       const second = db.prepare('SELECT config_json FROM server_plugin_instances WHERE server_id = ? AND plugin_id = ?')
         .get(nodeId, 'community.echo') as { config_json: string };
-      const secondToken = (JSON.parse(second.config_json) as { env: { ECHO_TOKEN: string } }).env.ECHO_TOKEN;
+      const secondParsed = JSON.parse(second.config_json) as { env_enc: Record<string, string> };
+      const secondToken = decryptSecret(secondParsed.env_enc.ECHO_TOKEN);
       expect(secondToken).toBe(firstToken);
     } finally {
       await remote.close();
@@ -1123,5 +1127,213 @@ describe('Гостевой доступ к каталогу плагинов', (
     })).status).toBe(403);
 
     await admin.api('/api/auth/guest', 'PUT', { enabled: false, current_password: 'TestPassword123!' });
+  });
+});
+
+describe('Plugin SDK v4: TLS/Telegram/backup hooks/menu', () => {
+  it('runtime-плагин получает ctx.tls и ctx.telegram, backup hooks не ломают backup, меню попадает в каталог', async () => {
+    const sha256 = (s: string) => crypto.createHash('sha256').update(s, 'utf8').digest('hex');
+    db.prepare("DELETE FROM settings WHERE key IN ('sdk_v4_backup_second')").run();
+    const serverCode = `export function register(ctx) {
+  ctx.router.get('/sdk', (_req, res) => res.json({
+    tls: typeof ctx.tls.issueDns01Cert === 'function'
+      && typeof ctx.tls.validateCloudflareToken === 'function'
+      && typeof ctx.tls.getPanelCloudflareToken === 'function'
+      && typeof ctx.tls.checkCertExpiry === 'function'
+      && typeof ctx.tls.deployCertToNode === 'function',
+    telegram: typeof ctx.telegram.notify === 'function',
+  }));
+  ctx.registerBackupHook(() => { throw new Error('ожидаемая ошибка первого хука'); });
+  ctx.registerBackupHook(() => { ctx.setSetting('sdk_v4_backup_second', '1'); });
+  ctx.registerMenu([
+    { id: 'Reports', label: '  Отчёты  ', icon: 'activity', guestAllowed: true },
+    { id: 'bad id', label: 'Битый пункт' },
+  ]);
+}
+`;
+
+    const srv = http.createServer((req, res) => {
+      if (req.url === '/server.mjs') {
+        res.setHeader('content-type', 'application/javascript');
+        res.end(serverCode);
+        return;
+      }
+      const addr = srv.address() as { port: number };
+      const base = `http://127.0.0.1:${addr.port}`;
+      res.setHeader('content-type', 'application/json');
+      res.end(JSON.stringify({
+        schema_version: 1,
+        name: 'SDK v4 Runtime Test',
+        description: 'test',
+        plugins: [{
+          id: 'sdk-v4-runtime',
+          name: 'SDK v4 Runtime',
+          short_description: 'Проверка SDK v4',
+          description: 'Проверка SDK v4',
+          author: 'Dementia Team',
+          category: 'utility',
+          version: '1.0.0',
+          kind: 'runtime',
+          runtime: { server_url: `${base}/server.mjs`, server_sha256: sha256(serverCode) },
+          changelog: [],
+        }],
+      }));
+    });
+    await new Promise<void>((resolve) => srv.listen(0, '127.0.0.1', resolve));
+    const addr = srv.address() as { port: number };
+    const prev = process.env.DEMENTIA_OFFICIAL_PLUGINS_URL;
+    process.env.DEMENTIA_OFFICIAL_PLUGINS_URL = `http://127.0.0.1:${addr.port}/catalog.json`;
+
+    try {
+      expect((await admin.api('/api/plugins/repos/official/sync', 'POST')).status).toBe(200);
+      expect((await admin.api('/api/plugins/sdk-v4-runtime/install', 'POST')).status).toBe(200);
+
+      const sdk = await admin.api('/api/p/sdk-v4-runtime/sdk');
+      expect(sdk.status).toBe(200);
+      expect(sdk.body).toEqual({ tls: true, telegram: true });
+
+      expect(PluginRuntime.getPluginMenu('sdk-v4-runtime')).toEqual([
+        { id: 'reports', label: 'Отчёты', icon: 'activity', guestAllowed: true },
+      ]);
+      const catalog = await admin.api('/api/plugins');
+      const item = catalog.body.catalog.find((p: { id: string }) => p.id === 'sdk-v4-runtime');
+      expect(item.menu).toEqual([{ id: 'reports', label: 'Отчёты', icon: 'activity', guestAllowed: true }]);
+
+      await expect(PluginRuntime.runBackupHooks()).resolves.toBeUndefined();
+      expect(getSetting('sdk_v4_backup_second')).toBe('1');
+
+      expect((await admin.api('/api/plugins/sdk-v4-runtime', 'DELETE')).status).toBe(200);
+      expect(PluginRuntime.getPluginMenu('sdk-v4-runtime')).toEqual([]);
+    } finally {
+      if (prev === undefined) delete process.env.DEMENTIA_OFFICIAL_PLUGINS_URL;
+      else process.env.DEMENTIA_OFFICIAL_PLUGINS_URL = prev;
+      await PluginRuntime.unloadPlugin('sdk-v4-runtime').catch(() => {});
+      db.prepare("DELETE FROM settings WHERE key IN ('sdk_v4_backup_second')").run();
+      await new Promise<void>((resolve) => srv.close(() => resolve()));
+    }
+  });
+});
+
+describe('docker-service SDK v4: inputs, лимиты и lifecycle', () => {
+  it('валидирует inputs, memory_limit, cpus и cap_drop в манифесте', () => {
+    const valid = validateCatalog(dockerCatalog(echoPlugin({
+      image: 'nginx:alpine',
+      inputs: [
+        { key: 'ADMIN_PASSWORD', label: 'Пароль администратора', type: 'password', required: true },
+        { key: 'MAX_CONN', label: 'Максимум соединений', type: 'number', min: 1, max: 100, default: '42' },
+        { key: 'PUBLIC_MODE', label: 'Публичный режим', type: 'boolean', default: 'true' },
+      ],
+      memory_limit: '256M',
+      cpus: '0.5',
+      cap_drop: ['NET_RAW', 'SYS_ADMIN'],
+    })));
+    expect(valid.plugins[0].docker).toMatchObject({
+      memory_limit: '256m',
+      cpus: '0.5',
+      cap_drop: ['NET_RAW', 'SYS_ADMIN'],
+    });
+    expect(valid.plugins[0].docker?.inputs).toHaveLength(3);
+
+    const invalidCases: [string, Record<string, unknown>, RegExp][] = [
+      ['слишком много inputs', { inputs: Array.from({ length: 17 }, (_, i) => ({ key: `IN_${i}`, label: `Поле ${i}`, type: 'text' })) }, /до 16 полей/],
+      ['не env-style key', { inputs: [{ key: 'bad-key', label: 'Поле', type: 'text' }] }, /Некорректный ключ/],
+      ['min/max у text', { inputs: [{ key: 'TEXT', label: 'Поле', type: 'text', min: 1 }] }, /min\/max/],
+      ['memory_limit', { memory_limit: '512mb' }, /memory_limit/],
+      ['cpus вне диапазона', { cpus: '64' }, /0\.1/],
+      ['cap_drop', { cap_drop: ['net_raw'] }, /capability/],
+    ];
+    for (const [_name, patch, re] of invalidCases) {
+      expect(() => validateCatalog(dockerCatalog(echoPlugin({ image: 'nginx:alpine', ...patch })))).toThrow(re);
+    }
+  });
+
+  it('подставляет inputs в env, хранит их зашифрованными, поддерживает restart/update/logs', async () => {
+    const manifest = echoPlugin({
+      image: 'nginx:alpine',
+      ports: [{ host: 9199, container: 80, protocol: 'tcp' }],
+      inputs: [
+        { key: 'ADMIN_PASSWORD', label: 'Пароль администратора', type: 'password', required: true },
+        { key: 'MAX_CONN', label: 'Максимум соединений', type: 'number', min: 1, max: 100, default: '42' },
+        { key: 'PUBLIC_MODE', label: 'Публичный режим', type: 'boolean', default: 'true' },
+      ],
+      env: {
+        API_AUTH: 'token-{{input.ADMIN_PASSWORD}}',
+        MAX_CONN: '999',
+        FEATURE_FLAG: '{{input.PUBLIC_MODE}}',
+        ECHO_TOKEN: '{{secret:16}}',
+      },
+      memory_limit: '256m',
+      cpus: '0.5',
+      cap_drop: ['NET_RAW', 'SYS_ADMIN'],
+    });
+    db.prepare(`
+      INSERT INTO plugin_repos (id, name, url, description, builtin, cached_catalog, created_at)
+      VALUES ('repo-sdkv4', 'SDK v4 Repo', 'https://example.com/catalog.json', '', 0, ?, datetime('now'))
+    `).run(JSON.stringify(dockerCatalog(manifest)));
+    expect((await admin.api('/api/plugins/community.echo/install', 'POST')).status).toBe(200);
+
+    const nodeId = await createNode('sdkv4-node', '198.51.100.111');
+    const ssh = stubSsh(({ command }) => {
+      if (command.includes('docker logs')) return { stdout: 'line1\nline2\n' };
+      return { stdout: 'ok\n' };
+    });
+
+    const beforeUnknown = ssh.calls.length;
+    const bad = await admin.api(`/api/servers/${nodeId}/plugins/community.echo`, 'POST', {
+      inputs: { ADMIN_PASSWORD: 's3cret', UNKNOWN: 'x' },
+    });
+    expect(bad.status).toBe(400);
+    expect(bad.body.error).toContain('Неизвестный параметр');
+    expect(ssh.calls.length).toBe(beforeUnknown);
+
+    const installed = await admin.api(`/api/servers/${nodeId}/plugins/community.echo`, 'POST', {
+      inputs: { ADMIN_PASSWORD: 's3cret', MAX_CONN: '55', PUBLIC_MODE: false },
+    });
+    expect(installed.status).toBe(200);
+    const installCommand = ssh.calls.map((c) => c.command).join('\n');
+    expect(installCommand).toContain("--memory '256m'");
+    expect(installCommand).toContain("--cpus '0.5'");
+    expect(installCommand).toContain("--cap-drop 'NET_RAW'");
+    expect(installCommand).toContain("--cap-drop 'SYS_ADMIN'");
+    expect(installCommand).toContain("-e 'API_AUTH=token-s3cret'");
+    expect(installCommand).toContain("-e 'MAX_CONN=55'");
+    expect(installCommand).toContain("-e 'FEATURE_FLAG=0'");
+
+    const configRow = () => db.prepare('SELECT config_json FROM server_plugin_instances WHERE server_id = ? AND plugin_id = ?')
+      .get(nodeId, 'community.echo') as { config_json: string };
+    const parsed = JSON.parse(configRow().config_json) as {
+      env?: unknown;
+      inputs?: unknown;
+      env_enc: Record<string, string>;
+      inputs_enc: Record<string, string>;
+    };
+    expect(parsed.env).toBeUndefined();
+    expect(parsed.inputs).toBeUndefined();
+    expect(configRow().config_json).not.toContain('s3cret');
+    expect(decryptSecret(parsed.inputs_enc.ADMIN_PASSWORD)).toBe('s3cret');
+    expect(decryptSecret(parsed.inputs_enc.MAX_CONN)).toBe('55');
+    expect(decryptSecret(parsed.env_enc.API_AUTH)).toBe('token-s3cret');
+    const firstSecret = decryptSecret(parsed.env_enc.ECHO_TOKEN);
+    expect(firstSecret).toMatch(/^[0-9a-f]{16}$/);
+
+    const logs = await admin.api(`/api/servers/${nodeId}/plugins/community.echo/logs?tail=77`);
+    expect(logs.status).toBe(200);
+    expect(logs.body.logs).toBe('line1\nline2\n');
+    expect(ssh.calls.some((c) => c.command.includes('docker logs --tail 77'))).toBe(true);
+
+    const restart = await admin.api(`/api/servers/${nodeId}/plugins/community.echo/restart`, 'POST');
+    expect(restart.status).toBe(200);
+    expect(ssh.calls.some((c) => c.command.includes('docker restart'))).toBe(true);
+
+    const update = await admin.api(`/api/servers/${nodeId}/plugins/community.echo/update`, 'POST');
+    expect(update.status).toBe(200);
+    const updateCommands = ssh.calls.map((c) => c.command).join('\n');
+    expect(updateCommands).toContain('docker pull');
+    expect(updateCommands).toContain("'nginx:alpine'");
+
+    const updatedParsed = JSON.parse(configRow().config_json) as { env_enc: Record<string, string>; inputs_enc: Record<string, string> };
+    expect(decryptSecret(updatedParsed.env_enc.ECHO_TOKEN)).toBe(firstSecret);
+    expect(decryptSecret(updatedParsed.inputs_enc.ADMIN_PASSWORD)).toBe('s3cret');
+    expect(decryptSecret(updatedParsed.env_enc.API_AUTH)).toBe('token-s3cret');
   });
 });

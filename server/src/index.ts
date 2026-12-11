@@ -31,6 +31,8 @@ import { telegramRouter } from './routes/telegram.js';
 import { backupsRouter } from './routes/backups.js';
 import { nodeUpdatesRouter } from './routes/node-updates.js';
 import { providersRouter } from './routes/providers.js';
+import { uptimeRouter } from './routes/uptime.js';
+import { UptimeService } from './services/uptime.service.js';
 import { pluginsRouter } from './routes/plugins.js';
 import { PluginService } from './services/plugin.service.js';
 import { PluginRuntime } from './services/plugin-runtime.service.js';
@@ -126,6 +128,14 @@ app.get('/api/health', (_req, res) => {
   });
 });
 
+// Публичная статус-страница встроенного Uptime-мониторинга (доступна только если включена в настройках)
+app.get('/api/uptime/public', (_req, res) => {
+  const status = UptimeService.getPublicStatus();
+  if (!status) return res.status(404).json({ error: 'Публичная статус-страница отключена' });
+  res.setHeader('Cache-Control', 'no-cache');
+  res.json(status);
+});
+
 // API для панелей партнёров (авторизация по партнёрскому токену, только HTTPS)
 app.use('/api/federation/v1', federationRouter);
 
@@ -160,6 +170,7 @@ protectedApi.use('/telegram', telegramRouter);
 protectedApi.use('/backups', backupsRouter);
 protectedApi.use('/node-updates', nodeUpdatesRouter);
 protectedApi.use('/providers', providersRouter);
+protectedApi.use('/uptime', uptimeRouter);
 protectedApi.use('/version', versionRouter);
 protectedApi.use('/plugins', pluginsRouter);
 protectedApi.use('/p', PluginRuntime.router());
@@ -422,6 +433,19 @@ async function probeLoop() {
   }
 }
 scheduleTimeout(probeLoop, 20000);
+
+// Встроенный Uptime-мониторинг (HTTP/HTTPS, TCP, DNS)
+async function uptimeLoop() {
+  try {
+    if (MigrationService.isBackgroundPaused() || shuttingDown) return;
+    await UptimeService.runDueChecks();
+  } catch (err) {
+    console.error('[UPTIME] Ошибка цикла проверок:', err);
+  } finally {
+    scheduleTimeout(uptimeLoop, 15000);
+  }
+}
+scheduleTimeout(uptimeLoop, 12000);
 
 async function backupLoop() {
   try {

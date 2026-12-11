@@ -49,6 +49,7 @@ describe('Покрытие документации разделами и эле
     // «Серверы» -> topology (в документации серверы также дополняются секцией clients)
     const TAB_TO_SECTION_ID: Record<string, string> = {
       'Серверы': 'topology',
+      'Мониторинг': 'uptime',
       'Мосты': 'bridges',
       'Провайдеры': 'providers',
       'Пользователи и подписки': 'subscribers',

@@ -25,6 +25,7 @@ import { defaultPluginSection, type PluginSectionId } from './plugins/menu';
 
 const SecurityView = React.lazy(() => import('./components/SecurityView').then((m) => ({ default: m.SecurityView })));
 const ProvidersView = React.lazy(() => import('./components/ProvidersView').then((m) => ({ default: m.ProvidersView })));
+const UptimeView = React.lazy(() => import('./components/UptimeView').then((m) => ({ default: m.UptimeView })));
 const EventsView = React.lazy(() => import('./components/EventsView').then((m) => ({ default: m.EventsView })));
 const PluginsView = React.lazy(() => import('./components/PluginsView').then((m) => ({ default: m.PluginsView })));
 const PluginWorkspaceView = React.lazy(() => import('./components/PluginWorkspaceView').then((m) => ({ default: m.PluginWorkspaceView })));
@@ -389,6 +390,8 @@ export const App: React.FC = () => {
           )
         ) : activeTab === 'events' ? (
           <EventsView />
+        ) : activeTab === 'uptime' ? (
+          <UptimeView servers={servers} readOnly={isGuest} />
         ) : activeTab === 'security' ? (
           /* Security: HTTPS & Fail2ban Tab */
           <SecurityView

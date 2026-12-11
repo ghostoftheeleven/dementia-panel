@@ -35,11 +35,35 @@ export const pluginsApi = {
     return request(`${API_BASE}/servers/${serverId}/plugins`, {}, 'Ошибка загрузки плагинов сервера');
   },
 
-  installServerPlugin(serverId: number, pluginId: string): Promise<ServerPluginInstanceInfo> {
+  installServerPlugin(serverId: number, pluginId: string, inputs?: Record<string, string | number | boolean>): Promise<ServerPluginInstanceInfo> {
     return request(
       `${API_BASE}/servers/${serverId}/plugins/${encodeURIComponent(pluginId)}`,
-      { method: 'POST' },
+      { method: 'POST', ...(inputs ? json({ inputs }) : {}) },
       'Не удалось установить плагин на сервер',
+    );
+  },
+
+  restartServerPlugin(serverId: number, pluginId: string): Promise<ServerPluginInstanceInfo> {
+    return request(
+      `${API_BASE}/servers/${serverId}/plugins/${encodeURIComponent(pluginId)}/restart`,
+      { method: 'POST' },
+      'Не удалось перезапустить плагин',
+    );
+  },
+
+  updateServerPlugin(serverId: number, pluginId: string): Promise<ServerPluginInstanceInfo> {
+    return request(
+      `${API_BASE}/servers/${serverId}/plugins/${encodeURIComponent(pluginId)}/update`,
+      { method: 'POST' },
+      'Не удалось обновить образ плагина',
+    );
+  },
+
+  getServerPluginLogs(serverId: number, pluginId: string, tail = 100): Promise<{ logs: string }> {
+    return request(
+      `${API_BASE}/servers/${serverId}/plugins/${encodeURIComponent(pluginId)}/logs?tail=${encodeURIComponent(String(tail))}`,
+      {},
+      'Не удалось получить логи плагина',
     );
   },
 

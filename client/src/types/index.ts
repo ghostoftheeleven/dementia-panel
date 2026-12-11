@@ -79,6 +79,24 @@ export interface PluginChangelogEntry {
   changes: string[];
 }
 
+export interface CatalogPluginMenuItem {
+  id: string;
+  label: string;
+  icon?: string;
+  guestAllowed?: boolean;
+}
+
+export interface DockerInputSpec {
+  key: string;
+  label: string;
+  type: 'text' | 'number' | 'password' | 'boolean';
+  default?: string;
+  placeholder?: string;
+  required?: boolean;
+  min?: number;
+  max?: number;
+}
+
 export interface CatalogPluginItem {
   id: string;
   name: string;
@@ -93,6 +111,10 @@ export interface CatalogPluginItem {
     image: string;
     ports?: { host: number; container: number; protocol?: 'tcp' | 'udp' }[];
     network_mode?: 'bridge' | 'host';
+    inputs?: DockerInputSpec[];
+    memory_limit?: string;
+    cpus?: string;
+    cap_drop?: string[];
   };
   changelog: PluginChangelogEntry[];
   repo_id: string;
@@ -103,6 +125,7 @@ export interface CatalogPluginItem {
   installed_version: string | null;
   update_available: boolean;
   has_client_bundle?: boolean;
+  menu?: CatalogPluginMenuItem[];
 }
 
 export interface PluginRepoInfo {
@@ -785,4 +808,61 @@ export interface CdnInput {
   origin_ip?: string;
   token?: string;
   email?: string;
+}
+
+export type UptimeMonitorType = 'http' | 'tcp' | 'dns';
+export type UptimeStatus = 'pending' | 'up' | 'down';
+
+export interface UptimeCheckPoint {
+  status: 'up' | 'down';
+  latency_ms: number | null;
+  checked_at: string;
+}
+
+export interface UptimeMonitor {
+  id: number;
+  name: string;
+  type: UptimeMonitorType;
+  target: string;
+  port: number | null;
+  interval_sec: number;
+  timeout_ms: number;
+  expected_status: number;
+  keyword: string | null;
+  check_ssl: number;
+  server_id: number | null;
+  notify_telegram: number;
+  enabled: number;
+  status: UptimeStatus;
+  last_checked_at: string | null;
+  last_latency_ms: number | null;
+  last_error: string | null;
+  ssl_expires_at: string | null;
+  ssl_days_remaining: number | null;
+  fail_count: number;
+  uptime_24h: number | null;
+  uptime_7d: number | null;
+  uptime_30d: number | null;
+  avg_latency_24h: number | null;
+  recent_checks: UptimeCheckPoint[];
+}
+
+export interface UptimeSettings {
+  status_page_enabled: boolean;
+  status_page_title: string;
+}
+
+export interface UptimeMonitorInput {
+  name: string;
+  type: UptimeMonitorType;
+  target: string;
+  port?: number | null;
+  interval_sec?: number;
+  timeout_ms?: number;
+  expected_status?: number;
+  keyword?: string | null;
+  check_ssl?: boolean;
+  server_id?: number | null;
+  notify_telegram?: boolean;
+  enabled?: boolean;
 }

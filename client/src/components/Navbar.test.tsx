@@ -65,7 +65,7 @@ describe('Navbar: разделение ядра панели и меню пла�
     const drawer = screen.getByRole('dialog', { name: 'Меню разделов' });
     const nav = within(drawer).getByRole('navigation', { name: 'Разделы панели (меню)' });
     expect(within(nav).getAllByRole('button').map((b) => b.textContent)).toEqual([
-      'Серверы', 'Провайдеры', 'Каталог плагинов', 'События', 'Безопасность', 'Документация',
+      'Серверы', 'Мониторинг', 'Провайдеры', 'Каталог плагинов', 'События', 'Безопасность', 'Документация',
     ]);
     expect(within(nav).getByRole('button', { name: 'Серверы' })).toHaveAttribute('aria-current', 'page');
     // Функции AmneziaWG не лежат в навигации ядра

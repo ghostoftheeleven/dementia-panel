@@ -31,7 +31,8 @@ https://raw.githubusercontent.com/ghostoftheeleven/dementia-plugins/main/catalog
 - `stalwart-mail` (`runtime`) — почтовый сервер Stalwart + опциональная веб-почта SnappyMail;
 - `midnight-protocol` (`runtime`, v2+) — комплект инструментов анализа угроз в изолированном read-only контейнере с опциональным HTTPS через Caddy;
 - `privatebin` (`docker-service`) — шифрованный обмен текстом и паролями;
-- `librespeed` (`docker-service`) — тест скорости канала до ноды.
+- `librespeed` (`docker-service`) — тест скорости канала до ноды;
+- `caddy-manager` (`runtime`) — единый Reverse Proxy (Caddy) с автовыпуском HTTPS (TLS-ALPN-01 / Cloudflare DNS-01) и автоподсказкой сервисов на ноде.
 
 ## Бесшовный перевод существующих установок
 
@@ -256,7 +257,11 @@ export function register(ctx) {
 - `helpers` — общие построители конфигураций VPN (`paramsFromRow`, `buildClashDirectRules`, `buildSingboxOutbound`, `buildMihomoProxy`);
 - `registerSubscriptionFormatter(format, handler)` — генератор дополнительного формата подписки;
 - `registerProtocolProvider(protocol, provider)` — Protocol Provider SDK v3: регистрация реализации VPN-протокола;
-- `scheduleInterval(fn, ms)` — периодическая задача плагина с автоматической остановкой при выгрузке.
+- `scheduleInterval(fn, ms)` — периодическая задача плагина с автоматической остановкой при выгрузке;
+- `tls` (SDK v4) — общий сервис ACME v2 DNS-01 через Cloudflare (`validateCloudflareToken`, `getPanelCloudflareToken`, `issueDns01Cert`, `checkCertExpiry`, `deployCertToNode`);
+- `telegram.notify(text)` (SDK v4) — отправка уведомлений в Telegram-бот панели;
+- `registerBackupHook(handler)` (SDK v4) — хук, вызываемый перед созданием резервной копии панели;
+- `registerMenu(items)` (SDK v4) — декларативные подвкладки меню плагина в сайдбаре.
 
 ### Хуки интеграции с нодами
 

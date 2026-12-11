@@ -5,6 +5,7 @@ import { PanelArchiveService } from './panel-archive.service.js';
 import { BackupStorage, GoogleDriveStorage, YandexDiskStorage } from './backup-storage.js';
 import { MigrationService } from './migration.service.js';
 import { EventService } from './event.service.js';
+import { PluginRuntime } from './plugin-runtime.service.js';
 
 export type BackupProvider = 'yandex' | 'google';
 export interface BackupSettings {
@@ -55,6 +56,7 @@ export class BackupService {
     if (MigrationService.isBackgroundPaused()) return { success: false, error: 'Копирование недоступно во время переноса панели' };
     this.running = true;
     try {
+      await PluginRuntime.runBackupHooks();
       const archive = PanelArchiveService.create(Buffer.from(this.recoveryKey(), 'base64'));
       const name = `dementia-${new Date().toISOString().replace(/[:.]/g, '-')}.dpm`;
       const storage = this.getStorage();
