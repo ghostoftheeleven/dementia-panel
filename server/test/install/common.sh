@@ -32,7 +32,7 @@ case "$1" in
       # setsid: служба не должна зависеть от терминала, из которого её запустили (в проверках интерактивного режима это pty)
       (cd "$WD" && set -a && . "$ENVF" && set +a && umask 077 && setsid nohup $EXEC >> /var/log/dementia.log 2>&1 < /dev/null &)
     fi ;;
-  is-active) pgrep -f "dist/index.js" >/dev/null ;;
+  is-active) pgrep -f "dist/index.js" >/dev/null; exit $? ;;
 esac
 exit 0
 SHIM

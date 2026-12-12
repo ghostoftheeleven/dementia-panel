@@ -1,7 +1,7 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { db, initDatabase, setSetting } from '../src/db/index.js';
 import { AwgService } from '../src/services/awg.service.js';
-import { parseNodeInfo, parseScanOutput, ProvisionService } from '../src/services/provision.service.js';
+import { parseNodeInfo, parseScanOutput, ProvisionService, runExclusive } from '../src/services/provision.service.js';
 import { HostKeyMismatchError } from '../src/services/ssh.service.js';
 import { getServer, insertClient, insertServer, insertSubscriber } from './helpers/db.js';
 import { registerTestAwgRuntime, TEST_AWG_DEPLOY_SCRIPT, unregisterTestAwgRuntime } from './helpers/awg-runtime.js';
@@ -443,7 +443,7 @@ describe('опрос ноды (fetchServerStats)', () => {
     db.prepare("UPDATE servers SET protocol = 'vless', container_name = 'dementia-xray', conf_path = '/opt/dementia-xray/config.json' WHERE id = ?").run(serverId);
     const ssh = stubSsh((call) => healthyMetrics(call.command) ? { stdout: metricsStdout } : {});
     let release!: () => void;
-    const hold = ProvisionService.runExclusive(serverId, () => new Promise<void>((resolve) => { release = resolve; }));
+    const hold = runExclusive(serverId, () => new Promise<void>((resolve) => { release = resolve; }));
     try {
       await ProvisionService.fetchServerStats(serverId);
 

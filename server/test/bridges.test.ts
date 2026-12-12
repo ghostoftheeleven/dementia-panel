@@ -660,7 +660,9 @@ describe('API мостов', () => {
     // Скрипт передаётся через stdin, правила — в base64 внутри него
     const install = ssh.calls.find((c) => c.command.includes('deploy-bridge'))!;
     const rulesB64 = /RULES_B64='([A-Za-z0-9+/=]+)'/.exec(install.input!)![1];
-    expect(decode(rulesB64)).toContain("forward udp 51820 '203.0.113.10' 51820");
+    const decodedRules = decode(rulesB64);
+    expect(decodedRules).toContain("TARGET_IP_0=$(resolve '203.0.113.10')");
+    expect(decodedRules).toContain('forward udp 51820 "$TARGET_IP_0" 51820');
     // Режим по умолчанию — «основной» (main): мост первым, прямой адрес запасным
     expect(res.body.bridge.links).toEqual([expect.objectContaining({ server_id: nodeA, listen_port: 51820, mode: 'main', active: false, check_ok: null })]);
 
@@ -688,7 +690,8 @@ describe('API мостов', () => {
     expect(portB).toBeGreaterThanOrEqual(20000);
     // правила применены на мосту (stdin команды записи rules.sh)
     const apply = ssh.calls.find((c) => c.command.includes('rules.sh.new'))!;
-    expect(apply.input).toContain(`forward udp ${portB} '203.0.113.11' 51820`);
+    expect(apply.input).toContain("TARGET_IP_0=$(resolve '203.0.113.11')");
+    expect(apply.input).toContain(`forward udp ${portB} "$TARGET_IP_0" 51820`);
 
     const again = await api(`/api/bridges/${bridgeId}/links`, 'PUT', { links: [{ server_id: nodeA, mode: 'off' }, { server_id: nodeB, mode: 'always' }] });
     expect(again.body.bridge.links.find((l: any) => l.server_id === nodeB).listen_port).toBe(portB);
@@ -729,7 +732,8 @@ describe('API мостов', () => {
     db.prepare('UPDATE servers SET awg_port = 51999 WHERE id = ?').run(nodeB);
     await BridgeService.checkAll();
     const apply = ssh.calls.find((c) => c.command.includes('rules.sh.new'))!;
-    expect(apply.input).toMatch(/forward udp \d+ '203\.0\.113\.11' 51999/);
+    expect(apply.input).toContain("TARGET_IP_0=$(resolve '203.0.113.11')");
+    expect(apply.input).toMatch(/forward udp \d+ "\$TARGET_IP_0" 51999/);
     vi.restoreAllMocks();
 
     // Ничего не изменилось — повторного применения нет

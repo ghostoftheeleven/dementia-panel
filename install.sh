@@ -355,9 +355,11 @@ if [ -d "$CODE_DIR/.git" ]; then
 fi
 
 RESTORE_SERVICE="$SERVICE"
-if [ "$RENAME_LEGACY" = true ] && ! systemctl list-unit-files --no-legend "$SERVICE" 2>/dev/null | grep -Fq "$SERVICE"; then
-  if systemctl list-unit-files --no-legend "$LEGACY_SERVICE" 2>/dev/null | grep -Fq "$LEGACY_SERVICE"; then
-    RESTORE_SERVICE="$LEGACY_SERVICE"
+if [ "$RENAME_LEGACY" = true ]; then
+  if ! systemctl list-unit-files --no-legend "$SERVICE" 2>/dev/null | grep -Fq "$SERVICE" && [ ! -f "/etc/systemd/system/$SERVICE" ]; then
+    if systemctl list-unit-files --no-legend "$LEGACY_SERVICE" 2>/dev/null | grep -Fq "$LEGACY_SERVICE" || [ -f "/etc/systemd/system/$LEGACY_SERVICE" ]; then
+      RESTORE_SERVICE="$LEGACY_SERVICE"
+    fi
   fi
 fi
 

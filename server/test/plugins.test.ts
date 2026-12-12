@@ -69,7 +69,7 @@ describe('Система плагинов и сторонние репозито
     });
     expect(initial.body.catalog.find((p: { id: string }) => p.id === 'vless-reality')).toMatchObject({
       kind: 'runtime',
-      version: '2.2.0',
+      version: '2.2.1',
       provides: ['vpn', 'subscribers', 'subscription', 'bridges', 'partners'],
     });
 
@@ -96,8 +96,9 @@ describe('Система плагинов и сторонние репозито
       expect(plugin.runtime?.server_sha256).toMatch(/^[0-9a-f]{64}$/);
       expect(plugin.runtime?.client_sha256).toMatch(/^[0-9a-f]{64}$/);
     }
-    expect(validated.plugins.find((p) => p.id === 'midnight-protocol')).toMatchObject({ kind: 'runtime', version: '2.3.0' });
-    expect(validated.plugins.find((p) => p.id === 'caddy-manager')).toMatchObject({ kind: 'runtime', version: '1.0.0' });
+    expect(validated.plugins.find((p) => p.id === 'midnight-protocol')).toMatchObject({ kind: 'runtime', version: '2.3.1' });
+    expect(validated.plugins.find((p) => p.id === 'caddy-manager')).toMatchObject({ kind: 'runtime', version: '1.0.1' });
+    expect(validated.plugins.find((p) => p.id === 'sirena')).toMatchObject({ kind: 'runtime', version: '1.1.3' });
   });
 
   it('операции install/uninstall одного плагина сериализуются per-plugin mutex', async () => {
@@ -1387,7 +1388,6 @@ describe('docker-service SDK v4: inputs, лимиты и lifecycle', () => {
       expect((await admin.api('/api/plugins/community.vol', 'DELETE')).status).toBe(200);
       expect((await admin.api(`/api/plugins/repos/${added.body.id}`, 'DELETE')).status).toBe(200);
     } finally {
-      ssh.restore();
       await new Promise<void>((resolve) => srv.close(() => resolve()));
     }
   });

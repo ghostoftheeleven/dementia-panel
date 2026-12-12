@@ -2,7 +2,7 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { UptimeView } from './UptimeView';
 import { api } from '../api';
-import type { UptimeData, UptimeMonitor } from '../types';
+import type { UptimeMonitor, UptimeSettings } from '../types';
 
 vi.mock('../api', () => ({
   api: {
@@ -34,16 +34,17 @@ const sampleMonitor = (patch: Partial<UptimeMonitor> = {}): UptimeMonitor => ({
   last_latency_ms: 42,
   last_error: null,
   ssl_expires_at: null,
+  ssl_days_remaining: null,
   fail_count: 0,
-  created_at: '2026-12-12T09:00:00.000Z',
   uptime_24h: 100,
   uptime_7d: 100,
   uptime_30d: 100,
+  avg_latency_24h: 42,
   recent_checks: [],
   ...patch,
 });
 
-const sampleData = (monitors: UptimeMonitor[] = [sampleMonitor()]): UptimeData => ({
+const sampleData = (monitors: UptimeMonitor[] = [sampleMonitor()]): { monitors: UptimeMonitor[]; settings: UptimeSettings } => ({
   monitors,
   settings: {
     status_page_enabled: false,

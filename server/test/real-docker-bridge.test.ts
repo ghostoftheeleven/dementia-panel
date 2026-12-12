@@ -138,7 +138,9 @@ describe.skipIf(!available)('Заглушка и мост на реальных 
       "echo \"RULES $(iptables -t nat -S DEMENTIA-BRIDGE | grep -c '^-A DEMENTIA-BRIDGE ')\"; echo \"FIRST $(iptables -S FORWARD | sed -n 2p)\"; echo \"PRE $(iptables -t nat -S PREROUTING | grep -c 'DEMENTIA-BRIDGE$')\""
     );
     expect(m.parseHealth(health.stdout)).toEqual({ rules: 2, forwardFirst: true, prerouting: true });
-    expect((await run(BRIDGE_SSH, 'cat /etc/dementia-bridge/rules.sh')).stdout).toContain(`forward udp 51820 '${nodeIp}' 51820`);
+    const bridgeRules = (await run(BRIDGE_SSH, 'cat /etc/dementia-bridge/rules.sh')).stdout;
+    expect(bridgeRules).toContain(`TARGET_IP_0=$(resolve '${nodeIp}')`);
+    expect(bridgeRules).toContain('forward udp 51820 "$TARGET_IP_0" 51820');
   }, 300000);
 
   it('повторное применение не дублирует переходы; снятие привязки убирает правила', async () => {

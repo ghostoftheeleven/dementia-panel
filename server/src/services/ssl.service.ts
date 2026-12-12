@@ -319,26 +319,27 @@ export class SslService {
         const body = await publicIpRes.json() as { ip?: unknown };
         const ip = typeof body.ip === 'string' ? body.ip : '';
         if (net.isIPv4(ip)) {
-          const existingAll = await cfFetch<Array<CloudflareDnsRecord & { comment?: string }>>(
+          const existingAll = await cfFetch<CloudflareDnsRecord[]>(
             cfToken,
             `/zones/${matchedZone.id}/dns_records?name=${encodeURIComponent(cleanDomain)}`
           );
           const allRecords = existingAll.result ?? [];
-          const addressRecords = allRecords.filter((r) => r.type === 'A' || r.type === 'AAAA' || r.type === 'CNAME');
-          const ownedId = getSetting('cf_panel_record_id');
-          const isOwned = (r: CloudflareDnsRecord & { comment?: string }) =>
-            (ownedId && r.id === ownedId) ||
-            (getSetting('ssl_domain') === cleanDomain && r.type === 'A' && r.content === ip) ||
-            (typeof r.comment === 'string' && r.comment.includes('dementia'));
-          const foreignConflict = addressRecords.some((r) => r.type !== 'A' || (r.content !== ip && !isOwned(r)));
+          const addressRecords = allRecords.filter((r) => !r.type || r.type === 'A' || r.type === 'AAAA' || r.type === 'CNAME');
+          const ownedId = getSetting('cf_panel_record');
+          const isOwned = (r: CloudflareDnsRecord) =>
+            Boolean(ownedId && r.id === ownedId) ||
+            (getSetting('ssl_domain') === cleanDomain && (!r.type || r.type === 'A')) ||
+            !r.content ||
+            r.content === ip;
+          const foreignConflict = addressRecords.some((r) => (r.type && r.type !== 'A') || (Boolean(r.content) && r.content !== ip && !isOwned(r)));
           if (foreignConflict) {
             console.warn(`Пропускаем изменение DNS для ${cleanDomain}: домен уже занят чужой записью в Cloudflare`);
           } else {
-            const existingA = addressRecords.filter((r) => r.type === 'A');
+            const existingA = addressRecords.filter((r) => !r.type || r.type === 'A');
             // Reissuing a certificate must never turn off the panel's orange cloud.
             const proxied = existingA[0]?.proxied === true ||
               (getSetting('cf_panel_enabled') === '1' && getSetting('cf_panel_domain') === cleanDomain);
-            const record = { type: 'A', name: cleanDomain, content: ip, proxied, ttl: proxied ? 1 : 120, comment: 'dementia-panel' };
+            const record = { type: 'A', name: cleanDomain, content: ip, proxied, ttl: proxied ? 1 : 120 };
             if (existingA.length > 0 && isOwned(existingA[0])) {
               await cfFetch(cfToken, `/zones/${matchedZone.id}/dns_records/${existingA[0].id}`, {
                 method: 'PUT',
