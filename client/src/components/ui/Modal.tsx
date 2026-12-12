@@ -7,6 +7,7 @@ import { createPortal } from 'react-dom';
  * Esc и Tab обрабатывает только верхнее.
  */
 const stack: symbol[] = [];
+let savedBodyOverflow: string | null = null;
 
 const FOCUSABLE =
   'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
@@ -41,11 +42,13 @@ export const ModalShell: React.FC<ModalShellProps> = ({ label, onClose, elevated
 
   useEffect(() => {
     const id = Symbol('modal');
+    if (stack.length === 0) {
+      savedBodyOverflow = document.body.style.overflow;
+      document.body.style.overflow = 'hidden';
+    }
     stack.push(id);
     const previous = document.activeElement as HTMLElement | null;
     const root = ref.current;
-    const overflow = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
 
     // Фокус — на первое поле/кнопку окна; если там нет ничего, на сам диалог
     if (root && !root.contains(document.activeElement)) {
@@ -90,7 +93,10 @@ export const ModalShell: React.FC<ModalShellProps> = ({ label, onClose, elevated
       document.removeEventListener('keydown', onKey, true);
       const index = stack.indexOf(id);
       if (index >= 0) stack.splice(index, 1);
-      if (stack.length === 0) document.body.style.overflow = overflow;
+      if (stack.length === 0) {
+        document.body.style.overflow = savedBodyOverflow ?? '';
+        savedBodyOverflow = null;
+      }
       previous?.focus?.();
     };
   }, []);

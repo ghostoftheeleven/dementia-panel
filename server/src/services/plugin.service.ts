@@ -18,12 +18,26 @@ import {
   type PluginRuntimeSpec,
 } from '../plugins/official-catalog.js';
 import { HttpError, readBodyLimited } from '../utils/http.js';
+import { assertSafeOutboundUrl } from '../utils/outbound-fetch.js';
 import { shellQuote } from '../utils/net.js';
 import { SshService } from './ssh.service.js';
 import { ProvisionService, runExclusive } from './provision.service.js';
 import { EventService } from './event.service.js';
 import { PluginRuntime, getUsedPortsForServer, type PluginMenuItem } from './plugin-runtime.service.js';
 import { decryptSecret, encryptSecret } from './secrets.service.js';
+import { PANEL_VERSION, parseVersion } from './version.service.js';
+
+export const CURRENT_PLUGIN_SDK_VERSION = 4;
+
+function isPanelVersionBelow(minVersion: string): boolean {
+  const cur = parseVersion(PANEL_VERSION);
+  const req = parseVersion(minVersion);
+  if (!cur || !req) return false;
+  for (let i = 0; i < 3; i++) {
+    if (cur[i] !== req[i]) return cur[i] < req[i];
+  }
+  return false;
+}
 
 export interface PluginRepoRow {
   id: string;
@@ -169,7 +183,7 @@ function validateDockerInputs(raw: unknown): DockerInputSpec[] | undefined {
   });
 }
 
-function validateDockerSpec(raw: unknown): DockerServiceSpec {
+function validateDockerSpec(raw: unknown, allowHostNetwork = false): DockerServiceSpec {
   if (!raw || typeof raw !== 'object') throw new HttpError(400, 'Для docker-service плагина обязателен блок docker');
   const d = raw as Record<string, unknown>;
   if (typeof d.image !== 'string' || !DOCKER_IMAGE_RE.test(d.image.trim())) {
@@ -220,6 +234,9 @@ function validateDockerSpec(raw: unknown): DockerServiceSpec {
   const network_mode = d.network_mode === undefined ? 'bridge' : d.network_mode;
   if (network_mode !== 'bridge' && network_mode !== 'host') {
     throw new HttpError(400, 'docker.network_mode должен быть bridge или host');
+  }
+  if (network_mode === 'host' && !allowHostNetwork) {
+    throw new HttpError(400, 'Режим docker.network_mode: "host" запрещён для сторонних репозиториев');
   }
 
   const command = Array.isArray(d.command)
@@ -335,7 +352,22 @@ export function validateManifest(raw: unknown, allowBuiltin = false): PluginMani
       })
     : [];
 
-  const docker = m.kind === 'docker-service' ? validateDockerSpec(m.docker) : undefined;
+  const docker = m.kind === 'docker-service' ? validateDockerSpec(m.docker, allowBuiltin) : undefined;
+  let sdk_version: number | undefined;
+  if (m.sdk_version !== undefined) {
+    const num = Number(m.sdk_version);
+    if (!Number.isInteger(num) || num < 1 || num > 100) {
+      throw new HttpError(400, `Некорректное поле sdk_version у плагина ${m.id}`);
+    }
+    sdk_version = num;
+  }
+  let min_panel_version: string | undefined;
+  if (m.min_panel_version !== undefined) {
+    if (typeof m.min_panel_version !== 'string' || !VERSION_RE.test(m.min_panel_version)) {
+      throw new HttpError(400, `Некорректное поле min_panel_version у плагина ${m.id}`);
+    }
+    min_panel_version = m.min_panel_version;
+  }
   let runtime: PluginRuntimeSpec | undefined;
   if (m.runtime !== undefined) {
     if (!allowBuiltin) {
@@ -373,6 +405,8 @@ export function validateManifest(raw: unknown, allowBuiltin = false): PluginMani
     provides,
     docker,
     runtime,
+    sdk_version,
+    min_panel_version,
     changelog,
   };
 }
@@ -589,7 +623,21 @@ const BUNDLED_PLUGIN_SCRIPTS: Record<string, { scriptFile: string; hostDir: stri
 };
 
 function containerNameFor(pluginId: string): string {
-  return `dementia-plg-${pluginId.replace(/[^a-z0-9-]/g, '-')}`;
+  if (/^[a-z0-9-]+$/.test(pluginId)) return `dementia-plg-${pluginId}`;
+  const sanitized = pluginId.replace(/[^a-z0-9-]/g, '-');
+  const hash8 = crypto.createHash('sha256').update(pluginId).digest('hex').slice(0, 8);
+  return `dementia-plg-${sanitized}-${hash8}`;
+}
+
+function resolveDockerVolumeArg(vol: string, pluginId: string, isOfficial: boolean): string {
+  if (isOfficial) return vol;
+  const idx = vol.indexOf(':');
+  if (idx <= 0) return vol;
+  const name = vol.slice(0, idx);
+  const rest = vol.slice(idx);
+  const prefix = `${containerNameFor(pluginId)}-`;
+  if (name.startsWith(prefix)) return vol;
+  return `${prefix}${name}${rest}`;
 }
 
 const MAX_SCRIPT_BYTES = 512 * 1024;
@@ -638,6 +686,9 @@ function assertPluginPortsFree(
 export class PluginService {
   /** Загружает и валидирует JSON-каталог по URL (builtin разрешён только для официального репозитория) */
   static async fetchRemoteCatalog(url: string, allowBuiltin = false): Promise<PluginCatalogDocument> {
+    const parsedUrl = new URL(url);
+    const allowLoopback = isLoopbackHost(parsedUrl.hostname) || process.env.VITEST === 'true' || process.env.NODE_ENV === 'test';
+    await assertSafeOutboundUrl(url, { allowHttp: allowLoopback, allowLoopback, allowPrivate: false });
     let response: Response;
     try {
       response = await fetch(url, {
@@ -856,8 +907,23 @@ export class PluginService {
         provides: item.provides,
         docker: item.docker,
         runtime: item.runtime,
+        sdk_version: item.sdk_version,
+        min_panel_version: item.min_panel_version,
         changelog: item.changelog,
       };
+
+      if (manifest.sdk_version && manifest.sdk_version > CURRENT_PLUGIN_SDK_VERSION) {
+        throw new HttpError(
+          409,
+          `Плагин «${item.name}» требует Plugin SDK v${manifest.sdk_version} (текущая панель поддерживает SDK v${CURRENT_PLUGIN_SDK_VERSION}). Обновите панель.`,
+        );
+      }
+      if (manifest.min_panel_version && isPanelVersionBelow(manifest.min_panel_version)) {
+        throw new HttpError(
+          409,
+          `Плагин «${item.name}» требует Dementia Panel версии не ниже v${manifest.min_panel_version} (установлена ${PANEL_VERSION}). Обновите панель.`,
+        );
+      }
 
       if (manifest.kind === 'runtime' && !manifest.runtime) {
         throw new HttpError(400, 'Каталог не содержит runtime-бандлы плагина. Обновите официальный репозиторий плагинов.');
@@ -1015,7 +1081,7 @@ export class PluginService {
   }
 
   static async installOnServer(serverId: number, pluginId: string, rawInputs?: unknown): Promise<ServerPluginInstanceInfo> {
-    return this.installOnServerInternal(serverId, pluginId, rawInputs, false);
+    return runPluginExclusive(pluginId, () => this.installOnServerInternal(serverId, pluginId, rawInputs, false));
   }
 
   private static async installOnServerInternal(serverId: number, pluginId: string, rawInputs: unknown, pullFirst: boolean): Promise<ServerPluginInstanceInfo> {
@@ -1030,6 +1096,7 @@ export class PluginService {
     }
 
     const spec = this.installedManifest(plugin.id)?.docker ?? plugin.docker;
+    const isOfficialPlugin = plugin.repo_id === OFFICIAL_REPO_ID;
     const container = containerNameFor(plugin.id);
     const primaryPort = String(spec.ports?.[0]?.host ?? '');
     const existingRow = db
@@ -1039,7 +1106,6 @@ export class PluginService {
     const inputs = normalizeDockerInputValues(spec.inputs, rawInputs, previousConfig?.inputs);
     const env = resolveEnv(spec.env, server.host, primaryPort, previousConfig?.env, inputs);
     const instanceConfig: StoredInstanceConfig = { env, inputs };
-    assertPluginPortsFree(server, spec, plugin.id);
     const bundled = BUNDLED_PLUGIN_SCRIPTS[plugin.id];
     const hasScript = Boolean(spec.script_url || bundled);
     const hostDir = bundled?.hostDir ?? pluginHostDir(plugin.id);
@@ -1073,7 +1139,7 @@ export class PluginService {
       runArgs.push(`-v ${shellQuote(`${hostDir}/app.py:${containerPath}:ro`)}`);
     }
     for (const vol of spec.volumes ?? []) {
-      runArgs.push(`-v ${shellQuote(vol)}`);
+      runArgs.push(`-v ${shellQuote(resolveDockerVolumeArg(vol, plugin.id, isOfficialPlugin))}`);
     }
     runArgs.push(shellQuote(spec.image));
     for (const arg of spec.command ?? []) {
@@ -1085,6 +1151,21 @@ export class PluginService {
     const readBundledScript = () => fs.readFileSync(path.resolve(__dirname, '../scripts', bundled!.scriptFile), 'utf8');
     let scriptContent: string | null = null;
     if (spec.script_url && spec.script_sha256) {
+      const repoRow = db.prepare('SELECT url FROM plugin_repos WHERE id = ?').get(plugin.repo_id) as { url: string | null } | undefined;
+      let repoIsLoopback = false;
+      if (repoRow?.url) {
+        try {
+          repoIsLoopback = isLoopbackHost(new URL(repoRow.url).hostname);
+        } catch {
+          repoIsLoopback = false;
+        }
+      }
+      const allowScriptLoopback = repoIsLoopback || (process.env.VITEST === 'true' && isOfficialPlugin);
+      await assertSafeOutboundUrl(spec.script_url, {
+        allowHttp: allowScriptLoopback,
+        allowLoopback: allowScriptLoopback,
+        allowPrivate: false,
+      });
       let buf: Buffer | null = null;
       let networkError: string | null = null;
       try {
@@ -1118,6 +1199,7 @@ export class PluginService {
     const sudo = SshService.sudo(credentials);
 
     await runExclusive(serverId, async () => {
+      assertPluginPortsFree(server, spec, plugin.id);
       if (pullFirst) {
         const pull = await SshService.executeCommand(credentials, `${sudo}docker pull ${shellQuote(spec.image)}`, { timeoutMs: 300_000 });
         if (pull.code !== 0) {
@@ -1187,28 +1269,32 @@ export class PluginService {
   }
 
   static async restartOnServer(serverId: number, pluginId: string): Promise<ServerPluginInstanceInfo> {
-    const { server, plugin, row } = this.dockerInstanceContext(serverId, pluginId);
-    const credentials = ProvisionService.getCredentials(server);
-    const sudo = SshService.sudo(credentials);
+    return runPluginExclusive(pluginId, async () => {
+      const { server, plugin, row } = this.dockerInstanceContext(serverId, pluginId);
+      const credentials = ProvisionService.getCredentials(server);
+      const sudo = SshService.sudo(credentials);
 
-    await runExclusive(serverId, async () => {
-      const res = await SshService.executeCommand(credentials, `${sudo}docker restart ${shellQuote(row.container_name)}`, { timeoutMs: 60_000 });
-      if (res.code !== 0) {
-        const errText = res.stderr.trim() || `код ${res.code}`;
-        db.prepare("UPDATE server_plugin_instances SET status = 'error', last_error = ?, updated_at = datetime('now') WHERE server_id = ? AND plugin_id = ?").run(errText, serverId, pluginId);
-        throw new HttpError(502, `Не удалось перезапустить «${plugin.name}»: ${errText}`);
-      }
-      db.prepare("UPDATE server_plugin_instances SET status = 'running', last_error = NULL, updated_at = datetime('now') WHERE server_id = ? AND plugin_id = ?").run(serverId, pluginId);
+      await runExclusive(serverId, async () => {
+        const res = await SshService.executeCommand(credentials, `${sudo}docker restart ${shellQuote(row.container_name)}`, { timeoutMs: 60_000 });
+        if (res.code !== 0) {
+          const errText = res.stderr.trim() || `код ${res.code}`;
+          db.prepare("UPDATE server_plugin_instances SET status = 'error', last_error = ?, updated_at = datetime('now') WHERE server_id = ? AND plugin_id = ?").run(errText, serverId, pluginId);
+          throw new HttpError(502, `Не удалось перезапустить «${plugin.name}»: ${errText}`);
+        }
+        db.prepare("UPDATE server_plugin_instances SET status = 'running', last_error = NULL, updated_at = datetime('now') WHERE server_id = ? AND plugin_id = ?").run(serverId, pluginId);
+      });
+
+      EventService.log('info', 'server.plugin.restarted', `На ноде «${server.name}» перезапущен плагин «${plugin.name}»`, { kind: 'server', id: serverId });
+      return this.listServerPlugins(serverId).find((p) => p.plugin_id === plugin.id)!;
     });
-
-    EventService.log('info', 'server.plugin.restarted', `На ноде «${server.name}» перезапущен плагин «${plugin.name}»`, { kind: 'server', id: serverId });
-    return this.listServerPlugins(serverId).find((p) => p.plugin_id === plugin.id)!;
   }
 
   /** docker pull + переустановка контейнера с сохранением {{secret:N}} и inputs из config_json */
   static async updateOnServer(serverId: number, pluginId: string): Promise<ServerPluginInstanceInfo> {
-    this.dockerInstanceContext(serverId, pluginId);
-    return this.installOnServerInternal(serverId, pluginId, undefined, true);
+    return runPluginExclusive(pluginId, () => {
+      this.dockerInstanceContext(serverId, pluginId);
+      return this.installOnServerInternal(serverId, pluginId, undefined, true);
+    });
   }
 
   static async logsOnServer(serverId: number, pluginId: string, tail = 100): Promise<{ logs: string }> {
@@ -1257,25 +1343,27 @@ export class PluginService {
   }
 
   static async removeFromServer(serverId: number, pluginId: string): Promise<void> {
-    const server = db.prepare('SELECT * FROM servers WHERE id = ?').get(serverId) as ServerRow | undefined;
-    if (!server) throw new HttpError(404, 'Сервер не найден');
-    if (server.remote_panel_id) throw new HttpError(400, 'Это нода партнёра');
+    return runPluginExclusive(pluginId, async () => {
+      const server = db.prepare('SELECT * FROM servers WHERE id = ?').get(serverId) as ServerRow | undefined;
+      if (!server) throw new HttpError(404, 'Сервер не найден');
+      if (server.remote_panel_id) throw new HttpError(400, 'Это нода партнёра');
 
-    const container = containerNameFor(pluginId);
-    const bundled = BUNDLED_PLUGIN_SCRIPTS[pluginId];
-    const installedSpec = this.installedManifest(pluginId)?.docker;
-    const hostDir = bundled?.hostDir ?? (installedSpec?.script_url ? pluginHostDir(pluginId) : null);
-    const credentials = ProvisionService.getCredentials(server);
-    const sudo = SshService.sudo(credentials);
+      const container = containerNameFor(pluginId);
+      const bundled = BUNDLED_PLUGIN_SCRIPTS[pluginId];
+      const installedSpec = this.installedManifest(pluginId)?.docker;
+      const hostDir = bundled?.hostDir ?? (installedSpec?.script_url ? pluginHostDir(pluginId) : null);
+      const credentials = ProvisionService.getCredentials(server);
+      const sudo = SshService.sudo(credentials);
 
-    await runExclusive(serverId, async () => {
-      const cleanup = hostDir
-        ? `${sudo}docker rm -f ${shellQuote(container)} >/dev/null 2>&1 || true; ${sudo}rm -rf ${shellQuote(hostDir)}`
-        : `${sudo}docker rm -f ${shellQuote(container)} >/dev/null 2>&1 || true`;
-      await SshService.executeCommand(credentials, cleanup, { timeoutMs: 30_000 });
-      db.prepare('DELETE FROM server_plugin_instances WHERE server_id = ? AND plugin_id = ?').run(serverId, pluginId);
+      await runExclusive(serverId, async () => {
+        const cleanup = hostDir
+          ? `${sudo}docker rm -f ${shellQuote(container)} >/dev/null 2>&1 || true; ${sudo}rm -rf ${shellQuote(hostDir)}`
+          : `${sudo}docker rm -f ${shellQuote(container)} >/dev/null 2>&1 || true`;
+        await SshService.executeCommand(credentials, cleanup, { timeoutMs: 30_000 });
+        db.prepare('DELETE FROM server_plugin_instances WHERE server_id = ? AND plugin_id = ?').run(serverId, pluginId);
+      });
+
+      EventService.log('info', 'server.plugin.removed', `С ноды «${server.name}» удалён плагин «${pluginId}»`, { kind: 'server', id: serverId });
     });
-
-    EventService.log('info', 'server.plugin.removed', `С ноды «${server.name}» удалён плагин «${pluginId}»`, { kind: 'server', id: serverId });
   }
 }

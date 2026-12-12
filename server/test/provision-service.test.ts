@@ -438,6 +438,24 @@ describe('опрос ноды (fetchServerStats)', () => {
     expect(sync).not.toHaveBeenCalled();
   });
 
+  it('VLESS statsquery -reset пропускается, пока очередь ноды занята установкой/синхронизацией', async () => {
+    const serverId = insertServer();
+    db.prepare("UPDATE servers SET protocol = 'vless', container_name = 'dementia-xray', conf_path = '/opt/dementia-xray/config.json' WHERE id = ?").run(serverId);
+    const ssh = stubSsh((call) => healthyMetrics(call.command) ? { stdout: metricsStdout } : {});
+    let release!: () => void;
+    const hold = ProvisionService.runExclusive(serverId, () => new Promise<void>((resolve) => { release = resolve; }));
+    try {
+      await ProvisionService.fetchServerStats(serverId);
+
+      // Штатный перезапуск контейнера другой операцией не должен превращаться в ложную ошибку statsquery и fail_count
+      expect(ssh.calls.some((call) => call.command.includes('statsquery'))).toBe(false);
+      expect(getServer(serverId)).toMatchObject({ fail_count: 0, monitor_status: 'online', monitor_fail_count: 0 });
+    } finally {
+      release();
+      await hold;
+    }
+  });
+
   it('чистый сервер без VPN опрашивается по системным метрикам и остаётся uninstalled', async () => {
     const ssh = stubSsh((call) => healthyMetrics(call.command) ? { stdout: metricsStdout } : {});
     const uninstalled = insertServer({ status: 'uninstalled', deployedPort: null });
@@ -572,6 +590,21 @@ describe('подключение установленного AmneziaWG (scanAnd
     const again = await ProvisionService.scanAndAdopt(serverId);
     expect(again.adopted?.importedPeers).toBe(0);
     expect((db.prepare('SELECT COUNT(*) AS c FROM clients WHERE server_id = ?').get(serverId) as any).c).toBe(2);
+  });
+
+  it('не подключает контейнер/порт, уже принадлежащий другой локальной записи панели', async () => {
+    const host = 'adopted-node.example.com';
+    insertServer({ name: 'Уже подключена', host, awgPort: 55555, containerName: 'another-awg', confPath: '/opt/other/awg0.conf' });
+    const serverId = insertServer({ name: 'Дубликат', host, status: 'uninstalled', deployedPort: null });
+    const before = getServer(serverId);
+    const key = AwgService.generateKeyPair().privateKey;
+    stubSsh(() => ({ stdout: buildScan(key, '') }));
+
+    await expect(ProvisionService.scanAndAdopt(serverId)).rejects.toThrow('уже подключён к другой ноде панели');
+
+    // Ошибка возникает до транзакции adoption: вторая запись не становится владельцем того же UDP-порта
+    expect(getServer(serverId)).toMatchObject({ status: before.status, awg_port: before.awg_port, container_name: before.container_name });
+    expect((db.prepare('SELECT COUNT(*) AS c FROM clients WHERE server_id = ?').get(serverId) as any).c).toBe(0);
   });
 
   it('если за время сканирования выдан архив переноса, результат не записывается (#59)', async () => {

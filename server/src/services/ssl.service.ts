@@ -6,6 +6,7 @@ import path from 'node:path';
 import { getSetting, setSetting } from '../db/index.js';
 import { sslDir } from '../config.js';
 import { decryptSecret, encryptSecret } from './secrets.service.js';
+import { readJsonLimited } from '../utils/http.js';
 import * as acme from 'acme-client';
 import { generate as generateSelfSigned } from 'selfsigned';
 
@@ -77,13 +78,35 @@ function errorMessage(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }
 
+const MAX_CF_API_BYTES = 2 * 1024 * 1024;
+
+function writeFileAtomic(filePath: string, data: string | Buffer, mode: number): void {
+  const tmpPath = `${filePath}.tmp.${process.pid}.${Date.now()}`;
+  let fd: number | null = null;
+  try {
+    fd = fs.openSync(tmpPath, 'w', mode);
+    fs.writeFileSync(fd, data);
+    fs.fsyncSync(fd);
+    fs.closeSync(fd);
+    fd = null;
+    fs.chmodSync(tmpPath, mode);
+    fs.renameSync(tmpPath, filePath);
+  } catch (err) {
+    if (fd !== null) {
+      try { fs.closeSync(fd); } catch { /* ignore */ }
+    }
+    fs.rmSync(tmpPath, { force: true });
+    throw err;
+  }
+}
+
 export async function cfFetch<T = unknown>(token: string, url: string, init: RequestInit = {}): Promise<CloudflareResponse<T>> {
   const res = await fetch(`https://api.cloudflare.com/client/v4${url}`, {
     ...init,
     headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json', ...init.headers },
     signal: AbortSignal.timeout(20000),
   });
-  return await res.json() as CloudflareResponse<T>;
+  return await readJsonLimited<CloudflareResponse<T>>(res, MAX_CF_API_BYTES, 'Ответ Cloudflare API');
 }
 
 /**
@@ -159,9 +182,16 @@ export class SslService {
 
   private static saveCertificate(certPem: string, keyPem: string, mode: string, domain: string, extra: Record<string, string | null> = {}) {
     const info = inspectCertificate(certPem, keyPem);
-    fs.writeFileSync(keyPath, keyPem.trim() + '\n', { mode: 0o600 });
-    fs.chmodSync(keyPath, 0o600);
-    fs.writeFileSync(certPath, certPem.trim() + '\n', { mode: 0o644 });
+    const prevKey = fs.existsSync(keyPath) ? fs.readFileSync(keyPath) : null;
+    const prevCert = fs.existsSync(certPath) ? fs.readFileSync(certPath) : null;
+    try {
+      writeFileAtomic(keyPath, keyPem.trim() + '\n', 0o600);
+      writeFileAtomic(certPath, certPem.trim() + '\n', 0o644);
+    } catch (err) {
+      if (prevKey) writeFileAtomic(keyPath, prevKey, 0o600);
+      if (prevCert) writeFileAtomic(certPath, prevCert, 0o644);
+      throw err;
+    }
 
     setSetting('ssl_enabled', '1');
     setSetting('ssl_mode', mode);
@@ -289,21 +319,34 @@ export class SslService {
         const body = await publicIpRes.json() as { ip?: unknown };
         const ip = typeof body.ip === 'string' ? body.ip : '';
         if (net.isIPv4(ip)) {
-          const existing = await cfFetch<CloudflareDnsRecord[]>(
+          const existingAll = await cfFetch<Array<CloudflareDnsRecord & { comment?: string }>>(
             cfToken,
-            `/zones/${matchedZone.id}/dns_records?type=A&name=${encodeURIComponent(cleanDomain)}`
+            `/zones/${matchedZone.id}/dns_records?name=${encodeURIComponent(cleanDomain)}`
           );
-          // Reissuing a certificate must never turn off the panel's orange cloud.
-          const proxied = existing.result?.[0]?.proxied === true ||
-            (getSetting('cf_panel_enabled') === '1' && getSetting('cf_panel_domain') === cleanDomain);
-          const record = { type: 'A', name: cleanDomain, content: ip, proxied, ttl: proxied ? 1 : 120 };
-          if (existing.result && existing.result.length > 0) {
-            await cfFetch(cfToken, `/zones/${matchedZone.id}/dns_records/${existing.result[0].id}`, {
-              method: 'PUT',
-              body: JSON.stringify(record),
-            });
+          const allRecords = existingAll.result ?? [];
+          const addressRecords = allRecords.filter((r) => r.type === 'A' || r.type === 'AAAA' || r.type === 'CNAME');
+          const ownedId = getSetting('cf_panel_record_id');
+          const isOwned = (r: CloudflareDnsRecord & { comment?: string }) =>
+            (ownedId && r.id === ownedId) ||
+            (getSetting('ssl_domain') === cleanDomain && r.type === 'A' && r.content === ip) ||
+            (typeof r.comment === 'string' && r.comment.includes('dementia'));
+          const foreignConflict = addressRecords.some((r) => r.type !== 'A' || (r.content !== ip && !isOwned(r)));
+          if (foreignConflict) {
+            console.warn(`Пропускаем изменение DNS для ${cleanDomain}: домен уже занят чужой записью в Cloudflare`);
           } else {
-            await cfFetch(cfToken, `/zones/${matchedZone.id}/dns_records`, { method: 'POST', body: JSON.stringify(record) });
+            const existingA = addressRecords.filter((r) => r.type === 'A');
+            // Reissuing a certificate must never turn off the panel's orange cloud.
+            const proxied = existingA[0]?.proxied === true ||
+              (getSetting('cf_panel_enabled') === '1' && getSetting('cf_panel_domain') === cleanDomain);
+            const record = { type: 'A', name: cleanDomain, content: ip, proxied, ttl: proxied ? 1 : 120, comment: 'dementia-panel' };
+            if (existingA.length > 0 && isOwned(existingA[0])) {
+              await cfFetch(cfToken, `/zones/${matchedZone.id}/dns_records/${existingA[0].id}`, {
+                method: 'PUT',
+                body: JSON.stringify(record),
+              });
+            } else if (existingA.length === 0) {
+              await cfFetch(cfToken, `/zones/${matchedZone.id}/dns_records`, { method: 'POST', body: JSON.stringify(record) });
+            }
           }
         }
       } catch (e) {

@@ -14,11 +14,13 @@ const code = fs.readFileSync(fileURLToPath(new URL('../public/sw.js', import.met
 
 class FakeCache {
   store = new Map<string, Response>();
+  failPuts = false;
   private key = (request: string | { url: string }) => (typeof request === 'string' ? new URL(request, ORIGIN).href : request.url);
   async match(request: string | { url: string }) {
     return this.store.get(this.key(request))?.clone();
   }
   async put(request: string | { url: string }, response: Response) {
+    if (this.failPuts) throw new Error('QuotaExceededError');
     this.store.set(this.key(request), response);
   }
   async add(request: string) {
@@ -131,7 +133,28 @@ describe('оболочка (навигация): сеть, затем запас
     network.mockRejectedValue(new TypeError('offline'));
     const response = await dispatch(req('/', { mode: 'navigate' }));
     expect(response!.status).toBe(503);
-    expect(await response!.text()).toContain('Нет связи с панелью');
+    const html = await response!.text();
+    expect(html).toContain('Нет связи с панелью');
+    expect(html).not.toContain('onclick');
+    expect(html).toContain('<a class="btn" href="/"');
+  });
+
+  it('страница «Нет связи» отдаётся с CSP и защитными заголовками', async () => {
+    network.mockRejectedValue(new TypeError('offline'));
+    const response = await dispatch(req('/', { mode: 'navigate' }));
+    expect(response!.headers.get('Content-Type')).toBe('text/html; charset=utf-8');
+    expect(response!.headers.get('Content-Security-Policy')).toBe("default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'");
+    expect(response!.headers.get('X-Content-Type-Options')).toBe('nosniff');
+    expect(response!.headers.get('X-Frame-Options')).toBe('DENY');
+    expect(response!.headers.get('Referrer-Policy')).toBe('no-referrer');
+  });
+
+  it('ошибка записи оболочки в Cache API не подменяет успешный сетевой ответ', async () => {
+    const cache = await caches.open('dementia-shell-v1');
+    cache.failPuts = true;
+    const response = await dispatch(req('/', { mode: 'navigate' }));
+    expect(response!.status).toBe(200);
+    expect(await response!.text()).toBe('net:https://panel.test/');
   });
 
   it('ошибочный ответ сервера (502 прокси) в кеш оболочки не попадает', async () => {
@@ -149,6 +172,14 @@ describe('файлы сборки /assets: сначала кеш', () => {
     const second = await dispatch(req('/assets/index-abc.js'));
     expect(await second!.text()).toBe('net:https://panel.test/assets/index-abc.js');
     expect(network).not.toHaveBeenCalled();
+  });
+
+  it('ошибка записи файла в Cache API не подменяет успешный сетевой ответ', async () => {
+    const cache = await caches.open('dementia-assets-v1');
+    cache.failPuts = true;
+    const response = await dispatch(req('/assets/index-quota.js'));
+    expect(response!.status).toBe(200);
+    expect(await response!.text()).toBe('net:https://panel.test/assets/index-quota.js');
   });
 
   it('HTML вместо файла (запасной маршрут сервера для несуществующего пути) и ошибки не кешируются', async () => {

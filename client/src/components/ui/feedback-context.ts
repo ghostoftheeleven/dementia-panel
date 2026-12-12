@@ -22,11 +22,11 @@ export interface Feedback {
   alert: (message: string, title?: string) => Promise<void>;
 }
 
-/** Запасной вариант без провайдера (тесты отдельных компонентов): нативные диалоги */
+/** Запасной вариант без провайдера (тесты отдельных компонентов): безопасные пустые ответы */
 const fallback: Feedback = {
   toast: (message) => console.warn(message),
-  confirm: async (options) => window.confirm(typeof options === 'string' ? options : options.message),
-  alert: async (message) => window.alert(message),
+  confirm: async () => false,
+  alert: async () => {},
 };
 
 export const FeedbackContext = createContext<Feedback>(fallback);

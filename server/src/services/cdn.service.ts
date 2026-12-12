@@ -38,6 +38,8 @@ export interface CdnInput {
   origin_ip?: unknown;
   token?: unknown;
   email?: unknown;
+  /** Явное разрешение подключить уже существующую чужую A-запись с тем же IP ноды */
+  adoptExisting?: unknown;
 }
 
 function certificateExpiry(certPem: string): string | null {
@@ -158,6 +160,8 @@ export class CdnService {
     try { token = SslService.resolveCloudflareToken(input.token); }
     catch (err: unknown) { throw new HttpError(400, errorMessage(err)); }
     if (input.email !== undefined && typeof input.email !== 'string') throw new HttpError(400, 'Email должен быть строкой');
+    if (input.adoptExisting !== undefined && typeof input.adoptExisting !== 'boolean') throw new HttpError(400, 'adoptExisting — true или false');
+    const adoptExisting = input.adoptExisting === true;
     const email = (typeof input.email === 'string' && input.email.trim()) || getSetting('ssl_email');
     const ip = await this.originIp(server, input.origin_ip);
 
@@ -179,7 +183,14 @@ export class CdnService {
         if (!Array.isArray(records) || records.length >= 100) throw new HttpError(502, 'Cloudflare вернул некорректный список DNS-записей');
         const addresses = records.filter((r) => ['A', 'AAAA', 'CNAME'].includes(r.type));
         const owned = (r: CloudflareDnsRecord) => r.id === server.cdn_record && zone!.id === server.cdn_zone;
-        if (addresses.length > 1 || addresses.some((r) => r.type !== 'A' || (r.content !== ip && !owned(r)))) {
+        const foreign = addresses.find((r) => !owned(r));
+        // AAAA/CNAME или чужой адрес никогда не перезаписываем. Даже чужая A-запись с тем же IP
+        // подключается только по явному adoptExisting: иначе панель присвоила бы DNS-запись, которой не управляла.
+        if (
+          addresses.length > 1
+          || addresses.some((r) => r.type !== 'A')
+          || (foreign && (foreign.content !== ip || !adoptExisting))
+        ) {
           throw new HttpError(409, 'Для этого имени уже есть другая A/AAAA/CNAME-запись. Выберите свободный поддомен; записи не изменены.');
         }
         previousRecord = addresses[0] ?? null;

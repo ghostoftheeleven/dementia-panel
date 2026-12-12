@@ -9,6 +9,7 @@ import type { PluginManifest, PluginRuntimeSpec } from '../plugins/official-cata
 import type { ServerRow } from '../db/types.js';
 import { requireAuth } from '../middleware/auth.middleware.js';
 import { asyncHandler, HttpError, parseId, readBodyLimited } from '../utils/http.js';
+import { assertSafeOutboundUrl } from '../utils/outbound-fetch.js';
 import { shellQuote } from '../utils/net.js';
 import { encryptSecret, decryptSecret } from './secrets.service.js';
 import { SshService, type SshCredentials } from './ssh.service.js';
@@ -149,6 +150,7 @@ interface LoadedPluginState {
   id: string;
   version: string;
   router: Router;
+  inFlight: number;
   timers: ReturnType<typeof setInterval>[];
   formatters: Map<string, SubscriptionFormatterFn>;
   nodeTeardowns: NodeTeardownHandler[];
@@ -209,6 +211,8 @@ function verifySha256(buf: Buffer, expectedHex: string, label: string): void {
 }
 
 async function downloadVerifiedBundle(url: string, expectedSha256: string, label: string): Promise<Buffer> {
+  const allowLoopback = process.env.VITEST === 'true' || process.env.NODE_ENV === 'test';
+  await assertSafeOutboundUrl(url, { allowHttp: allowLoopback, allowLoopback, allowPrivate: false });
   let response: Response;
   try {
     response = await fetch(url, { redirect: 'error', signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) });
@@ -534,11 +538,18 @@ export class PluginRuntime {
       },
     };
 
-    const dispose = await mod.register(ctx);
+    let dispose: void | (() => void | Promise<void>);
+    try {
+      dispose = await mod.register(ctx);
+    } catch (err) {
+      for (const timer of timers) clearInterval(timer);
+      throw err;
+    }
     loaded.set(pluginId, {
       id: pluginId,
       version,
       router: pluginRouter,
+      inFlight: 0,
       timers,
       formatters,
       nodeTeardowns,
@@ -557,6 +568,12 @@ export class PluginRuntime {
     if (!existing) return;
     loaded.delete(pluginId);
     for (const timer of existing.timers) clearInterval(timer);
+    if (existing.inFlight > 0) {
+      const deadline = Date.now() + (process.env.VITEST === 'true' ? 150 : 2000);
+      while (existing.inFlight > 0 && Date.now() < deadline) {
+        await new Promise((resolve) => setTimeout(resolve, 25));
+      }
+    }
     if (existing.dispose) {
       try {
         await existing.dispose();
@@ -780,7 +797,19 @@ export class PluginRuntime {
     root.use('/:pluginId', (req, res, next) => {
       const state = loaded.get(req.params.pluginId);
       if (!state) return next();
-      return state.router(req, res, next);
+      state.inFlight += 1;
+      let done = false;
+      const release = () => {
+        if (done) return;
+        done = true;
+        state.inFlight = Math.max(0, state.inFlight - 1);
+      };
+      res.once('finish', release);
+      res.once('close', release);
+      return state.router(req, res, (err?: unknown) => {
+        release();
+        next(err);
+      });
     });
     return root;
   }

@@ -3,6 +3,30 @@
 Формат версий `vX.Y.Z` и правила выбора номера — в [docs/releases.md](docs/releases.md). Каждая версия публикуется на GitHub
 как релиз; текст релиза берётся из соответствующего раздела этого файла.
 
+## v0.2.88 — 2026-12-12
+
+### Безопасность
+
+- **Усилена стойкость кодов восстановления 2FA и сравнение кодов.** Новые recovery codes генерируются длиной 16 символов (80 бит энтропии) и сохраняются как солёные `scrypt`-хэши (сохранена обратная совместимость проверки прежних SHA-256 кодов); проверка TOTP и recovery codes выполняется через `crypto.timingSafeEqual`.
+- **Добавлена централизованная anti-SSRF защита (`utils/outbound-fetch.ts`).** Исходящие запросы загрузчика плагинов (`PluginService`, `PluginRuntime`) и встроенного Uptime-мониторинга (включая ручной обход HTTP-редиректов и TCP-проверки) проверяют DNS-адреса и блокируют приватные/loopback/link-local/metadata/CGNAT/ULA диапазоны, а также URL с `userinfo`.
+- **Сужена политика `Content-Security-Policy`.** Директива `connect-src` ограничена `'self'` без открытых схем `ws:`/`wss:` на произвольные хосты.
+- **Усилена изоляция сторонних `docker-service` плагинов.** Сторонним репозиториям запрещён `network_mode: "host"`, а именованные Docker-тома автоматически изолируются префиксом контейнера плагина.
+- **Защита внешних API от memory DoS и чужих DNS-записей.** Ответы партнёрской панели (16 МиБ), Cloudflare, Telegram, GitHub и облачных хранилищ бэкапов читаются с потоковым ограничением размера (`readJsonLimited`/`readTextLimited`). В старом пути `SslService.issueLetsEncryptCloudflare` исключена перезапись чужой A/AAAA/CNAME-записи, а файлы `privkey.pem`/`fullchain.pem` записываются атомарно через временный файл и `fsync`+`rename` с откатом.
+
+### Исправлено
+
+- **Проверка доступности нод соблюдает инвариант 37.** При ошибке чтения журнала заглушки (`readProbeHits`) неподтверждённые HTTP/Globalping ответы больше не засчитываются в `ok_nodes`, а `BridgeService.evaluate` игнорирует неподтверждённые `stub`-результаты.
+- **Откат `POST /api/servers/:id/upgrade-protocol` использует рабочий baseline.** Переход на актуальную версию AWG отклоняется при незавершённых правках (`needs_apply`/`needs_sync`), а при неудачной переустановке выполняется compare-and-set откат к `appliedBaselineOf` с выставлением `needs_apply = 1`.
+- **Безопасная смена резервного домена подписок и атомарность правил моста.** `FailoverService` создаёт DNS-записи нового домена до удаления старых (откат не ломает прежний домен); `buildBridgeRules` предрезолвит все хосты до очистки цепочек `iptables`, а boot-unit `deploy-bridge.sh` получил ограниченный retry.
+- **Провижининг и VLESS-статистика.** `scanAndAdopt` проверяет уникальность `host + port` и `container_name + conf_path` (409 при попытке двойного подключения одного контейнера), а `xray api statsquery -reset` согласован с очередью ноды (`runExclusive`).
+- **Lifecycle плагинов.** Операции на нодах (`installOnServer`, `updateOnServer`, `restartOnServer`, `removeFromServer`) сериализуются под `runPluginExclusive`, проверка портов перенесена внутрь `runExclusive(serverId)`, в манифесте поддержаны `sdk_version` и `min_panel_version`, устранена коллизия имён контейнеров для ID со спецсимволами, а `PluginRuntime` очищает таймеры при ошибке `register()` и ожидает завершения активных запросов при выгрузке.
+- **Фронтенд и PWA.** Закрыта гонка `usePanelData` при logout/401/смене роли (`identityEpochRef`), исправлено восстановление `body.overflow` при вложенных `ModalShell` и очистка диалогов `FeedbackProvider` при `auth_unauthorized`, добавлен реальный in-memory fallback токена, защита от overlapping polling в `UptimeView`/`PanelUpdateModal`, увеличены touch-цели мобильных кнопок-иконок (≥40 px), улучшена доступность форм и локализация; из офлайн-страницы `sw.js` убран inline `onclick`, добавлены security headers и безопасная обработка ошибок Cache API.
+- **Установщики и сборка.** В `install.sh` EXIT-trap корректно восстанавливает `demension.service` при сбое обновления legacy-установки и проверяет фактическую остановку службы перед копированием БД; в `install.ps1` добавлено обновление portable Node 22 LTS после остановки службы и выровнен отказ сертификата при миграции (паритет с Linux); `server` build очищает `dist/` перед `tsc`.
+
+### Изменено
+
+- **Синхронизирован официальный каталог плагинов.** Во встроенный `official-catalog.ts` добавлен плагин **Сирена** (`1.1.3`), обновлены `vless-reality` (`2.2.1`), `adguard-home` (`1.2.1`), `stalwart-mail` (`1.4.1`), `midnight-protocol` (`2.3.1`), `caddy-manager` (`1.0.1`) и `librespeed` (`1.0.2`). Обновлена документация по мониторингу (Uptime), безопасности и системе плагинов.
+
 ## v0.2.87 — 2026-12-11
 
 ### Изменено

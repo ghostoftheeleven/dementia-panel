@@ -283,7 +283,7 @@ const DockerPluginInstances: React.FC<{
                             disabled={isBusy}
                             onClick={() => openLogs(s)}
                             title="Логи контейнера"
-                            className="p-1.5 bg-soft hover:bg-soft-2 border border-line rounded-lg text-muted hover:text-ink transition disabled:opacity-50"
+                            className="min-h-10 min-w-10 inline-flex items-center justify-center lg:min-h-0 lg:min-w-0 p-1.5 bg-soft hover:bg-soft-2 border border-line rounded-lg text-muted hover:text-ink transition disabled:opacity-50"
                           >
                             <ScrollText className="w-3.5 h-3.5" />
                           </button>
@@ -292,7 +292,7 @@ const DockerPluginInstances: React.FC<{
                             disabled={isBusy}
                             onClick={() => handleRestart(s)}
                             title="Перезапустить контейнер"
-                            className="p-1.5 bg-soft hover:bg-soft-2 border border-line rounded-lg text-muted hover:text-ink transition disabled:opacity-50"
+                            className="min-h-10 min-w-10 inline-flex items-center justify-center lg:min-h-0 lg:min-w-0 p-1.5 bg-soft hover:bg-soft-2 border border-line rounded-lg text-muted hover:text-ink transition disabled:opacity-50"
                           >
                             <RotateCcw className="w-3.5 h-3.5" />
                           </button>
@@ -301,7 +301,7 @@ const DockerPluginInstances: React.FC<{
                             disabled={isBusy}
                             onClick={() => handleUpdate(s)}
                             title="Обновить образ и пересоздать контейнер"
-                            className="p-1.5 bg-soft hover:bg-soft-2 border border-line rounded-lg text-muted hover:text-ink transition disabled:opacity-50"
+                            className="min-h-10 min-w-10 inline-flex items-center justify-center lg:min-h-0 lg:min-w-0 p-1.5 bg-soft hover:bg-soft-2 border border-line rounded-lg text-muted hover:text-ink transition disabled:opacity-50"
                           >
                             <Download className="w-3.5 h-3.5" />
                           </button>
@@ -310,7 +310,7 @@ const DockerPluginInstances: React.FC<{
                             disabled={isBusy}
                             onClick={() => handleCheck(s)}
                             title="Проверить статус"
-                            className="p-1.5 bg-soft hover:bg-soft-2 border border-line rounded-lg text-muted hover:text-ink transition disabled:opacity-50"
+                            className="min-h-10 min-w-10 inline-flex items-center justify-center lg:min-h-0 lg:min-w-0 p-1.5 bg-soft hover:bg-soft-2 border border-line rounded-lg text-muted hover:text-ink transition disabled:opacity-50"
                           >
                             <RefreshCw className={`w-3.5 h-3.5 ${isBusy ? 'animate-spin' : ''}`} />
                           </button>
@@ -319,7 +319,7 @@ const DockerPluginInstances: React.FC<{
                             disabled={isBusy}
                             onClick={() => handleRemove(s, item)}
                             title="Удалить с сервера"
-                            className="p-1.5 bg-soft hover:bg-bad-soft border border-line rounded-lg text-muted hover:text-bad transition disabled:opacity-50"
+                            className="ml-1 min-h-10 min-w-10 inline-flex items-center justify-center lg:min-h-0 lg:min-w-0 p-1.5 bg-soft hover:bg-bad-soft border border-line rounded-lg text-muted hover:text-bad transition disabled:opacity-50"
                           >
                             <Trash2 className="w-3.5 h-3.5" />
                           </button>
@@ -384,7 +384,7 @@ const DockerPluginInstances: React.FC<{
                           type="button"
                           onClick={() => copy(out.value, out.label)}
                           aria-label={`Скопировать ${out.label}`}
-                          className="p-1 text-muted hover:text-ink shrink-0"
+                          className="min-h-10 min-w-10 inline-flex items-center justify-center lg:min-h-0 lg:min-w-0 p-1 text-muted hover:text-ink shrink-0"
                         >
                           <Copy className="w-3.5 h-3.5" />
                         </button>

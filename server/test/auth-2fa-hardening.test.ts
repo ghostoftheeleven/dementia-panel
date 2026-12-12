@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { db, initDatabase } from '../src/db/index.js';
 import { AuthService } from '../src/services/auth.service.js';
@@ -72,5 +73,44 @@ describe('2FA: перебор и повтор кода, IP сессий', () => 
     expect(token).toBeTruthy();
     const session = db.prepare('SELECT ip, user_agent FROM sessions WHERE admin_id = ? ORDER BY id DESC LIMIT 1').get(adminId) as any;
     expect(session).toEqual({ ip: '203.0.113.9', user_agent: 'Test Browser' });
+  });
+});
+
+describe('recovery codes: стойкость и обратная совместимость', () => {
+  const createAdmin = (username: string): number => {
+    const { hash, salt } = AuthService.hashPassword(PASSWORD);
+    return Number(db.prepare('INSERT INTO admins (username, password_hash, salt) VALUES (?, ?, ?)').run(username, hash, salt).lastInsertRowid);
+  };
+
+  it('новые коды имеют 16 символов и хранятся только как scrypt:<salt>:<hash>', () => {
+    const username = `rc_scrypt_${crypto.randomBytes(4).toString('hex')}`;
+    const id = createAdmin(username);
+    const { secret } = AuthService.generateTotpSecret(username);
+    const secretBuf = AuthService.base32Decode(secret);
+    const result = AuthService.enableTotp(id, secret, AuthService.generateTotp(secretBuf));
+    if (result === 'invalid_code') throw new Error('не удалось включить 2FA для теста');
+
+    expect(result.recoveryCodes).toHaveLength(10);
+    for (const code of result.recoveryCodes) expect(code).toMatch(/^[A-HJ-NP-Z2-9]{16}$/);
+    const row = db.prepare('SELECT recovery_codes FROM admins WHERE id = ?').get(id) as { recovery_codes: string };
+    const stored = JSON.parse(row.recovery_codes) as string[];
+    expect(stored).toHaveLength(10);
+    for (const hash of stored) {
+      expect(hash).toMatch(/^scrypt:[a-f0-9]{32}:[a-f0-9]{128}$/);
+      expect(hash).not.toMatch(/^[a-f0-9]{64}$/);
+    }
+  });
+
+  it('старые SHA-256 хэши принимаются, ввод нормализуется, использованный код удаляется', () => {
+    const username = `rc_legacy_${crypto.randomBytes(4).toString('hex')}`;
+    const id = createAdmin(username);
+    const code = 'ABCDEFGHJKLMNPQR';
+    const legacyHash = crypto.createHash('sha256').update(code).digest('hex');
+    db.prepare('UPDATE admins SET recovery_codes = ? WHERE id = ?').run(JSON.stringify([legacyHash]), id);
+
+    expect(AuthService.useRecoveryCode(id, 'abcd-efgh jklmnpqr')).toBe(true);
+    const row = db.prepare('SELECT recovery_codes FROM admins WHERE id = ?').get(id) as { recovery_codes: string };
+    expect(JSON.parse(row.recovery_codes)).toEqual([]);
+    expect(AuthService.useRecoveryCode(id, code)).toBe(false);
   });
 });

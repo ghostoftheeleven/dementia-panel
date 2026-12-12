@@ -60,13 +60,15 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSuccess }) => {
           )}
 
           <div>
-            <label className="block text-xs font-medium text-muted mb-1.5">
+            <label htmlFor="login-username" className="block text-xs font-medium text-muted mb-1.5">
               Имя пользователя
             </label>
             <div className="relative">
               <input
+                id="login-username"
                 type="text"
                 required
+                autoComplete="username"
                 autoFocus
                 placeholder="admin"
                 value={username}
@@ -78,13 +80,15 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSuccess }) => {
           </div>
 
           <div>
-            <label className="block text-xs font-medium text-muted mb-1.5">
+            <label htmlFor="login-password" className="block text-xs font-medium text-muted mb-1.5">
               Пароль администратора
             </label>
             <div className="relative">
               <input
+                id="login-password"
                 type="password"
                 required
+                autoComplete="current-password"
                 placeholder="••••••••"
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
@@ -96,10 +100,11 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSuccess }) => {
 
           {totpRequired && (
             <div>
-              <label className="block text-xs font-medium text-muted mb-1.5">
+              <label htmlFor="login-code" className="block text-xs font-medium text-muted mb-1.5">
                 {useRecovery ? 'Код восстановления' : 'Код из приложения-аутентификатора'}
               </label>
               <input
+                id="login-code"
                 type="text"
                 required
                 autoFocus

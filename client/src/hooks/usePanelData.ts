@@ -26,6 +26,7 @@ export function usePanelData({ user, isGuest }: UsePanelDataOptions) {
   const [panelIpChange, setPanelIpChange] = useState<{ known: string | null; detected: string | null } | null>(null);
   // Номер последнего запроса клиентов: ответ для ранее выбранного сервера отбрасывается
   const clientsRequestRef = useRef(0);
+  const identityEpochRef = useRef(0);
   const dataInFlightRef = useRef(false);
   const pendingRefreshRef = useRef<{ full: boolean; scopes: Set<string> } | null>(null);
   const [migrationState, setMigrationState] = useState<MigrationStatus['state']>('idle');
@@ -43,6 +44,7 @@ export function usePanelData({ user, isGuest }: UsePanelDataOptions) {
       return;
     }
     dataInFlightRef.current = true;
+    const epoch = identityEpochRef.current;
     try {
       const needFull = !scopes || scopes.has('other');
       const needServers = needFull || scopes.has('servers') || scopes.has('clients') || scopes.has('bridges');
@@ -61,6 +63,7 @@ export function usePanelData({ user, isGuest }: UsePanelDataOptions) {
         needPanelIp ? api.getPanelIp().catch(() => null) : Promise.resolve(null),
         needFull || scopes?.has('plugins') ? api.getPlugins().catch(() => null) : Promise.resolve(null),
       ]);
+      if (epoch !== identityEpochRef.current) return;
       if (pluginsData) {
         setInstalledPlugins(pluginsData.installed_ids);
         setCatalogPlugins(pluginsData.catalog);
@@ -81,26 +84,31 @@ export function usePanelData({ user, isGuest }: UsePanelDataOptions) {
       }
       setOffline(false);
     } catch (err) {
-      console.error('Ошибка загрузки данных:', err);
-      setOffline(true);
+      if (epoch === identityEpochRef.current) {
+        console.error('Ошибка загрузки данных:', err);
+        setOffline(true);
+      }
     } finally {
-      dataInFlightRef.current = false;
-      setLoading(false);
-      const pending = pendingRefreshRef.current;
-      if (pending) {
-        pendingRefreshRef.current = null;
-        void loadersRef.current.loadData(pending.full ? undefined : pending.scopes);
+      if (epoch === identityEpochRef.current) {
+        dataInFlightRef.current = false;
+        setLoading(false);
+        const pending = pendingRefreshRef.current;
+        if (pending) {
+          pendingRefreshRef.current = null;
+          void loadersRef.current.loadData(pending.full ? undefined : pending.scopes);
+        }
       }
     }
   };
 
   const loadClients = async (serverId: number) => {
     const requestId = ++clientsRequestRef.current;
+    const epoch = identityEpochRef.current;
     try {
       const data = await api.getClients(serverId);
-      if (requestId === clientsRequestRef.current) setClients(data);
+      if (requestId === clientsRequestRef.current && epoch === identityEpochRef.current) setClients(data);
     } catch (err) {
-      console.error('Ошибка загрузки клиентов:', err);
+      if (epoch === identityEpochRef.current) console.error('Ошибка загрузки клиентов:', err);
     }
   };
 
@@ -111,6 +119,10 @@ export function usePanelData({ user, isGuest }: UsePanelDataOptions) {
   useEffect(() => {
     if (prevIdentityRef.current === identity) return;
     prevIdentityRef.current = identity;
+    identityEpochRef.current += 1;
+    clientsRequestRef.current += 1;
+    pendingRefreshRef.current = null;
+    dataInFlightRef.current = false;
     setServers([]);
     setSelectedServerId(null);
     setClients([]);

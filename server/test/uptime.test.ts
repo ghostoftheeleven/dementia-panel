@@ -118,4 +118,19 @@ describe('Встроенный Uptime-мониторинг', () => {
 
     await api(`/api/uptime/${id}`, 'DELETE');
   });
+
+  it('отклоняет URL с логином/паролем (userinfo) и блокирует приватные/metadata адреса через outbound-fetch', async () => {
+    const withCreds = await api('/api/uptime', 'POST', {
+      name: 'Creds URL',
+      type: 'http',
+      target: 'https://user:pass@example.com/health',
+    });
+    expect(withCreds.status).toBe(400);
+
+    const { assertSafeOutboundUrl, assertSafeOutboundHost } = await import('../src/utils/outbound-fetch.js');
+    await expect(assertSafeOutboundUrl('http://169.254.169.254/latest/meta-data/', { allowHttp: true })).rejects.toThrow(/запрещён/i);
+    await expect(assertSafeOutboundUrl('http://127.0.0.1:3001/api/health', { allowHttp: true })).rejects.toThrow(/loopback/i);
+    await expect(assertSafeOutboundHost('10.0.0.1')).rejects.toThrow(/запрещён/i);
+    await expect(assertSafeOutboundHost('::ffff:127.0.0.1')).rejects.toThrow(/loopback/i);
+  });
 });

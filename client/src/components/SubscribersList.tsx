@@ -138,7 +138,7 @@ export const SubscribersList: React.FC<SubscribersListProps> = ({
 
   /** Кнопки действий; touch — на телефоне крупнее (не меньше 40 px для пальца) */
   const actionsOf = (sub: Subscriber, touch = false) => {
-    const icon = touch ? 'p-2.5' : 'p-1.5';
+    const icon = `${touch ? 'p-2.5' : 'p-1.5'} min-h-10 min-w-10 inline-flex items-center justify-center lg:min-h-0 lg:min-w-0`;
     return (
       <div className={`flex items-center gap-1.5 ${touch ? 'flex-wrap' : 'justify-end'}`}>
         <button

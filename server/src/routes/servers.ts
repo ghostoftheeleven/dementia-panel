@@ -683,7 +683,7 @@ serversRouter.delete('/:id', asyncHandler(async (req, res) => {
   res.json({ success: true, message: 'Сервер удален из панели' });
 }));
 
-// POST /:id/cdn { domain, port?, address?, origin_ip?, token?, email? } — вход через CDN Cloudflare для ноды VLESS
+// POST /:id/cdn { domain, port?, address?, origin_ip?, token?, email?, adoptExisting? } — вход через CDN Cloudflare для ноды VLESS
 serversRouter.post('/:id/cdn', asyncHandler(async (req, res) => {
   const id = parseId(req.params.id);
   getLocalServerOr404(id);
@@ -803,6 +803,9 @@ serversRouter.post('/:id/upgrade-protocol', asyncHandler(async (req, res) => {
   const id = parseId(req.params.id);
   const server = getLocalServerOr404(id);
   if (nodeProtocol(server) === 'vless') throw new HttpError(400, 'Недоступно для VLESS');
+  if (server.status !== 'uninstalled' && (server.needs_apply || server.needs_sync)) {
+    throw new HttpError(409, 'Сначала примените или завершите ожидающие изменения на ноде перед обновлением версии протокола');
+  }
   const current = paramsFromRow(server);
   if (current.awg_version === LATEST_AWG_VERSION) throw new HttpError(400, 'Сервер уже использует актуальную версию протокола');
 
@@ -823,13 +826,28 @@ serversRouter.post('/:id/upgrade-protocol', asyncHandler(async (req, res) => {
   }
   const result = await ProvisionService.requestReinstall(id);
   if (!result.success) {
-    // Нода осталась на прежних параметрах — возвращаем их, чтобы подписки не раздавали несовместимые конфиги
+    // Нода осталась на параметрах, которые там реально работали. Для upgrade это база последнего успешного
+    // применения (applied_baseline), а не просто значения текущего HTTP-запроса (инвариант 28).
+    const keys = Object.keys(columns);
     const previous = paramsToColumns(current);
-    db.prepare(`UPDATE servers SET ${Object.keys(previous).map((k) => `${k} = ?`).join(', ')} WHERE id = ?`).run(
-      ...(Object.values(previous) as any[]),
-      id
-    );
-    result.error = `${result.error}. Параметры возвращены к прежним (AmneziaWG ${current.awg_version}.x).`;
+    const baseline = ProvisionService.appliedBaselineOf(id);
+    const restore = (k: string): SqlValue => (baseline && k in baseline ? baseline[k] : previous[k]) ?? null;
+    const restoreVersion = restore('awg_version') ?? current.awg_version;
+    const rolledBack = transaction(() => {
+      const row = db.prepare('SELECT * FROM servers WHERE id = ?').get(id) as ServerRow | undefined;
+      if (!row) return false;
+      const rowValues = row as unknown as Record<string, SqlValue>;
+      // CAS: если параллельный запрос уже перезаписал параметры upgrade, чужую правку откатывать нельзя
+      if (keys.some((k) => !sameValue(rowValues[k], columns[k]))) return false;
+      db.prepare(`UPDATE servers SET ${keys.map((k) => `${k} = ?`).join(', ')}, needs_apply = 1 WHERE id = ?`).run(
+        ...keys.map(restore),
+        id
+      );
+      return true;
+    });
+    result.error = rolledBack
+      ? `${result.error}. Параметры возвращены к прежним (AmneziaWG ${restoreVersion}.x) и будут применены на ноде повторно.`
+      : `${result.error}. Параметры уже изменены параллельным запросом — автоматический откат пропущен.`;
   }
   res.status(result.success ? 200 : 502).json({ ...result, server: serializeServer(selectServerWithCounts(id)) });
 }));

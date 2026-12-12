@@ -101,9 +101,9 @@ export const SubscriptionModal: React.FC<SubscriptionModalProps> = ({
         <div className="p-6 space-y-6 overflow-y-auto">
           {/* Active Nodes Summary */}
           <div>
-            <label className="block text-xs font-medium text-muted mb-2">
+            <div className="block text-xs font-medium text-muted mb-2">
               Доступные ноды ({subscriber.servers.length}):
-            </label>
+            </div>
             <div className="flex flex-wrap gap-1.5">
               {subscriber.servers.length === 0 ? (
                 <span className="text-xs text-warn bg-warn-soft px-2.5 py-1 rounded-lg border border-line">
@@ -126,7 +126,7 @@ export const SubscriptionModal: React.FC<SubscriptionModalProps> = ({
           {/* Subscription URL Field */}
           <div>
             <div className="flex items-center justify-between mb-1.5">
-              <label className="text-xs font-medium text-muted">
+              <label htmlFor="subscription-url" className="text-xs font-medium text-muted">
                 Ссылка на подписку:
               </label>
               <button
@@ -142,6 +142,7 @@ export const SubscriptionModal: React.FC<SubscriptionModalProps> = ({
 
             <div className="flex items-center gap-2">
               <input
+                id="subscription-url"
                 type="text"
                 readOnly
                 value={subUrl}
@@ -163,7 +164,7 @@ export const SubscriptionModal: React.FC<SubscriptionModalProps> = ({
               <div className="p-3 bg-white rounded-2xl shadow-pop">
                 <img
                   src={qrCodeUrl}
-                  alt="Subscription QR Code"
+                  alt="QR-код подписки"
                   className="w-52 h-52 object-contain rounded-lg"
                 />
               </div>

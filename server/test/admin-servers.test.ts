@@ -4,6 +4,7 @@ import { AwgService } from '../src/services/awg.service.js';
 import { ProvisionService } from '../src/services/provision.service.js';
 import { SshService } from '../src/services/ssh.service.js';
 import { encodeAmneziaKey } from '../src/utils/amnezia-key.js';
+import { paramsToColumns } from '../src/utils/awg-params.js';
 import { registerTestAwgRuntime, unregisterTestAwgRuntime } from './helpers/awg-runtime.js';
 import { createAdminApi } from './helpers/api.js';
 import { getServer, insertClient, insertServer } from './helpers/db.js';
@@ -211,7 +212,47 @@ describe('действия над сервером', () => {
 
     expect(res.status).toBe(502);
     expect(res.body.error).toContain('Параметры возвращены к прежним');
-    expect(getServer(id)).toMatchObject({ awg_version: 1, s3: null, h1: 1000 });
+    expect(getServer(id)).toMatchObject({ awg_version: 1, s3: null, h1: 1000, needs_apply: 1 });
+  });
+
+  it('upgrade-protocol отклоняет ноду с неприменёнными изменениями и откатывается к applied_baseline, а не к значениям запроса', async () => {
+    const busyId = (await admin.api('/api/servers', 'POST', newServer())).body.id;
+    db.prepare("UPDATE servers SET status = 'online', deployed_port = awg_port, awg_version = 1, needs_apply = 1 WHERE id = ?").run(busyId);
+    const busy = await admin.api(`/api/servers/${busyId}/upgrade-protocol`, 'POST');
+    expect(busy.status).toBe(409);
+    expect(busy.body.error).toContain('ожидающие изменения');
+    expect(getServer(busyId).awg_version).toBe(1);
+
+    const id = (await admin.api('/api/servers', 'POST', newServer())).body.id;
+    db.prepare("UPDATE servers SET status = 'online', deployed_port = awg_port, awg_version = 1, s3 = NULL, s4 = NULL, header_protection_key = NULL, h1 = '1000', h2 = '2000', h3 = '3000', h4 = '4000', jc = 5 WHERE id = ?").run(id);
+    const baselineParams = paramsToColumns({
+      awg_version: 1, jc: 9, jmin: 40, jmax: 90, s1: 20, s2: 30, s3: null, s4: null,
+      h1: '2000', h2: '2100', h3: '3100', h4: '4100',
+      i1: null, i2: null, i3: null, i4: null, i5: null, header_protection_key: null, extra_params: {},
+    });
+    db.prepare('UPDATE servers SET applied_baseline = ? WHERE id = ?').run(JSON.stringify({ awg_port: 51820, subnet: '10.8.0.1/24', ...baselineParams }), id);
+    vi.spyOn(ProvisionService, 'requestReinstall').mockResolvedValue({ success: false, error: 'SSH недоступен' });
+
+    const res = await admin.api(`/api/servers/${id}/upgrade-protocol`, 'POST');
+
+    expect(res.status).toBe(502);
+    // В БД на момент запроса были jc=5/h1=1000, но заведомо рабочая база ноды — jc=9/h1=2000 (инвариант 28)
+    expect(getServer(id)).toMatchObject({ awg_version: 1, jc: 9, h1: 2000, needs_apply: 1 });
+  });
+
+  it('upgrade-protocol не откатывает параметры, перезаписанные параллельным запросом (CAS)', async () => {
+    const id = (await admin.api('/api/servers', 'POST', newServer())).body.id;
+    db.prepare("UPDATE servers SET status = 'online', deployed_port = awg_port, awg_version = 1, s3 = NULL, s4 = NULL, header_protection_key = NULL, h1 = '1000', h2 = '2000', h3 = '3000', h4 = '4000' WHERE id = ?").run(id);
+    vi.spyOn(ProvisionService, 'requestReinstall').mockImplementation(async () => {
+      db.prepare('UPDATE servers SET h1 = 9999 WHERE id = ?').run(id);
+      return { success: false, error: 'SSH недоступен' };
+    });
+
+    const res = await admin.api(`/api/servers/${id}/upgrade-protocol`, 'POST');
+
+    expect(res.status).toBe(502);
+    expect(res.body.error).toContain('параллельным запросом');
+    expect(getServer(id)).toMatchObject({ awg_version: 3, h1: 9999, needs_apply: 0 });
   });
 
   describe('откат порта и параметров, если применить их на ноде не удалось', () => {

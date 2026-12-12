@@ -1336,4 +1336,59 @@ describe('docker-service SDK v4: inputs, лимиты и lifecycle', () => {
     expect(decryptSecret(updatedParsed.inputs_enc.ADMIN_PASSWORD)).toBe('s3cret');
     expect(decryptSecret(updatedParsed.env_enc.API_AUTH)).toBe('token-s3cret');
   });
+
+  it('запрещает network_mode: host в стороннем каталоге, изолирует volumes и проверяет sdk_version/min_panel_version', async () => {
+    expect(() => validateCatalog(dockerCatalog(echoPlugin({
+      image: 'nginx:alpine',
+      network_mode: 'host',
+    })), false)).toThrow(/network_mode/);
+
+    // Официальный каталог может использовать network_mode: host
+    const officialHost = validateCatalog(dockerCatalog(echoPlugin({
+      image: 'nginx:alpine',
+      network_mode: 'host',
+    })), true);
+    expect(officialHost.plugins[0].docker?.network_mode).toBe('host');
+
+    // Валидация sdk_version и min_panel_version сохраняет поля в манифесте
+    const withCompat = validateCatalog(dockerCatalog({
+      ...echoPlugin({ image: 'nginx:alpine' }),
+      sdk_version: 99,
+      min_panel_version: '99.0.0',
+    }));
+    expect(withCompat.plugins[0].sdk_version).toBe(99);
+    expect(withCompat.plugins[0].min_panel_version).toBe('99.0.0');
+
+    // Сторонний docker-service с именованным томом получает префикс плагина
+    const volPlugin = echoPlugin({
+      image: 'nginx:alpine',
+      ports: [{ host: 9198, container: 80, protocol: 'tcp' }],
+      volumes: ['privatebin_data:/srv/data'],
+    });
+    const volCatalog = dockerCatalog({ ...volPlugin, id: 'community.vol' });
+    const srv = http.createServer((_req, res) => {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify(volCatalog));
+    });
+    await new Promise<void>((resolve) => srv.listen(0, '127.0.0.1', resolve));
+    const port = (srv.address() as AddressInfo).port;
+    const ssh = stubSsh(() => ({ code: 0, stdout: 'cid', stderr: '' }));
+    try {
+      const added = await admin.api('/api/plugins/repos', 'POST', { url: `http://127.0.0.1:${port}/catalog.json` });
+      expect(added.status).toBe(201);
+      expect((await admin.api('/api/plugins/community.vol/install', 'POST')).status).toBe(200);
+      const nodeId = seedServer({ name: 'Vol Node', host: '198.51.100.77', status: 'online' });
+      const res = await admin.api(`/api/servers/${nodeId}/plugins/community.vol/install`, 'POST');
+      expect(res.status).toBe(200);
+      const runCmd = ssh.calls.map((c) => c.command).join('\n');
+      expect(runCmd).toContain('dementia-plg-community-vol-');
+      expect(runCmd).toMatch(/-v 'dementia-plg-community-vol-[0-9a-f]{8}-privatebin_data:\/srv\/data'/);
+      expect((await admin.api(`/api/servers/${nodeId}/plugins/community.vol`, 'DELETE')).status).toBe(200);
+      expect((await admin.api('/api/plugins/community.vol', 'DELETE')).status).toBe(200);
+      expect((await admin.api(`/api/plugins/repos/${added.body.id}`, 'DELETE')).status).toBe(200);
+    } finally {
+      ssh.restore();
+      await new Promise<void>((resolve) => srv.close(() => resolve()));
+    }
+  });
 });

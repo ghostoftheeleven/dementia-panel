@@ -291,13 +291,14 @@ describe('проверка нод заглушкой', () => {
     expect(probes.find((p: any) => p.country === 'kz')).toMatchObject({ ok_nodes: 1, total_nodes: 1, udp_ok: null, tcp_ok: 1 });
   });
 
-  it('журнал не прочитан — засчитываются ответы узлов без подтверждения, это отмечается в ошибке', async () => {
+  it('журнал не прочитан — даже заявленный HTTP 200 не засчитывается, это отмечается в ошибке', async () => {
     node.readFails = true;
     const result = await ProbeService.runAll();
     expect(result.checked).toBe(1);
     expect(result.errors[0]).toContain('не подтверждён');
     const ru = (await api('/api/servers')).body[0].probes.find((p: any) => p.country === 'ru');
-    expect(ru).toMatchObject({ ok_nodes: 2, total_nodes: 2, verified: false, spoofed: 0 });
+    // Ответ проверяющего узла мог быть подделан по дороге: без журнала ноды он не доказывает доступность (инвариант 37)
+    expect(ru).toMatchObject({ ok_nodes: 0, total_nodes: 2, tcp_ok: null, udp_ok: null, verified: false, spoofed: 0, status: 'fail' });
   });
 
   it('контейнер заглушки пропал — порт сбрасывается, следующий обход ставит её заново', async () => {

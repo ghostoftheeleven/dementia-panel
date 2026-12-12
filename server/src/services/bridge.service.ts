@@ -899,10 +899,13 @@ export class BridgeService {
 
         const probed = settings.enabled && settings.countries.includes(pair.country);
         const probe = results.get(`${pair.server_id}:${pair.country}`);
-        const probeProblem = probe ? probe.total_nodes > 0 && probe.ok_nodes * 2 < probe.total_nodes : false;
+        // Неподтверждённая журналом заглушка (например, при недоступности SSH) ничего не доказывает:
+        // такая проверка не должна ни гасить мост, ни восстанавливать его (инвариант 37)
+        const probeVerified = probe ? probe.method !== 'stub' || probe.verified : false;
+        const probeProblem = probeVerified && probe ? probe.total_nodes > 0 && probe.ok_nodes * 2 < probe.total_nodes : false;
         const passive = this.passiveSuspect(pair.server_id, pair.country, now);
 
-        if (fromProbe && probe) {
+        if (fromProbe && probeVerified) {
           if (probeProblem) {
             fail++;
             ok = 0;

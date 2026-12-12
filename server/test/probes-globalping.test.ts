@@ -244,12 +244,13 @@ describe('Globalping — второй источник проверки из с�
     expect(resultOf('ru')).toMatchObject({ ok_nodes: 2, total_nodes: 2, gp_ok: 2, gp_total: 2 });
   });
 
-  it('журнал ноды не прочитан — засчитываются заявления проб без подтверждения', async () => {
+  it('журнал ноды не прочитан — заявления проб не засчитываются без подтверждения', async () => {
     node.readFails = true;
     gp.claimed.ru = 1;
     await settings();
     await ProbeService.runAll();
-    expect(resultOf('ru')).toMatchObject({ gp_ok: 1, gp_total: 2, verified: 0 });
+    // Даже заявленный ответ нельзя отличить от подделки без журнала заглушки (инвариант 37)
+    expect(resultOf('ru')).toMatchObject({ ok_nodes: 0, gp_ok: 0, gp_total: 2, verified: 0, spoofed: 0 });
   });
 
   describe('Оценка расхода лимита Globalping (globalping_budget)', () => {

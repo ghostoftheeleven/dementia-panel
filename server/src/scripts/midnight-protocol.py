@@ -433,6 +433,14 @@ class Handler(BaseHTTPRequestHandler):
             return True
         return False
 
+    def _is_https(self) -> bool:
+        proto = self.headers.get("X-Forwarded-Proto", "")
+        return proto.split(",", 1)[0].strip().lower() == "https"
+
+    def _auth_cookie(self) -> str:
+        secure = "; Secure" if self._is_https() else ""
+        return f"mp_token={ACCESS_TOKEN}; HttpOnly; SameSite=Lax; Path=/{secure}"
+
     def _send_json(self, status: int, payload: dict[str, Any], extra_headers: dict[str, str] | None = None) -> None:
         body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
         self.send_response(status)
@@ -453,18 +461,22 @@ class Handler(BaseHTTPRequestHandler):
         if parsed.path == "/":
             qs = parse_qs(parsed.query)
             tok = (qs.get("token") or [""])[0]
-            set_cookie = None
-            authed = self._is_authorized()
             if ACCESS_TOKEN and tok and hmac.compare_digest(tok, ACCESS_TOKEN):
-                authed = True
-                set_cookie = f"mp_token={ACCESS_TOKEN}; HttpOnly; SameSite=Lax; Path=/"
+                # После выдачи cookie токен убирается из адресной строки: иначе он остаётся
+                # в истории браузера, закладках и журналах промежуточных прокси.
+                self.send_response(303)
+                self.send_header("Location", "/")
+                self.send_header("Content-Length", "0")
+                self.send_header("Cache-Control", "no-store")
+                self.send_header("Set-Cookie", self._auth_cookie())
+                self.end_headers()
+                return
+            authed = self._is_authorized()
             html = HTML_PAGE.replace("__NEEDS_AUTH__", "false" if authed else "true").encode("utf-8")
             self.send_response(200)
             self.send_header("Content-Type", "text/html; charset=utf-8")
             self.send_header("Content-Length", str(len(html)))
             self.send_header("Cache-Control", "no-store")
-            if set_cookie:
-                self.send_header("Set-Cookie", set_cookie)
             self.end_headers()
             self.wfile.write(html)
             return
@@ -489,7 +501,7 @@ class Handler(BaseHTTPRequestHandler):
                 self._send_json(
                     200,
                     {"ok": True},
-                    {"Set-Cookie": f"mp_token={ACCESS_TOKEN}; HttpOnly; SameSite=Lax; Path=/"} if ACCESS_TOKEN else None,
+                    {"Set-Cookie": self._auth_cookie()} if ACCESS_TOKEN else None,
                 )
             else:
                 self._send_json(401, {"error": "Неверный токен"})

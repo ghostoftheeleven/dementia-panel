@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Activity,
   Copy,
@@ -64,42 +64,36 @@ export const UptimeView: React.FC<UptimeViewProps> = ({ servers, readOnly = fals
   const [form, setForm] = useState<UptimeMonitorInput>(EMPTY_FORM);
   const [saving, setSaving] = useState(false);
   const [savingSettings, setSavingSettings] = useState(false);
+  const mountedRef = useRef(false);
+  const inFlightRef = useRef(false);
 
   const load = useCallback(async () => {
+    if (inFlightRef.current) return;
+    inFlightRef.current = true;
     try {
       const data = await api.getUptime();
+      if (!mountedRef.current) return;
       setMonitors(data.monitors);
       setSettings(data.settings);
     } catch (err) {
-      toast(err instanceof Error ? err.message : 'Не удалось загрузить мониторинг', 'error');
+      if (mountedRef.current) toast(err instanceof Error ? err.message : 'Не удалось загрузить мониторинг', 'error');
     } finally {
-      setLoading(false);
+      inFlightRef.current = false;
+      if (mountedRef.current) setLoading(false);
     }
   }, [toast]);
 
   useEffect(() => {
-    let active = true;
-    const fetchInitial = async () => {
-      try {
-        const data = await api.getUptime();
-        if (!active) return;
-        setMonitors(data.monitors);
-        setSettings(data.settings);
-      } catch (err) {
-        if (active) toast(err instanceof Error ? err.message : 'Не удалось загрузить мониторинг', 'error');
-      } finally {
-        if (active) setLoading(false);
-      }
-    };
-    void fetchInitial();
+    mountedRef.current = true;
+    void load();
     const timer = window.setInterval(() => {
       void load();
     }, 15000);
     return () => {
-      active = false;
+      mountedRef.current = false;
       window.clearInterval(timer);
     };
-  }, [load, toast]);
+  }, [load]);
 
   const openCreate = (preset?: Partial<UptimeMonitorInput>) => {
     setEditing(null);
@@ -427,7 +421,7 @@ export const UptimeView: React.FC<UptimeViewProps> = ({ servers, readOnly = fals
                           title="Проверить сейчас"
                           disabled={checkingId === m.id}
                           onClick={() => handleCheck(m)}
-                          className="p-2 rounded-lg bg-soft hover:bg-soft-2 border border-line text-ink btn-press"
+                          className="min-h-10 min-w-10 inline-flex items-center justify-center lg:min-h-0 lg:min-w-0 p-2 rounded-lg bg-soft hover:bg-soft-2 border border-line text-ink btn-press"
                         >
                           <RefreshCw className={`w-3.5 h-3.5 ${checkingId === m.id ? 'animate-spin' : ''}`} />
                         </button>
@@ -435,7 +429,7 @@ export const UptimeView: React.FC<UptimeViewProps> = ({ servers, readOnly = fals
                           type="button"
                           title={m.enabled ? 'Поставить на паузу' : 'Возобновить'}
                           onClick={() => handleToggleEnabled(m)}
-                          className="p-2 rounded-lg bg-soft hover:bg-soft-2 border border-line text-ink btn-press"
+                          className="min-h-10 min-w-10 inline-flex items-center justify-center lg:min-h-0 lg:min-w-0 p-2 rounded-lg bg-soft hover:bg-soft-2 border border-line text-ink btn-press"
                         >
                           {m.enabled ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
                         </button>
@@ -443,7 +437,7 @@ export const UptimeView: React.FC<UptimeViewProps> = ({ servers, readOnly = fals
                           type="button"
                           title="Редактировать"
                           onClick={() => openEdit(m)}
-                          className="p-2 rounded-lg bg-soft hover:bg-soft-2 border border-line text-ink btn-press"
+                          className="min-h-10 min-w-10 inline-flex items-center justify-center lg:min-h-0 lg:min-w-0 p-2 rounded-lg bg-soft hover:bg-soft-2 border border-line text-ink btn-press"
                         >
                           <Pencil className="w-3.5 h-3.5" />
                         </button>
@@ -451,7 +445,7 @@ export const UptimeView: React.FC<UptimeViewProps> = ({ servers, readOnly = fals
                           type="button"
                           title="Удалить"
                           onClick={() => handleDelete(m)}
-                          className="p-2 rounded-lg bg-soft hover:bg-bad-soft border border-line text-muted hover:text-bad btn-press"
+                          className="min-h-10 min-w-10 inline-flex items-center justify-center lg:min-h-0 lg:min-w-0 p-2 rounded-lg bg-soft hover:bg-bad-soft border border-line text-muted hover:text-bad btn-press"
                         >
                           <Trash2 className="w-3.5 h-3.5" />
                         </button>
@@ -494,8 +488,9 @@ export const UptimeView: React.FC<UptimeViewProps> = ({ servers, readOnly = fals
             <form onSubmit={handleSave} className="space-y-4">
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
-                <label className="block text-xs text-muted mb-1">Название</label>
+                <label htmlFor="uptime-name" className="block text-xs text-muted mb-1">Название</label>
                 <input
+                  id="uptime-name"
                   type="text"
                   required
                   maxLength={80}
@@ -506,8 +501,9 @@ export const UptimeView: React.FC<UptimeViewProps> = ({ servers, readOnly = fals
                 />
               </div>
               <div>
-                <label className="block text-xs text-muted mb-1">Тип проверки</label>
+                <label htmlFor="uptime-type" className="block text-xs text-muted mb-1">Тип проверки</label>
                 <select
+                  id="uptime-type"
                   value={form.type}
                   onChange={(e) => {
                     const nextType = e.target.value as UptimeMonitorType;
@@ -529,10 +525,11 @@ export const UptimeView: React.FC<UptimeViewProps> = ({ servers, readOnly = fals
 
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <div className={form.type === 'tcp' ? 'sm:col-span-2' : 'sm:col-span-3'}>
-                <label className="block text-xs text-muted mb-1">
+                <label htmlFor="uptime-target" className="block text-xs text-muted mb-1">
                   {form.type === 'http' ? 'URL' : form.type === 'tcp' ? 'Хост или IP' : 'Домен'}
                 </label>
                 <input
+                  id="uptime-target"
                   type="text"
                   required
                   value={form.target}
@@ -543,8 +540,9 @@ export const UptimeView: React.FC<UptimeViewProps> = ({ servers, readOnly = fals
               </div>
               {form.type === 'tcp' && (
                 <div>
-                  <label className="block text-xs text-muted mb-1">Порт</label>
+                  <label htmlFor="uptime-port" className="block text-xs text-muted mb-1">Порт</label>
                   <input
+                    id="uptime-port"
                     type="number"
                     required
                     min={1}
@@ -559,8 +557,9 @@ export const UptimeView: React.FC<UptimeViewProps> = ({ servers, readOnly = fals
 
             <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
               <div>
-                <label className="block text-xs text-muted mb-1">Интервал (сек)</label>
+                <label htmlFor="uptime-interval" className="block text-xs text-muted mb-1">Интервал (сек)</label>
                 <input
+                  id="uptime-interval"
                   type="number"
                   min={15}
                   max={3600}
@@ -570,8 +569,9 @@ export const UptimeView: React.FC<UptimeViewProps> = ({ servers, readOnly = fals
                 />
               </div>
               <div>
-                <label className="block text-xs text-muted mb-1">Таймаут (мс)</label>
+                <label htmlFor="uptime-timeout" className="block text-xs text-muted mb-1">Таймаут (мс)</label>
                 <input
+                  id="uptime-timeout"
                   type="number"
                   min={1000}
                   max={30000}
@@ -583,8 +583,9 @@ export const UptimeView: React.FC<UptimeViewProps> = ({ servers, readOnly = fals
               </div>
               {form.type === 'http' && (
                 <div>
-                  <label className="block text-xs text-muted mb-1">Ожидаемый код</label>
+                  <label htmlFor="uptime-expected-status" className="block text-xs text-muted mb-1">Ожидаемый код</label>
                   <input
+                    id="uptime-expected-status"
                     type="number"
                     min={100}
                     max={599}
@@ -598,8 +599,9 @@ export const UptimeView: React.FC<UptimeViewProps> = ({ servers, readOnly = fals
 
             {form.type === 'http' && (
               <div>
-                <label className="block text-xs text-muted mb-1">Ключевое слово в ответе (необязательно)</label>
+                <label htmlFor="uptime-keyword" className="block text-xs text-muted mb-1">Ключевое слово в ответе (необязательно)</label>
                 <input
+                  id="uptime-keyword"
                   type="text"
                   maxLength={200}
                   value={form.keyword ?? ''}

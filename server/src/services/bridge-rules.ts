@@ -37,6 +37,20 @@ export function panelPort(): number {
  * Ноды, заданные доменом, разрешаются на мосту при каждом применении (и при загрузке).
  */
 export function buildBridgeRules(links: BridgeRuleLink[], panel: PanelForward | null = null): string {
+  // Сначала проверяем и запоминаем все хосты нод: скрипт должен разрешить их до любой очистки iptables,
+  // иначе временный DNS-сбой оставил бы мост без уже работавших правил
+  const hosts: string[] = [];
+  const hostIndexes = new Map<string, number>();
+  for (const link of links) {
+    if (!isValidHost(link.host) || net.isIPv6(link.host)) throw new Error(`Адрес ноды ${link.host} не поддерживается мостом (нужен IPv4 или домен)`);
+    const key = link.host.trim().toLowerCase().replace(/\.$/, '');
+    if (!hostIndexes.has(key)) {
+      hostIndexes.set(key, hosts.length);
+      hosts.push(link.host);
+    }
+  }
+  if (panel && !net.isIPv4(panel.ip)) throw new Error('Для пересылки панели нужен IPv4-адрес сервера панели');
+
   const lines = [
     '#!/bin/sh',
     '# Сгенерировано Dementia Panel — не редактируйте вручную, правила перезаписываются панелью',
@@ -47,6 +61,14 @@ export function buildBridgeRules(links: BridgeRuleLink[], panel: PanelForward | 
     '    *) echo "$1" ;;',
     '  esac',
     '}',
+  ];
+  for (const [index, host] of hosts.entries()) {
+    lines.push(
+      `TARGET_IP_${index}=$(resolve ${shellQuote(host)})`,
+      `if [ -z "$TARGET_IP_${index}" ]; then echo "Не удалось определить IP-адрес ноды ${host}" >&2; exit 1; fi`,
+    );
+  }
+  lines.push(
     'sysctl -w net.ipv4.ip_forward=1 >/dev/null 2>&1 || true',
     'for c in DEMENTIA-BRIDGE DEMENTIA-BRIDGE-POST; do iptables -t nat -N "$c" 2>/dev/null || true; iptables -t nat -F "$c"; done',
     'iptables -N DEMENTIA-BRIDGE-FWD 2>/dev/null || true',
@@ -59,22 +81,19 @@ export function buildBridgeRules(links: BridgeRuleLink[], panel: PanelForward | 
     'iptables -I FORWARD 1 -j DEMENTIA-BRIDGE-FWD',
     'iptables -A DEMENTIA-BRIDGE-FWD -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT',
     'forward() {',
-    '  ip=$(resolve "$3")',
-    '  if [ -z "$ip" ]; then echo "Не удалось определить IP-адрес ноды $3" >&2; return 1; fi',
-    '  iptables -t nat -A DEMENTIA-BRIDGE -p "$1" --dport "$2" -j DNAT --to-destination "$ip:$4"',
-    '  iptables -t nat -A DEMENTIA-BRIDGE-POST -p "$1" -d "$ip" --dport "$4" -j MASQUERADE',
-    '  iptables -A DEMENTIA-BRIDGE-FWD -p "$1" -d "$ip" --dport "$4" -j ACCEPT',
+    '  iptables -t nat -A DEMENTIA-BRIDGE -p "$1" --dport "$2" -j DNAT --to-destination "$3:$4"',
+    '  iptables -t nat -A DEMENTIA-BRIDGE-POST -p "$1" -d "$3" --dport "$4" -j MASQUERADE',
+    '  iptables -A DEMENTIA-BRIDGE-FWD -p "$1" -d "$3" --dport "$4" -j ACCEPT',
     '}',
-  ];
+  );
   for (const link of links) {
-    if (!isValidHost(link.host) || net.isIPv6(link.host)) throw new Error(`Адрес ноды ${link.host} не поддерживается мостом (нужен IPv4 или домен)`);
+    const index = hostIndexes.get(link.host.trim().toLowerCase().replace(/\.$/, ''))!;
     for (const [proto, port] of linkForwards(link)) {
-      lines.push(`forward ${proto} ${Number(link.listen_port)} ${shellQuote(link.host)} ${port}`);
+      lines.push(`forward ${proto} ${Number(link.listen_port)} "$TARGET_IP_${index}" ${port}`);
     }
   }
   if (panel) {
     // TCP как есть: TLS панели завершается на самой панели, сертификат остаётся её (мост ничего не расшифровывает)
-    if (!net.isIPv4(panel.ip)) throw new Error('Для пересылки панели нужен IPv4-адрес сервера панели');
     lines.push(`forward tcp ${Number(panel.port)} ${shellQuote(panel.ip)} ${Number(panel.port)}`);
   }
   lines.push(`echo "---RULES ${expectedRuleCount(links, panel)}"`);

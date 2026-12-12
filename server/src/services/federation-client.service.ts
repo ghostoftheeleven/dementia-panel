@@ -4,7 +4,7 @@ import { db, transaction } from '../db/index.js';
 import type { ClientRow, RemotePanelRow, ServerRow, SubscriberRow } from '../db/types.js';
 import { decryptSecret, encryptSecret } from './secrets.service.js';
 import { paramsToColumns, AwgParams, isWireGuardKey, sanitizeRemoteParams } from '../utils/awg-params.js';
-import { HttpError } from '../utils/http.js';
+import { HttpError, readJsonLimited } from '../utils/http.js';
 import { normalizePeerName } from '../utils/names.js';
 import { isValidHost, isValidPort } from '../utils/net.js';
 
@@ -198,7 +198,7 @@ async function call<T>(panel: RemotePanelConnection, method: string, path: strin
     const causeMessage = objectMessage(cause);
     throw new FederationError(0, `Панель партнёра недоступна: ${causeMessage ? String(causeMessage) : errorMessage(err)}`);
   }
-  const data: unknown = await res.json().catch(() => null);
+  const data: unknown = await readJsonLimited(res, 16 * 1024 * 1024, 'Ответ панели партнёра').catch(() => null);
   if (!res.ok) throw new FederationError(res.status, responseError(data) || `Ошибка панели партнёра (HTTP ${res.status})`);
   return data as T;
 }

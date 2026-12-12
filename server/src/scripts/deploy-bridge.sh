@@ -174,7 +174,10 @@ Wants=network-online.target
 [Service]
 Type=oneshot
 RemainAfterExit=yes
-ExecStart=/bin/sh $BRIDGE_DIR/rules.sh
+# DNS и network-online после перезагрузки могут подняться позже unit: даём правилам шесть попыток
+# с паузой, при этом каждая следующая перестраивает цепочки целиком. Restart= у oneshot не используем —
+# такой цикл одинаково работает и на старых версиях systemd.
+ExecStart=/bin/sh -c 'for i in 1 2 3 4 5 6; do /bin/sh $BRIDGE_DIR/rules.sh && exit 0; sleep 10; done; exit 1'
 
 [Install]
 WantedBy=multi-user.target

@@ -20,7 +20,15 @@ const OFFLINE_HTML =
   '<meta name="color-scheme" content="dark"><title>Нет связи</title></head>' +
   '<body style="margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#07060d;color:#f1f0ff;font-family:system-ui,sans-serif;text-align:center;padding:24px">' +
   '<div><h1 style="font-size:20px">Нет связи с панелью</h1><p style="color:#a29dbf">Проверьте подключение к сети и обновите страницу.</p>' +
-  '<button onclick="location.reload()" style="padding:10px 20px;border-radius:8px;border:0;background:#fcee0a;color:#0a0900;font-weight:700;font-size:16px">Повторить</button></div></body></html>';
+  '<a class="btn" href="/" style="display:inline-block;padding:10px 20px;border-radius:8px;border:0;background:#fcee0a;color:#0a0900;font-weight:700;font-size:16px;text-decoration:none">Повторить</a></div></body></html>';
+
+const OFFLINE_HEADERS = {
+  'Content-Type': 'text/html; charset=utf-8',
+  'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'",
+  'X-Content-Type-Options': 'nosniff',
+  'X-Frame-Options': 'DENY',
+  'Referrer-Policy': 'no-referrer',
+};
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
@@ -54,6 +62,15 @@ async function trim(cache, max) {
   for (let i = 0; i < keys.length - max; i++) await cache.delete(keys[i]);
 }
 
+async function cachePut(cache, request, response) {
+  try {
+    await cache.put(request, response);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 function withTimeout(promise, ms) {
   return new Promise((resolve, reject) => {
     const timer = setTimeout(() => reject(new Error('timeout')), ms);
@@ -74,11 +91,11 @@ async function shell(request) {
   const cache = await caches.open(SHELL_CACHE);
   try {
     const response = await withTimeout(fetch(request), NAVIGATION_TIMEOUT_MS);
-    if (cacheable(response, { allowHtml: true })) await cache.put('/', response.clone());
+    if (cacheable(response, { allowHtml: true })) await cachePut(cache, '/', response.clone());
     return response;
   } catch {
     const cached = await cache.match('/');
-    return cached || new Response(OFFLINE_HTML, { status: 503, headers: { 'Content-Type': 'text/html; charset=utf-8' } });
+    return cached || new Response(OFFLINE_HTML, { status: 503, headers: OFFLINE_HEADERS });
   }
 }
 
@@ -88,8 +105,9 @@ async function assetFirst(request) {
   if (hit) return hit;
   const response = await fetch(request);
   if (cacheable(response, { allowHtml: false })) {
-    await cache.put(request, response.clone());
-    await trim(cache, MAX_ASSETS);
+    if (await cachePut(cache, request, response.clone())) {
+      await trim(cache, MAX_ASSETS).catch(() => {});
+    }
   }
   return response;
 }
@@ -99,7 +117,7 @@ async function staleWhileRevalidate(request) {
   const hit = await cache.match(request);
   const refresh = fetch(request)
     .then(async (response) => {
-      if (cacheable(response, { allowHtml: false })) await cache.put(request, response.clone());
+      if (cacheable(response, { allowHtml: false })) await cachePut(cache, request, response.clone());
       return response;
     })
     .catch(() => null);

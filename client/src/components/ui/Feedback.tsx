@@ -70,6 +70,18 @@ export const FeedbackProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     dialogQueue.current = [];
   }, []);
 
+  useEffect(() => {
+    const closeDialogs = () => {
+      activeDialog.current?.resolve(false);
+      for (const item of dialogQueue.current) item.resolve(false);
+      activeDialog.current = null;
+      dialogQueue.current = [];
+      setDialog(null);
+    };
+    window.addEventListener('auth_unauthorized', closeDialogs);
+    return () => window.removeEventListener('auth_unauthorized', closeDialogs);
+  }, []);
+
   const dismiss = useCallback((id: number) => setToasts((list) => list.filter((t) => t.id !== id)), []);
 
   const value = useMemo<Feedback>(

@@ -73,3 +73,28 @@ export async function readBodyLimited(response: Response, maxBytes: number, labe
   }
   return Buffer.concat(chunks.map((c) => Buffer.from(c)));
 }
+
+/**
+ * Читает текстовый ответ с жёстким лимитом байт (совместим с минимальными mock-объектами в тестах).
+ */
+export async function readTextLimited(response: Response, maxBytes: number, label: string): Promise<string> {
+  if (response.headers && typeof response.headers.get === 'function' && (response.body || typeof response.arrayBuffer === 'function')) {
+    return (await readBodyLimited(response, maxBytes, label)).toString('utf-8');
+  }
+  const text = await response.text();
+  if (Buffer.byteLength(text, 'utf-8') > maxBytes) {
+    throw new HttpError(400, `${label} слишком большой (максимум ${Math.round(maxBytes / 1024)} КБ)`);
+  }
+  return text;
+}
+
+/**
+ * Читает и парсит JSON-ответ с ограничением размера тела.
+ */
+export async function readJsonLimited<T = unknown>(response: Response, maxBytes: number, label: string): Promise<T> {
+  if (response.headers && typeof response.headers.get === 'function' && (response.body || typeof response.arrayBuffer === 'function')) {
+    const raw = (await readBodyLimited(response, maxBytes, label)).toString('utf-8');
+    return JSON.parse(raw) as T;
+  }
+  return await response.json() as T;
+}

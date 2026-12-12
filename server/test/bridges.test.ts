@@ -154,9 +154,11 @@ describe('правила пересылки', () => {
     ]);
     expect(rules).toContain('iptables -t nat -I PREROUTING 1 -m addrtype --dst-type LOCAL -j DEMENTIA-BRIDGE');
     expect(rules).toContain('iptables -I FORWARD 1 -j DEMENTIA-BRIDGE-FWD');
-    expect(rules).toContain("forward udp 51820 '203.0.113.9' 51820");
-    expect(rules).toContain("forward tcp 51820 '203.0.113.9' 34567");
-    expect(rules).toContain("forward udp 40001 'de.example.com' 51820");
+    expect(rules).toContain('TARGET_IP_0=$(resolve \'203.0.113.9\')');
+    expect(rules).toContain('TARGET_IP_1=$(resolve \'de.example.com\')');
+    expect(rules).toContain('forward udp 51820 "$TARGET_IP_0" 51820');
+    expect(rules).toContain('forward tcp 51820 "$TARGET_IP_0" 34567');
+    expect(rules).toContain('forward udp 40001 "$TARGET_IP_1" 51820');
     expect(rules).not.toContain("forward tcp 40001");
     expect(rules).toContain('echo "---RULES 3"');
   });
@@ -167,10 +169,10 @@ describe('правила пересылки', () => {
       { listen_port: 51820, host: '203.0.113.9', awg_port: 51820, stub_port: null, protocol: 'awg' },
     ];
     const rules = buildBridgeRules(links);
-    expect(rules).toContain("forward tcp 443 '203.0.113.10' 443");
+    expect(rules).toContain('forward tcp 443 "$TARGET_IP_0" 443');
     expect(rules).not.toContain("forward udp 443");
     expect(rules).not.toContain('34567');
-    expect(rules).toContain("forward udp 51820 '203.0.113.9' 51820");
+    expect(rules).toContain('forward udp 51820 "$TARGET_IP_1" 51820');
     expect(rules).toContain('echo "---RULES 2"');
     expect(expectedRuleCount(links)).toBe(2);
   });
@@ -178,6 +180,34 @@ describe('правила пересылки', () => {
   it('адрес ноды проверяется до подстановки в скрипт; IPv6 не поддерживается', () => {
     expect(() => buildBridgeRules([{ listen_port: 1, host: "1.2.3.4'; reboot; '", awg_port: 2, stub_port: null }])).toThrow(/не поддерживается/);
     expect(() => buildBridgeRules([{ listen_port: 1, host: '2001:db8::1', awg_port: 2, stub_port: null }])).toThrow(/не поддерживается/);
+  });
+
+  it.skipIf(!POSIX)('временный сбой DNS завершает скрипт до очистки действующих цепочек iptables' + POSIX_ONLY, () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'bridge-rules-'));
+    try {
+      const bin = path.join(root, 'bin');
+      fs.mkdirSync(bin);
+      const log = path.join(root, 'iptables.log');
+      fs.writeFileSync(path.join(bin, 'getent'), '#!/bin/sh\nexit 2\n', { mode: 0o755 });
+      fs.writeFileSync(path.join(bin, 'iptables'), '#!/bin/sh\necho "$*" >> "$IPTABLES_LOG"\n', { mode: 0o755 });
+      const script = buildBridgeRules([{ listen_port: 51820, host: 'node.example.com', awg_port: 51820, stub_port: null }]);
+      let status = 0;
+      let stderr = '';
+      try {
+        execFileSync('sh', ['-c', script], {
+          env: { ...process.env, PATH: `${bin}:/usr/bin:/bin`, IPTABLES_LOG: log },
+          stdio: ['ignore', 'pipe', 'pipe'],
+        });
+      } catch (err: any) {
+        status = err.status as number;
+        stderr = String(err.stderr);
+      }
+      expect(status).not.toBe(0);
+      expect(stderr).toContain('Не удалось определить IP-адрес ноды node.example.com');
+      expect(fs.existsSync(log)).toBe(false);
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
   });
 
   it('разбор проверки: число правил, переход первым в FORWARD, переход из PREROUTING', () => {
@@ -764,11 +794,11 @@ describe('кому нужен мост', () => {
   let bridge: number;
 
   const state = () => db.prepare('SELECT * FROM bridge_state WHERE server_id = ? AND country = ?').get(node, 'ru') as any;
-  const setProbe = (ok: number, total: number) => {
+  const setProbe = (ok: number, total: number, verified = 1) => {
     db.prepare(`
-      INSERT INTO probe_results (server_id, country, method, ok_nodes, total_nodes, verified, checked_at) VALUES (?, 'ru', 'stub', ?, ?, 1, ?)
-      ON CONFLICT(server_id, country) DO UPDATE SET ok_nodes = excluded.ok_nodes, total_nodes = excluded.total_nodes, checked_at = excluded.checked_at
-    `).run(node, ok, total, new Date().toISOString());
+      INSERT INTO probe_results (server_id, country, method, ok_nodes, total_nodes, verified, checked_at) VALUES (?, 'ru', 'stub', ?, ?, ?, ?)
+      ON CONFLICT(server_id, country) DO UPDATE SET ok_nodes = excluded.ok_nodes, total_nodes = excluded.total_nodes, verified = excluded.verified, checked_at = excluded.checked_at
+    `).run(node, ok, total, verified, new Date().toISOString());
   };
 
   beforeAll(() => {
@@ -809,6 +839,23 @@ describe('кому нужен мост', () => {
     BridgeService.evaluate(true, later);
     expect(state()).toMatchObject({ active: 0 });
     expect(BridgeService.routesFor('ru').has(node)).toBe(false);
+  });
+
+  it('неподтверждённая журналом заглушка не меняет ни fail_streak, ни ok_streak', () => {
+    db.prepare('DELETE FROM bridge_state WHERE server_id = ? AND country = ?').run(node, 'ru');
+    setProbe(2, 2, 1);
+    BridgeService.evaluate(true);
+    expect(state()).toMatchObject({ fail_streak: 0, ok_streak: 1 });
+
+    // SSH к ноде мог быть недоступен: такой результат ничего не доказывает и не должен ни гасить, ни восстанавливать мост
+    setProbe(0, 2, 0);
+    BridgeService.evaluate(true);
+    expect(state()).toMatchObject({ active: 0, fail_streak: 0, ok_streak: 1 });
+
+    setProbe(0, 2, 1);
+    BridgeService.evaluate(true);
+    expect(state()).toMatchObject({ fail_streak: 1, ok_streak: 0 });
+    db.prepare('DELETE FROM bridge_state WHERE server_id = ? AND country = ?').run(node, 'ru');
   });
 
   it('половина узлов страны недоступна — ещё не проблема, большинство — проблема', () => {

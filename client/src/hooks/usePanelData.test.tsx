@@ -1,7 +1,8 @@
-import { renderHook, waitFor } from '@testing-library/react';
+import { act, renderHook, waitFor } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { usePanelData } from './usePanelData';
-import type { AdminUser } from '../types';
+import { api } from '../api';
+import type { AdminUser, Server } from '../types';
 
 vi.mock('../api', () => {
   const serverFixture = { id: 1, name: 'frankfurt' };
@@ -50,6 +51,26 @@ describe('usePanelData: очистка данных прежней сессии'
     expect(result.current.catalogPlugins.length).toBe(0);
     expect(result.current.selectedServerId).toBeNull();
     expect(result.current.publicUrl).toBeNull();
+  });
+
+  it('отбрасывает поздний ответ прежней сессии после выхода', async () => {
+    const staleServers = [{ id: 1, name: 'frankfurt' } as Server];
+    let resolveServers!: (servers: Server[]) => void;
+    vi.mocked(api.getServers).mockImplementationOnce(
+      () => new Promise<Server[]>((resolve) => { resolveServers = resolve; })
+    );
+    const { result, rerender } = renderHook(({ user }) => usePanelData({ user, isGuest: false }), {
+      initialProps: { user: admin as AdminUser | null },
+    });
+    await waitFor(() => expect(api.getServers).toHaveBeenCalledTimes(1));
+
+    rerender({ user: null });
+    await act(async () => {
+      resolveServers(staleServers);
+    });
+
+    expect(result.current.servers).toEqual([]);
+    expect(result.current.subscribers).toEqual([]);
   });
 
   it('при смене пользователя (другой id) данные прежней сессии не показываются', async () => {

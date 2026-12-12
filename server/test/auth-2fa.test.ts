@@ -47,7 +47,7 @@ describe('2FA (TOTP)', () => {
       expect(Array.isArray(result.recoveryCodes)).toBe(true);
       expect(result.recoveryCodes).toHaveLength(10);
 
-      // Проверяем, что коды сохранились как SHA-256
+      // Проверяем, что коды сохранились как scrypt-хэши с индивидуальной солью
       const admin = db.prepare('SELECT totp_enabled, totp_secret, recovery_codes FROM admins WHERE id = ?')
         .get(adminId) as any;
 
@@ -57,8 +57,8 @@ describe('2FA (TOTP)', () => {
 
       const stored = JSON.parse(admin.recovery_codes);
       expect(stored).toHaveLength(10);
-      // SHA-256 хэш = 64 hex символа
-      stored.forEach((hash: string) => expect(hash).toMatch(/^[a-f0-9]{64}$/));
+      stored.forEach((hash: string) => expect(hash).toMatch(/^scrypt:[a-f0-9]{32}:[a-f0-9]{128}$/));
+      result.recoveryCodes.forEach((code) => expect(code).toMatch(/^[A-HJ-NP-Z2-9]{16}$/));
 
       // Recovery code не должен совпадать с хэшем
       expect(stored.includes(result.recoveryCodes[0])).toBe(false);

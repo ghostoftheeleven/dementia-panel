@@ -48,11 +48,26 @@ export const PanelUpdateModal: React.FC<PanelUpdateModalProps> = ({ info, onClos
 
   useEffect(() => {
     if (!watching) return;
-    const timer = setInterval(async () => {
+    let cancelled = false;
+    let timer: number | undefined;
+    const tick = async () => {
       const next = await load();
-      if (next && next.state !== 'running') setWatching(false);
+      if (cancelled) return;
+      if (next && next.state !== 'running') {
+        setWatching(false);
+        return;
+      }
+      timer = window.setTimeout(() => {
+        void tick();
+      }, POLL_MS);
+    };
+    timer = window.setTimeout(() => {
+      void tick();
     }, POLL_MS);
-    return () => clearInterval(timer);
+    return () => {
+      cancelled = true;
+      if (timer !== undefined) window.clearTimeout(timer);
+    };
   }, [watching, load]);
 
   useEffect(() => {

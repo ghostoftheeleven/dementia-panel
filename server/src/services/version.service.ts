@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { panelEnv } from '../utils/env.js';
+import { readJsonLimited } from '../utils/http.js';
 
 /** Репозиторий, в котором публикуются релизы панели */
 export const RELEASES_REPO = 'ghostoftheeleven/dementia-panel';
@@ -152,7 +153,7 @@ async function checkLatest(): Promise<void> {
       throw new Error('GitHub ограничил число запросов с адреса сервера (60 в час)');
     }
     if (!res.ok) throw new Error(`GitHub ответил HTTP ${res.status}`);
-    const latest = parseLatestRelease(await res.json());
+    const latest = parseLatestRelease(await readJsonLimited(res, 2 * 1024 * 1024, 'Ответ GitHub Releases API'));
     if (!latest) throw new Error('GitHub вернул релиз без версии формата vX.Y.Z');
     state = { latest, checkedAt: Date.now(), error: null };
     return;

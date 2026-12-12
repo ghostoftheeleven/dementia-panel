@@ -508,7 +508,7 @@ export class ProbeService {
    * Проверка заглушкой: HTTP-запрос с одноразовой меткой и UDP-пакет на порт заглушки, затем сверка с журналом на ноде.
    * Нода доступна с узла, если до неё дошёл его запрос — TCP с меткой или UDP. UDP только дополняет картину: проверка UDP у
    * check-host.net доходит до нод не всегда, и если в журнале нет ни одного UDP-пакета от узлов, UDP считается неизвестным
-   * (udp_ok = null), а не «не дошёл». Если журнал прочитать не удалось, засчитываются ответы узлов без подтверждения (verified = false).
+   * (udp_ok = null), а не «не дошёл». Если журнал прочитать не удалось, ответы узлов не засчитываются: их нельзя отличить от подделки (verified = false).
    */
   static async checkStub(
     server: { id: number; host: string; stub_port: number },
@@ -572,17 +572,19 @@ export class ProbeService {
           spoofed: httpResult?.ok === true && !tcpOk,
         });
       } else {
-        const ok = httpResult?.ok === true;
-        this.addToCountry(countries, info.country, { ok, rtt: ok ? httpResult!.rtt : null, tcpOk: ok, udpOk: null, spoofed: false });
+        // Журнал не прочитан: ответ проверяющего узла мог быть подделан по дороге, поэтому он не доказывает доступность
+        // (инвариант 37). Узел остаётся в total_nodes, но в ok_nodes не засчитывается.
+        this.addToCountry(countries, info.country, { ok: false, rtt: null, tcpOk: null, udpOk: null, spoofed: false });
       }
     }
 
     // Пробы Globalping: у каждой страны своя метка, адреса проб неизвестны — считаются обращения в журнале с этой меткой
     for (const item of gp) {
       // Считаются обращения с одноразовой меткой, а не разные адреса: пробы одной сети (CGNAT) выходят с общего IP
+      // Без журнала (hits === null) ответ нельзя отличить от подделки — подтверждённых обращений нет (инвариант 37)
       const confirmed = hits
         ? Math.min(hits.filter((h) => h.proto === 'tcp' && h.path.includes(item.nonce)).length, item.probes)
-        : item.claimedOk;
+        : 0;
       const a = countries.get(item.country) ?? { ok: 0, total: 0, rtts: [], tcpOk: null, udpOk: null, spoofed: 0 };
       a.total += item.probes;
       a.ok += confirmed;

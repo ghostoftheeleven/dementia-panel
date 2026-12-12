@@ -3,6 +3,7 @@ import net from 'node:net';
 import tls from 'node:tls';
 import { db, getSetting, setSetting } from '../db/index.js';
 import { HttpError } from '../utils/http.js';
+import { assertSafeOutboundHost, assertSafeOutboundUrl } from '../utils/outbound-fetch.js';
 import { EventService } from './event.service.js';
 import { TelegramService } from './telegram.service.js';
 import { LiveService } from './live.service.js';
@@ -115,6 +116,9 @@ function normalizeInput(raw: Partial<UptimeMonitorInput>, existing?: UptimeMonit
     }
     if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
       throw new HttpError(400, 'Поддерживаются только протоколы http:// и https://');
+    }
+    if (parsed.username || parsed.password) {
+      throw new HttpError(400, 'URL проверки не должен содержать логин или пароль');
     }
     port = null;
   } else if (type === 'tcp') {
@@ -253,17 +257,41 @@ async function readTextLimited(res: Response, maxBytes: number): Promise<string>
 
 async function defaultExecuteCheck(monitor: UptimeMonitorRow): Promise<UptimeCheckOutcome> {
   const started = Date.now();
+  const allowPrivate = process.env.VITEST === 'true' || process.env.NODE_ENV === 'test' || process.env.DEMENTIA_UPTIME_ALLOW_PRIVATE === '1';
   try {
     if (monitor.type === 'http') {
-      const res = await fetch(monitor.target, {
-        method: 'GET',
-        redirect: 'follow',
-        signal: AbortSignal.timeout(monitor.timeout_ms),
-        headers: { 'User-Agent': 'DementiaPanel-Uptime/1.0' },
-      });
+      let currentUrl = monitor.target;
+      let res: Response | null = null;
+      const maxRedirects = 5;
+      for (let hop = 0; hop <= maxRedirects; hop++) {
+        await assertSafeOutboundUrl(currentUrl, { allowHttp: true, allowLoopback: allowPrivate, allowPrivate });
+        const attempt = await fetch(currentUrl, {
+          method: 'GET',
+          redirect: 'manual',
+          signal: AbortSignal.timeout(monitor.timeout_ms),
+          headers: { 'User-Agent': 'DementiaPanel-Uptime/1.0' },
+        });
+        if (attempt.status >= 300 && attempt.status < 400) {
+          const location = attempt.headers.get('location');
+          attempt.body?.cancel().catch(() => {});
+          if (location && hop < maxRedirects) {
+            currentUrl = new URL(location, currentUrl).toString();
+            continue;
+          }
+          if (location) {
+            return { status: 'down', latency_ms: Date.now() - started, error: 'Слишком много перенаправлений' };
+          }
+        }
+        res = attempt;
+        break;
+      }
+      if (!res) {
+        return { status: 'down', latency_ms: Date.now() - started, error: 'Не удалось получить ответ HTTP' };
+      }
       const latency = Date.now() - started;
 
       if (res.status !== monitor.expected_status) {
+        res.body?.cancel().catch(() => {});
         return {
           status: 'down',
           latency_ms: latency,
@@ -285,8 +313,8 @@ async function defaultExecuteCheck(monitor: UptimeMonitorRow): Promise<UptimeChe
       }
 
       let sslExpiresAt: string | null | undefined;
-      if (monitor.check_ssl && monitor.target.startsWith('https://')) {
-        const parsed = new URL(monitor.target);
+      if (monitor.check_ssl && currentUrl.startsWith('https://')) {
+        const parsed = new URL(currentUrl);
         const port = parsed.port ? Number(parsed.port) : 443;
         sslExpiresAt = await inspectTlsExpiry(parsed.hostname, port, monitor.timeout_ms);
       }
@@ -295,6 +323,7 @@ async function defaultExecuteCheck(monitor: UptimeMonitorRow): Promise<UptimeChe
     }
 
     if (monitor.type === 'tcp') {
+      await assertSafeOutboundHost(monitor.target, { allowLoopback: allowPrivate, allowPrivate });
       const port = monitor.port ?? 80;
       await new Promise<void>((resolve, reject) => {
         const socket = net.createConnection({ host: monitor.target, port });

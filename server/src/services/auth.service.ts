@@ -50,6 +50,31 @@ function randomString(alphabet: string, length: number): string {
   return result;
 }
 
+function hashRecoveryCode(code: string): string {
+  const salt = crypto.randomBytes(16).toString('hex');
+  const hash = crypto.scryptSync(code, salt, 64).toString('hex');
+  return `scrypt:${salt}:${hash}`;
+}
+
+function equalBuffers(left: Buffer, right: Buffer): boolean {
+  return left.length === right.length && crypto.timingSafeEqual(left, right);
+}
+
+function matchesRecoveryHash(stored: string, normalizedCode: string, legacySha256: Buffer): boolean {
+  if (stored.startsWith('scrypt:')) {
+    const parts = stored.split(':');
+    if (parts.length !== 3) return false;
+    const [, salt, hash] = parts;
+    if (!/^[a-f0-9]{32}$/i.test(salt) || !/^[a-f0-9]{128}$/i.test(hash)) return false;
+    const calculated = crypto.scryptSync(normalizedCode, salt, 64);
+    return equalBuffers(calculated, Buffer.from(hash, 'hex'));
+  }
+  if (/^[a-f0-9]{64}$/i.test(stored)) {
+    return equalBuffers(legacySha256, Buffer.from(stored, 'hex'));
+  }
+  return false;
+}
+
 export class AuthService {
   /** Случайный логин администратора (не «admin»: его угадывают первым) */
   static randomLogin(): string {
@@ -368,10 +393,13 @@ export class AuthService {
   /** Номер 30-секундного шага, которому соответствует код (или null) */
   private static matchTotp(secret: Buffer, code: string, window = 1): number | null {
     const now = Math.floor(Date.now() / 1000 / 30);
+    const given = Buffer.from(code, 'utf8');
+    let matchedStep: number | null = null;
     for (let i = -window; i <= window; i++) {
-      if (this.generateTotp(secret, now + i) === code) return now + i;
+      const expected = Buffer.from(this.generateTotp(secret, now + i), 'utf8');
+      if (matchedStep === null && equalBuffers(expected, given)) matchedStep = now + i;
     }
-    return null;
+    return matchedStep;
   }
 
   /**
@@ -429,7 +457,7 @@ export class AuthService {
     if (!this.verifyTotp(secretBuf, firstCode)) return 'invalid_code';
 
     const recoveryCodes = this.generateRecoveryCodes();
-    const hashes = recoveryCodes.map((c) => crypto.createHash('sha256').update(c).digest('hex'));
+    const hashes = recoveryCodes.map(hashRecoveryCode);
 
     return transaction(() => {
       db.prepare('UPDATE admins SET totp_secret = ?, totp_enabled = 1, recovery_codes = ? WHERE id = ?').run(
@@ -442,12 +470,12 @@ export class AuthService {
     });
   }
 
-  /** Генерирует 10 recovery codes (8 символов, A-Z0-9, без путаемых 0/O, 1/I) */
+  /** Генерирует 10 recovery codes (16 символов, A-Z0-9, без путаемых 0/O, 1/I — не менее 80 бит энтропии) */
   private static generateRecoveryCodes(): string[] {
     const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // без 0, O, 1, I
     const codes: string[] = [];
     for (let i = 0; i < 10; i++) {
-      codes.push(randomString(alphabet, 8));
+      codes.push(randomString(alphabet, 16));
     }
     return codes;
   }
@@ -483,19 +511,23 @@ export class AuthService {
   private static lastTotpStep = new Map<number, number>();
 
   /**
-   * Использует recovery code (одноразовый): проверяет SHA-256 и удаляет из списка
+   * Использует recovery code (одноразовый): проверяет scrypt-хэш (и устаревший SHA-256) без раннего выхода по позиции кода
    */
   static useRecoveryCode(adminId: number, code: string): boolean {
     const admin = db.prepare('SELECT recovery_codes FROM admins WHERE id = ?').get(adminId) as Pick<AdminRow, 'recovery_codes'> | undefined;
     if (!admin || !admin.recovery_codes) return false;
 
     const hashes: string[] = JSON.parse(admin.recovery_codes);
-    const hash = crypto.createHash('sha256').update(code.toUpperCase()).digest('hex');
-    const idx = hashes.indexOf(hash);
-    if (idx === -1) return false;
+    const normalized = code.trim().toUpperCase().replace(/[-\s]/g, '');
+    const legacySha256 = crypto.createHash('sha256').update(normalized).digest();
+    let matchedIdx = -1;
+    for (let i = 0; i < hashes.length; i++) {
+      if (matchesRecoveryHash(hashes[i], normalized, legacySha256)) matchedIdx = i;
+    }
+    if (matchedIdx === -1) return false;
 
     // Удаляем использованный код
-    hashes.splice(idx, 1);
+    hashes.splice(matchedIdx, 1);
     db.prepare('UPDATE admins SET recovery_codes = ? WHERE id = ?').run(JSON.stringify(hashes), adminId);
     return true;
   }
@@ -505,7 +537,7 @@ export class AuthService {
    */
   static rotateRecoveryCodes(adminId: number): string[] {
     const newCodes = this.generateRecoveryCodes();
-    const hashes = newCodes.map((c) => crypto.createHash('sha256').update(c).digest('hex'));
+    const hashes = newCodes.map(hashRecoveryCode);
     db.prepare('UPDATE admins SET recovery_codes = ? WHERE id = ?').run(JSON.stringify(hashes), adminId);
     EventService.log('warning', 'admin_recovery_codes_rotated', 'Коды восстановления перевыпущены', { kind: 'admin', id: adminId });
     return newCodes;

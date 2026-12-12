@@ -3,7 +3,7 @@ import { db, transaction } from '../db/index.js';
 import type { ClientRow, ServerRow } from '../db/types.js';
 import { SshService, SshCredentials, HostKeyMismatchError } from './ssh.service.js';
 import { ServerMetricsService } from './server-metrics.service.js';
-import { runExclusive, waitForActiveOperations } from './provision-queue.js';
+import { isExclusiveBusy, runExclusive, waitForActiveOperations } from './provision-queue.js';
 import {
   type OperationResult,
   type DetectedContainer,
@@ -16,6 +16,7 @@ import {
 } from './provision-parsers.js';
 
 export {
+  isExclusiveBusy,
   runExclusive,
   waitForActiveOperations,
   parseScanOutput,
@@ -61,6 +62,10 @@ import {
 } from './stub.service.js';
 
 const REMOTE_NODE_ERROR = 'Это нода партнёра: ею управляет панель владельца';
+
+function normalizedHostKey(host: string | null | undefined): string {
+  return String(host ?? '').trim().toLowerCase().replace(/\.$/, '');
+}
 
 /** Контейнер, разворачиваемый панелью */
 export const PANEL_CONTAINER = 'amnezia-awg';
@@ -359,6 +364,28 @@ export class ProvisionService {
     });
   }
 
+  /**
+   * Один физический контейнер/UDP-порт не может быть подключён к двум записям панели: иначе синхронизация одной ноды
+   * молча перезаписывала бы клиентов другой. Адрес сравнивается в нормализованном виде (регистр и завершающая точка домена).
+   */
+  private static assertAdoptionTargetFree(server: ServerRow, target: DetectedContainerWithConfig, parsed: ParsedServerConfig): void {
+    type LocalServerConflictRow = Pick<ServerRow, 'id' | 'name' | 'host' | 'awg_port' | 'container_name' | 'conf_path' | 'protocol'>;
+    const host = normalizedHostKey(server.host);
+    const rows = db.prepare(`
+      SELECT id, name, host, awg_port, container_name, conf_path, protocol
+      FROM servers WHERE id != ? AND remote_panel_id IS NULL
+    `).all(server.id) as unknown as LocalServerConflictRow[];
+    const conflict = rows.find((row) => {
+      if (normalizedHostKey(row.host) !== host) return false;
+      const samePort = nodeProtocol(row) === 'awg' && Number(row.awg_port) === parsed.listenPort;
+      const sameContainer = row.container_name === target.name && row.conf_path === target.confPath;
+      return samePort || sameContainer;
+    });
+    if (conflict) {
+      throw new HttpError(409, `Этот контейнер/порт уже подключён к другой ноде панели: ${conflict.name} (#${conflict.id})`);
+    }
+  }
+
   private static adoptConfig(server: ServerRow, target: DetectedContainerWithConfig, parsed: ParsedServerConfig): NonNullable<ScanResult['adopted']> {
     // Подсеть Amnezia задаётся адресом сети (10.8.1.0/24) — проверяем мягко
     parseSubnet(parsed.address, false);
@@ -369,6 +396,7 @@ export class ProvisionService {
     if (MigrationService.isBackgroundPaused()) {
       throw new HttpError(423, 'Идёт перенос панели на другой сервер: результат сканирования не сохранён. Завершите или отмените перенос.');
     }
+    this.assertAdoptionTargetFree(server, target, parsed);
     const columns = paramsToColumns(parsed.params);
 
     let imported = 0;
@@ -1160,15 +1188,27 @@ export class ProvisionService {
       const c = this.container(server);
 
       if (isVless) {
-        const result = await SshService.executeCommand(
-          credentials,
-          `${SshService.sudo(credentials)}docker exec ${shellQuote(c.name)} /usr/local/bin/xray api statsquery -s 127.0.0.1:${XRAY_API_PORT} -reset`,
-          { timeoutMs: 30000 }
-        );
-        if (result.code !== 0) {
-          throw new Error(`Xray statsquery недоступен: ${result.stderr.trim() || `код ${result.code}`}`);
-        }
-        this.applyXrayStats(serverId, result.stdout);
+        // `statsquery -reset` изменяет состояние Xray и не должен идти параллельно с установкой, синхронизацией
+        // или перезапуском контейнера. Если операция уже заняла очередь ноды, этот цикл опроса просто пропускается —
+        // штатный рестарт контейнера не считается ошибкой ноды. Иначе опрос встаёт в ту же очередь (инвариант 9).
+        if (isExclusiveBusy(serverId)) return;
+        const statsOutput = await runExclusive(serverId, async () => {
+          const current = db.prepare('SELECT * FROM servers WHERE id = ?').get(serverId) as ServerRow | undefined;
+          if (!current || current.remote_panel_id || current.deployed_port === null || nodeProtocol(current) !== 'vless') return null;
+          const currentCredentials = this.getCredentials(current);
+          const currentContainer = this.container(current);
+          const result = await SshService.executeCommand(
+            currentCredentials,
+            `${SshService.sudo(currentCredentials)}docker exec ${shellQuote(currentContainer.name)} /usr/local/bin/xray api statsquery -s 127.0.0.1:${XRAY_API_PORT} -reset`,
+            { timeoutMs: 30000 }
+          );
+          if (result.code !== 0) {
+            throw new Error(`Xray statsquery недоступен: ${result.stderr.trim() || `код ${result.code}`}`);
+          }
+          return result.stdout;
+        });
+        if (statsOutput === null) return;
+        this.applyXrayStats(serverId, statsOutput);
       } else {
         const result = await SshService.executeCommand(
           credentials,

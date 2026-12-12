@@ -354,9 +354,24 @@ if [ -d "$CODE_DIR/.git" ]; then
   fi
 fi
 
+RESTORE_SERVICE="$SERVICE"
+if [ "$RENAME_LEGACY" = true ] && ! systemctl list-unit-files --no-legend "$SERVICE" 2>/dev/null | grep -Fq "$SERVICE"; then
+  if systemctl list-unit-files --no-legend "$LEGACY_SERVICE" 2>/dev/null | grep -Fq "$LEGACY_SERVICE"; then
+    RESTORE_SERVICE="$LEGACY_SERVICE"
+  fi
+fi
+
 if [ "$UPDATE" = true ] || [ "$RENAME_LEGACY" = true ]; then
   systemctl stop "$SERVICE" 2>/dev/null || true
   systemctl stop "$LEGACY_SERVICE" 2>/dev/null || true
+  # SQLite нельзя копировать, пока процесс панели ещё пишет в базу: остановка обязана завершиться до backup.
+  for unit in "$SERVICE" "$LEGACY_SERVICE"; do
+    if systemctl is-active --quiet "$unit" 2>/dev/null; then
+      echo -e "${RED}[ERROR] Служба ${unit} не остановилась. Остановите её вручную (systemctl stop ${unit}) и повторите установку:${NC}"
+      echo -e "резервная копия БД, созданная во время работы панели, может быть повреждена."
+      exit 1
+    fi
+  done
   # Служба остановлена: любой сбой ниже (npm ci, сборка, ошибка записи) не должен оставлять работающую панель
   # выключенной. EXIT-ловушка поднимает её обратно, если сценарий прервался до успешной проверки здоровья
   SERVICE_STOPPED=true
@@ -367,7 +382,7 @@ restore_stopped_service() {
   # лучше запущенная прежняя панель, чем простой VPN-управления до ручного вмешательства
   if [ "${SERVICE_STOPPED:-false}" = true ] && [ "${PANEL_UP:-false}" != true ]; then
     echo -e "${YELLOW}Установка прервана — поднимаю остановленную службу панели обратно...${NC}"
-    systemctl start "$SERVICE" 2>/dev/null || true
+    systemctl start "$RESTORE_SERVICE" 2>/dev/null || true
   fi
 }
 # EXIT-ловушка в bash одна: обе проверки — восстановление службы и напоминание об учётных данных
@@ -694,6 +709,9 @@ EOF
 chmod 644 /etc/systemd/system/dementia.service
 
 systemctl daemon-reload
+# С этого места при аварийном восстановлении запускается уже созданная dementia.service;
+# до создания unit-файла на установках прежнего имени ловушка возвращала demension.service.
+RESTORE_SERVICE="$SERVICE"
 systemctl enable dementia.service
 systemctl restart dementia.service
 

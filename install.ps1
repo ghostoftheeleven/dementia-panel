@@ -489,6 +489,53 @@ if (-not (Test-Path (Join-Path $InstallDir '.git'))) {
 }
 Lock-InstallAcl
 
+# Обновление portable Node.js 22 LTS при обновлении панели (после остановки службы, когда node.exe уже не занят)
+if ($Update -and (Test-Path (Join-Path $portableNodeDir 'node.exe')) -and ($nodeDir -eq $portableNodeDir) -and -not $env:DEMENTIA_SKIP_NODE_UPDATE) {
+  try {
+    $currentNodeVer = ((& $NodeExe -v) -replace '^v', '').Trim()
+    $nodeIdx = (Invoke-WebRequest -UseBasicParsing -Uri 'https://nodejs.org/dist/index.json' -TimeoutSec 20).Content | ConvertFrom-Json
+    $latestLts = $nodeIdx | Where-Object { $_.version -like 'v22.*' -and $_.lts } | Select-Object -First 1
+    if ($latestLts) {
+      $latestVer = ($latestLts.version -replace '^v', '').Trim()
+      if (($latestVer -ne $currentNodeVer) -and (Compare-VersionGE $latestVer $currentNodeVer)) {
+        Write-Warn2 "Доступно обновление portable Node.js 22 LTS: v$currentNodeVer -> v$latestVer..."
+        $upRoot = "node-$($latestLts.version)-win-x64"
+        $upZip = "$upRoot.zip"
+        $upSums = (Invoke-WebRequest -UseBasicParsing -Uri "https://nodejs.org/dist/$($latestLts.version)/SHASUMS256.txt" -TimeoutSec 20).Content
+        $upMatch = [regex]::Match($upSums, "(?m)^([0-9a-f]{64})[ \t]+$([regex]::Escape($upZip))\r?$")
+        if ($upMatch.Success) {
+          $upStage = Join-Path $runtimeDir ([guid]::NewGuid().ToString())
+          $upPrev = Join-Path $upStage 'previous'
+          $upKeep = $false
+          New-Item -ItemType Directory -Path $upStage -Force | Out-Null
+          try {
+            $upArchive = Join-Path $upStage $upZip
+            Invoke-WebRequest -UseBasicParsing -Uri "https://nodejs.org/dist/$($latestLts.version)/$upZip" -OutFile $upArchive -TimeoutSec 600
+            if ((Get-FileHash $upArchive -Algorithm SHA256).Hash -eq $upMatch.Groups[1].Value) {
+              Expand-Archive -LiteralPath $upArchive -DestinationPath $upStage
+              $upExtracted = Join-Path $upStage $upRoot
+              if ((Test-Path (Join-Path $upExtracted 'node.exe')) -and (Test-Path (Join-Path $upExtracted 'npm.cmd'))) {
+                Move-Item -LiteralPath $portableNodeDir -Destination $upPrev
+                try { Move-Item -LiteralPath $upExtracted -Destination $portableNodeDir } catch {
+                  $upKeep = $true
+                  Move-Item -LiteralPath $upPrev -Destination $portableNodeDir
+                  $upKeep = $false
+                  throw
+                }
+                Write-Ok "✓ Portable Node.js обновлён до v$latestVer."
+              }
+            }
+          } finally {
+            if (-not $upKeep) { Remove-Item -LiteralPath $upStage -Recurse -Force -ErrorAction SilentlyContinue }
+          }
+        }
+      }
+    }
+  } catch {
+    Write-Warn2 "Не удалось проверить/обновить portable Node.js (продолжаем с текущей версией): $($_.Exception.Message)"
+  }
+}
+
 # ====================== [4/7] Зависимости и сборка ======================
 Write-Info "`n[4/7] Установка зависимостей и компиляция проектов..."
 try {
@@ -642,6 +689,14 @@ function Setup-Certificate($offerKeep) {
     }
     if (Cert-Attempt $choice) { return }
     if ($Interactive -and -not $env:PANEL_CERT_MODE) { Write-Warn2 'Сертификат не получен. Выберите другой способ.'; continue }
+    if ($MigrateMode) {
+      # Данные уже перенесены: неудача с сертификатом не должна оставлять установку на полпути (паритет с install.sh)
+      Write-Warn2 'Не удалось настроить сертификат — продолжаю запуск панели без HTTPS (настроить можно позже в разделе «Безопасность»).'
+      try { Invoke-MigrationCli @('ssl', '--mode', 'none') | Out-Null } catch { }
+      $script:CertEnabled = '0'
+      $script:CertHost = ''
+      return
+    }
     throw 'Не удалось настроить сертификат. Проверьте параметры и повторите установку.'
   }
 }

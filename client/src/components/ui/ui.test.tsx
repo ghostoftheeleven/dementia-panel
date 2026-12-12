@@ -72,6 +72,34 @@ describe('ModalShell', () => {
     expect(document.body.style.overflow).not.toBe('hidden');
   });
 
+  it('при закрытии нижнего окна раньше верхнего восстанавливает исходный overflow', () => {
+    document.body.style.overflow = 'auto';
+    const { rerender } = render(
+      <>
+        <ModalShell key="lower" label="нижнее" onClose={() => {}}>
+          <button>a</button>
+        </ModalShell>
+        <ModalShell key="upper" label="верхнее" onClose={() => {}} elevated>
+          <button>b</button>
+        </ModalShell>
+      </>
+    );
+    expect(document.body.style.overflow).toBe('hidden');
+
+    rerender(
+      <>
+        <ModalShell key="upper" label="верхнее" onClose={() => {}} elevated>
+          <button>b</button>
+        </ModalShell>
+      </>
+    );
+    expect(document.body.style.overflow).toBe('hidden');
+
+    rerender(<></>);
+    expect(document.body.style.overflow).toBe('auto');
+    document.body.style.overflow = '';
+  });
+
   it('closeOnEsc={false} не даёт Esc закрыть окно, а после снятия запрета — закрывает', () => {
     const onClose = vi.fn();
     const { rerender } = render(
@@ -184,6 +212,21 @@ describe('Feedback', () => {
 
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Отмена' })); });
     expect(results).toEqual([['first', true], ['second', false]]);
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('auth_unauthorized закрывает активный confirm и очищает очередь', async () => {
+    const results: unknown[] = [];
+    render(<FeedbackProvider><ParallelProbe onResult={(v) => results.push(v)} /></FeedbackProvider>);
+
+    fireEvent.click(screen.getByText('два вопроса'));
+    expect(screen.getByRole('dialog', { name: 'Первый' })).toBeInTheDocument();
+
+    await act(async () => {
+      window.dispatchEvent(new Event('auth_unauthorized'));
+    });
+
+    expect(results).toEqual([['first', false], ['second', false]]);
     expect(screen.queryByRole('dialog')).toBeNull();
   });
 

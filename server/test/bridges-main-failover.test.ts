@@ -222,6 +222,31 @@ describe('резервный домен подписок', () => {
     expect(JSON.parse(getSetting('failover_records')!).length).not.toBe(0);
   });
 
+  it('ошибка сверки нового домена при смене оставляет старые DNS-записи рабочими', async () => {
+    setSetting('panel_origin_ip', PANEL_IP);
+    setSetting('cf_token', encryptSecret('cf-token'));
+    setSetting('ssl_email', 'admin@example.com');
+    bridgeRow({ panel_forward: 1 });
+    const flags = { failPost: false };
+    const cf = cloudflare(flags);
+    vi.spyOn(SslService, 'issueLetsEncryptCloudflare').mockResolvedValue({ success: true });
+
+    const first = await api('/api/bridges/failover', 'POST', { domain: FAILOVER });
+    expect(first.status).toBe(200);
+    const oldRecords = [...cf.records.keys()];
+    expect(oldRecords.length).toBeGreaterThan(0);
+
+    // Теперь Cloudflare начинает отклонять создание записей нового имени: настройка должна откатиться,
+    // а прежний резервный путь — остаться целым, потому что старые записи удаляются только после успешной сверки нового
+    flags.failPost = true;
+    const moved = await api('/api/bridges/failover', 'POST', { domain: 'new.example.com' });
+    expect(moved.status).toBe(400);
+    expect(getSetting('failover_domain')).toBe(FAILOVER);
+    expect(JSON.parse(getSetting('ssl_alt_names')!)).toEqual([FAILOVER]);
+    for (const id of oldRecords) expect(cf.records.has(id)).toBe(true);
+    expect(Object.keys(JSON.parse(getSetting('failover_records')!))).toHaveLength(oldRecords.length);
+  });
+
   it('при ошибке Cloudflare всё откатывается; чужие записи и домен панели не трогаются', async () => {
     setSetting('panel_origin_ip', PANEL_IP);
     setSetting('cf_token', encryptSecret('cf-token'));

@@ -63,15 +63,15 @@ export const BackupsCard: React.FC = () => {
         <input aria-label="Логин Яндекс Диска" placeholder="Логин Яндекс Диска" value={form.yandex_username} onChange={(e) => setForm({ ...form, yandex_username: e.target.value })} className={input} />
         <input aria-label="Пароль приложения" type="password" placeholder={form.yandex_password_saved ? 'Пароль приложения сохранён' : 'Пароль приложения'} value={secrets.yandex_password} onChange={(e) => setSecrets({ ...secrets, yandex_password: e.target.value })} className={input} />
       </div> : <div className="grid md:grid-cols-2 gap-3">
-        <input aria-label="Google Client ID" placeholder="OAuth Client ID" value={form.google_client_id} onChange={(e) => setForm({ ...form, google_client_id: e.target.value })} className={input} />
-        <input aria-label="Google Client Secret" type="password" placeholder="OAuth Client Secret" value={secrets.google_client_secret} onChange={(e) => setSecrets({ ...secrets, google_client_secret: e.target.value })} className={input} />
-        <input aria-label="Google Refresh Token" type="password" placeholder="OAuth Refresh Token" value={secrets.google_refresh_token} onChange={(e) => setSecrets({ ...secrets, google_refresh_token: e.target.value })} className={input} />
-        <input aria-label="Google Folder ID" placeholder="ID папки (необязательно)" value={form.google_folder_id} onChange={(e) => setForm({ ...form, google_folder_id: e.target.value })} className={input} />
+        <input aria-label="Client ID Google OAuth" placeholder="Client ID Google OAuth" value={form.google_client_id} onChange={(e) => setForm({ ...form, google_client_id: e.target.value })} className={input} />
+        <input aria-label="Секрет клиента OAuth" type="password" placeholder="Секрет клиента OAuth" value={secrets.google_client_secret} onChange={(e) => setSecrets({ ...secrets, google_client_secret: e.target.value })} className={input} />
+        <input aria-label="Токен обновления OAuth" type="password" placeholder="Токен обновления OAuth" value={secrets.google_refresh_token} onChange={(e) => setSecrets({ ...secrets, google_refresh_token: e.target.value })} className={input} />
+        <input aria-label="ID папки Google" placeholder="ID папки (необязательно)" value={form.google_folder_id} onChange={(e) => setForm({ ...form, google_folder_id: e.target.value })} className={input} />
       </div>}
       {form.last_error && <div className="text-xs text-bad">Последняя ошибка: {form.last_error}</div>}
       <div className="flex flex-wrap justify-end gap-2">
-        <button disabled={busy} onClick={() => action(async () => { const result = await api.testBackups(); setMessage({ ok: result.success, text: result.message }); })} className="px-4 py-2 rounded-full bg-paper text-ink text-sm">Проверить подключение</button>
-        <button disabled={busy} onClick={() => action(async () => { const result = await api.runBackup(); if (!result.success) throw new Error(result.error); setMessage({ ok: true, text: 'Копия создана' }); await loadFiles(); })} className="flex items-center gap-2 px-4 py-2 rounded-full bg-paper text-ink text-sm"><Play className="w-4 h-4" />Создать сейчас</button>
+        <button disabled={busy} onClick={() => action(async () => { const result = await api.testBackups(); setMessage({ ok: result.success, text: result.message }); })} className="px-4 py-2 rounded-lg btn-press bg-paper text-ink text-sm">Проверить подключение</button>
+        <button disabled={busy} onClick={() => action(async () => { const result = await api.runBackup(); if (!result.success) throw new Error(result.error); setMessage({ ok: true, text: 'Копия создана' }); await loadFiles(); })} className="flex items-center gap-2 px-4 py-2 rounded-lg btn-press bg-paper text-ink text-sm"><Play className="w-4 h-4" />Создать сейчас</button>
         <button disabled={busy} onClick={save} className="flex items-center gap-2 px-4 py-2 rounded-lg btn-press bg-brand text-on-accent text-sm font-bold">{busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}Сохранить</button>
       </div>
 
@@ -94,7 +94,7 @@ export const BackupsCard: React.FC = () => {
 
       <div className="border-t border-line pt-4 space-y-3">
         <p className="text-xs text-muted">Ключ восстановления нужен вместе с файлом копии. Сохраните его отдельно: без него расшифровать архив невозможно.</p>
-        {recoveryKey ? <textarea readOnly value={recoveryKey} aria-label="Ключ восстановления" className={`${input} h-20 font-mono`} /> : <div className="flex gap-2"><input type="password" placeholder="Пароль администратора" value={password} onChange={(e) => setPassword(e.target.value)} className={input} /><button disabled={!password} onClick={() => action(async () => { setRecoveryKey((await api.getBackupRecoveryKey(password)).recovery_key); setPassword(''); })} className="flex items-center gap-2 px-4 rounded-full bg-paper text-ink text-sm"><KeyRound className="w-4 h-4" />Показать ключ</button></div>}
+        {recoveryKey ? <textarea readOnly value={recoveryKey} aria-label="Ключ восстановления" className={`${input} h-20 font-mono`} /> : <div className="flex gap-2"><input type="password" placeholder="Пароль администратора" value={password} onChange={(e) => setPassword(e.target.value)} className={input} /><button disabled={!password} onClick={() => action(async () => { setRecoveryKey((await api.getBackupRecoveryKey(password)).recovery_key); setPassword(''); })} className="flex items-center gap-2 px-4 rounded-lg btn-press bg-paper text-ink text-sm"><KeyRound className="w-4 h-4" />Показать ключ</button></div>}
       </div>
     </section>
   );

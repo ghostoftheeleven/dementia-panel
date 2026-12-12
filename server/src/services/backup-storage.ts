@@ -1,4 +1,4 @@
-import { readBodyLimited } from '../utils/http.js';
+import { readBodyLimited, readJsonLimited, readTextLimited } from '../utils/http.js';
 
 /** Верхний предел скачиваемой из облака копии: ответ хранилища — внешние данные и не должен заполнить память панели */
 export const MAX_BACKUP_DOWNLOAD_BYTES = 1024 * 1024 * 1024;
@@ -49,7 +49,7 @@ export class YandexDiskStorage implements BackupStorage {
   }
   async list(): Promise<RemoteBackup[]> {
     const response = await checked(await this.request('/dementia-panel/', 'PROPFIND'), [207]);
-    const xml = (await response.text()).slice(0, 2_000_000);
+    const xml = await readTextLimited(response, 4 * 1024 * 1024, 'Список резервных копий WebDAV');
     return [...xml.matchAll(/<(?:\w+:)?response>([\s\S]*?)<\/(?:\w+:)?response>/g)].flatMap((match) => {
       const href = /<(?:\w+:)?href>([^<]+)/.exec(match[1])?.[1];
       const name = href ? decodeURIComponent(href.split('/').filter(Boolean).pop() ?? '') : '';
@@ -86,7 +86,7 @@ export class GoogleDriveStorage implements BackupStorage {
       signal: AbortSignal.timeout(TIMEOUT),
     });
     await checked(response, [200]);
-    const data = await response.json() as { access_token?: unknown; expires_in?: unknown };
+    const data = await readJsonLimited<{ access_token?: unknown; expires_in?: unknown }>(response, 1024 * 1024, 'Ответ Google OAuth');
     if (typeof data.access_token !== 'string' || data.access_token.length > 4096) throw new Error('Google не выдал токен доступа');
     this.accessToken = { value: data.access_token, expires: Date.now() + Math.min(Math.max(Number(data.expires_in) || 3600, 60), 3600) * 1000 };
     return this.accessToken.value;
@@ -110,7 +110,7 @@ export class GoogleDriveStorage implements BackupStorage {
   async list(): Promise<RemoteBackup[]> {
     const params = new URLSearchParams({ q: `'${this.folder()}' in parents and trashed=false`, fields: 'files(id,name,createdTime,size)', orderBy: 'createdTime desc', pageSize: '100', spaces: 'drive' });
     const response = await checked(await this.request(`https://www.googleapis.com/drive/v3/files?${params}`), [200]);
-    const data = await response.json() as { files?: unknown };
+    const data = await readJsonLimited<{ files?: unknown }>(response, 4 * 1024 * 1024, 'Ответ Google Drive');
     if (!Array.isArray(data.files)) throw new Error('Некорректный ответ Google Drive');
     return data.files.flatMap((file: any) => {
       if (!file || typeof file.id !== 'string' || !/^[\w-]{1,200}$/.test(file.id) || typeof file.name !== 'string' || !/^dementia-\d{4}-\d{2}-\d{2}T[\d-]+Z\.dpm$/.test(file.name)) return [];

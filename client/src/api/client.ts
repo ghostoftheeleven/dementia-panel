@@ -3,21 +3,28 @@ export const API_BASE = '/api';
 const TOKEN_KEY = 'dementia_token';
 /** Ключ до переименования проекта (Demension, v0.1.3 и раньше) */
 const LEGACY_TOKEN_KEY = 'demension_token';
+let memoryToken: string | null = null;
 
 export function getToken(): string | null {
   try {
     const legacy = localStorage.getItem(LEGACY_TOKEN_KEY);
     if (legacy) {
       localStorage.removeItem(LEGACY_TOKEN_KEY);
-      if (!localStorage.getItem(TOKEN_KEY)) localStorage.setItem(TOKEN_KEY, legacy);
+      if (!localStorage.getItem(TOKEN_KEY)) {
+        memoryToken = legacy;
+        localStorage.setItem(TOKEN_KEY, legacy);
+      }
     }
-    return localStorage.getItem(TOKEN_KEY);
+    const current = localStorage.getItem(TOKEN_KEY);
+    if (current) memoryToken = current;
+    return current ?? memoryToken;
   } catch {
-    return null;
+    return memoryToken;
   }
 }
 
 export function setToken(token: string) {
+  memoryToken = token;
   try {
     localStorage.setItem(TOKEN_KEY, token);
   } catch {
@@ -26,6 +33,7 @@ export function setToken(token: string) {
 }
 
 export function clearToken() {
+  memoryToken = null;
   try {
     localStorage.removeItem(TOKEN_KEY);
     localStorage.removeItem(LEGACY_TOKEN_KEY);

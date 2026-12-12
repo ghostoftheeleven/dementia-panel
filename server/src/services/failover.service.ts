@@ -210,19 +210,12 @@ export class FailoverService {
             throw new HttpError(502, 'Не удалось выпустить сертификат с резервным именем. Проверьте email и право токена DNS:Edit; прежний HTTPS восстановлен.');
           }
         }
-        // Смена домена: прежние A-записи удаляются ДО смены настроек (deleteAll читает старые failover_domain/zone/records),
-        // иначе старое имя навсегда резолвилось бы в IP мостов и прямой IP панели, а само осталось бы в сертификате.
-        // Сбой удаления не отменяет настройку нового домена: старые записи всё равно можно убрать вручную
+        // Смена домена: старые A-записи нельзя удалять заранее. Если выпуск сертификата или сверка нового
+        // домена сорвутся, прежний резервный путь должен остаться целым и рабочим; поэтому чистка старого
+        // домена выполняется только после успешной сверки нового.
         const previous = settings.failover_domain;
-        let cleanupWarning: string | null = null;
-        if (previous && previous !== domain) {
-          try {
-            await this.deleteAll(token);
-          } catch {
-            cleanupWarning = `Записи прежнего домена ${previous} не удалось удалить — уберите их в Cloudflare вручную.`;
-          }
-          setSetting('ssl_alt_names', JSON.stringify(SslService.altNames().filter((n) => n !== previous)));
-        }
+        const previousZone = settings.failover_zone;
+        const previousRecords: Record<string, string> = previous && previous !== domain ? readRecords() : {};
         transaction(() => {
           setSetting('failover_domain', domain);
           setSetting('failover_zone', zone.id);
@@ -230,13 +223,26 @@ export class FailoverService {
           if (previous !== domain) setSetting('failover_records', '{}');
           setSetting('cf_token', encryptSecret(token));
           if (email) setSetting('ssl_email', email);
-          // Предупреждение о недоудалённых записях прежнего домена важнее устаревшей ошибки: записи по-прежнему требуют ручной чистки
-          setSetting('failover_error', cleanupWarning);
+          setSetting('failover_error', null);
         });
         await this.reconcileLocked(token, true);
-        // Успешная сверка нового домена очистила failover_error; предупреждение о прежних записях остаётся актуальным —
-        // возвращаем его, чтобы администратор не забыл про ручную чистку
-        if (cleanupWarning) setSetting('failover_error', cleanupWarning);
+
+        let cleanupWarning: string | null = null;
+        if (previous && previous !== domain) {
+          if (previousZone && CF_ID_RE.test(previousZone)) {
+            for (const [ip, id] of Object.entries(previousRecords)) {
+              try {
+                await this.deleteOwned(token, previousZone, previous, ip, id);
+              } catch {
+                cleanupWarning = `Записи прежнего домена ${previous} не удалось удалить — уберите их в Cloudflare вручную.`;
+              }
+            }
+          } else if (Object.keys(previousRecords).length > 0) {
+            cleanupWarning = `Записи прежнего домена ${previous} не удалось удалить — уберите их в Cloudflare вручную.`;
+          }
+          setSetting('ssl_alt_names', JSON.stringify(SslService.altNames().filter((n) => n !== previous)));
+          if (cleanupWarning) setSetting('failover_error', cleanupWarning);
+        }
       } catch (error) {
         // Откат: наши новые записи удаляются, настройки и сертификат — прежние
         await this.deleteAll(token).catch(() => {});

@@ -3,6 +3,7 @@ import { decryptSecret, encryptSecret } from './secrets.service.js';
 import { MigrationService } from './migration.service.js';
 import type { EventLevel } from './event.service.js';
 import { formatTelegramError, normalizeBotToken, normalizeChatId } from '../utils/telegram.js';
+import { readJsonLimited } from '../utils/http.js';
 
 export interface TelegramSettings {
   enabled: boolean;
@@ -50,14 +51,14 @@ export class TelegramService {
       const response = await fetch(`https://api.telegram.org/bot${token}/getUpdates?limit=20&allowed_updates=["message","channel_post"]`, {
         signal: AbortSignal.timeout(10000),
       });
-      const data = await response.json() as {
+      const data = await readJsonLimited<{
         ok?: boolean;
         description?: string;
         result?: Array<{
           message?: { chat?: { id: number | string; title?: string; username?: string; first_name?: string } };
           channel_post?: { chat?: { id: number | string; title?: string; username?: string; first_name?: string } };
         }>;
-      };
+      }>(response, 2 * 1024 * 1024, 'Ответ Telegram API');
       if (!response.ok || data.ok !== true) {
         return { success: false, message: formatTelegramError(data.description, response.status) };
       }
@@ -123,7 +124,7 @@ export class TelegramService {
         body: JSON.stringify({ chat_id: chatId, text, disable_web_page_preview: true }),
         signal: AbortSignal.timeout(10000),
       });
-      const data = await response.json() as { ok?: boolean; description?: string };
+      const data = await readJsonLimited<{ ok?: boolean; description?: string }>(response, 1024 * 1024, 'Ответ Telegram API');
       if (!response.ok || data.ok !== true) {
         return { success: false, message: formatTelegramError(data.description, response.status) };
       }

@@ -333,6 +333,27 @@ describe('CdnService.enable / disable', () => {
     expect(row(id).cdn_enabled).toBe(0);
   });
 
+  it('чужая A-запись даже с тем же IP подключается только с явным adoptExisting; AAAA/CNAME отклоняются', async () => {
+    const id = vlessNode();
+    prepare();
+    const foreignId = 'e'.repeat(32);
+    const existing = [{ id: foreignId, type: 'A', name: DOMAIN, content: NODE_IP, proxied: false, ttl: 300 }];
+    const calls = cloudflare({ existing });
+
+    const rejected = await admin.api(`/api/servers/${id}/cdn`, 'POST', { domain: DOMAIN });
+    expect(rejected.status).toBe(409);
+    expect(row(id).cdn_enabled).toBe(0);
+    expect(calls.some((c) => c.method === 'PATCH')).toBe(false);
+
+    const adopted = await admin.api(`/api/servers/${id}/cdn`, 'POST', { domain: DOMAIN, adoptExisting: true });
+    expect(adopted.status).toBe(200);
+    expect(calls.find((c) => c.method === 'PATCH')?.body).toMatchObject({ proxied: true, ttl: 1 });
+    expect(row(id)).toMatchObject({ cdn_enabled: 1, cdn_record: foreignId });
+
+    existing[0] = { ...existing[0], id: 'f'.repeat(32), type: 'AAAA', content: '2001:db8::1' };
+    expect((await admin.api(`/api/servers/${id}/cdn`, 'POST', { domain: DOMAIN, adoptExisting: true })).status).toBe(409);
+  });
+
   it('недоступно для нод AmneziaWG', async () => {
     const id = insertServer({ name: 'AWG' });
     expect((await admin.api(`/api/servers/${id}/cdn`, 'POST', { domain: DOMAIN })).status).toBe(400);
