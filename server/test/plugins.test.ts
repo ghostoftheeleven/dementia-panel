@@ -1378,8 +1378,8 @@ describe('docker-service SDK v4: inputs, лимиты и lifecycle', () => {
       const added = await admin.api('/api/plugins/repos', 'POST', { url: `http://127.0.0.1:${port}/catalog.json` });
       expect(added.status).toBe(201);
       expect((await admin.api('/api/plugins/community.vol/install', 'POST')).status).toBe(200);
-      const nodeId = seedServer({ name: 'Vol Node', host: '198.51.100.77', status: 'online' });
-      const res = await admin.api(`/api/servers/${nodeId}/plugins/community.vol/install`, 'POST');
+      const nodeId = insertServer({ name: 'Vol Node', host: '198.51.100.77', status: 'online' });
+      const res = await admin.api(`/api/servers/${nodeId}/plugins/community.vol`, 'POST');
       expect(res.status).toBe(200);
       const runCmd = ssh.calls.map((c) => c.command).join('\n');
       expect(runCmd).toContain('dementia-plg-community-vol-');
