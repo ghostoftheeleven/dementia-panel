@@ -690,8 +690,9 @@ describe('API мостов', () => {
     expect(portB).toBeGreaterThanOrEqual(20000);
     // правила применены на мосту (stdin команды записи rules.sh)
     const apply = ssh.calls.find((c) => c.command.includes('rules.sh.new'))!;
-    expect(apply.input).toContain("TARGET_IP_0=$(resolve '203.0.113.11')");
-    expect(apply.input).toContain(`forward udp ${portB} "$TARGET_IP_0" 51820`);
+    const varB = /(TARGET_IP_\d+)=\$\(resolve '203\.0\.113\.11'\)/.exec(apply.input!)?.[1];
+    expect(varB).toBeTruthy();
+    expect(apply.input).toContain(`forward udp ${portB} "$${varB}" 51820`);
 
     const again = await api(`/api/bridges/${bridgeId}/links`, 'PUT', { links: [{ server_id: nodeA, mode: 'off' }, { server_id: nodeB, mode: 'always' }] });
     expect(again.body.bridge.links.find((l: any) => l.server_id === nodeB).listen_port).toBe(portB);
@@ -732,8 +733,9 @@ describe('API мостов', () => {
     db.prepare('UPDATE servers SET awg_port = 51999 WHERE id = ?').run(nodeB);
     await BridgeService.checkAll();
     const apply = ssh.calls.find((c) => c.command.includes('rules.sh.new'))!;
-    expect(apply.input).toContain("TARGET_IP_0=$(resolve '203.0.113.11')");
-    expect(apply.input).toMatch(/forward udp \d+ "\$TARGET_IP_0" 51999/);
+    const varB = /(TARGET_IP_\d+)=\$\(resolve '203\.0\.113\.11'\)/.exec(apply.input!)?.[1];
+    expect(varB).toBeTruthy();
+    expect(apply.input).toMatch(new RegExp(`forward udp \\d+ "\\$${varB}" 51999`));
     vi.restoreAllMocks();
 
     // Ничего не изменилось — повторного применения нет
