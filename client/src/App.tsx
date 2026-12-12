@@ -334,6 +334,7 @@ export const App: React.FC = () => {
         ) : activeTab === 'plugin' ? (
           activePlugin ? (
             <PluginWorkspaceView
+              key={activePlugin.id}
               plugin={activePlugin}
               activeSection={activePluginSection ?? defaultPluginSection(activePlugin, isGuest) ?? 'instances'}
               readOnly={isGuest}

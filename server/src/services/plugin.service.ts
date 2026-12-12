@@ -121,14 +121,60 @@ const KINDS: ReadonlySet<string> = new Set(['builtin', 'docker-service', 'runtim
 const MAX_CATALOG_BYTES = 2 * 1024 * 1024;
 const FETCH_TIMEOUT_MS = 10_000;
 
+interface PluginVersionParts {
+  core: [number, number, number];
+  prerelease: string[];
+}
+
+function parsePluginVersion(version: string): PluginVersionParts | null {
+  const match = /^(\d+)\.(\d+)\.(\d+)(?:[-.]([a-zA-Z0-9.]+))?$/.exec(version);
+  if (!match) return null;
+  return {
+    core: [Number(match[1]), Number(match[2]), Number(match[3])],
+    prerelease: match[4] === undefined ? [] : match[4].split('.'),
+  };
+}
+
+function compareNumericIdentifier(a: string, b: string): number {
+  const na = a.replace(/^0+/, '') || '0';
+  const nb = b.replace(/^0+/, '') || '0';
+  if (na.length !== nb.length) return na.length - nb.length;
+  return na === nb ? 0 : na > nb ? 1 : -1;
+}
+
+function comparePrerelease(a: string[], b: string[]): number {
+  for (let i = 0; i < Math.max(a.length, b.length); i++) {
+    const left = a[i] as string | undefined;
+    const right = b[i] as string | undefined;
+    if (left === undefined) return -1;
+    if (right === undefined) return 1;
+    if (left === right) continue;
+    const leftNumeric = /^\d+$/.test(left);
+    const rightNumeric = /^\d+$/.test(right);
+    if (leftNumeric && rightNumeric) {
+      const diff = compareNumericIdentifier(left, right);
+      if (diff !== 0) return diff;
+      continue;
+    }
+    if (leftNumeric) return -1;
+    if (rightNumeric) return 1;
+    return left > right ? 1 : -1;
+  }
+  return 0;
+}
+
 function compareVersions(a: string, b: string): number {
-  const pa = a.split('-')[0].split('.').map((n) => Number.parseInt(n, 10) || 0);
-  const pb = b.split('-')[0].split('.').map((n) => Number.parseInt(n, 10) || 0);
-  for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
-    const diff = (pa[i] ?? 0) - (pb[i] ?? 0);
+  const pa = parsePluginVersion(a);
+  const pb = parsePluginVersion(b);
+  if (!pa || !pb) return a === b ? 0 : a > b ? 1 : -1;
+  for (let i = 0; i < 3; i++) {
+    const diff = pa.core[i] - pb.core[i];
     if (diff !== 0) return diff;
   }
-  return a === b ? 0 : a > b ? 1 : -1;
+  if (pa.prerelease.length === 0 && pb.prerelease.length === 0) return 0;
+  if (pa.prerelease.length === 0) return 1;
+  if (pb.prerelease.length === 0) return -1;
+  return comparePrerelease(pa.prerelease, pb.prerelease);
 }
 
 function validateDockerInputs(raw: unknown): DockerInputSpec[] | undefined {
@@ -958,8 +1004,11 @@ export class PluginService {
       // а дополнительные блокирующие ноды runtime-плагины сообщают через PluginRuntime.registerUninstallBlocker.
       const namesOf = (rows: { name: string }[]) => rows.map((r) => `«${r.name}»`).join(', ');
       let installedKind: string | undefined;
+      let installedHasServerBundle = false;
       try {
-        installedKind = (JSON.parse(inst.manifest_json) as { kind?: string }).kind;
+        const installedManifest = JSON.parse(inst.manifest_json) as { kind?: string; runtime?: { server_url?: string } };
+        installedKind = installedManifest.kind;
+        installedHasServerBundle = Boolean(installedManifest.runtime?.server_url);
       } catch {
         installedKind = undefined;
       }
@@ -978,10 +1027,10 @@ export class PluginService {
         }
       }
 
-      // Если серверный runtime-модуль не загрузился, его хуки недоступны и панель не может узнать,
-      // какие ноды он обслуживает. Удаление в таком состоянии запрещено (fail-closed), иначе сервисы
+      // Если объявленный server_url runtime-модуль не загрузился, его хуки недоступны и панель не может
+      // узнать, какие ноды он обслуживает. Удаление в таком состоянии запрещено (fail-closed), иначе сервисы
       // остались бы на нодах без управляющего плагина.
-      if (installedKind === 'runtime' && !PluginRuntime.hasLoadedServer(id)) {
+      if (installedKind === 'runtime' && installedHasServerBundle && !PluginRuntime.hasLoadedServer(id)) {
         throw new HttpError(409, 'Нельзя удалить runtime-плагин: его серверный модуль не загружен. Перезапустите панель или переустановите плагин, затем повторите удаление.');
       }
 

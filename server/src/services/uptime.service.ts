@@ -87,6 +87,7 @@ export interface UptimeCheckOutcome {
 
 const HOST_RE = /^[a-zA-Z0-9._:-]{1,253}$/;
 const MAX_BODY_BYTES = 64 * 1024;
+const DAY_MS = 86_400_000;
 const RETENTION_DAYS = 30;
 let lastPruneAt = 0;
 
@@ -357,16 +358,17 @@ async function defaultExecuteCheck(monitor: UptimeMonitorRow): Promise<UptimeChe
   }
 }
 
-function calcUptimePct(monitorId: number, sinceExpr: string): { pct: number | null; avgLatency: number | null } {
+function calcUptimePct(monitorId: number, windowMs: number, nowMs: number): { pct: number | null; avgLatency: number | null } {
+  const sinceIso = new Date(nowMs - windowMs).toISOString();
   const row = db
     .prepare(
       `SELECT COUNT(*) AS total,
               SUM(CASE WHEN status = 'up' THEN 1 ELSE 0 END) AS up_count,
               AVG(CASE WHEN status = 'up' THEN latency_ms END) AS avg_ms
        FROM uptime_checks
-       WHERE monitor_id = ? AND checked_at >= datetime('now', ?)`,
+       WHERE monitor_id = ? AND checked_at >= ?`,
     )
-    .get(monitorId, sinceExpr) as { total: number; up_count: number | null; avg_ms: number | null };
+    .get(monitorId, sinceIso) as { total: number; up_count: number | null; avg_ms: number | null };
 
   if (!row || row.total === 0) return { pct: null, avgLatency: null };
   const pct = Math.round(((row.up_count ?? 0) / row.total) * 10000) / 100;
@@ -375,9 +377,10 @@ function calcUptimePct(monitorId: number, sinceExpr: string): { pct: number | nu
 }
 
 function enrichMonitor(row: UptimeMonitorRow): UptimeMonitorView {
-  const s24 = calcUptimePct(row.id, '-1 day');
-  const s7 = calcUptimePct(row.id, '-7 days');
-  const s30 = calcUptimePct(row.id, '-30 days');
+  const nowMs = Date.now();
+  const s24 = calcUptimePct(row.id, DAY_MS, nowMs);
+  const s7 = calcUptimePct(row.id, 7 * DAY_MS, nowMs);
+  const s30 = calcUptimePct(row.id, 30 * DAY_MS, nowMs);
   const recent = db
     .prepare(
       `SELECT status, latency_ms, checked_at
@@ -388,16 +391,21 @@ function enrichMonitor(row: UptimeMonitorRow): UptimeMonitorView {
     )
     .all(row.id) as Array<{ status: 'up' | 'down'; latency_ms: number | null; checked_at: string }>;
 
+  // Скрываем устаревший срок SSL у записей, где проверка SSL отключена, монитор на паузе или тип не HTTP
+  const sslVisible = row.type === 'http' && row.check_ssl === 1 && row.enabled === 1;
+  const sslExpiresAt = sslVisible ? row.ssl_expires_at : null;
+
   let sslDaysRemaining: number | null = null;
-  if (row.ssl_expires_at) {
-    const exp = Date.parse(row.ssl_expires_at);
+  if (sslExpiresAt) {
+    const exp = Date.parse(sslExpiresAt);
     if (Number.isFinite(exp)) {
-      sslDaysRemaining = Math.floor((exp - Date.now()) / 86_400_000);
+      sslDaysRemaining = Math.floor((exp - nowMs) / DAY_MS);
     }
   }
 
   return {
     ...row,
+    ssl_expires_at: sslExpiresAt,
     uptime_24h: s24.pct,
     uptime_7d: s7.pct,
     uptime_30d: s30.pct,
@@ -469,10 +477,18 @@ export class UptimeService {
   static update(id: number, raw: Partial<UptimeMonitorInput>): UptimeMonitorView {
     const existing = this.getOr404(id);
     const data = normalizeInput(raw, existing);
+    const keepSslExpiry = data.type === 'http'
+      && data.check_ssl
+      && data.enabled
+      && Boolean(existing.check_ssl)
+      && Boolean(existing.enabled)
+      && data.type === existing.type
+      && data.target === existing.target;
+    const sslExpiresAt = keepSslExpiry ? existing.ssl_expires_at : null;
     db.prepare(
       `UPDATE uptime_monitors
        SET name = ?, type = ?, target = ?, port = ?, interval_sec = ?, timeout_ms = ?,
-           expected_status = ?, keyword = ?, check_ssl = ?, server_id = ?, notify_telegram = ?, enabled = ?
+           expected_status = ?, keyword = ?, check_ssl = ?, server_id = ?, notify_telegram = ?, enabled = ?, ssl_expires_at = ?
        WHERE id = ?`,
     ).run(
       data.name,
@@ -487,6 +503,7 @@ export class UptimeService {
       data.server_id ?? null,
       data.notify_telegram ? 1 : 0,
       data.enabled ? 1 : 0,
+      sslExpiresAt,
       id,
     );
     const updated = this.getOr404(id);
@@ -511,6 +528,9 @@ export class UptimeService {
   static async checkOne(id: number, manual = false): Promise<UptimeMonitorView> {
     const monitor = this.getOr404(id);
     const outcome = await this.executor(monitor);
+    // Пока шла проверка, монитор могли изменить или удалить — перечитываем актуальную строку
+    const fresh = db.prepare('SELECT * FROM uptime_monitors WHERE id = ?').get(id) as unknown as UptimeMonitorRow | undefined;
+    if (!fresh) throw new HttpError(404, 'Проверка мониторинга не найдена');
     const nowIso = new Date().toISOString();
 
     db.prepare(
@@ -526,7 +546,14 @@ export class UptimeService {
       nextStatus = 'up';
     }
 
-    const sslExpiresAt = outcome.ssl_expires_at !== undefined ? outcome.ssl_expires_at : monitor.ssl_expires_at;
+    // Срок SSL применяем только если за время проверки не отключили check_ssl, не поставили паузу и не сменили цель/тип
+    const sslMatchesCurrent =
+      monitor.type === 'http'
+      && fresh.type === 'http'
+      && Boolean(fresh.check_ssl)
+      && Boolean(fresh.enabled)
+      && fresh.target === monitor.target;
+    const sslExpiresAt = sslMatchesCurrent ? (outcome.ssl_expires_at ?? null) : null;
 
     db.prepare(
       `UPDATE uptime_monitors
@@ -552,6 +579,13 @@ export class UptimeService {
     return enrichMonitor(this.getOr404(id));
   }
 
+  static pruneOldChecks(nowMs = Date.now()): void {
+    const cutoffIso = new Date(nowMs - RETENTION_DAYS * DAY_MS).toISOString();
+    db.prepare(
+      'DELETE FROM uptime_checks WHERE monitor_id IN (SELECT id FROM uptime_monitors) AND checked_at < ?',
+    ).run(cutoffIso);
+  }
+
   static async runDueChecks(): Promise<number> {
     const rows = db.prepare('SELECT * FROM uptime_monitors WHERE enabled = 1').all() as unknown as UptimeMonitorRow[];
     const now = Date.now();
@@ -574,7 +608,7 @@ export class UptimeService {
 
     if (now - lastPruneAt > 3_600_000) {
       lastPruneAt = now;
-      db.prepare(`DELETE FROM uptime_checks WHERE checked_at < datetime('now', ?)`).run(`-${RETENTION_DAYS} days`);
+      this.pruneOldChecks(now);
     }
 
     return due.length;

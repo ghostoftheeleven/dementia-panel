@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import { getSetting, setSetting } from '../db/index.js';
 import { decryptSecret, encryptSecret } from './secrets.service.js';
 import { PanelArchiveService } from './panel-archive.service.js';
-import { BackupStorage, GoogleDriveStorage, YandexDiskStorage } from './backup-storage.js';
+import { BACKUP_FILE_NAME_PATTERN, BackupStorage, GoogleDriveStorage, YandexDiskStorage } from './backup-storage.js';
 import { MigrationService } from './migration.service.js';
 import { EventService } from './event.service.js';
 import { PluginRuntime } from './plugin-runtime.service.js';
@@ -61,10 +61,18 @@ export class BackupService {
       const name = `dementia-${new Date().toISOString().replace(/[:.]/g, '-')}.dpm`;
       const storage = this.getStorage();
       await storage.upload(name, archive);
-      await this.prune(storage, this.getSettings().retention);
       setSetting('backup_last_run', new Date().toISOString());
       setSetting('backup_last_error', null);
       EventService.log('info', 'backup.created', `Резервная копия «${name}» загружена во внешнее хранилище`);
+      try {
+        await this.prune(storage, this.getSettings().retention);
+      } catch (err) {
+        const detail = err instanceof Error ? err.message.slice(0, 500) : 'Неизвестная ошибка';
+        const message = `Резервная копия загружена, но ротация не выполнена: ${detail}`;
+        setSetting('backup_last_error', message);
+        EventService.log('error', 'backup.prune_failed', message);
+        return { success: true, error: message };
+      }
       return { success: true };
     } catch (err) {
       const message = err instanceof Error ? err.message.slice(0, 500) : 'Неизвестная ошибка';
@@ -86,8 +94,12 @@ export class BackupService {
   }
 
   static async prune(storage: BackupStorage, retention: number): Promise<void> {
-    const files = await storage.list();
-    const sorted = files.sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at));
+    const files = (await storage.list()).filter((file) => BACKUP_FILE_NAME_PATTERN.test(file.name));
+    const time = (value: string) => {
+      const parsed = Date.parse(value);
+      return Number.isNaN(parsed) ? 0 : parsed;
+    };
+    const sorted = files.sort((a, b) => time(b.created_at) - time(a.created_at));
     for (const file of sorted.slice(retention)) await storage.delete(file.id);
   }
 

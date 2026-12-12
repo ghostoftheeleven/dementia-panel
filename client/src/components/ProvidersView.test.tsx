@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
-import { ProvidersView } from './ProvidersView';
+import { ProvidersView, RemindersCard } from './ProvidersView';
 import { api } from '../api';
 import type { ProviderItem, ProvidersData } from '../types';
 
@@ -75,6 +75,31 @@ describe('ProvidersView', () => {
     fireEvent.click(save);
     await waitFor(() => expect(api.saveProvider).toHaveBeenCalledTimes(1));
     expect(vi.mocked(api.saveProvider).mock.calls[0][2]).not.toHaveProperty('password');
+  });
+
+  it('переводит час UTC в локальное время по правилам DST на актуальную дату', () => {
+    const settings = data([]).settings;
+    const view = (now: Date) => (
+      <RemindersCard settings={settings} telegramReady onSaved={() => {}} now={now} timeZone="America/New_York" />
+    );
+    const { rerender } = render(view(new Date('2026-01-15T12:00:00Z')));
+    expect(screen.getByLabelText('Во сколько присылать')).toHaveTextContent('06:00 UTC (у вас 01:00)');
+
+    rerender(view(new Date('2026-07-15T12:00:00Z')));
+    expect(screen.getByLabelText('Во сколько присылать')).toHaveTextContent('06:00 UTC (у вас 02:00)');
+  });
+
+  it('показывает минуты для дробного смещения часового пояса', () => {
+    render(
+      <RemindersCard
+        settings={data([]).settings}
+        telegramReady
+        onSaved={() => {}}
+        now={new Date('2026-12-13T12:00:00Z')}
+        timeZone="Asia/Kathmandu"
+      />
+    );
+    expect(screen.getByLabelText('Во сколько присылать')).toHaveTextContent('06:00 UTC (у вас 11:45)');
   });
 
   it('изменённый после просмотра пароль отправляется', async () => {

@@ -96,7 +96,7 @@ HTTP-кодом. Тела — JSON.
 - Серверы в `GET /api/servers` содержат версии ПО ноды: `node_awg_go`, `node_awg_tools`, `node_image`, `node_image_created`, `node_info_at`.
 
 ## Настройки
-- `GET/PUT /api/settings` — `public_url`, `client_dns`, `client_mtu`.
+- `GET/PUT /api/settings` — `public_url`, `client_dns`, `client_mtu` (GET дополнительно отдаёт производный `subscription_url`). `PUT` принимает любое подмножество изменяемых полей: отсутствующие значения на сервере не перезаписываются.
 - `GET/PUT /api/subscription-settings` — оформление подписки, `servers[{id, sub_name, sub_order}]` и `direct` («напрямую, мимо VPN»); `POST /api/subscription-settings/direct/refresh` — обновить сети стран. Подробно — [direct-routing.md](direct-routing.md).
 
 Для клиента VLESS маршрут `config` отдаёт ссылку `vless://` в файле `.txt`, а `qrcode` кодирует ту же ссылку.

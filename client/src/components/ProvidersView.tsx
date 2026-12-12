@@ -171,16 +171,31 @@ const ProviderCard: React.FC<{ item: ProviderItem; onSaved: (items: ProviderItem
   );
 };
 
-const RemindersCard: React.FC<{ settings: ProviderSettings; telegramReady: boolean; onSaved: (s: ProviderSettings) => void }> = ({ settings, telegramReady, onSaved }) => {
+type RemindersCardProps = {
+  settings: ProviderSettings;
+  telegramReady: boolean;
+  onSaved: (s: ProviderSettings) => void;
+  now?: Date;
+  timeZone?: string;
+};
+
+export const RemindersCard: React.FC<RemindersCardProps> = ({ settings, telegramReady, onSaved, now, timeZone }) => {
   const { toast } = useFeedback();
   const [form, setForm] = useState(settings);
   const [busy, setBusy] = useState(false);
+  const [openedAt] = useState(() => new Date());
   const options = [...new Set([...REMIND_OPTIONS, ...settings.remind_days])].sort((a, b) => a - b);
   const dirty = JSON.stringify(form) !== JSON.stringify(settings);
-  const localHour = (utcHour: number) => {
-    const d = new Date(Date.UTC(2026, 0, 1, utcHour));
-    return `${String(d.getHours()).padStart(2, '0')}:00`;
-  };
+  const effectiveNow = now ?? openedAt;
+  const localHourFormatter = new Intl.DateTimeFormat('en-GB', {
+    hour: '2-digit',
+    minute: '2-digit',
+    hourCycle: 'h23',
+    timeZone,
+  });
+  const localHour = (utcHour: number) => localHourFormatter.format(
+    new Date(Date.UTC(effectiveNow.getUTCFullYear(), effectiveNow.getUTCMonth(), effectiveNow.getUTCDate(), utcHour)),
+  );
 
   const toggleDay = (day: number) => setForm((f) => ({
     ...f,

@@ -1,8 +1,16 @@
-import { describe, it, expect, beforeAll, afterAll, beforeEach } from 'vitest';
-import { initDatabase } from '../src/db/index.js';
+import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach, vi } from 'vitest';
+import { db, initDatabase } from '../src/db/index.js';
 import { startTestServer } from './test-app.js';
 import { createAdminApi } from './helpers/api.js';
 import { UptimeService, type UptimeCheckOutcome, type UptimeMonitorRow } from '../src/services/uptime.service.js';
+
+const DAY_MS = 86_400_000;
+
+function insertUptimeCheck(monitorId: number, status: 'up' | 'down', checkedAt: string, latencyMs = 20): void {
+  db.prepare(
+    'INSERT INTO uptime_checks (monitor_id, status, latency_ms, error, checked_at) VALUES (?, ?, ?, NULL, ?)',
+  ).run(monitorId, status, latencyMs, checkedAt);
+}
 
 describe('Встроенный Uptime-мониторинг', () => {
   let env: Awaited<ReturnType<typeof startTestServer>>;
@@ -23,6 +31,10 @@ describe('Встроенный Uptime-мониторинг', () => {
 
   beforeEach(() => {
     UptimeService.executor = originalExecutor;
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
   });
 
   it('создаёт, обновляет, проверяет и удаляет HTTP/TCP/DNS мониторы, считает аптайм и историю', async () => {
@@ -132,5 +144,180 @@ describe('Встроенный Uptime-мониторинг', () => {
     await expect(assertSafeOutboundUrl('http://127.0.0.1:3001/api/health', { allowHttp: true })).rejects.toThrow(/loopback/i);
     await expect(assertSafeOutboundHost('10.0.0.1')).rejects.toThrow(/запрещён/i);
     await expect(assertSafeOutboundHost('::ffff:127.0.0.1')).rejects.toThrow(/loopback/i);
+  });
+
+  it('учитывает проверки точно на ISO-границах 24ч/7д/30д и отбрасывает более старые', () => {
+    vi.useFakeTimers();
+    try {
+      const nowMs = Date.now();
+      const windows = [
+        { label: '24ч', windowMs: DAY_MS, key: 'uptime_24h' },
+        { label: '7д', windowMs: 7 * DAY_MS, key: 'uptime_7d' },
+        { label: '30д', windowMs: 30 * DAY_MS, key: 'uptime_30d' },
+      ] as const;
+
+      for (const window of windows) {
+        const monitor = UptimeService.create({
+          name: `Граница ${window.label}`,
+          type: 'tcp',
+          target: '198.51.100.10',
+          port: 443,
+          enabled: false,
+        });
+        insertUptimeCheck(monitor.id, 'up', new Date(nowMs - window.windowMs).toISOString());
+        insertUptimeCheck(monitor.id, 'down', new Date(nowMs - window.windowMs - 1).toISOString());
+
+        const view = UptimeService.list().find((item) => item.id === monitor.id);
+        expect(view?.[window.key]).toBe(100);
+        UptimeService.remove(monitor.id);
+      }
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('очистка истории удаляет только проверки старше ISO-границы 30 дней', () => {
+    const monitor = UptimeService.create({
+      name: 'Очистка истории',
+      type: 'tcp',
+      target: '198.51.100.11',
+      port: 443,
+      enabled: false,
+    });
+    const nowMs = Date.UTC(2030, 0, 15, 12, 0, 0);
+    const cutoffIso = new Date(nowMs - 30 * DAY_MS).toISOString();
+    const newerIso = new Date(nowMs - DAY_MS).toISOString();
+    insertUptimeCheck(monitor.id, 'down', new Date(nowMs - 30 * DAY_MS - 1).toISOString());
+    insertUptimeCheck(monitor.id, 'up', cutoffIso);
+    insertUptimeCheck(monitor.id, 'up', newerIso);
+
+    UptimeService.pruneOldChecks(nowMs);
+
+    const rows = db
+      .prepare('SELECT checked_at FROM uptime_checks WHERE monitor_id = ? ORDER BY checked_at ASC')
+      .all(monitor.id) as Array<{ checked_at: string }>;
+    expect(rows.map((row) => row.checked_at)).toEqual([cutoffIso, newerIso]);
+    UptimeService.remove(monitor.id);
+  });
+
+  it('очищает срок SSL при паузе, выключении проверки SSL, смене цели или типа и без свежего результата', async () => {
+    const monitor = UptimeService.create({
+      name: 'SSL-срок',
+      type: 'http',
+      target: 'https://one.example/health',
+    });
+    const expiry = new Date(Date.now() + 20 * DAY_MS).toISOString();
+
+    UptimeService.executor = async () => ({ status: 'up', latency_ms: 30, error: null, ssl_expires_at: expiry });
+    let view = await UptimeService.checkOne(monitor.id, true);
+    expect(view.ssl_expires_at).toBe(expiry);
+    view = UptimeService.update(monitor.id, { name: 'SSL-срок обновлён' });
+    expect(view.ssl_expires_at).toBe(expiry);
+
+    UptimeService.executor = async () => ({ status: 'up', latency_ms: 31, error: null });
+    view = await UptimeService.checkOne(monitor.id, true);
+    expect(view.ssl_expires_at).toBeNull();
+    expect(view.ssl_days_remaining).toBeNull();
+
+    UptimeService.executor = async () => ({ status: 'up', latency_ms: 30, error: null, ssl_expires_at: expiry });
+    view = await UptimeService.checkOne(monitor.id, true);
+    expect(view.ssl_expires_at).toBe(expiry);
+
+    view = UptimeService.update(monitor.id, { enabled: false });
+    expect(view.ssl_expires_at).toBeNull();
+    view = UptimeService.update(monitor.id, { enabled: true });
+    expect(view.ssl_expires_at).toBeNull();
+    view = await UptimeService.checkOne(monitor.id, true);
+    expect(view.ssl_expires_at).toBe(expiry);
+
+    view = UptimeService.update(monitor.id, { check_ssl: false });
+    expect(view.ssl_expires_at).toBeNull();
+
+    view = UptimeService.update(monitor.id, { check_ssl: true });
+    expect(view.ssl_expires_at).toBeNull();
+    view = await UptimeService.checkOne(monitor.id, true);
+    expect(view.ssl_expires_at).toBe(expiry);
+
+    view = UptimeService.update(monitor.id, { target: 'https://two.example/health' });
+    expect(view.ssl_expires_at).toBeNull();
+
+    view = await UptimeService.checkOne(monitor.id, true);
+    expect(view.ssl_expires_at).toBe(expiry);
+
+    view = UptimeService.update(monitor.id, { type: 'tcp', target: 'example.com', port: 443 });
+    expect(view.ssl_expires_at).toBeNull();
+
+    UptimeService.remove(monitor.id);
+  });
+
+  it('не применяет SSL из проверки, если во время неё отключили check_ssl, поставили паузу или сменили цель', async () => {
+    const monitor = UptimeService.create({
+      name: 'Гонка SSL',
+      type: 'http',
+      target: 'https://race.example/health',
+    });
+    const expiry = new Date(Date.now() + 20 * DAY_MS).toISOString();
+
+    const runRace = async (mutate: () => void) => {
+      UptimeService.update(monitor.id, {
+        type: 'http',
+        target: 'https://race.example/health',
+        port: null,
+        check_ssl: true,
+        enabled: true,
+      });
+      let release!: () => void;
+      UptimeService.executor = () =>
+        new Promise<UptimeCheckOutcome>((resolve) => {
+          release = () => resolve({ status: 'up', latency_ms: 30, error: null, ssl_expires_at: expiry });
+        });
+      const pending = UptimeService.checkOne(monitor.id, true);
+      mutate();
+      release();
+      const view = await pending;
+      expect(view.ssl_expires_at).toBeNull();
+      expect(view.ssl_days_remaining).toBeNull();
+      const raw = db.prepare('SELECT ssl_expires_at FROM uptime_monitors WHERE id = ?').get(monitor.id) as {
+        ssl_expires_at: string | null;
+      };
+      expect(raw.ssl_expires_at).toBeNull();
+    };
+
+    // Контроль: без изменений во время проверки срок SSL сохраняется
+    let releaseControl!: () => void;
+    UptimeService.executor = () =>
+      new Promise<UptimeCheckOutcome>((resolve) => {
+        releaseControl = () => resolve({ status: 'up', latency_ms: 30, error: null, ssl_expires_at: expiry });
+      });
+    const control = UptimeService.checkOne(monitor.id, true);
+    releaseControl();
+    expect((await control).ssl_expires_at).toBe(expiry);
+
+    await runRace(() => UptimeService.update(monitor.id, { check_ssl: false }));
+    await runRace(() => UptimeService.update(monitor.id, { enabled: false }));
+    await runRace(() => UptimeService.update(monitor.id, { target: 'https://other.example/health' }));
+
+    UptimeService.remove(monitor.id);
+  });
+
+  it('скрывает при чтении устаревший срок SSL у уже отключённых записей', () => {
+    const monitor = UptimeService.create({
+      name: 'Старый SSL',
+      type: 'http',
+      target: 'https://legacy.example/health',
+      enabled: false,
+      check_ssl: false,
+    });
+    // Имитируем запись, оставшуюся со времён до очистки ssl_expires_at при обновлении
+    db.prepare('UPDATE uptime_monitors SET ssl_expires_at = ? WHERE id = ?').run(
+      new Date(Date.now() + 20 * DAY_MS).toISOString(),
+      monitor.id,
+    );
+
+    const view = UptimeService.list().find((item) => item.id === monitor.id);
+    expect(view?.ssl_expires_at).toBeNull();
+    expect(view?.ssl_days_remaining).toBeNull();
+
+    UptimeService.remove(monitor.id);
   });
 });

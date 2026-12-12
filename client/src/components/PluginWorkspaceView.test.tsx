@@ -1,8 +1,10 @@
+import { useState } from 'react';
 import { describe, it, expect, vi } from 'vitest';
 import { render, screen, fireEvent, within } from '@testing-library/react';
 import type { CatalogPluginItem } from '../types';
 import { FeedbackProvider } from './ui/Feedback';
 import { PluginWorkspaceView } from './PluginWorkspaceView';
+import { api } from '../api';
 
 vi.mock('../api', () => ({
   api: {
@@ -13,6 +15,9 @@ vi.mock('../api', () => ({
       nodes: [],
     }),
     getServerPlugins: vi.fn().mockResolvedValue([]),
+    getSubscriptionSettings: vi.fn(),
+    updateSubscriptionSettings: vi.fn(),
+    refreshDirectCountries: vi.fn(),
     updateServer: vi.fn(),
     scanServer: vi.fn(),
   },
@@ -35,6 +40,31 @@ const awgPlugin: CatalogPluginItem = {
   enabled: true,
   installed_version: '1.0.0',
   update_available: false,
+};
+
+const subscriptionSettingsPayload: Awaited<ReturnType<typeof api.getSubscriptionSettings>> = {
+  settings: {
+    title: '{user}',
+    description: '',
+    update_interval: 12,
+    announce: '',
+    announce_url: '',
+    support_url: '',
+    support_email: '',
+    web_page_url: '',
+    sort_order: '' as const,
+    hide_url: false,
+    clash_auto: true,
+  },
+  servers: [],
+  direct: {
+    enabled: false,
+    awg: false,
+    countries: [],
+    domains: [],
+    cidrs: [],
+    countries_status: [],
+  },
 };
 
 function renderWorkspace(overrides: Partial<React.ComponentProps<typeof PluginWorkspaceView>> = {}) {
@@ -96,6 +126,53 @@ describe('PluginWorkspaceView', () => {
     expect(within(menu).queryByRole('button', { name: 'Оформление подписки' })).toBeNull();
     expect(within(menu).queryByRole('button', { name: 'Обновления образов' })).toBeNull();
     expect(within(menu).getByRole('button', { name: 'Мосты' })).toBeInTheDocument();
+  });
+
+  it('сохраняет черновик оформления подписки при переходе в другой раздел плагина и обратно', async () => {
+    vi.mocked(api.getSubscriptionSettings).mockReset().mockResolvedValue(subscriptionSettingsPayload);
+    const props: React.ComponentProps<typeof PluginWorkspaceView> = {
+      plugin: awgPlugin,
+      activeSection: 'updates',
+      servers: [],
+      bridges: [],
+      subscribers: [],
+      publicUrl: null,
+      subscriptionBase: null,
+      onSelectSection: vi.fn(),
+      onOpenCatalog: vi.fn(),
+      onOpenServer: vi.fn(),
+      onSubscriptionUrlChange: vi.fn(),
+      onChanged: vi.fn(),
+      onAddSubscriber: vi.fn(),
+      onEditSubscriber: vi.fn(),
+      onShowSubscription: vi.fn(),
+      onSubscriberUpdated: vi.fn(),
+      onSubscriberDeleted: vi.fn(),
+    };
+    const Harness = () => {
+      const [section, setSection] = useState('updates');
+      return <PluginWorkspaceView {...props} activeSection={section} onSelectSection={setSection} />;
+    };
+    render(
+      <FeedbackProvider>
+        <Harness />
+      </FeedbackProvider>,
+    );
+
+    expect(await screen.findByLabelText('Обновления AmneziaWG')).toBeInTheDocument();
+    expect(api.getSubscriptionSettings).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Оформление подписки' }));
+    const titleInput = await screen.findByPlaceholderText('{user}');
+    fireEvent.change(titleInput, { target: { value: 'Черновик {user}' } });
+    expect(titleInput).toHaveValue('Черновик {user}');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Пользователи и подписки' }));
+    expect(await screen.findByText('Нет созданных пользователей')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Оформление подписки' }));
+    expect(await screen.findByPlaceholderText('{user}')).toHaveValue('Черновик {user}');
+    expect(api.getSubscriptionSettings).toHaveBeenCalledTimes(1);
   });
 });
 

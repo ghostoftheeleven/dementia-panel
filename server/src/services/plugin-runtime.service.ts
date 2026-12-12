@@ -191,6 +191,23 @@ function normalizePluginMenuItems(items: PluginMenuItem[]): Required<PluginMenuI
   return [...result.values()];
 }
 
+async function unloadLoadedPluginState(pluginId: string, state: LoadedPluginState): Promise<void> {
+  for (const timer of state.timers) clearInterval(timer);
+  if (state.inFlight > 0) {
+    const deadline = Date.now() + (process.env.VITEST === 'true' ? 150 : 2000);
+    while (state.inFlight > 0 && Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+  }
+  if (state.dispose) {
+    try {
+      await state.dispose();
+    } catch (err) {
+      console.error(`[PLUGIN:${pluginId}] Ошибка выгрузки:`, err);
+    }
+  }
+}
+
 function safeSegment(value: string): string {
   return value.replace(/[^a-zA-Z0-9._-]/g, '_');
 }
@@ -400,26 +417,16 @@ export class PluginRuntime {
       try {
         await this.loadPlugin(pluginId, version, runtime);
       } catch (err) {
-        // Откат: каталог новой версии удаляется, прежняя версия загружается обратно, чтобы плагин не пропал из работы
+        // Прежний модуль ещё не выгружался: достаточно удалить непригодный каталог новой версии
         fs.rmSync(dir, { recursive: true, force: true });
-        const row = db
-          .prepare('SELECT version, manifest_json FROM installed_plugins WHERE id = ?')
-          .get(pluginId) as { version: string; manifest_json: string } | undefined;
-        if (row && row.version !== version) {
-          try {
-            const prevManifest = JSON.parse(row.manifest_json) as Partial<PluginManifest>;
-            if (prevManifest.runtime?.server_url) {
-              await this.loadPlugin(pluginId, row.version, prevManifest.runtime);
-            }
-          } catch (rollbackErr) {
-            console.error(`[PLUGIN:${pluginId}] Не удалось вернуть прежнюю версию ${row.version}:`, rollbackErr);
-          }
-        }
         throw err;
       }
     }
-    // В БД — только после успешной загрузки: при откате там остаётся копия прежней версии
+    // В БД — только после успешной загрузки: при ошибке там остаётся копия прежней версии
     for (const item of verified) upsertBundleRow(pluginId, item.file, version, item.sha256, item.buf);
+    if (!runtime.server_url && runtime.client_url) {
+      await this.unloadPlugin(pluginId);
+    }
     // Успешная установка: каталоги других версий больше не нужны
     const parent = path.join(pluginsDir, safeSegment(pluginId));
     try {
@@ -435,7 +442,6 @@ export class PluginRuntime {
 
   static async loadPlugin(pluginId: string, version: string, runtime: PluginRuntimeSpec): Promise<void> {
     if (!runtime.server_url || !runtime.server_sha256) return;
-    await this.unloadPlugin(pluginId);
 
     const filePath = path.join(bundleDir(pluginId, version), 'server.mjs');
     if (!fs.existsSync(filePath)) return;
@@ -545,6 +551,7 @@ export class PluginRuntime {
       for (const timer of timers) clearInterval(timer);
       throw err;
     }
+    const previous = loaded.get(pluginId);
     loaded.set(pluginId, {
       id: pluginId,
       version,
@@ -561,26 +568,14 @@ export class PluginRuntime {
       menu,
       dispose: typeof dispose === 'function' ? dispose : undefined,
     });
+    if (previous) await unloadLoadedPluginState(pluginId, previous);
   }
 
   static async unloadPlugin(pluginId: string): Promise<void> {
     const existing = loaded.get(pluginId);
     if (!existing) return;
     loaded.delete(pluginId);
-    for (const timer of existing.timers) clearInterval(timer);
-    if (existing.inFlight > 0) {
-      const deadline = Date.now() + (process.env.VITEST === 'true' ? 150 : 2000);
-      while (existing.inFlight > 0 && Date.now() < deadline) {
-        await new Promise((resolve) => setTimeout(resolve, 25));
-      }
-    }
-    if (existing.dispose) {
-      try {
-        await existing.dispose();
-      } catch (err) {
-        console.error(`[PLUGIN:${pluginId}] Ошибка выгрузки:`, err);
-      }
-    }
+    await unloadLoadedPluginState(pluginId, existing);
   }
 
   /** Все зарегистрированные teardown-действия плагинов для локальной ноды; выполняются последовательно */

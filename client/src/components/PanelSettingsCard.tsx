@@ -8,14 +8,20 @@ const inputClass =
 
 export const PanelSettingsCard: React.FC<{ onSaved?: (settings: PanelSettings) => void }> = ({ onSaved }) => {
   const [form, setForm] = useState<PanelSettings | null>(null);
+  const [snapshot, setSnapshot] = useState<PanelSettings | null>(null);
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
   useEffect(() => {
-    api.getSettings().then(setForm).catch((err) => setMessage({ type: 'error', text: err.message }));
+    api.getSettings()
+      .then((settings) => {
+        setSnapshot(settings);
+        setForm(settings);
+      })
+      .catch((err) => setMessage({ type: 'error', text: err.message }));
   }, []);
 
-  if (!form) return null;
+  if (!form || !snapshot) return null;
 
   const update = <K extends keyof PanelSettings>(key: K, value: PanelSettings[K]) => setForm({ ...form, [key]: value });
 
@@ -24,7 +30,14 @@ export const PanelSettingsCard: React.FC<{ onSaved?: (settings: PanelSettings) =
     setSaving(true);
     setMessage(null);
     try {
-      const saved = await api.updateSettings({ ...form, client_mtu: Number(form.client_mtu) });
+      const patch: Partial<PanelSettings> = {};
+      if (form.public_url !== snapshot.public_url) patch.public_url = form.public_url;
+      if (form.client_dns !== snapshot.client_dns) patch.client_dns = form.client_dns;
+      const clientMtu = Number(form.client_mtu);
+      if (clientMtu !== Number(snapshot.client_mtu)) patch.client_mtu = clientMtu;
+
+      const saved = await api.updateSettings(patch);
+      setSnapshot(saved);
       setForm(saved);
       onSaved?.(saved);
       setMessage({

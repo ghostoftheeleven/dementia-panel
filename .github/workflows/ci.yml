@@ -74,10 +74,26 @@ jobs:
   # обновление из «интерфейса» с откатом на сломанном релизе. Сбой блокирует CI и автоматический релиз.
   install-windows:
     runs-on: windows-latest
+    env:
+      # Повторные npm ci внутри install.ps1 используют кэш и не выполняют implicit audit;
+      # блокирующий npm audit остаётся отдельной проверкой в jobs server/client.
+      npm_config_prefer_offline: 'true'
+      npm_config_audit: 'false'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            server/package-lock.json
+            client/package-lock.json
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: '~/Documents/WindowsPowerShell/Modules/PSScriptAnalyzer/1.24.0'
+          key: windows-psscriptanalyzer-1.24.0-v1
       - shell: powershell
         run: ./server/test/install/windows.ps1
 

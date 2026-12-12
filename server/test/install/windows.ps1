@@ -6,7 +6,23 @@ $ErrorActionPreference = 'Continue'
 try { [Console]::OutputEncoding = New-Object Text.UTF8Encoding $false } catch {}
 
 $script:Failed = $false
-function Section($msg) { Write-Host "`n################ $msg" }
+$script:StartedAt = Get-Date
+$script:StageName = ''
+$script:StageStartedAt = $script:StartedAt
+function Format-Duration([TimeSpan]$span) {
+  if ($span.TotalMinutes -ge 1) { return ('{0} мин {1} с' -f [math]::Floor($span.TotalMinutes), $span.Seconds) }
+  return ('{0:0.0} с' -f $span.TotalSeconds)
+}
+function Write-StageTime($name, $started) {
+  $elapsed = (Get-Date) - $started
+  Write-Host ("⏱ {0}: {1}" -f $name, (Format-Duration $elapsed))
+}
+function Section($msg) {
+  if ($script:StageName) { Write-StageTime $script:StageName $script:StageStartedAt }
+  Write-Host "`n################ $msg"
+  $script:StageName = $msg
+  $script:StageStartedAt = Get-Date
+}
 function Fail($msg) { Write-Host "ТЕСТ ПРОВАЛЕН: $msg"; $script:Failed = $true }
 function Ok($msg) { Write-Host "✓ $msg" -ForegroundColor Green }
 function Assert-True($cond, $msg) { if ($cond) { Ok $msg } else { Fail $msg } }
@@ -58,7 +74,22 @@ foreach ($f in @("$SrcDir\install.ps1", "$SrcDir\server\src\scripts\update-panel
   Assert-True ($errs.Count -eq 0) "разбор без ошибок: $(Split-Path $f -Leaf)"
   foreach ($e in $errs) { Write-Host "  $($e.Extent.StartLineNumber): $($e.Message)" }
 }
-Install-Module PSScriptAnalyzer -Scope CurrentUser -Force -Repository PSGallery
+$PSScriptAnalyzerVersion = '1.24.0'
+function Ensure-PSScriptAnalyzer {
+  $required = [version]$PSScriptAnalyzerVersion
+  $cached = Get-Module -ListAvailable PSScriptAnalyzer | Where-Object { $_.Version -eq $required } | Select-Object -First 1
+  if ($cached) {
+    try {
+      Import-Module PSScriptAnalyzer -RequiredVersion $PSScriptAnalyzerVersion -Force -ErrorAction Stop
+      return
+    } catch {
+      Write-Host "Кэш PSScriptAnalyzer повреждён, выполняется переустановка: $($_.Exception.Message)"
+    }
+  }
+  Install-Module PSScriptAnalyzer -Scope CurrentUser -Force -Repository PSGallery -RequiredVersion $PSScriptAnalyzerVersion -ErrorAction Stop
+  Import-Module PSScriptAnalyzer -RequiredVersion $PSScriptAnalyzerVersion -Force -ErrorAction Stop
+}
+Ensure-PSScriptAnalyzer
 $saErr = @(foreach ($file in @("$SrcDir\install.ps1", "$SrcDir\server\src\scripts\update-panel.ps1", $PSCommandPath)) {
   Invoke-ScriptAnalyzer -Path $file -Severity Error
 })
@@ -66,6 +97,7 @@ Assert-True ($saErr.Count -eq 0) 'PSScriptAnalyzer: нет ошибок'
 foreach ($e in $saErr) { Write-Host "  $($e.ScriptName):$($e.Line) $($e.Message)" }
 
 # Копия исходников вне репозитория: install.ps1 копирует её в каталог панели
+Section 'Подготовка копии исходников'
 $Work = "$env:TEMP\dementia-win-test"
 if (Test-Path $Work) { Remove-Item $Work -Recurse -Force }
 New-Item -ItemType Directory $Work -Force | Out-Null
@@ -78,8 +110,10 @@ $env:PANEL_PORT = '3001'
 
 function Run-Install($label) {
   Write-Host "--- install.ps1 ($label)"
+  $installStarted = Get-Date
   $out = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$Work\install.ps1" 2>&1 | Out-String
   $rc = $LASTEXITCODE
+  Write-StageTime "install.ps1 ($label)" $installStarted
   Write-Host ($out -replace '(?m)^([ \t]*(?:Логин|Пароль)(?: администратора)?:)[^\r\n]*', '$1 [скрыто]')
   if ($rc -ne 0) { Print-ServiceLogs; throw "install.ps1 ($label) завершился с кодом $rc" }
   return $out
@@ -252,7 +286,9 @@ $pkg = [IO.File]::ReadAllText("$scratch\package.json") -replace '"version": "9.9
 Pop-Location
 
 $runner = "$stateDir\update-panel.ps1"
+$updateStarted = Get-Date
 $updOut = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $runner $InstallDir $stateDir 'v9.9.10' 'v9.9.9' 2>&1 | Out-String
+Write-StageTime 'update-panel.ps1 v9.9.10' $updateStarted
 Write-Host $updOut
 $status = $null
 if (Test-Path "$stateDir\status.json") { $status = [IO.File]::ReadAllText("$stateDir\status.json") | ConvertFrom-Json }
@@ -282,7 +318,9 @@ $pkg = [IO.File]::ReadAllText("$scratch\package.json") -replace '"version": "9.9
 & $gitExe push $bare 'HEAD:main' 2>&1 | Out-Null
 & $gitExe push $bare 'v9.9.11' 2>&1 | Out-Null
 Pop-Location
+$updateStarted2 = Get-Date
 $updOut2 = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $runner $InstallDir $stateDir 'v9.9.11' 'v9.9.9' 2>&1 | Out-String
+Write-StageTime 'update-panel.ps1 v9.9.11' $updateStarted2
 Write-Host $updOut2
 $status2 = $null
 if (Test-Path "$stateDir\status.json") { $status2 = [IO.File]::ReadAllText("$stateDir\status.json") | ConvertFrom-Json }
@@ -297,6 +335,10 @@ Remove-Item Env:PANEL_NONINTERACTIVE -ErrorAction SilentlyContinue
 Remove-Item Env:PANEL_PORT -ErrorAction SilentlyContinue
 Remove-Item Env:PANEL_CERT_MODE -ErrorAction SilentlyContinue
 Remove-Item Env:PANEL_CERT_IP -ErrorAction SilentlyContinue
+
+if ($script:StageName) { Write-StageTime $script:StageName $script:StageStartedAt }
+$totalElapsed = (Get-Date) - $script:StartedAt
+Write-Host ("⏱ Общее время: {0}" -f (Format-Duration $totalElapsed))
 
 if ($script:Failed) {
   Write-Host "`nТЕСТЫ ПРОВАЛЕНЫ" -ForegroundColor Red

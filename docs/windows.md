@@ -31,6 +31,16 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "$env:TEMP\dementia-install.
 4. Служба Windows через **WinSW**: `service\dementia.exe` + `service\dementia.xml` (id `dementia`, автозапуск, перезапуск при сбое, журналы в `service\logs` с ротацией). Исполняемый файл WinSW проверяется по закреплённому в скрипте SHA-256.
 5. Правило брандмауэра `DementiaPanel-TCP-<порт>`; панель проверяется запросом `/api/health`.
 
+## Проверка в CI
+
+Единственное задание `install-windows` прогоняет `server/test/install/windows.ps1` целиком на `windows-latest`: статический разбор, чистая установка, обновление, перенос и откат обновления. Оптимизации не меняют проверяемый контракт:
+
+- npm-кэш восстанавливается закреплённым `actions/setup-node` по обоим lock-файлам (`server/package-lock.json` и `client/package-lock.json`); дочерние `npm ci` наследуют `npm_config_prefer_offline=true`.
+- Только в Windows-задании выставлено `npm_config_audit=false`: оно отключает повторный implicit audit множества `npm ci` внутри установщика и обновлений. Блокирующие `npm audit --omit=dev --audit-level=high` сервера и клиента в Linux-заданиях сохраняются.
+- PSScriptAnalyzer закреплён версией **1.24.0** и кэшируется в профиле runner. Если кэш отсутствует или модуль не импортируется, тест устанавливает ту же версию из PSGallery и продолжает полную проверку.
+- `DEMENTIA_FORCE_BOOTSTRAP=1` сохраняется: установщик по-прежнему реально скачивает и проверяет portable Node.js и MinGit, даже если подходящие инструменты уже есть в образе runner.
+- Тест выводит длительность этапов и общее время. В таймингах только названия этапов и секунды; учётные данные в выводе установщика по-прежнему маскируются перед печатью.
+
 ## Переменные окружения (неинтерактивный режим)
 
 Те же, что у `install.sh`: `PANEL_PORT`, `PANEL_USER`, `PANEL_PASSWORD`, `PANEL_RESET_CREDENTIALS`, `PANEL_UPDATE_REF` (`vX.Y.Z` — обновление до релиза), `MIGRATE`, `MIGRATE_FROM`, `MIGRATE_FILE`, `MIGRATION_CODE`, `MIGRATE_REPLACE`, `PANEL_CERT_MODE` (`cf`/`http`/`ip`/`custom`/`none`, при переносе ещё `keep`), `PANEL_DOMAIN`, `PANEL_EMAIL`, `CF_API_TOKEN`, `PANEL_CERT_FILE`, `PANEL_KEY_FILE`, `PANEL_CERT_IP` (IP для режима `ip`; по умолчанию — определённый внешний IPv4), `DEMENTIA_INSTALL_DIR`, `PANEL_NONINTERACTIVE=1`.

@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
-import { db, initDatabase, setSetting } from '../src/db/index.js';
+import { db, getSetting, initDatabase, setSetting } from '../src/db/index.js';
 import { PanelArchiveService } from '../src/services/panel-archive.service.js';
 import { BackupService } from '../src/services/backup.service.js';
 import { GoogleDriveStorage, YandexDiskStorage, readBackupBody } from '../src/services/backup-storage.js';
@@ -14,8 +14,22 @@ beforeAll(() => initDatabase());
 afterEach(() => {
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
-  for (const key of ['migration_state', 'migration_expires_at', 'backup_last_run']) setSetting(key, null);
+  for (const key of ['migration_state', 'migration_expires_at', 'backup_enabled', 'backup_interval_hours', 'backup_retention', 'backup_last_run', 'backup_last_error']) setSetting(key, null);
 });
+
+function backupFile(index: number): { id: string; name: string; createdTime: string; size: string; mimeType: string } {
+  const createdTime = new Date(Date.UTC(2026, 0, 1) - index * 60000).toISOString();
+  return { id: `file-${index}`, name: `dementia-${createdTime.replace(/[:.]/g, '-')}.dpm`, createdTime, size: '1', mimeType: 'application/octet-stream' };
+}
+
+function mockCreatedArchive(storage: unknown): void {
+  vi.spyOn(PanelArchiveService, 'create').mockReturnValue(Buffer.from('archive'));
+  vi.spyOn(BackupService as any, 'getStorage').mockReturnValue(storage);
+}
+
+function eventCount(type: string, marker: string): number {
+  return (db.prepare('SELECT COUNT(*) AS c FROM events WHERE type = ? AND message LIKE ?').get(type, `%${marker}%`) as { c: number }).c;
+}
 
 describe('архив резервной копии', () => {
   it('сохраняет данные без сессий и отклоняет неверный ключ', () => {
@@ -73,7 +87,7 @@ describe('облачные хранилища', () => {
     expect(fetchMock.mock.calls[0][1].headers.Authorization).toBe(`Basic ${Buffer.from('user:app-password').toString('base64')}`);
   });
 
-  it('Google Drive обновляет OAuth-токен и ограничивает список', async () => {
+  it('Google Drive обновляет OAuth-токен и запрашивает страницу списка', async () => {
     const fetchMock = vi.fn()
       .mockResolvedValueOnce(new Response(JSON.stringify({ access_token: 'access', expires_in: 3600 }), { status: 200 }))
       .mockResolvedValueOnce(new Response(JSON.stringify({ files: [{ id: 'file1', name: 'a.dpm', createdTime: '2026-01-01T00:00:00Z', size: '12' }] }), { status: 200 }));
@@ -85,6 +99,64 @@ describe('облачные хранилища', () => {
     expect(String(tokenRequest[1].body)).toContain('refresh_token=refresh');
     expect(fetchMock.mock.calls[1][1].headers.Authorization).toBe('Bearer access');
     expect(fetchMock.mock.calls[1][0]).toContain('pageSize=100');
+  });
+
+  it('WebDAV возвращает более ста архивов и отфильтровывает посторонние элементы', async () => {
+    const files = Array.from({ length: 101 }, (_, index) => backupFile(index));
+    const entry = (name: string, modified: string, collection = false) => `<d:response><d:href>/dementia-panel/${name}</d:href><d:getlastmodified>${modified}</d:getlastmodified><d:getcontentlength>1</d:getcontentlength>${collection ? '<d:resourcetype><d:collection/></d:resourcetype>' : '<d:resourcetype/>'}</d:response>`;
+    const collectionName = 'dementia-2025-12-31T00-00-00Z.dpm';
+    const xml = `<d:multistatus>${entry('notes.txt', files[0].createdTime)}${files.map((file) => entry(file.name, file.createdTime)).join('')}${entry(collectionName, files[0].createdTime, true)}</d:multistatus>`;
+    const fetchMock = vi.fn().mockResolvedValue(new Response(xml, { status: 207 }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    const listed = await new YandexDiskStorage({ username: 'user', password: 'app-password' }).list();
+
+    expect(listed).toHaveLength(101);
+    expect(listed.map((file) => file.name)).not.toContain('notes.txt');
+    expect(listed.map((file) => file.name)).not.toContain(collectionName);
+    const remove = vi.fn().mockResolvedValue(undefined);
+    await BackupService.prune({ list: vi.fn().mockResolvedValue(listed), delete: remove } as never, 100);
+    expect(remove).toHaveBeenCalledExactlyOnceWith(files[100].name);
+  });
+
+  it('Google Drive обходит все страницы и не возвращает посторонние или повторные файлы', async () => {
+    const files = Array.from({ length: 101 }, (_, index) => backupFile(index));
+    const foreignText = { id: 'foreign-text', name: 'notes.txt', createdTime: files[0].createdTime, size: '1', mimeType: 'application/octet-stream' };
+    const foreignDpm = { id: 'foreign-dpm', name: 'dementia-important.dpm', createdTime: files[0].createdTime, size: '1', mimeType: 'application/octet-stream' };
+    const folderWithArchiveName = { id: 'folder-archive', name: files[0].name, createdTime: files[0].createdTime, size: '1', mimeType: 'application/vnd.google-apps.folder' };
+    const shortcutWithArchiveName = { id: 'shortcut-archive', name: files[0].name, createdTime: files[0].createdTime, size: '1', mimeType: 'application/vnd.google-apps.shortcut' };
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify({ access_token: 'access', expires_in: 3600 }), { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ files: [...files.slice(0, 99), foreignText, folderWithArchiveName], nextPageToken: 'page-2' }), { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ files: [...files.slice(99), foreignDpm, shortcutWithArchiveName, files[0]] }), { status: 200 }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    const listed = await new GoogleDriveStorage({ client_id: 'client', client_secret: 'secret', refresh_token: 'refresh', folder_id: 'folder' }).list();
+
+    expect(listed.map((file) => file.id)).toEqual(files.map((file) => file.id));
+    expect(listed).toHaveLength(101);
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    const firstListUrl = new URL(fetchMock.mock.calls[1][0]);
+    expect(firstListUrl.searchParams.get('q')).toContain("name contains 'dementia-'");
+    expect(firstListUrl.searchParams.get('q')).toContain("mimeType != 'application/vnd.google-apps.folder'");
+    expect(firstListUrl.searchParams.get('q')).toContain("mimeType != 'application/vnd.google-apps.shortcut'");
+    expect(firstListUrl.searchParams.get('fields')).toContain('mimeType');
+    expect(new URL(fetchMock.mock.calls[2][0]).searchParams.get('pageToken')).toBe('page-2');
+    const remove = vi.fn().mockResolvedValue(undefined);
+    await BackupService.prune({ list: vi.fn().mockResolvedValue(listed), delete: remove } as never, 100);
+    expect(remove).toHaveBeenCalledExactlyOnceWith('file-100');
+  });
+
+  it('Google Drive отклоняет повторный токен страницы вместо бесконечного обхода', async () => {
+    const page = JSON.stringify({ files: [], nextPageToken: 'repeat' });
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify({ access_token: 'access', expires_in: 3600 }), { status: 200 }))
+      .mockResolvedValueOnce(new Response(page, { status: 200 }))
+      .mockResolvedValueOnce(new Response(page, { status: 200 }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    await expect(new GoogleDriveStorage({ client_id: 'client', client_secret: 'secret', refresh_token: 'refresh' }).list()).rejects.toThrow(/повторный токен/);
+    expect(fetchMock).toHaveBeenCalledTimes(3);
   });
 });
 
@@ -106,16 +178,66 @@ describe('расписание резервных копий', () => {
     expect(await BackupService.runIfDue()).toBe(false);
   });
 
-  it('удаляет только копии сверх лимита хранения', async () => {
+  it('ошибка upload считается ошибкой создания копии и не засчитывает запуск', async () => {
+    const storage = { upload: vi.fn().mockRejectedValue(new Error('upload boom')), list: vi.fn(), delete: vi.fn() };
+    mockCreatedArchive(storage);
+
+    const result = await BackupService.runNow();
+
+    expect(result.success).toBe(false);
+    expect(result.error).toContain('upload boom');
+    expect(getSetting('backup_last_run')).toBeNull();
+    expect(getSetting('backup_last_error')).toContain('upload boom');
+    expect(storage.list).not.toHaveBeenCalled();
+    expect(eventCount('backup.failed', 'upload boom')).toBe(1);
+  });
+
+  it('ошибка list при ротации сохраняет успешную загрузку и не вызывает повторный upload каждый тик', async () => {
+    const upload = vi.fn().mockResolvedValue(undefined);
+    const storage = { upload, list: vi.fn().mockRejectedValue(new Error('list boom')), delete: vi.fn() };
+    mockCreatedArchive(storage);
+    setSetting('backup_enabled', '1');
+    setSetting('backup_interval_hours', '24');
+    setSetting('backup_retention', '100');
+
+    const result = await BackupService.runNow();
+
+    expect(result.success).toBe(true);
+    expect(result.error).toContain('ротация не выполнена');
+    expect(result.error).toContain('list boom');
+    expect(getSetting('backup_last_run')).not.toBeNull();
+    expect(getSetting('backup_last_error')).toBe(result.error);
+    expect(eventCount('backup.prune_failed', 'list boom')).toBe(1);
+    expect(eventCount('backup.failed', 'list boom')).toBe(0);
+    expect(await BackupService.runIfDue()).toBe(false);
+    expect(upload).toHaveBeenCalledTimes(1);
+  });
+
+  it('ошибка delete при ротации не выдаёт ложный провал загрузки', async () => {
+    const files = [backupFile(0), backupFile(1)].map((file) => ({ id: file.id, name: file.name, created_at: file.createdTime, size: 1 }));
+    const remove = vi.fn().mockRejectedValue(new Error('delete boom'));
+    const storage = { upload: vi.fn().mockResolvedValue(undefined), list: vi.fn().mockResolvedValue(files), delete: remove };
+    mockCreatedArchive(storage);
+    setSetting('backup_retention', '1');
+
+    const result = await BackupService.runNow();
+
+    expect(result.success).toBe(true);
+    expect(result.error).toContain('delete boom');
+    expect(remove).toHaveBeenCalledExactlyOnceWith('file-1');
+    expect(getSetting('backup_last_run')).not.toBeNull();
+    expect(getSetting('backup_last_error')).toContain('delete boom');
+    expect(eventCount('backup.prune_failed', 'delete boom')).toBe(1);
+    expect(eventCount('backup.failed', 'delete boom')).toBe(0);
+  });
+
+  it('удаляет только архивы панели сверх лимита хранения', async () => {
+    const files = [backupFile(0), backupFile(1), backupFile(2)].map((file) => ({ id: file.id, name: file.name, created_at: file.createdTime, size: 1 }));
     const storage = {
-      list: vi.fn().mockResolvedValue([
-        { id: 'new', name: 'new.dpm', created_at: '2026-03-01T00:00:00Z', size: 1 },
-        { id: 'middle', name: 'middle.dpm', created_at: '2026-02-01T00:00:00Z', size: 1 },
-        { id: 'old', name: 'old.dpm', created_at: '2026-01-01T00:00:00Z', size: 1 },
-      ]),
+      list: vi.fn().mockResolvedValue([...files, { id: 'foreign', name: 'notes.txt', created_at: '2025-01-01T00:00:00Z', size: 1 }]),
       delete: vi.fn().mockResolvedValue(undefined),
     };
     await BackupService.prune(storage as never, 2);
-    expect(storage.delete).toHaveBeenCalledExactlyOnceWith('old');
+    expect(storage.delete).toHaveBeenCalledExactlyOnceWith('file-2');
   });
 });

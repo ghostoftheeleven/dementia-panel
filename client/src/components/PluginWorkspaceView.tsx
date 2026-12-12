@@ -575,9 +575,20 @@ export const PluginWorkspaceView: React.FC<PluginWorkspaceViewProps> = ({
 }) => {
   const menu = getPluginMenu(plugin, readOnly);
   const currentSection = menu.some((m) => m.id === activeSection) ? activeSection : (menu[0]?.id ?? 'instances');
-  const externalNodesSection = currentSection === 'nodes' && (plugin.id === 'amneziawg' || plugin.id === 'vless-reality');
-  const customRuntimeWorkspace = plugin.kind === 'runtime' && plugin.id !== 'amneziawg' && plugin.id !== 'vless-reality';
+  const builtinVpnPlugin = plugin.id === 'amneziawg' || plugin.id === 'vless-reality';
+  const externalNodesSection = currentSection === 'nodes' && builtinVpnPlugin;
+  const customRuntimeWorkspace = plugin.kind === 'runtime' && !builtinVpnPlugin;
   const externalWorkspace = plugin.has_client_bundle && (currentSection === 'main' || externalNodesSection || customRuntimeWorkspace);
+
+  const subscriptionActive = !readOnly && !customRuntimeWorkspace && currentSection === 'subscription';
+  const [subscriptionVisited, setSubscriptionVisited] = useState(subscriptionActive);
+  if (subscriptionActive && !subscriptionVisited) setSubscriptionVisited(true);
+  const subscriptionMounted = subscriptionVisited || subscriptionActive;
+  const subscriptionPane = subscriptionMounted ? (
+    <div hidden={!subscriptionActive}>
+      <SubscriptionSettingsView subscribers={subscribers} publicUrl={subscriptionBase} />
+    </div>
+  ) : null;
 
   const vlessServers = servers.filter((s) => s.protocol === 'vless' && s.status !== 'uninstalled');
   const badgeFor = (id: PluginSectionId): number | null => {
@@ -656,8 +667,13 @@ export const PluginWorkspaceView: React.FC<PluginWorkspaceViewProps> = ({
       </div>
 
       {/* Содержимое выбранной функции плагина */}
+      {subscriptionPane && (
+        <React.Suspense fallback={<div className="py-16 text-center text-xs text-faint">Загрузка раздела…</div>}>
+          {subscriptionPane}
+        </React.Suspense>
+      )}
       <React.Suspense fallback={<div className="py-16 text-center text-xs text-faint">Загрузка раздела…</div>}>
-        {externalWorkspace ? (
+        {subscriptionActive ? null : externalWorkspace ? (
           <ExternalPluginMount
             plugin={plugin}
             servers={servers}
@@ -678,8 +694,6 @@ export const PluginWorkspaceView: React.FC<PluginWorkspaceViewProps> = ({
             onSubscriberUpdated={onSubscriberUpdated}
             onSubscriberDeleted={onSubscriberDeleted}
           />
-        ) : currentSection === 'subscription' ? (
-          <SubscriptionSettingsView subscribers={subscribers} publicUrl={subscriptionBase} />
         ) : currentSection === 'bridges' ? (
           <BridgesView servers={servers} onSubscriptionUrlChange={onSubscriptionUrlChange} />
         ) : currentSection === 'partners' ? (

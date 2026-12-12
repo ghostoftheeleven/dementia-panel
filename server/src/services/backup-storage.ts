@@ -7,6 +7,14 @@ export function readBackupBody(response: Response, maxBytes = MAX_BACKUP_DOWNLOA
   return readBodyLimited(response, maxBytes, 'Архив резервной копии');
 }
 
+export const BACKUP_FILE_NAME_PATTERN = /^dementia-\d{4}-\d{2}-\d{2}T[\d-]+Z\.dpm$/;
+const GOOGLE_DRIVE_FOLDER_MIME_TYPE = 'application/vnd.google-apps.folder';
+const GOOGLE_DRIVE_SHORTCUT_MIME_TYPE = 'application/vnd.google-apps.shortcut';
+
+function isObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
 export interface RemoteBackup {
   id: string;
   name: string;
@@ -51,13 +59,14 @@ export class YandexDiskStorage implements BackupStorage {
     const response = await checked(await this.request('/dementia-panel/', 'PROPFIND'), [207]);
     const xml = await readTextLimited(response, 4 * 1024 * 1024, 'Список резервных копий WebDAV');
     return [...xml.matchAll(/<(?:\w+:)?response>([\s\S]*?)<\/(?:\w+:)?response>/g)].flatMap((match) => {
+      if (/<(?:\w+:)?collection(?:\s[^>]*)?(?:\/>|>)/.test(match[1])) return [];
       const href = /<(?:\w+:)?href>([^<]+)/.exec(match[1])?.[1];
       const name = href ? decodeURIComponent(href.split('/').filter(Boolean).pop() ?? '') : '';
-      if (!/^dementia-\d{4}-\d{2}-\d{2}T[\d-]+Z\.dpm$/.test(name)) return [];
+      if (!BACKUP_FILE_NAME_PATTERN.test(name)) return [];
       const modified = /<(?:\w+:)?getlastmodified>([^<]+)/.exec(match[1])?.[1];
       const size = Number(/<(?:\w+:)?getcontentlength>(\d+)/.exec(match[1])?.[1] ?? 0);
       return [{ id: name, name, created_at: modified && !Number.isNaN(Date.parse(modified)) ? new Date(modified).toISOString() : '', size }];
-    }).slice(0, 100);
+    });
   }
   async download(id: string): Promise<Buffer> {
     this.validateId(id);
@@ -69,7 +78,7 @@ export class YandexDiskStorage implements BackupStorage {
     await checked(await this.request(`/dementia-panel/${segment(id)}`, 'DELETE'), [200, 202, 204, 404]);
   }
   private validateId(id: string): void {
-    if (!/^dementia-\d{4}-\d{2}-\d{2}T[\d-]+Z\.dpm$/.test(id)) throw new Error('Некорректный идентификатор копии');
+    if (!BACKUP_FILE_NAME_PATTERN.test(id)) throw new Error('Некорректный идентификатор копии');
   }
 }
 
@@ -108,14 +117,36 @@ export class GoogleDriveStorage implements BackupStorage {
     await checked(await this.request('https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id', { method: 'POST', headers: { 'content-type': `multipart/related; boundary=${boundary}` }, body }), [200]);
   }
   async list(): Promise<RemoteBackup[]> {
-    const params = new URLSearchParams({ q: `'${this.folder()}' in parents and trashed=false`, fields: 'files(id,name,createdTime,size)', orderBy: 'createdTime desc', pageSize: '100', spaces: 'drive' });
-    const response = await checked(await this.request(`https://www.googleapis.com/drive/v3/files?${params}`), [200]);
-    const data = await readJsonLimited<{ files?: unknown }>(response, 4 * 1024 * 1024, 'Ответ Google Drive');
-    if (!Array.isArray(data.files)) throw new Error('Некорректный ответ Google Drive');
-    return data.files.flatMap((file: any) => {
-      if (!file || typeof file.id !== 'string' || !/^[\w-]{1,200}$/.test(file.id) || typeof file.name !== 'string' || !/^dementia-\d{4}-\d{2}-\d{2}T[\d-]+Z\.dpm$/.test(file.name)) return [];
-      return [{ id: file.id, name: file.name.slice(0, 200), created_at: typeof file.createdTime === 'string' && !Number.isNaN(Date.parse(file.createdTime)) ? new Date(file.createdTime).toISOString() : '', size: Math.max(0, Number(file.size) || 0) }];
-    });
+    const backups: RemoteBackup[] = [];
+    const seenIds = new Set<string>();
+    const seenPageTokens = new Set<string>();
+    let pageToken: string | null = null;
+    do {
+      const params = new URLSearchParams({
+        q: `'${this.folder()}' in parents and trashed=false and name contains 'dementia-' and mimeType != '${GOOGLE_DRIVE_FOLDER_MIME_TYPE}' and mimeType != '${GOOGLE_DRIVE_SHORTCUT_MIME_TYPE}'`,
+        fields: 'nextPageToken,files(id,name,createdTime,size,mimeType)',
+        orderBy: 'createdTime desc',
+        pageSize: '100',
+        spaces: 'drive',
+      });
+      if (pageToken) params.set('pageToken', pageToken);
+      const response = await checked(await this.request(`https://www.googleapis.com/drive/v3/files?${params}`), [200]);
+      const data = await readJsonLimited<{ files?: unknown; nextPageToken?: unknown }>(response, 4 * 1024 * 1024, 'Ответ Google Drive');
+      if (!Array.isArray(data.files)) throw new Error('Некорректный ответ Google Drive');
+      const files: unknown[] = data.files;
+      for (const item of files) {
+        if (!isObject(item)) continue;
+        if (typeof item.id !== 'string' || !/^[\w-]{1,200}$/.test(item.id) || typeof item.name !== 'string' || !BACKUP_FILE_NAME_PATTERN.test(item.name) || typeof item.mimeType !== 'string' || item.mimeType === GOOGLE_DRIVE_FOLDER_MIME_TYPE || item.mimeType === GOOGLE_DRIVE_SHORTCUT_MIME_TYPE || seenIds.has(item.id)) continue;
+        seenIds.add(item.id);
+        backups.push({ id: item.id, name: item.name.slice(0, 200), created_at: typeof item.createdTime === 'string' && !Number.isNaN(Date.parse(item.createdTime)) ? new Date(item.createdTime).toISOString() : '', size: Math.max(0, Number(item.size) || 0) });
+      }
+      if (data.nextPageToken === undefined || data.nextPageToken === null || data.nextPageToken === '') return backups;
+      if (typeof data.nextPageToken !== 'string' || data.nextPageToken.length > 4096) throw new Error('Некорректный ответ Google Drive');
+      if (seenPageTokens.has(data.nextPageToken)) throw new Error('Google Drive вернул повторный токен страницы');
+      seenPageTokens.add(data.nextPageToken);
+      pageToken = data.nextPageToken;
+    } while (pageToken);
+    return backups;
   }
   async download(id: string): Promise<Buffer> {
     this.validateId(id);
