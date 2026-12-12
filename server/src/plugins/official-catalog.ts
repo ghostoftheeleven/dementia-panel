@@ -120,7 +120,7 @@ export const OFFICIAL_CATALOG: PluginCatalogDocument = {
       "description": "Полная поддержка протокола AmneziaWG: развёртывание контейнеров amneziawg-go по SSH, параметры обфускации 3.x (Jc/Jmin/Jmax, S1–S4, H1–H4, I1–I5, защита заголовков), горячая синхронизация пиров, запасные UDP-порты, импорт существующих нод и ключей vpn://, автообновляемые подписки (Incy, Hiddify / sing-box, mihomo), мосты-ретрансляторы и партнёрский доступ.",
       "author": "Dementia Team",
       "category": "vpn",
-      "version": "2.2.0",
+      "version": "2.3.0",
       "kind": "runtime",
       "provides": [
         "vpn",
@@ -130,6 +130,16 @@ export const OFFICIAL_CATALOG: PluginCatalogDocument = {
         "partners"
       ],
       "changelog": [
+        {
+          "version": "2.3.0",
+          "date": "2026-12-12",
+          "changes": [
+            "Исправлен разбор `awg show dump` в диагностике: первая 29-колоночная строка интерфейса больше не засчитывается как лишний пир и не искажает статус рукопожатий и счётчики трафика.",
+            "Актуализирован справочник клиентов (2026-12-12): добавлены Clash Mi (включая iOS/macOS), Throne (ex-NekoRay), Sparkle, Koala Clash, Clash Nyanpasu, FlClashX, Karing (с оговоркой про macOS AWG 3.1), WireSock Secure Connect и полный список ручных клиентов; названия клиентов в интерфейсе стали кликабельными ссылками.",
+            "Исправлен массовый переход AWG 1.x → 3.x (прямой вызов /upgrade-protocol), устранено зависание удалённых нод и расширено отслеживание изменений параметров обфускации.",
+            "В deploy-скрипт добавлена Docker-метка io.dementia-panel.managed=amneziawg для надёжной проверки владения контейнером."
+          ]
+        },
         {
           "version": "2.2.0",
           "date": "2026-12-11",
@@ -232,10 +242,10 @@ export const OFFICIAL_CATALOG: PluginCatalogDocument = {
         }
       ],
       "runtime": {
-        "server_url": "https://raw.githubusercontent.com/ghostoftheeleven/dementia-plugins/8cae63c7b5935c840b975c488a6dbbed635494d5/plugins/amneziawg/server.mjs",
-        "server_sha256": "d6dc317572abf16522c1546e2579a35c8f21e191e78cb039e02a7570e2c2d3b4",
-        "client_url": "https://raw.githubusercontent.com/ghostoftheeleven/dementia-plugins/8cae63c7b5935c840b975c488a6dbbed635494d5/plugins/amneziawg/client.mjs",
-        "client_sha256": "a21fd07bccc3ef39bff8cd31ec54c819d4a2154ec572e3c8d3fcbe10622e50dc"
+        "server_url": "https://raw.githubusercontent.com/ghostoftheeleven/dementia-plugins/3ff2f820b84bfb8f79447c929bf788b1d1377fd4/plugins/amneziawg/server.mjs",
+        "server_sha256": "5ceb3862da44f4db5d718466a4c7afc3ecd43fb7b8d05a2e6c1979769682e73e",
+        "client_url": "https://raw.githubusercontent.com/ghostoftheeleven/dementia-plugins/3ff2f820b84bfb8f79447c929bf788b1d1377fd4/plugins/amneziawg/client.mjs",
+        "client_sha256": "29122cf9f393c900076e6b45680f2aa1d43401322c5ed90fc040d80445b014de"
       }
     },
     {

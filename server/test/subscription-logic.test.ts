@@ -203,6 +203,17 @@ describe('публичная ссылка подписки', () => {
     expect(incy.headers.get('content-type')).toContain('text/plain');
   });
 
+  it('формат singbox для чисто-AWG подписки выставляет ipv6-mode: ipv4_only', async () => {
+    const { token } = await buildSubscription();
+    const res = await env.request(`/sub/${token}?format=singbox`);
+    expect(res.status).toBe(200);
+    expect(res.headers.get('content-type')).toContain('application/json');
+    expect(res.headers.get('ipv6-mode')).toBe('ipv4_only');
+    const body = await res.json();
+    expect(body.endpoints).toHaveLength(2);
+    expect(body.endpoints[0]).toMatchObject({ type: 'awg', mtu_discovery: false });
+  });
+
   it('подписка без нод — пустой список, а mihomo получает прокси DIRECT в группе', async () => {
     const subscriber = insertSubscriber();
     const token = subscriptionOf(subscriber);

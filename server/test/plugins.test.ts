@@ -64,7 +64,7 @@ describe('Система плагинов и сторонние репозито
     expect(initial.body.catalog.some((p: { kind: string }) => p.kind === 'builtin')).toBe(false);
     expect(initial.body.catalog.find((p: { id: string }) => p.id === 'amneziawg')).toMatchObject({
       kind: 'runtime',
-      version: '2.2.0',
+      version: '2.3.0',
       provides: ['vpn', 'subscribers', 'subscription', 'bridges', 'partners'],
     });
     expect(initial.body.catalog.find((p: { id: string }) => p.id === 'vless-reality')).toMatchObject({

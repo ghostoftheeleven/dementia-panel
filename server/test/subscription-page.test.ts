@@ -11,6 +11,7 @@ describe('страница подписки: кнопки приложений',
   it('даёт ссылки-схемы с полным адресом подписки нужного формата', () => {
     const html = page();
     expect(html).toContain(`href="incy://import/${BASE}"`);
+    expect(html).toContain(`clashmi://install-config?url=${encodeURIComponent(BASE + '?format=clash')}`);
     expect(html).toContain(`v2rayng://install-sub?url=${encodeURIComponent(BASE + '?format=v2ray').replaceAll('&', '&amp;')}`);
     expect(html).toContain(`hiddify://import/${BASE}?format=singbox"`);
     expect(html).toContain(`flclash://install-config?url=${encodeURIComponent(BASE + '?format=clash')}`);
@@ -21,6 +22,7 @@ describe('страница подписки: кнопки приложений',
   it('подписка только с AWG не предлагает приложения, не понимающие AmneziaWG', () => {
     const html = page({ protocols: ['awg'] });
     expect(html).toContain('Incy');
+    expect(html).toContain('Clash Mi');
     expect(html).toContain('Hiddify');
     expect(html).toContain('FlClash');
     expect(html).not.toContain('v2rayng://');

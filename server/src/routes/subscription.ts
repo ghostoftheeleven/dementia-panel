@@ -76,7 +76,7 @@ export function detectFormat(query: unknown, userAgent: string | undefined): For
   if (query === 'awg' || query === 'incy') return 'awg';
   if (query === 'v2ray') return 'v2ray';
   if (typeof query === 'string' && PluginRuntime.getSubscriptionFormatter(query)) return query.toLowerCase();
-  if (userAgent && /mihomo|clash[\s.-]?meta|clash[\s-]?verge|flclash|clashmi|clash\.party/i.test(userAgent)) return 'clash';
+  if (userAgent && /mihomo|clash[\s.-]?meta|clash[\s-]?verge|flclash|clashmi|clash[\s.-]?party|koala[\s-]?clash|clash[\s-]?nyanpasu/i.test(userAgent)) return 'clash';
   if (userAgent && /hiddify/i.test(userAgent)) return 'singbox';
   if (userAgent && /v2rayn|v2rayng|streisand|(?:^|[\s/])happ(?:[\s/;.()-]|$)|nekobox/i.test(userAgent)) return 'v2ray';
   return 'awg';
@@ -461,6 +461,9 @@ subscriptionRouter.get('/:token', (req, res) => {
   }
 
   if (format === 'singbox') {
+    const hasAwg = entries.some((e) => e.server.protocol !== 'vless');
+    const hasVless = entries.some((e) => e.server.protocol === 'vless');
+    if (hasAwg && !hasVless) res.setHeader('ipv6-mode', 'ipv4_only');
     return res.type('application/json; charset=utf-8').send(buildSingboxConfig(entries, settings.mtu, subscriptionSettings.clash_auto));
   }
 

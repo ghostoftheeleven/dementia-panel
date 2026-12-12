@@ -22,10 +22,10 @@
 
 Навигация в браузере (`Sec-Fetch-Mode: navigate`, `Sec-Fetch-Dest: document` и `Accept: text/html`)
 без параметра `format` показывает HTML-страницу со статусом, сроком, трафиком, списком серверов и ссылками
-на форматы, кнопки «Добавить в приложение» (ссылки-схемы `incy://`, `hiddify://`, `v2rayng://`, `happ://`, `streisand://`,
+на форматы, кнопки «Добавить в приложение» (ссылки-схемы `incy://`, `clashmi://`, `hiddify://`, `v2rayng://`, `happ://`, `streisand://`,
 `shadowrocket://`, `sing-box://`, `sn://` (NekoBox), `flclash://`, `clash://`; список и сборка — `utils/app-links.ts`; приложения подбираются по
-протоколам подписки, платформа пользователя определяется скриптом и ставится первой) и поле с ссылкой для копирования. Схемы Incy и Hiddify сверены
-с их документацией, остальные — общепринятые формы, схему Happ (`happ://add/`) проверить по документации не удалось. Адрес в кнопках
+протоколам подписки, платформа пользователя определяется скриптом и ставится первой) и поле с ссылкой для копирования. Схемы Incy, Clash Mi и Hiddify сверены
+с их документацией и исходниками, остальные — общепринятые формы, схему Happ (`happ://add/`) проверить по документации не удалось. Адрес в кнопках
 и поле копирования — та же база ссылок, что выдаёт панель: резервный домен (`FailoverService.subscriptionBaseUrl`), иначе
 `public_url` из настроек, иначе адрес запроса. Скрипт страницы (копирование, платформа) отдаётся файлом `/sub/page.js`, потому что CSP запрещает
 встроенные скрипты. Распознанные клиенты mihomo сохраняют YAML, а явный параметр `format` сохраняет прежний выбор
@@ -35,8 +35,8 @@
 |---|---|---|
 | Incy (по умолчанию) | `?format=awg`/`incy` или запрос, для которого не выбраны HTML, mihomo и v2ray | base64 смешанного списка `awg://<base64url(.conf)>#<имя>` и `vless://…#<имя>` ([спецификация](https://docs.incy.cc/en/subscription-format/)) |
 | JSON Incy | `?format=json` | `{"type":"amneziawg","version":1,"servers":[…]}`; AWG — `{name,config}`, VLESS — `{name,protocol:"vless",link}` |
-| mihomo | `?format=clash`/`mihomo` или UA `mihomo`, `clash-meta`, `clash-verge`, `flclash`, `clashmi`, `clash.party` | JSON (валидный YAML): AWG `type: wireguard` + `amnezia-wg-option`, VLESS `type: vless` + `reality-opts`, группа `Dementia` (и «Авто», см. ниже), `rules`: сначала DIRECT для IP-адресов AWG, затем правила [«Напрямую»](direct-routing.md), если включены, и `MATCH,Dementia` |
-| Hiddify / sing-box | `?format=singbox`/`hiddify` или UA `Hiddify` | sing-box JSON: AWG в `endpoints` (`type: awg`, вложенный `awg`, `mtu_discovery: false`, `persistent_keepalive_interval: 25`, очищенные от статусов пробинга теги) и VLESS в `outbounds` (`type: vless`, `reality` / CDN), плюс группы `proxy` (`selector`) и `auto` (`urltest`, интервал `3m`, `idle_timeout: 30m`, если включено автопереключение) |
+| mihomo | `?format=clash`/`mihomo` или UA `mihomo`, `clash-meta`, `clash-verge`, `flclash`, `clashmi`, `clash.party`, `koala-clash`, `clash-nyanpasu` | JSON (валидный YAML): AWG `type: wireguard` + `amnezia-wg-option`, VLESS `type: vless` + `reality-opts`, группа `Dementia` (и «Авто», см. ниже), `rules`: сначала DIRECT для IP-адресов AWG, затем правила [«Напрямую»](direct-routing.md), если включены, и `MATCH,Dementia` |
+| Hiddify / sing-box | `?format=singbox`/`hiddify` или UA `Hiddify` | sing-box JSON: AWG в `endpoints` (`type: awg`, вложенный `awg`, `mtu_discovery: false`, `persistent_keepalive_interval: 25`, очищенные от статусов пробинга теги) и VLESS в `outbounds` (`type: vless`, `reality` / CDN), плюс группы `proxy` (`selector`) и `auto` (`urltest`, интервал `3m`, `idle_timeout: 30m`, если включено автопереключение); для чисто-AWG профиля отдаётся заголовок `ipv6-mode: ipv4_only`. Правила «Напрямую, мимо VPN» в профиль sing-box пока не добавляются |
 | v2ray | `?format=v2ray` или UA `v2rayN`, `v2rayNG`, `Streisand`, `Happ`, `NekoBox` | base64 списка только `vless://…`; записи AWG пропускаются |
 
 Правила DIRECT для IP-адресов AWG в начале mihomo-профиля обходят гонку `protect()` при запуске TUN в FlClash на Android
@@ -79,19 +79,20 @@ VLESS-ссылка имеет вид `vless://<uuid>@<host>:<port>?type=tcp&secu
 
 | Платформа | По ссылке подписки | Только вручную (.conf / QR клиента) |
 |---|---|---|
-| Windows | **Incy**, **Hiddify**, FlClash / FlClashX, Clash Verge Rev, Clash Party | AmneziaVPN, AmneziaWG |
-| macOS | **Incy**, **Hiddify**, FlClash / FlClashX, Clash Verge Rev, Clash Party | AmneziaVPN, AmneziaWG |
-| Linux | **Incy**, **Hiddify**, FlClash / FlClashX, Clash Verge Rev, Clash Party | AmneziaVPN, amneziawg-tools (`awg-quick`) |
-| iPhone / iPad | **Incy**, **Hiddify** | AmneziaVPN, AmneziaWG, DefaultVPN |
-| Android | **Incy**, **Hiddify**, FlClash / FlClashX, Clash Meta for Android | AmneziaVPN, AmneziaWG, WG Tunnel |
+| Windows | **Incy**, **Hiddify**, **Clash Mi**, FlClash, FlClashX, Clash Verge Rev, Clash Party, Sparkle, Koala Clash, Clash Nyanpasu, Throne, Karing | AmneziaVPN, AmneziaWG, WireSock Secure Connect |
+| macOS | **Incy**, **Hiddify**, **Clash Mi**, FlClash, FlClashX, Clash Verge Rev, Clash Party, Sparkle, Koala Clash, Clash Nyanpasu, Throne, Karing* | AmneziaVPN, AmneziaWG |
+| Linux | **Incy**, **Hiddify**, FlClash, FlClashX, Clash Verge Rev, Clash Party, Sparkle, Koala Clash, Clash Nyanpasu, Throne, Karing | AmneziaVPN, amneziawg-tools (`awg-quick`) |
+| iPhone / iPad | **Incy**, **Hiddify**, **Clash Mi**, Karing | AmneziaVPN, AmneziaWG, DefaultVPN |
+| Android | **Incy**, **Hiddify**, **Clash Mi**, FlClash, FlClashX, Clash Meta for Android, Karing | AmneziaVPN, AmneziaWG, WG Tunnel |
 
-- **Incy** доступен на iOS, Android, Windows, macOS и Linux (включая ТВ-версии): принимает основную ссылку (`awg://`) и JSON-контейнер, поддерживает смешанные подписки AmneziaWG + VLESS и параметры AWG 3.x (`HeaderProtectionKey` и др.).
-- **Hiddify** определяется по `User-Agent` (или `?format=singbox` / `?format=hiddify`) и получает sing-box JSON с outbounds `type: awg` и `type: vless` (поддержка AWG 3.x зависит от версии `hiddify-sing-box` в сборке клиента; AWG 1.x поддерживается напрямую).
-- **Клиенты mihomo** (`FlClash / FlClashX`, `Clash Verge Rev`, `Clash Party`, `Clash Meta for Android`) узнаются по User-Agent и получают YAML с `amnezia-wg-option` по основной ссылке (или `?format=clash`).
-  AmneziaWG 3.x (`version: 3`, `header-protection-key`) — с ядра **mihomo 1.19.30**; старые сборки
-  подключаются только к нодам 1.x. На iPhone клиента mihomo с AmneziaWG нет: в Clash Mi ядро собрано без него.
-- AmneziaVPN поддерживает AWG 3.x с версии 5.0.1.5; приложения Amnezia подписки по ссылке не принимают.
-- Не подходят для AmneziaWG-подписок панели: Happ, v2rayN, v2rayNG, Streisand (получают только VLESS в формате `v2ray`), Karing (нет поддержки AmneziaWG), Clash Mi (ядро без AmneziaWG).
+- **Incy** доступен на iOS, Android, Windows, macOS и Linux (включая Apple TV / Android TV): принимает основную ссылку (`awg://`) и JSON-контейнер, поддерживает смешанные подписки AmneziaWG + VLESS и параметры AWG 3.x (`HeaderProtectionKey` и др.).
+- **Hiddify** определяется по `User-Agent` (или `?format=singbox` / `?format=hiddify`) и получает sing-box JSON с `endpoints` `type: awg` и `outbounds` `type: vless` (полная поддержка AWG 3.x в свежем `hiddify-sing-box` v5).
+- **Клиенты mihomo** (`Clash Mi`, `FlClash`, `FlClashX`, `Clash Verge Rev`, `Clash Party`, `Sparkle`, `Koala Clash`, `Clash Nyanpasu`, `Clash Meta for Android`) узнаются по User-Agent и получают YAML с `amnezia-wg-option` по основной ссылке (или `?format=clash`).
+  AmneziaWG 3.x (`version: 3`, `header-protection-key`, `random-trailers`) — с ядра **mihomo 1.19.30**; старые сборки подключаются только к нодам 1.x. **Clash Mi** использует немодифицированное ядро `mihomo` и работает с AmneziaWG в том числе на iOS/macOS.
+- **Throne (ex-NekoRay)** работает на форке `sing-box` с нативной поддержкой AWG 2.0–3.1 (`?format=singbox` или импорт `.conf` / `vpn://`).
+- **Karing*** поддерживает AmneziaWG (AWG 2.0 на всех платформах; AWG 3.1 работает на Windows/Android/iOS, но на macOS пока открыт баг таймаута рукопожатия).
+- AmneziaVPN поддерживает AWG 3.x с версии 5.0.1.5; **WireSock Secure Connect** (Windows) поддерживает AWG 3.x с v3.9.4.1+; **WG Tunnel** (Android) поддерживает AWG 2.0–3.1. Приложения из колонки «вручную» подписки по ссылке не принимают.
+- Не подходят для AmneziaWG-подписок панели: Happ, v2rayN, v2rayNG, Streisand (получают только VLESS в формате `v2ray`).
 
 ### Приложения VLESS по платформам
 

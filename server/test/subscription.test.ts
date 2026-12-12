@@ -61,6 +61,11 @@ describe('форматы подписки', () => {
     expect(detectFormat(undefined, 'clash-verge/v2.3.0')).toBe('clash');
     expect(detectFormat(undefined, 'FlClash/v0.8.80 clash-verge Platform/android')).toBe('clash');
     expect(detectFormat(undefined, 'mihomo/1.19.31')).toBe('clash');
+    expect(detectFormat(undefined, 'ClashMi/1.0.34 platform/ios ClashMeta/1.19.35; mihomo/1.19.35')).toBe('clash');
+    expect(detectFormat(undefined, 'koala-clash/1.7.3')).toBe('clash');
+    expect(detectFormat(undefined, 'clash-nyanpasu/2.0.1')).toBe('clash');
+    expect(detectFormat(undefined, 'clash-party/2.0.5')).toBe('clash');
+    expect(detectFormat(undefined, 'ClashMetaForAndroid/2.11.38')).toBe('clash');
     expect(detectFormat(undefined, 'Incy/1.0 (iOS)')).toBe('awg');
     expect(detectFormat('json', 'mihomo/1.19')).toBe('json');
     expect(detectFormat('awg', 'clash-verge/v2')).toBe('awg');

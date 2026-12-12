@@ -27,6 +27,8 @@ const b64 = (value: string) => Buffer.from(value, 'utf8').toString('base64');
 export const SUBSCRIPTION_APPS: SubscriptionApp[] = [
   { id: 'incy', name: 'Incy', platforms: ['ios', 'android', 'desktop'], protocols: ['awg', 'vless'], format: 'awg',
     deepLink: (url) => `incy://import/${url}` },
+  { id: 'clash-mi', name: 'Clash Mi', platforms: ['ios', 'android', 'desktop'], protocols: ['awg', 'vless'], format: 'clash',
+    deepLink: (url, name) => `clashmi://install-config?url=${enc(url)}&name=${enc(name)}` },
   { id: 'flclash', name: 'FlClash', platforms: ['android', 'desktop'], protocols: ['awg', 'vless'], format: 'clash',
     deepLink: (url, name) => `flclash://install-config?url=${enc(url)}&name=${enc(name)}` },
   { id: 'clash-verge', name: 'Clash Verge Rev', platforms: ['desktop'], protocols: ['awg', 'vless'], format: 'clash',
