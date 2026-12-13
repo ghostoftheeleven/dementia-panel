@@ -83,19 +83,27 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          node-version: 22
-          cache: npm
-          cache-dependency-path: |
-            server/package-lock.json
-            client/package-lock.json
+          path: ${{ runner.temp }}/dementia-npm/_cacache
+          key: dementia-npm-ci-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('server/package-lock.json', 'client/package-lock.json') }}
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: '~/Documents/WindowsPowerShell/Modules/PSScriptAnalyzer/1.24.0'
           key: windows-psscriptanalyzer-1.24.0-v1
       - shell: powershell
-        run: ./server/test/install/windows.ps1
+        env:
+          npm_config_cache: ${{ runner.temp }}/dementia-npm
+        run: |
+          powershell.exe -NoProfile -ExecutionPolicy Bypass -File ./server/test/install/windows.ps1
+          $windowsTestExitCode = $LASTEXITCODE
+          $cacheContent = Join-Path $env:npm_config_cache '_cacache\content-v2'
+          if (Test-Path $cacheContent -PathType Container) {
+            Write-Host "npm cache content-v2 found: $cacheContent"
+          } else {
+            Write-Warning "npm cache content-v2 missing: $cacheContent"
+          }
+          exit $windowsTestExitCode
 
   # Реальные ноды (Docker-in-Docker с SSH): весь набор тестов, включая real-*.test.ts.
   # Сбой критических сценариев блокирует CI и автоматический релиз.
