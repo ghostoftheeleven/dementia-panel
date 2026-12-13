@@ -22,7 +22,7 @@ export interface SessionRow {
   last_activity: string;
   expires_at: string;
   created_at: string;
-  role: 'admin' | 'guest';
+  role: 'admin' | 'operator' | 'guest';
 }
 
 export interface SubscriberRow {
@@ -98,6 +98,7 @@ export interface ServerRow {
   probe_port: number | null;
   stub_port: number | null;
   stub_token: string | null;
+  tags?: string | null;
   country: string | null;
   protocol: string;
   reality_sni: string | null;

@@ -19,7 +19,7 @@ export const MIN_PASSWORD_LENGTH = 8;
 /** Допустимый логин администратора (тот же набор символов проверяет install.sh) */
 export const USERNAME_PATTERN = /^[A-Za-z0-9._@-]{1,64}$/;
 
-export type SessionRole = 'admin' | 'guest';
+export type SessionRole = 'admin' | 'operator' | 'guest';
 export interface SessionUser {
   id: number;
   username: string;
@@ -206,7 +206,7 @@ export class AuthService {
 
   private static createSession(adminId: number, ip?: string, userAgent?: string, role: SessionRole = 'admin'): string {
     const token = crypto.randomBytes(32).toString('hex');
-    const expiresAt = new Date(Date.now() + (role === 'guest' ? GUEST_SESSION_TTL_MS : SESSION_TTL_MS)).toISOString();
+    const expiresAt = new Date(Date.now() + (role === 'admin' ? SESSION_TTL_MS : GUEST_SESSION_TTL_MS)).toISOString();
     db.prepare('INSERT INTO sessions (token, admin_id, expires_at, ip, user_agent, role) VALUES (?, ?, ?, ?, ?, ?)')
       .run(hashToken(token), adminId, expiresAt, ip?.slice(0, 100) ?? null, userAgent?.slice(0, 500) ?? null, role);
     return token;
@@ -270,6 +270,10 @@ export class AuthService {
     if (session.role === 'guest') {
       const guest = this.getGuestSettings();
       return guest.enabled && guest.username ? { id: 0, username: guest.username, role: 'guest' } : null;
+    }
+    if (session.role === 'operator') {
+      const operator = this.getOperatorSettings();
+      return operator.enabled && operator.username ? { id: 0, username: operator.username, role: 'operator' } : null;
     }
     return { id: session.admin_id, username: session.username, role: 'admin' };
   }
@@ -346,8 +350,8 @@ export class AuthService {
 
     return transaction(() => {
       const taken = db.prepare('SELECT 1 FROM admins WHERE username = ? AND id != ?').get(newUsername, adminId);
-      // Логин гостя занят: иначе вход этим логином шёл бы мимо гостевой проверки
-      if (taken || newUsername === getSetting('guest_username')) return 'taken' as const;
+      // Логин гостя или оператора занят: иначе вход этим логином шёл бы мимо их проверки
+      if (taken || newUsername === getSetting('guest_username') || newUsername === getSetting('operator_username')) return 'taken' as const;
       db.prepare('UPDATE admins SET username = ? WHERE id = ?').run(newUsername, adminId);
       db.prepare('DELETE FROM sessions WHERE admin_id = ?').run(adminId);
       return { token: this.createSession(adminId, ip, userAgent), username: newUsername };
@@ -555,7 +559,7 @@ export class AuthService {
     userAgent?: string,
   ): { token: string; user: SessionUser } | 'totp_required' | 'invalid_code' | null {
     const admin = db.prepare('SELECT * FROM admins WHERE username = ?').get(username) as AdminRow | undefined;
-    if (!admin) return this.loginGuest(username, password, ip, userAgent);
+    if (!admin) return this.loginNonAdmin(username, password, ip, userAgent);
 
     if (!this.verifyPassword(password, admin.password_hash, admin.salt)) return null;
 
@@ -589,7 +593,7 @@ export class AuthService {
     userAgent?: string,
   ): Promise<{ token: string; user: SessionUser } | 'totp_required' | 'invalid_code' | null> {
     const admin = db.prepare('SELECT * FROM admins WHERE username = ?').get(username) as AdminRow | undefined;
-    if (!admin) return this.loginGuestAsync(username, password, ip, userAgent);
+    if (!admin) return this.loginNonAdminAsync(username, password, ip, userAgent);
 
     if (!(await this.verifyPasswordAsync(password, admin.password_hash, admin.salt))) return null;
 
@@ -658,6 +662,60 @@ export class AuthService {
       db.prepare("DELETE FROM sessions WHERE role = 'guest'").run();
     });
     return this.getGuestSettings();
+  }
+
+  private static loginNonAdmin(username: string, password: string, ip?: string, userAgent?: string): { token: string; user: SessionUser } | null {
+    const opHash = getSetting('operator_password_hash');
+    const opSalt = getSetting('operator_password_salt');
+    if (getSetting('operator_enabled') === '1' && getSetting('operator_username') === username && opHash && opSalt) {
+      const valid = this.verifyPassword(password, opHash, opSalt);
+      const owner = db.prepare('SELECT id FROM admins ORDER BY id LIMIT 1').get() as { id: number } | undefined;
+      if (!valid || !owner) return null;
+      return {
+        token: this.createSession(owner.id, ip, userAgent, 'operator'),
+        user: { id: 0, username, role: 'operator' },
+      };
+    }
+    return this.loginGuest(username, password, ip, userAgent);
+  }
+
+  private static async loginNonAdminAsync(username: string, password: string, ip?: string, userAgent?: string): Promise<{ token: string; user: SessionUser } | null> {
+    const opHash = getSetting('operator_password_hash');
+    const opSalt = getSetting('operator_password_salt');
+    if (getSetting('operator_enabled') === '1' && getSetting('operator_username') === username && opHash && opSalt) {
+      const valid = await this.verifyPasswordAsync(password, opHash, opSalt);
+      const owner = db.prepare('SELECT id FROM admins ORDER BY id LIMIT 1').get() as { id: number } | undefined;
+      if (!valid || !owner) return null;
+      return {
+        token: this.createSession(owner.id, ip, userAgent, 'operator'),
+        user: { id: 0, username, role: 'operator' },
+      };
+    }
+    return this.loginGuestAsync(username, password, ip, userAgent);
+  }
+
+  // ========== Доступ оператора (RBAC) ==========
+
+  static getOperatorSettings(): { enabled: boolean; username: string; has_password: boolean } {
+    return {
+      enabled: getSetting('operator_enabled') === '1',
+      username: getSetting('operator_username') ?? '',
+      has_password: Boolean(getSetting('operator_password_hash')),
+    };
+  }
+
+  static async saveOperatorSettingsAsync(input: { enabled: boolean; username: string; password?: string }): Promise<{ enabled: boolean; username: string; has_password: boolean }> {
+    const hashed = input.password ? await this.hashPasswordAsync(input.password) : null;
+    transaction(() => {
+      setSetting('operator_enabled', input.enabled ? '1' : '0');
+      setSetting('operator_username', input.username || null);
+      if (hashed) {
+        setSetting('operator_password_hash', hashed.hash);
+        setSetting('operator_password_salt', hashed.salt);
+      }
+      db.prepare("DELETE FROM sessions WHERE role = 'operator'").run();
+    });
+    return this.getOperatorSettings();
   }
 
   private static loginGuest(username: string, password: string, ip?: string, userAgent?: string): { token: string; user: SessionUser } | null {

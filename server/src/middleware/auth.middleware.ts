@@ -58,6 +58,20 @@ function redactForGuest(value: unknown): unknown {
   return value;
 }
 
+const OPERATOR_ALLOWED: { methods: Set<string>; pattern: RegExp }[] = [
+  { methods: new Set(['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE']), pattern: /^\/api\/subscribers(\/.*)?$/ },
+  { methods: new Set(['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE']), pattern: /^\/api\/p\/sirena(\/.*)?$/ },
+  { methods: new Set(['GET', 'HEAD']), pattern: /^\/api\/uptime(\/.*)?$/ },
+  { methods: new Set(['POST']), pattern: /^\/api\/servers\/\d+\/sync$/ },
+  { methods: new Set(['PUT']), pattern: /^\/api\/servers\/\d+\/tags$/ },
+];
+
+export function isOperatorAllowed(method: string, path: string): boolean {
+  if (isGuestAllowed(method, path)) return true;
+  const upper = method.toUpperCase();
+  return OPERATOR_ALLOWED.some((rule) => rule.methods.has(upper) && rule.pattern.test(path));
+}
+
 export function isGuestAllowed(method: string, path: string): boolean {
   if (method === 'POST' && path === '/api/auth/logout') return true;
   if (method !== 'GET' && method !== 'HEAD') return false;
@@ -98,6 +112,11 @@ export function requireAuth(req: AuthenticatedRequest, res: Response, next: Next
     }
     const json = res.json.bind(res);
     res.json = (body?: unknown) => json(redactForGuest(body));
+  } else if (user.role === 'operator') {
+    const path = req.originalUrl.split('?')[0].replace(/(.)\/+$/, '$1');
+    if (!isOperatorAllowed(req.method, path)) {
+      return res.status(403).json({ error: 'Доступ оператора ограничен: раздел доступен только администратору', operator: true });
+    }
   }
 
   req.user = user;

@@ -16,6 +16,7 @@ import { LATEST_AWG_VERSION, paramsFromRow, paramsToColumns } from '../utils/awg
 import { generateSignature, normalizeSignatureDomain, SIGNATURE_PRESETS, SignaturePreset } from '../utils/awg-signatures.js';
 import { AmneziaKeyError, decodeAmneziaKey, splitAmneziaKeys } from '../utils/amnezia-key.js';
 import { ProbeService } from '../services/probe.service.js';
+import { LiveService } from '../services/live.service.js';
 import { EventService } from '../services/event.service.js';
 import { BridgeService } from '../services/bridge.service.js';
 import { ExtraPortsService, extraPortOwner, parseExtraPorts, validateExtraPorts } from '../services/extra-ports.service.js';
@@ -43,6 +44,42 @@ function errorMessage(err: unknown): string {
 /**
  * Представление сервера для фронтенда — без паролей и приватных ключей
  */
+const MAX_SERVER_TAGS = 16;
+const MAX_SERVER_TAG_LEN = 32;
+
+export function parseServerTags(raw?: string | null): string[] {
+  if (!raw) return [];
+  try {
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter((t): t is string => typeof t === 'string' && t.trim().length > 0).slice(0, MAX_SERVER_TAGS);
+  } catch {
+    return [];
+  }
+}
+
+export function normalizeServerTags(input: unknown): string[] {
+  if (!Array.isArray(input)) throw new HttpError(400, 'Теги должны быть массивом строк');
+  const result: string[] = [];
+  const seen = new Set<string>();
+  for (const item of input) {
+    if (typeof item !== 'string') throw new HttpError(400, 'Каждый тег должен быть строкой');
+    const trimmed = item.trim();
+    if (!trimmed) continue;
+    if (trimmed.length > MAX_SERVER_TAG_LEN) {
+      throw new HttpError(400, `Длина тега не должна превышать ${MAX_SERVER_TAG_LEN} символов`);
+    }
+    const key = trimmed.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    result.push(trimmed);
+    if (result.length > MAX_SERVER_TAGS) {
+      throw new HttpError(400, `Не более ${MAX_SERVER_TAGS} тегов на сервер`);
+    }
+  }
+  return result;
+}
+
 export function serializeServer(s: ServerRow & { client_count?: number; active_client_count?: number }) {
   if (!s) return s;
   // cdn_key — приватный ключ сертификата входа через CDN, cdn_cert не нужен интерфейсу (инвариант 1);
@@ -90,6 +127,8 @@ export function serializeServer(s: ServerRow & { client_count?: number; active_c
     metrics,
     // Сервисы внешних runtime-плагинов, работающие на этой ноде
     plugin_badges: PluginRuntime.getNodeBadges(s),
+    // Пользовательские теги сервера для группировки и массовых операций
+    tags: parseServerTags(s.tags),
   };
 }
 
@@ -211,8 +250,8 @@ function validateKey(value: unknown): string {
   return value.trim() + '\n';
 }
 
-// GET all servers
-serversRouter.get('/', (_req, res) => {
+// GET all servers (опциональная фильтрация по ?tag=...)
+serversRouter.get('/', (req, res) => {
   const servers = db.prepare(`
     SELECT s.*,
       (SELECT COUNT(*) FROM clients WHERE server_id = s.id) as client_count,
@@ -220,7 +259,81 @@ serversRouter.get('/', (_req, res) => {
     FROM servers s
     ORDER BY s.id DESC
   `).all() as unknown as Array<ServerRow & { client_count: number; active_client_count: number }>;
-  res.json(servers.map(serializeServer));
+  const serialized = servers.map(serializeServer);
+  const tagFilter = typeof req.query.tag === 'string' ? req.query.tag.trim().toLowerCase() : '';
+  if (tagFilter) {
+    return res.json(serialized.filter((s) => s.tags.some((t) => t.toLowerCase() === tagFilter)));
+  }
+  res.json(serialized);
+});
+
+// Массовые операции над выбранными серверами: синхронизация, теги, запуск проб
+serversRouter.post('/bulk', asyncHandler(async (req, res) => {
+  const body = req.body ?? {};
+  const action = body.action;
+  if (!['sync', 'add_tag', 'remove_tag', 'probe'].includes(action)) {
+    throw new HttpError(400, 'Неизвестное групповое действие (допустимо: sync, add_tag, remove_tag, probe)');
+  }
+  if (action === 'probe') {
+    ProbeService.startManualRun();
+    return res.json({ success: true, action: 'probe' });
+  }
+  if (!Array.isArray(body.server_ids) || body.server_ids.length === 0 || body.server_ids.length > 100) {
+    throw new HttpError(400, 'Укажите от 1 до 100 ID серверов');
+  }
+  const serverIds: number[] = [...new Set<number>(body.server_ids.map((id: unknown) => parseId(String(id))))];
+
+  if (action === 'add_tag' || action === 'remove_tag') {
+    const [tag] = normalizeServerTags([body.tag]);
+    if (!tag) throw new HttpError(400, 'Укажите непустой тег');
+    const tagLower = tag.toLowerCase();
+    const updatedIds: number[] = [];
+    transaction(() => {
+      for (const id of serverIds) {
+        const row = db.prepare('SELECT id, tags FROM servers WHERE id = ?').get(id) as { id: number; tags: string | null } | undefined;
+        if (!row) continue;
+        const current = parseServerTags(row.tags);
+        const next = action === 'add_tag'
+          ? normalizeServerTags([...current, tag])
+          : current.filter((t) => t.toLowerCase() !== tagLower);
+        db.prepare('UPDATE servers SET tags = ? WHERE id = ?').run(JSON.stringify(next), id);
+        updatedIds.push(id);
+      }
+    });
+    LiveService.notify(['servers']);
+    return res.json({ success: true, action, tag, updated_ids: updatedIds });
+  }
+
+  // action === 'sync'
+  const results: { server_id: number; ok: boolean; error?: string }[] = [];
+  for (const id of serverIds) {
+    const row = db.prepare('SELECT id, status FROM servers WHERE id = ?').get(id) as { id: number; status: string } | undefined;
+    if (!row) {
+      results.push({ server_id: id, ok: false, error: 'Сервер не найден' });
+      continue;
+    }
+    if (row.status === 'uninstalled') {
+      results.push({ server_id: id, ok: false, error: 'VPN не установлен на сервере' });
+      continue;
+    }
+    try {
+      await ProvisionService.requestSync(id);
+      results.push({ server_id: id, ok: true });
+    } catch (err) {
+      results.push({ server_id: id, ok: false, error: err instanceof Error ? err.message : 'Ошибка синхронизации' });
+    }
+  }
+  res.json({ success: results.every((r) => r.ok), action: 'sync', results });
+}));
+
+// Обновление тегов отдельного сервера
+serversRouter.put('/:id/tags', (req, res) => {
+  const id = parseId(req.params.id);
+  getServerOr404(id);
+  const tags = normalizeServerTags(req.body?.tags);
+  db.prepare('UPDATE servers SET tags = ? WHERE id = ?').run(JSON.stringify(tags), id);
+  LiveService.notify(['servers']);
+  res.json(serializeServer(selectServerWithCounts(id)));
 });
 
 // GET single server

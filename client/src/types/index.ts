@@ -2,7 +2,7 @@ export interface AdminUser {
   id: number;
   username: string;
   /** guest — гостевой доступ только для просмотра; нет поля у старых ответов — администратор */
-  role?: 'admin' | 'guest';
+  role?: 'admin' | 'operator' | 'guest';
 }
 
 export interface GuestAccess {
@@ -286,6 +286,8 @@ export interface Server {
   stub_port: number | null;
   /** Бейджи сервисов внешних runtime-плагинов на этой ноде */
   plugin_badges?: string[];
+  /** Пользовательские теги сервера для группировки и фильтрации */
+  tags?: string[];
 }
 
 export interface NodeImageState {

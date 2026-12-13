@@ -92,6 +92,8 @@ authRouter.post('/login', asyncHandler(async (req, res) => {
   if (ipKey !== 'unknown' && result.user.role === 'admin') AuthService.rememberLoginIp(ipKey);
   if (result.user.role === 'guest') {
     EventService.log('info', 'auth.guest_login', `Гость ${result.user.username} вошёл в панель с ${ipKey}`);
+  } else if (result.user.role === 'operator') {
+    EventService.log('info', 'auth.operator_login', `Оператор ${result.user.username} вошёл в панель с ${ipKey}`);
   } else {
     EventService.log('info', 'auth.login', `Администратор ${result.user.username} вошёл в панель`, { kind: 'admin', id: result.user.id });
   }
@@ -188,6 +190,9 @@ authRouter.put('/guest', requireAuth, asyncHandler(async (req: AuthenticatedRequ
     if (AuthService.isAdminUsername(guestName)) {
       return res.status(409).json({ error: 'Этот логин принадлежит администратору — выберите другой' });
     }
+    if (guestName && guestName === AuthService.getOperatorSettings().username) {
+      return res.status(409).json({ error: 'Этот логин уже используется оператором — выберите другой' });
+    }
   }
   if (password !== undefined && (typeof password !== 'string' || password.length < MIN_PASSWORD_LENGTH)) {
     return res.status(400).json({ error: `Пароль гостя должен содержать не менее ${MIN_PASSWORD_LENGTH} символов` });
@@ -208,6 +213,53 @@ authRouter.put('/guest', requireAuth, asyncHandler(async (req: AuthenticatedRequ
 
   const saved = await AuthService.saveGuestSettingsAsync({ enabled, username: guestName, password: password || undefined });
   EventService.log('warning', 'auth.guest_updated', enabled ? `Гостевой доступ включён (логин ${saved.username})` : 'Гостевой доступ отключён', { kind: 'admin', id: req.user!.id });
+  res.json(saved);
+}));
+
+// ========== Доступ оператора (RBAC) ==========
+
+authRouter.get('/operator', requireAuth, (_req: AuthenticatedRequest, res) => {
+  res.json(AuthService.getOperatorSettings());
+});
+
+authRouter.put('/operator', requireAuth, asyncHandler(async (req: AuthenticatedRequest, res) => {
+  const { enabled, username, password, current_password } = req.body ?? {};
+  if (typeof enabled !== 'boolean' || typeof current_password !== 'string' || !current_password) {
+    return res.status(400).json({ error: 'Укажите, включить ли доступ оператора, и пароль администратора' });
+  }
+
+  const current = AuthService.getOperatorSettings();
+  const opName = typeof username === 'string' ? username.trim() : current.username;
+  if (enabled || opName) {
+    if (!USERNAME_PATTERN.test(opName)) {
+      return res.status(400).json({ error: 'Логин оператора: от 1 до 64 символов — латинские буквы, цифры и . _ @ -' });
+    }
+    if (AuthService.isAdminUsername(opName)) {
+      return res.status(409).json({ error: 'Этот логин принадлежит администратору — выберите другой' });
+    }
+    if (opName && opName === AuthService.getGuestSettings().username) {
+      return res.status(409).json({ error: 'Этот логин уже используется гостевым доступом — выберите другой' });
+    }
+  }
+  if (password !== undefined && (typeof password !== 'string' || password.length < MIN_PASSWORD_LENGTH)) {
+    return res.status(400).json({ error: `Пароль оператора должен содержать не менее ${MIN_PASSWORD_LENGTH} символов` });
+  }
+  if (enabled && !password && !current.has_password) {
+    return res.status(400).json({ error: 'Задайте пароль оператора' });
+  }
+
+  const limiterKey = assertReauthAllowed(req.user!.id);
+  if (!(await AuthService.confirmPasswordAsync(req.user!.id, current_password))) {
+    reauthLimiter.registerFailure(limiterKey);
+    return res.status(400).json({ error: 'Неверный пароль' });
+  }
+  reauthLimiter.reset(limiterKey);
+  if (password && (await AuthService.confirmPasswordAsync(req.user!.id, password))) {
+    return res.status(400).json({ error: 'Пароль оператора не должен совпадать с паролем администратора' });
+  }
+
+  const saved = await AuthService.saveOperatorSettingsAsync({ enabled, username: opName, password: password || undefined });
+  EventService.log('warning', 'auth.operator_updated', enabled ? `Доступ оператора включён (логин ${saved.username})` : 'Доступ оператора отключён', { kind: 'admin', id: req.user!.id });
   res.json(saved);
 }));
 
