@@ -1,7 +1,7 @@
 {
   "name": "dementia-panel",
   "version": "0.3.7",
-  "description": "Agentless management panel for AmneziaWG and VLESS nodes",
+  "description": "Agentless self-hosted Linux server, VPN (AmneziaWG/VLESS), SIEM and plugin management panel",
   "private": true,
   "scripts": {
     "dev:server": "npm run dev --prefix server",
