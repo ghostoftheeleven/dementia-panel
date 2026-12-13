@@ -1,6 +1,10 @@
 import { db } from '../db/index.js';
 import type { SubscriberRow } from '../db/types.js';
 import { ProvisionService } from './provision.service.js';
+import { NotificationService } from './notification.service.js';
+
+const EXPIRY_REMINDER_MS = 3 * 24 * 3_600_000;
+const DAY_MS = 24 * 3_600_000;
 
 export interface SubscriberUsage {
   upload: number;
@@ -38,7 +42,26 @@ export class SubscriptionService {
 
     for (const sub of subs) {
       const usage = this.getUsage(sub.id);
-      const suspended = this.isExpired(sub) || this.isOverLimit(sub, usage) ? 1 : 0;
+      const expired = this.isExpired(sub);
+      const overLimit = this.isOverLimit(sub, usage);
+      const suspended = expired || overLimit ? 1 : 0;
+
+      if (!suspended && sub.enabled && sub.expire_at) {
+        const msLeft = new Date(sub.expire_at).getTime() - Date.now();
+        if (msLeft > 0 && msLeft <= EXPIRY_REMINDER_MS) {
+          const daysLeft = Math.max(1, Math.ceil(msLeft / DAY_MS));
+          const dayKey = new Date().toISOString().slice(0, 10);
+          void NotificationService.notify({
+            source: 'subscriptions',
+            level: 'warning',
+            title: 'Истекает подписка',
+            message: `Подписка «${sub.name}» истекает через ${daysLeft} дн.`,
+            dedupeKey: `sub-expiring:${sub.id}:${dayKey}`,
+            dedupeTtlMs: DAY_MS,
+          }).catch(() => {});
+        }
+      }
+
       if (suspended === sub.suspended) continue;
 
       db.prepare('UPDATE subscribers SET suspended = ? WHERE id = ?').run(suspended, sub.id);
@@ -48,6 +71,17 @@ export class SubscriptionService {
       `).all(sub.id) as { server_id: number }[];
       for (const { server_id } of servers) {
         ProvisionService.requestSync(server_id).catch(() => {});
+      }
+      if (suspended) {
+        const reason = expired ? 'истёк срок действия' : 'исчерпан лимит трафика';
+        void NotificationService.notify({
+          source: 'subscriptions',
+          level: 'warning',
+          title: 'Подписка приостановлена',
+          message: `Подписка «${sub.name}» приостановлена (${reason})`,
+          dedupeKey: `sub-suspended:${sub.id}:${reason}`,
+          dedupeTtlMs: DAY_MS,
+        }).catch(() => {});
       }
       console.log(`[SUB] Подписка "${sub.name}" ${suspended ? 'приостановлена (срок/лимит)' : 'возобновлена'}`);
     }

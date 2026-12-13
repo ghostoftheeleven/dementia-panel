@@ -757,6 +757,23 @@ const migrations: Array<() => void> = [
         ON uptime_checks (monitor_id, checked_at DESC);
     `);
   },
+
+  // v31: скоупленные API-ключи для внешних ботов и автоматизации (хранятся только как SHA-256).
+  () => {
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS api_keys (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        name TEXT NOT NULL,
+        key_hash TEXT NOT NULL UNIQUE,
+        key_prefix TEXT NOT NULL,
+        scopes TEXT NOT NULL,
+        created_by INTEGER REFERENCES admins(id) ON DELETE SET NULL,
+        last_used_at TEXT,
+        expires_at TEXT,
+        created_at TEXT NOT NULL DEFAULT (datetime('now'))
+      );
+    `);
+  },
 ];
 
 /** Версия схемы, которую умеет эта сборка панели (число миграций) */

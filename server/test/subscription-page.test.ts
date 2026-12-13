@@ -47,4 +47,13 @@ describe('страница подписки: кнопки приложений',
   it('скрипт страницы — отдельный файл без обращений в сеть', () => {
     expect(SUBSCRIPTION_PAGE_SCRIPT).not.toMatch(/fetch|XMLHttpRequest|WebSocket/);
   });
+
+  it('рендерит встроенный SVG QR-код и счётчик оставшихся дней в стиле Obsidian Linear', () => {
+    const futureExpire = Math.floor(Date.now() / 1000) + 5 * 86400;
+    const html = page({ expire: futureExpire, qrSvg: '<svg viewBox="0 0 10 10"></svg>' });
+    expect(html).toContain('#09090b');
+    expect(html).toContain('QR-код для телефона');
+    expect(html).toContain('<svg viewBox="0 0 10 10"></svg>');
+    expect(html).toContain('осталось 5 дн.');
+  });
 });

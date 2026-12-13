@@ -1,8 +1,10 @@
 import { Request, Response, NextFunction } from 'express';
 import { AuthService, type SessionUser } from '../services/auth.service.js';
+import { ApiKeyService, type ValidatedApiKey } from '../services/api-key.service.js';
 
 export interface AuthenticatedRequest extends Request {
   user?: SessionUser;
+  apiKey?: ValidatedApiKey;
 }
 
 export function getBearerToken(req: Request): string | undefined {
@@ -67,6 +69,20 @@ export function requireAuth(req: AuthenticatedRequest, res: Response, next: Next
   const token = getBearerToken(req);
   if (!token) {
     return res.status(401).json({ error: 'Необходима авторизация' });
+  }
+
+  if (ApiKeyService.isApiKeyToken(token)) {
+    const apiKey = ApiKeyService.validate(token);
+    if (!apiKey) {
+      return res.status(401).json({ error: 'API-ключ недействителен или истёк' });
+    }
+    const path = req.originalUrl.split('?')[0].replace(/(.)\/+$/, '$1');
+    if (!ApiKeyService.isAllowed(apiKey.scopes, req.method, path)) {
+      return res.status(403).json({ error: 'Недостаточно прав API-ключа' });
+    }
+    req.apiKey = apiKey;
+    req.user = { id: 0, username: `apikey:${apiKey.name}`, role: 'admin' };
+    return next();
   }
 
   const user = AuthService.validateSession(token);

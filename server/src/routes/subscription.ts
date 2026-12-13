@@ -6,7 +6,7 @@ import { AwgService } from '../services/awg.service.js';
 import { cdnReady, XrayService } from '../services/xray.service.js';
 import { SubscriptionService } from '../services/subscription.service.js';
 import { buildSubscriptionHeaders, readSubscriptionSettings } from '../services/subscription-settings.service.js';
-import { contentDisposition } from '../utils/http.js';
+import { asyncHandler, contentDisposition } from '../utils/http.js';
 import { paramsFromRow } from '../utils/awg-params.js';
 import { countryFlag, ProbeService } from '../services/probe.service.js';
 import { BridgeService } from '../services/bridge.service.js';
@@ -15,6 +15,7 @@ import { ExtraPortsService } from '../services/extra-ports.service.js';
 import { buildClashDirectRules } from '../services/direct-routing.service.js';
 import { subscriptionIpLimiter } from '../middleware/rate-limit.js';
 import { PluginRuntime } from '../services/plugin-runtime.service.js';
+import QRCode from 'qrcode';
 import { renderSubscriptionPage, SUBSCRIPTION_PAGE_SCRIPT } from './subscription-page.js';
 
 /** Названия доп. параметров AWG 3.x в amnezia-wg-option mihomo */
@@ -323,13 +324,13 @@ subscriptionRouter.get('/page.js', (_req, res) => {
   res.type('application/javascript; charset=utf-8').send(SUBSCRIPTION_PAGE_SCRIPT);
 });
 
-subscriptionRouter.get('/:token', (req, res) => {
+subscriptionRouter.get('/:token', asyncHandler(async (req, res) => {
   const blockedMs = subscriptionIpLimiter.consume(req.ip || 'unknown');
   if (blockedMs > 0) {
     res.setHeader('Retry-After', Math.ceil(blockedMs / 1000));
     return res.status(429).type('text/plain').send('Too many requests');
   }
-  const { token } = req.params;
+  const token = String(req.params.token);
   const format = detectFormat(req.query.format, req.get('user-agent'));
   const showPage = format === 'awg' && isBrowserNavigation(req);
 
@@ -419,6 +420,13 @@ subscriptionRouter.get('/:token', (req, res) => {
     // иначе адрес самого запроса (иначе пользователь получал ссылку на IP панели вместо резервного домена)
     const base = FailoverService.subscriptionBaseUrl()
       || (getSetting('public_url') || `${req.protocol}://${req.get('host')}`).replace(/\/+$/, '');
+    const pageUrl = `${base}/sub/${encodeURIComponent(token)}`;
+    const qrSvg = await QRCode.toString(pageUrl, {
+      type: 'svg',
+      margin: 1,
+      width: 168,
+      color: { dark: '#09090b', light: '#fafafa' },
+    }).catch(() => undefined);
     return res.type('html').send(renderSubscriptionPage({
       title: subscriber.name,
       status: expired ? 'Срок истёк' : overLimit ? 'Лимит исчерпан' : 'Активна',
@@ -427,8 +435,9 @@ subscriptionRouter.get('/:token', (req, res) => {
       used: usage.used,
       limit: subscriber.traffic_limit,
       nodes: entries.map((entry) => entry.name),
-      url: `${base}/sub/${encodeURIComponent(token)}`,
+      url: pageUrl,
       protocols: [...new Set(entries.map((entry) => (entry.server.protocol === 'vless' ? 'vless' : 'awg') as 'vless' | 'awg'))],
+      qrSvg,
     }));
   }
 
@@ -480,4 +489,4 @@ subscriptionRouter.get('/:token', (req, res) => {
     return `awg://${config}#${encodeURIComponent(e.name)}`;
   });
   res.type('text/plain; charset=utf-8').send(Buffer.from(links.join('\n')).toString('base64'));
-});
+}));
