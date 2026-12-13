@@ -41,7 +41,7 @@ function ownedPaths(): string[] {
   return [dbFile, `${dbFile}-wal`, `${dbFile}-shm`, ...ARCHIVE_FILES.filter((n) => n !== ARCHIVE_DB_ENTRY).map(targetPath)];
 }
 
-/** Есть ли в БД этой панели что терять: ноды, клиенты или пользователи */
+/** Есть ли в БД этой панели что терять: ноды, клиенты или пользователи; нечитаемая БД считается данными */
 function existingPanelHasData(): boolean {
   if (!fs.existsSync(dbFile)) return false;
   let existing: DatabaseSync | null = null;
@@ -53,19 +53,32 @@ function existingPanelHasData(): boolean {
     }
     return false;
   } catch {
-    // схемы ещё нет (пустой или повреждённый файл) — терять нечего
-    return false;
+    // Прочитать существующую БД не удалось: пустая она или нет — неизвестно, поэтому считаем данными
+    return true;
   } finally {
-    existing?.close();
+    try { existing?.close(); } catch { /* ignore */ }
   }
 }
 
 function writeFileAtomic(file: string, data: Buffer, mode: number): void {
   fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
-  const tmp = `${file}.migrating`;
-  fs.writeFileSync(tmp, data, { mode });
-  fs.chmodSync(tmp, mode);
-  fs.renameSync(tmp, file);
+  const tmp = `${file}.migrating.${process.pid}.${Date.now()}`;
+  let fd: number | null = null;
+  try {
+    fd = fs.openSync(tmp, 'w', mode);
+    fs.writeFileSync(fd, data);
+    fs.fsyncSync(fd);
+    fs.closeSync(fd);
+    fd = null;
+    fs.chmodSync(tmp, mode);
+    fs.renameSync(tmp, file);
+  } catch (err) {
+    if (fd !== null) {
+      try { fs.closeSync(fd); } catch { /* ignore */ }
+    }
+    fs.rmSync(tmp, { force: true });
+    throw err;
+  }
 }
 
 /**
@@ -102,7 +115,7 @@ export async function importPanelArchive(archive: Buffer, encKey: Buffer, option
     backupDir = path.join(dataDir, 'backups', `${options.backupPrefix || 'pre-migration'}-${new Date().toISOString().replace(/[:.]/g, '-')}`);
     fs.mkdirSync(backupDir, { recursive: true, mode: 0o700 });
     for (const [file, content] of previous) {
-      if (content) fs.writeFileSync(path.join(backupDir, path.relative(dataDir, file).replace(/[\\/]/g, '__')), content, { mode: 0o600 });
+      if (content) writeFileAtomic(path.join(backupDir, path.relative(dataDir, file).replace(/[\\/]/g, '__')), content, 0o600);
     }
   }
 

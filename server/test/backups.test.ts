@@ -12,9 +12,10 @@ import { openArchive, sealArchive } from '../src/utils/migration-archive.js';
 
 beforeAll(() => initDatabase());
 afterEach(() => {
+  vi.useRealTimers();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
-  for (const key of ['migration_state', 'migration_expires_at', 'backup_enabled', 'backup_interval_hours', 'backup_retention', 'backup_last_run', 'backup_last_error']) setSetting(key, null);
+  for (const key of ['migration_state', 'migration_expires_at', 'backup_enabled', 'backup_interval_hours', 'backup_retention', 'backup_last_run', 'backup_last_error', 'backup_retry_count', 'backup_next_retry_at']) setSetting(key, null);
 });
 
 function backupFile(index: number): { id: string; name: string; createdTime: string; size: string; mimeType: string } {
@@ -192,6 +193,44 @@ describe('расписание резервных копий', () => {
     expect(eventCount('backup.failed', 'upload boom')).toBe(1);
   });
 
+  it('после ошибки upload повторяет автоматическую копию с нарастающей паузой и сбрасывает её после успеха', async () => {
+    vi.useFakeTimers();
+    const start = Date.UTC(2026, 1, 1, 12, 0, 0);
+    vi.setSystemTime(start);
+    const upload = vi.fn()
+      .mockRejectedValueOnce(new Error('upload boom'))
+      .mockRejectedValueOnce(new Error('upload boom'))
+      .mockResolvedValueOnce(undefined);
+    const storage = { upload, list: vi.fn().mockResolvedValue([]), delete: vi.fn() };
+    mockCreatedArchive(storage);
+    setSetting('backup_enabled', '1');
+    setSetting('backup_interval_hours', '24');
+
+    expect(await BackupService.runIfDue()).toBe(true);
+    expect(upload).toHaveBeenCalledTimes(1);
+    expect(Date.parse(getSetting('backup_next_retry_at')!) - start).toBe(5 * 60_000);
+
+    vi.setSystemTime(start + 5 * 60_000 - 1);
+    expect(await BackupService.runIfDue()).toBe(false);
+    expect(upload).toHaveBeenCalledTimes(1);
+
+    vi.setSystemTime(start + 5 * 60_000);
+    expect(await BackupService.runIfDue()).toBe(true);
+    expect(upload).toHaveBeenCalledTimes(2);
+    expect(Date.parse(getSetting('backup_next_retry_at')!) - (start + 5 * 60_000)).toBe(10 * 60_000);
+
+    vi.setSystemTime(start + 14 * 60_000);
+    expect(await BackupService.runIfDue()).toBe(false);
+    expect(upload).toHaveBeenCalledTimes(2);
+
+    vi.setSystemTime(start + 15 * 60_000);
+    expect(await BackupService.runIfDue()).toBe(true);
+    expect(upload).toHaveBeenCalledTimes(3);
+    expect(getSetting('backup_retry_count')).toBeNull();
+    expect(getSetting('backup_next_retry_at')).toBeNull();
+    expect(getSetting('backup_last_error')).toBeNull();
+  });
+
   it('ошибка list при ротации сохраняет успешную загрузку и не вызывает повторный upload каждый тик', async () => {
     const upload = vi.fn().mockResolvedValue(undefined);
     const storage = { upload, list: vi.fn().mockRejectedValue(new Error('list boom')), delete: vi.fn() };
@@ -239,5 +278,25 @@ describe('расписание резервных копий', () => {
     };
     await BackupService.prune(storage as never, 2);
     expect(storage.delete).toHaveBeenCalledExactlyOnceWith('file-2');
+  });
+
+  it('при неизвестной дате провайдера определяет свежесть архива по времени в его имени', async () => {
+    const fileAt = (iso: string, id: string, createdAt: string) => ({
+      id,
+      name: `dementia-${iso.replace(/[:.]/g, '-')}.dpm`,
+      created_at: createdAt,
+      size: 1,
+    });
+    const oldest = fileAt('2026-01-01T00:00:00.000Z', 'oldest', '2026-01-01T00:00:01.000Z');
+    const middle = fileAt('2026-01-02T00:00:00.000Z', 'middle', '2026-01-02T00:00:01.000Z');
+    const newestWithoutProviderDate = fileAt('2026-01-03T00:00:00.000Z', 'newest', '');
+    const storage = {
+      list: vi.fn().mockResolvedValue([oldest, middle, newestWithoutProviderDate]),
+      delete: vi.fn().mockResolvedValue(undefined),
+    };
+
+    await BackupService.prune(storage as never, 2);
+
+    expect(storage.delete).toHaveBeenCalledExactlyOnceWith('oldest');
   });
 });

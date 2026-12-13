@@ -7,6 +7,12 @@ import { MigrationService } from './migration.service.js';
 import { EventService } from './event.service.js';
 import { PluginRuntime } from './plugin-runtime.service.js';
 
+const BACKUP_RETRY_BASE_MS = 5 * 60_000;
+const BACKUP_RETRY_MAX_MS = 6 * 3_600_000;
+const BACKUP_RETRY_COUNT_KEY = 'backup_retry_count';
+const BACKUP_NEXT_RETRY_KEY = 'backup_next_retry_at';
+const BACKUP_NAME_DATE_PATTERN = /^dementia-(\d{4})-(\d{2})-(\d{2})T(\d{2})-(\d{2})-(\d{2})(?:-(\d{3}))?Z\.dpm$/;
+
 export type BackupProvider = 'yandex' | 'google';
 export interface BackupSettings {
   enabled: boolean;
@@ -63,6 +69,7 @@ export class BackupService {
       await storage.upload(name, archive);
       setSetting('backup_last_run', new Date().toISOString());
       setSetting('backup_last_error', null);
+      this.clearRetryBackoff();
       EventService.log('info', 'backup.created', `Резервная копия «${name}» загружена во внешнее хранилище`);
       try {
         await this.prune(storage, this.getSettings().retention);
@@ -77,6 +84,7 @@ export class BackupService {
     } catch (err) {
       const message = err instanceof Error ? err.message.slice(0, 500) : 'Неизвестная ошибка';
       setSetting('backup_last_error', message);
+      this.noteRetryBackoff();
       EventService.log('error', 'backup.failed', `Не удалось создать резервную копию: ${message}`);
       return { success: false, error: message };
     } finally {
@@ -87,20 +95,57 @@ export class BackupService {
   static async runIfDue(): Promise<boolean> {
     const settings = this.getSettings();
     if (!settings.enabled || MigrationService.isBackgroundPaused() || this.running) return false;
+    const now = Date.now();
     const last = settings.last_run ? Date.parse(settings.last_run) : 0;
-    if (Date.now() - last < settings.interval_hours * 3600000) return false;
+    if (now - last < settings.interval_hours * 3600000) return false;
+    const retryAt = Date.parse(getSetting(BACKUP_NEXT_RETRY_KEY) ?? '');
+    if (Number.isFinite(retryAt) && now < retryAt) return false;
     await this.runNow();
     return true;
   }
 
   static async prune(storage: BackupStorage, retention: number): Promise<void> {
     const files = (await storage.list()).filter((file) => BACKUP_FILE_NAME_PATTERN.test(file.name));
-    const time = (value: string) => {
-      const parsed = Date.parse(value);
-      return Number.isNaN(parsed) ? 0 : parsed;
-    };
-    const sorted = files.sort((a, b) => time(b.created_at) - time(a.created_at));
+    const sorted = files.sort((a, b) => this.backupTime(b) - this.backupTime(a));
     for (const file of sorted.slice(retention)) await storage.delete(file.id);
+  }
+
+  private static backupTime(file: { name: string; created_at: string }): number {
+    const fromName = this.timeFromBackupName(file.name);
+    if (fromName !== null) return fromName;
+    const parsed = Date.parse(file.created_at);
+    return Number.isNaN(parsed) ? 0 : parsed;
+  }
+
+  private static timeFromBackupName(name: string): number | null {
+    const match = BACKUP_NAME_DATE_PATTERN.exec(name);
+    if (!match) return null;
+    const [, year, month, day, hour, minute, second, millisecond] = match;
+    const time = Date.UTC(Number(year), Number(month) - 1, Number(day), Number(hour), Number(minute), Number(second), Number(millisecond ?? 0));
+    const date = new Date(time);
+    if (
+      date.getUTCFullYear() !== Number(year)
+      || date.getUTCMonth() !== Number(month) - 1
+      || date.getUTCDate() !== Number(day)
+      || date.getUTCHours() !== Number(hour)
+      || date.getUTCMinutes() !== Number(minute)
+      || date.getUTCSeconds() !== Number(second)
+    ) return null;
+    return time;
+  }
+
+  private static noteRetryBackoff(): void {
+    const failures = Math.max(0, Number(getSetting(BACKUP_RETRY_COUNT_KEY)) || 0) + 1;
+    const exponent = Math.min(failures - 1, 20);
+    const intervalMs = this.getSettings().interval_hours * 3_600_000;
+    const delay = Math.min(BACKUP_RETRY_BASE_MS * 2 ** exponent, BACKUP_RETRY_MAX_MS, intervalMs);
+    setSetting(BACKUP_RETRY_COUNT_KEY, String(failures));
+    setSetting(BACKUP_NEXT_RETRY_KEY, new Date(Date.now() + delay).toISOString());
+  }
+
+  private static clearRetryBackoff(): void {
+    setSetting(BACKUP_RETRY_COUNT_KEY, null);
+    setSetting(BACKUP_NEXT_RETRY_KEY, null);
   }
 
   private static getStorage(): BackupStorage {

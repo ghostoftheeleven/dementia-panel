@@ -44,6 +44,18 @@ describe('usePanelData: очистка данных прежней сессии'
     expect(api.getClients).toHaveBeenCalledWith(1);
   });
 
+  it('не стирает ноду из deep link при первом разрешении сессии null → пользователь', async () => {
+    const { result, rerender } = renderHook(({ user }) => usePanelData({ user, isGuest: false, initialSelectedServerId: 1 }), {
+      initialProps: { user: null as AdminUser | null },
+    });
+
+    rerender({ user: admin });
+
+    await waitFor(() => expect(result.current.servers.length).toBe(1));
+    expect(result.current.selectedServerId).toBe(1);
+    expect(api.getClients).toHaveBeenCalledWith(1);
+  });
+
   it('при выходе (user=null) все авторизованные данные стираются', async () => {
     const { result, rerender } = renderHook(({ user }) => usePanelData({ user, isGuest: false }), {
       initialProps: { user: admin as AdminUser | null },
@@ -93,6 +105,22 @@ describe('usePanelData: очистка данных прежней сессии'
     expect(result.current.subscribers.length).toBe(0);
     expect(result.current.publicUrl).toBeNull();
     // Затем данные нового пользователя загружаются заново
+    await waitFor(() => expect(result.current.servers.length).toBe(1));
+  });
+
+  it('повторный вход после выхода тоже считается сменой сессии и стирает прежние данные', async () => {
+    const { result, rerender } = renderHook(({ user }) => usePanelData({ user, isGuest: false }), {
+      initialProps: { user: admin as AdminUser | null },
+    });
+    await waitFor(() => expect(result.current.servers.length).toBe(1));
+
+    rerender({ user: null });
+    await waitFor(() => expect(result.current.servers.length).toBe(0));
+    rerender({ user: otherAdmin });
+
+    expect(result.current.servers.length).toBe(0);
+    expect(result.current.subscribers.length).toBe(0);
+    expect(result.current.publicUrl).toBeNull();
     await waitFor(() => expect(result.current.servers.length).toBe(1));
   });
 });

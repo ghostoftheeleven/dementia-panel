@@ -63,6 +63,7 @@ $RepoUrl = 'https://github.com/ghostoftheeleven/dementia-panel.git'
 $ServiceId = 'dementia'
 $ServiceDir = Join-Path $InstallDir 'service'
 $LogDir = Join-Path $ServiceDir 'logs'
+$RuntimeBackupDir = Join-Path $InstallDir 'data\update-runtime'
 $MinNode = '22.13.0'
 $WinswSha256 = '05b82d46ad331cc16bdc00de5c6332c1ef818df8ceefcd49c726553209b3a0da'
 
@@ -75,6 +76,79 @@ $script:PanelUp = $false
 $script:ServiceStopped = $false
 $script:GeneratedPasswordValue = ''
 
+function Test-RuntimeBackupComplete {
+  if (-not (Test-Path (Join-Path $RuntimeBackupDir 'complete') -PathType Leaf)) { return $false }
+  if (-not (Test-Path (Join-Path $RuntimeBackupDir 'server-dist\index.js') -PathType Leaf)) { return $false }
+  if (-not (Test-Path (Join-Path $RuntimeBackupDir 'client-dist\index.html') -PathType Leaf)) { return $false }
+  $modulesDir = Join-Path $RuntimeBackupDir 'server-node_modules'
+  if (-not (Test-Path $modulesDir -PathType Container)) { return $false }
+  return (@(Get-ChildItem -LiteralPath $modulesDir -Force -ErrorAction SilentlyContinue | Select-Object -First 1).Count -gt 0)
+}
+
+function Copy-DirectoryTree($source, $destination) { # robocopy содержимого каталога; коды 0-7 — успех/мелкие расхождения копирования
+  if (-not (Test-Path -LiteralPath $source -PathType Container)) { throw "Нет каталога $source" }
+  $rc = Start-Process robocopy.exe -ArgumentList "`"$source`"", "`"$destination`"", '/E', '/XJ', '/NFL', '/NDL', '/NJH', '/NJS' -Wait -PassThru
+  if ($rc.ExitCode -ge 8) { throw "Копирование $source не удалось (robocopy, код $($rc.ExitCode))" }
+}
+
+function Copy-TreeVerified($source, $destination) { # сначала полная копия рядом, затем замена; прежнее дерево — в карантине до успеха
+  $tmp = "$Destination.restore-new"
+  $old = "$Destination.restore-old"
+  Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue
+  Remove-Item -LiteralPath $old -Recurse -Force -ErrorAction SilentlyContinue
+  try {
+    Copy-DirectoryTree $source $tmp
+    if (Test-Path -LiteralPath $destination) { Move-Item -LiteralPath $destination -Destination $old -ErrorAction Stop }
+    Move-Item -LiteralPath $tmp -Destination $destination -ErrorAction Stop
+    Remove-Item -LiteralPath $old -Recurse -Force -ErrorAction SilentlyContinue
+    return $true
+  } catch {
+    if ((-not (Test-Path -LiteralPath $destination)) -and (Test-Path -LiteralPath $old)) {
+      try { Move-Item -LiteralPath $old -Destination $destination -ErrorAction Stop } catch {}
+    }
+    Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue
+    return $false
+  }
+}
+
+function Restore-RuntimeBackup {
+  if (-not (Test-RuntimeBackupComplete)) { return $false }
+  try {
+    $service = Get-Service $ServiceId -ErrorAction SilentlyContinue
+    if ($service -and $service.Status -ne 'Stopped') { Stop-PanelService }
+    if (-not (Copy-TreeVerified (Join-Path $RuntimeBackupDir 'server-dist') (Join-Path $InstallDir 'server\dist'))) { return $false }
+    if (-not (Copy-TreeVerified (Join-Path $RuntimeBackupDir 'client-dist') (Join-Path $InstallDir 'client\dist'))) { return $false }
+    if (-not (Copy-TreeVerified (Join-Path $RuntimeBackupDir 'server-node_modules') (Join-Path $InstallDir 'server\node_modules'))) { return $false }
+    return $true
+  } catch {
+    return $false
+  }
+}
+
+function Save-RuntimeBackup {
+  if (-not $Update) { return }
+  $serverDist = Join-Path $InstallDir 'server\dist'
+  $clientDist = Join-Path $InstallDir 'client\dist'
+  $serverModules = Join-Path $InstallDir 'server\node_modules'
+  # Без любого из этих компонентов прежняя панель не была полностью работоспособной — снимок не считается годным.
+  if (-not (Test-Path (Join-Path $serverDist 'index.js') -PathType Leaf)) { return }
+  if (-not (Test-Path (Join-Path $clientDist 'index.html') -PathType Leaf)) { return }
+  if (-not (Test-Path $serverModules -PathType Container)) { return }
+  $staging = "$RuntimeBackupDir.new"
+  $previous = "$RuntimeBackupDir.previous"
+  Remove-Item -LiteralPath $staging -Recurse -Force -ErrorAction SilentlyContinue
+  Remove-Item -LiteralPath $previous -Recurse -Force -ErrorAction SilentlyContinue
+  New-Item -ItemType Directory -Path (Join-Path $InstallDir 'data') -Force | Out-Null
+  New-Item -ItemType Directory -Path $staging -Force | Out-Null
+  Copy-DirectoryTree $serverDist (Join-Path $staging 'server-dist')
+  Copy-DirectoryTree $clientDist (Join-Path $staging 'client-dist')
+  Copy-DirectoryTree $serverModules (Join-Path $staging 'server-node_modules')
+  [IO.File]::WriteAllText((Join-Path $staging 'complete'), '', (New-Object Text.UTF8Encoding $false))
+  if (Test-Path -LiteralPath $RuntimeBackupDir) { Move-Item -LiteralPath $RuntimeBackupDir -Destination $previous }
+  Move-Item -LiteralPath $staging -Destination $RuntimeBackupDir
+  Remove-Item -LiteralPath $previous -Recurse -Force -ErrorAction SilentlyContinue
+}
+
 function Print-PendingCredentials {
   if ($script:CredsPending) {
     Write-Warn2 "`nУстановка прервана. Учётные данные, переданные для настройки администратора:"
@@ -85,10 +159,17 @@ function Print-PendingCredentials {
 }
 
 function Restore-StoppedService {
-  # Панель не должна остаться остановленной при обрыве установки до успешной проверки здоровья
-  if ($script:ServiceStopped -and -not $script:PanelUp -and $env:DEMENTIA_UPDATE_MANAGED -ne '1') {
-    Write-Warn2 'Установка прервана — поднимаю остановленную службу панели обратно...'
-    try { Start-Service $ServiceId -ErrorAction Stop } catch {}
+  # Панель не должна остаться остановленной при обрыве установки до успешной проверки здоровья.
+  # Сначала возвращаются прежние dist/node_modules: один только запуск службы поднимал бы уже разрушенную сборку.
+  if ($script:ServiceStopped -and -not $script:PanelUp) {
+    Write-Warn2 'Установка прервана — восстанавливаю прежнюю сборку панели...'
+    if (Test-RuntimeBackupComplete) {
+      if (-not (Restore-RuntimeBackup)) { Write-Warn2 'Не удалось полностью восстановить прежнюю сборку из снимка.' }
+    }
+    if ($env:DEMENTIA_UPDATE_MANAGED -ne '1') {
+      Write-Warn2 'Поднимаю остановленную службу панели обратно...'
+      try { Start-Service $ServiceId -ErrorAction Stop } catch {}
+    }
   }
 }
 
@@ -451,11 +532,27 @@ if ($Update) {
     New-Item -ItemType Directory -Path $backupDir -Force | Out-Null
     $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
     while (Get-ChildItem $backupDir -Filter "*.$stamp" -ErrorAction SilentlyContinue) { Start-Sleep 1; $stamp = Get-Date -Format 'yyyyMMdd-HHmmss' }
+    $copiedBackupFiles = @()
     foreach ($suffix in @('', '-wal', '-shm')) {
       $src = Join-Path $InstallDir "data\$dbName$suffix"
-      if (Test-Path $src) { Copy-Item $src (Join-Path $backupDir "$dbName$suffix.$stamp") -Force }
+      $backupFile = "$dbName$suffix.$stamp"
+      if (Test-Path $src) {
+        Copy-Item $src (Join-Path $backupDir $backupFile) -Force
+        $copiedBackupFiles += $backupFile
+      }
     }
-    # Храним только 5 новейших наборов (WAL/SHM удаляются вместе с основным файлом)
+    # Манифест появляется только после успешного копирования всех частей: оборванный набор
+    # (например, основной файл без WAL) не должен быть выбран откатом.
+    $manifest = Join-Path $backupDir "$dbName.$stamp.complete"
+    $manifestTmp = "$manifest.tmp"
+    $manifestLines = @('dementia-db-backup-v1')
+    foreach ($backupFile in $copiedBackupFiles) {
+      $backupPath = Join-Path $backupDir $backupFile
+      $manifestLines += "$backupFile $((Get-Item -LiteralPath $backupPath).Length) $((Get-FileHash -LiteralPath $backupPath -Algorithm SHA256).Hash.ToLower())"
+    }
+    [IO.File]::WriteAllText($manifestTmp, ($manifestLines -join "`n") + "`n", (New-Object Text.UTF8Encoding $false))
+    Move-Item -LiteralPath $manifestTmp -Destination $manifest -Force
+    # Храним только 5 новейших наборов (WAL/SHM и манифест удаляются вместе с основным файлом)
     $sets = Get-ChildItem $backupDir -Filter '*.db.????????-??????' -ErrorAction SilentlyContinue |
       Where-Object { $_.Name -match '^(dementia|demension)\.db\.(\d{8}-\d{6})$' } |
       Sort-Object { $_.Name.Substring($_.Name.Length - 15) } -Descending
@@ -464,6 +561,7 @@ if ($Update) {
       Remove-Item (Join-Path $backupDir "$($m.Groups[1].Value).db.$($m.Groups[2].Value)") -Force -ErrorAction SilentlyContinue
       Remove-Item (Join-Path $backupDir "$($m.Groups[1].Value).db-wal.$($m.Groups[2].Value)") -Force -ErrorAction SilentlyContinue
       Remove-Item (Join-Path $backupDir "$($m.Groups[1].Value).db-shm.$($m.Groups[2].Value)") -Force -ErrorAction SilentlyContinue
+      Remove-Item (Join-Path $backupDir "$($m.Groups[1].Value).db.$($m.Groups[2].Value).complete") -Force -ErrorAction SilentlyContinue
     }
     Write-Ok "✓ Резервная копия БД: $backupDir\dementia.db.$stamp"
     break
@@ -474,6 +572,10 @@ if ($Update) {
 # terminating error при настройке сертификата или сборке остановленная служба гарантированно поднимается обратно
 # (если панель не дошла до успешного /api/health и обновлением не управляет update-panel.ps1) — паритет с trap в install.sh.
 try {
+
+# Прежняя работающая сборка и production-зависимости сервера сохраняются до npm ci/сборки.
+# Снимок нужен и ловушке этого установщика, и offline-откату update-panel.ps1.
+Save-RuntimeBackup
 
 if (-not (Test-Path (Join-Path $InstallDir '.git'))) {
   $scriptDir = $PSScriptRoot
@@ -856,6 +958,11 @@ if (-not $script:PanelUp) {
   exit 1
 }
 Write-Ok '✓ Панель запущена.'
+# При ручном обновлении снимок прежней сборки больше не нужен. При управляемом обновлении его удаляет
+# update-panel.ps1 только после собственной проверки /api/health — иначе откату пришлось бы идти в сеть.
+if ($Update -and $env:DEMENTIA_UPDATE_MANAGED -ne '1') {
+  Remove-Item -LiteralPath $RuntimeBackupDir -Recurse -Force -ErrorAction SilentlyContinue
+}
 
 # Завершение переноса на прежней панели
 $OldPanelFrozen = $false

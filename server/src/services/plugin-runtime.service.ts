@@ -146,12 +146,18 @@ type UninstallBlockerHandler = () => { serverId: number; name: string }[];
 type NodeBadgesHandler = (server: ServerRow) => string[];
 type BackupHookHandler = () => void | Promise<void>;
 
+interface ScheduledCallbackState {
+  timer: ReturnType<typeof setInterval> | null;
+  cancelled: boolean;
+  running: number;
+}
+
 interface LoadedPluginState {
   id: string;
   version: string;
   router: Router;
   inFlight: number;
-  timers: ReturnType<typeof setInterval>[];
+  scheduledCallbacks: ScheduledCallbackState[];
   formatters: Map<string, SubscriptionFormatterFn>;
   nodeTeardowns: NodeTeardownHandler[];
   reservedPorts: ReservedPortsHandler[];
@@ -191,11 +197,22 @@ function normalizePluginMenuItems(items: PluginMenuItem[]): Required<PluginMenuI
   return [...result.values()];
 }
 
+function cancelScheduledCallbacks(state: LoadedPluginState): void {
+  for (const callback of state.scheduledCallbacks) {
+    callback.cancelled = true;
+    if (callback.timer) clearInterval(callback.timer);
+  }
+}
+
+function hasPendingPluginWork(state: LoadedPluginState): boolean {
+  return state.inFlight > 0 || state.scheduledCallbacks.some((callback) => callback.running > 0);
+}
+
 async function unloadLoadedPluginState(pluginId: string, state: LoadedPluginState): Promise<void> {
-  for (const timer of state.timers) clearInterval(timer);
-  if (state.inFlight > 0) {
+  cancelScheduledCallbacks(state);
+  if (hasPendingPluginWork(state)) {
     const deadline = Date.now() + (process.env.VITEST === 'true' ? 150 : 2000);
-    while (state.inFlight > 0 && Date.now() < deadline) {
+    while (hasPendingPluginWork(state) && Date.now() < deadline) {
       await new Promise((resolve) => setTimeout(resolve, 25));
     }
   }
@@ -398,7 +415,18 @@ export function getUsedPortsForServer(server: ServerRow, excludePluginId?: strin
  * - отдаёт `client.mjs` с того же origin (`/plugin-assets/<id>/client.mjs`) для соблюдения CSP.
  */
 export class PluginRuntime {
-  static async installBundles(pluginId: string, version: string, runtime: PluginRuntimeSpec): Promise<void> {
+  /**
+   * Скачивает и проверяет runtime-бандлы, затем активирует серверный модуль.
+   * persistManifest вызывается внутри одной SQLite-транзакции вместе с записью
+   * проверенных бандлов в plugin_bundles: обновление installed_plugins и копий
+   * бандлов либо фиксируется целиком, либо откатывается без выгрузки прежнего runtime.
+   */
+  static async installBundles(
+    pluginId: string,
+    version: string,
+    runtime: PluginRuntimeSpec,
+    persistManifest?: () => void,
+  ): Promise<void> {
     const dir = bundleDir(pluginId, version);
     const verified: { file: BundleFile; sha256: string; buf: Buffer }[] = [];
     if (runtime.server_url) {
@@ -413,21 +441,48 @@ export class PluginRuntime {
       writeAtomic(path.join(dir, 'client.mjs'), buf);
       verified.push({ file: 'client.mjs', sha256: runtime.client_sha256, buf });
     }
+
+    const persistVerified = () => {
+      transaction(() => {
+        for (const item of verified) upsertBundleRow(pluginId, item.file, version, item.sha256, item.buf);
+        if (!runtime.server_url) {
+          db.prepare('DELETE FROM plugin_bundles WHERE plugin_id = ? AND file = ?').run(pluginId, 'server.mjs');
+        }
+        if (!runtime.client_url) {
+          db.prepare('DELETE FROM plugin_bundles WHERE plugin_id = ? AND file = ?').run(pluginId, 'client.mjs');
+        }
+        persistManifest?.();
+      });
+    };
+
     if (runtime.server_url) {
+      let staged: LoadedPluginState | null = null;
       try {
-        await this.loadPlugin(pluginId, version, runtime);
+        staged = await this.stagePlugin(pluginId, version, runtime);
+        if (!staged) {
+          throw new HttpError(500, `Серверный модуль плагина ${pluginId} не найден после установки`);
+        }
+        // До фиксации манифеста и копий бандлов прежний модуль остаётся активным.
+        persistVerified();
       } catch (err) {
-        // Прежний модуль ещё не выгружался: достаточно удалить непригодный каталог новой версии
+        if (staged) await unloadLoadedPluginState(pluginId, staged);
         fs.rmSync(dir, { recursive: true, force: true });
         throw err;
       }
-    }
-    // В БД — только после успешной загрузки: при ошибке там остаётся копия прежней версии
-    for (const item of verified) upsertBundleRow(pluginId, item.file, version, item.sha256, item.buf);
-    if (!runtime.server_url && runtime.client_url) {
+      await this.activatePlugin(pluginId, staged!);
+    } else {
+      try {
+        persistVerified();
+      } catch (err) {
+        fs.rmSync(dir, { recursive: true, force: true });
+        throw err;
+      }
+      // Переход на client-only версию зафиксирован в БД; теперь старый серверный модуль можно выгрузить.
       await this.unloadPlugin(pluginId);
     }
-    // Успешная установка: каталоги других версий больше не нужны
+
+    // Успешная установка: каталоги других версий больше не нужны. Очистка выполняется
+    // только после фиксации манифеста и копий бандлов, чтобы сбой БД не оставил панель без отката.
     const parent = path.join(pluginsDir, safeSegment(pluginId));
     try {
       for (const entry of fs.readdirSync(parent)) {
@@ -441,10 +496,27 @@ export class PluginRuntime {
   }
 
   static async loadPlugin(pluginId: string, version: string, runtime: PluginRuntimeSpec): Promise<void> {
-    if (!runtime.server_url || !runtime.server_sha256) return;
+    const staged = await this.stagePlugin(pluginId, version, runtime);
+    if (!staged) return;
+    await this.activatePlugin(pluginId, staged);
+  }
+
+  private static async activatePlugin(pluginId: string, state: LoadedPluginState): Promise<void> {
+    const previous = loaded.get(pluginId);
+    loaded.set(pluginId, state);
+    if (previous) await unloadLoadedPluginState(pluginId, previous);
+  }
+
+  /**
+   * Импортирует server.mjs и выполняет register(ctx), но не подменяет активный плагин.
+   * Это позволяет сначала атомарно сохранить новый манифест и бандлы, а прежнюю версию
+   * выгрузить только после успешной фиксации обновления.
+   */
+  private static async stagePlugin(pluginId: string, version: string, runtime: PluginRuntimeSpec): Promise<LoadedPluginState | null> {
+    if (!runtime.server_url || !runtime.server_sha256) return null;
 
     const filePath = path.join(bundleDir(pluginId, version), 'server.mjs');
-    if (!fs.existsSync(filePath)) return;
+    if (!fs.existsSync(filePath)) return null;
     const diskBuf = fs.readFileSync(filePath);
     verifySha256(diskBuf, runtime.server_sha256, `${pluginId}/server.mjs`);
 
@@ -455,7 +527,7 @@ export class PluginRuntime {
     }
 
     const pluginRouter = express.Router();
-    const timers: ReturnType<typeof setInterval>[] = [];
+    const scheduledCallbacks: ScheduledCallbackState[] = [];
     const formatters = new Map<string, SubscriptionFormatterFn>();
     const nodeTeardowns: NodeTeardownHandler[] = [];
     const reservedPorts: ReservedPortsHandler[] = [];
@@ -536,35 +608,27 @@ export class PluginRuntime {
         }
       },
       scheduleInterval(fn, ms) {
-        let running = false;
-        const handle = setInterval(() => {
-          if (MigrationService.isBackgroundPaused() || running) return;
-          running = true;
+        const callback: ScheduledCallbackState = { timer: null, cancelled: false, running: 0 };
+        callback.timer = setInterval(() => {
+          if (callback.cancelled || MigrationService.isBackgroundPaused() || callback.running > 0) return;
+          callback.running += 1;
           void Promise.resolve()
             .then(() => fn())
             .catch((err) => console.error(`[PLUGIN:${pluginId}]`, err))
             .finally(() => {
-              running = false;
+              callback.running -= 1;
             });
         }, ms);
-        timers.push(handle);
+        scheduledCallbacks.push(callback);
       },
     };
 
-    let dispose: void | (() => void | Promise<void>);
-    try {
-      dispose = await mod.register(ctx);
-    } catch (err) {
-      for (const timer of timers) clearInterval(timer);
-      throw err;
-    }
-    const previous = loaded.get(pluginId);
-    loaded.set(pluginId, {
+    const state: LoadedPluginState = {
       id: pluginId,
       version,
       router: pluginRouter,
       inFlight: 0,
-      timers,
+      scheduledCallbacks,
       formatters,
       nodeTeardowns,
       reservedPorts,
@@ -573,9 +637,15 @@ export class PluginRuntime {
       protocolProviders,
       backupHooks,
       menu,
-      dispose: typeof dispose === 'function' ? dispose : undefined,
-    });
-    if (previous) await unloadLoadedPluginState(pluginId, previous);
+    };
+    try {
+      const dispose = await mod.register(ctx);
+      state.dispose = typeof dispose === 'function' ? dispose : undefined;
+    } catch (err) {
+      await unloadLoadedPluginState(pluginId, state);
+      throw err;
+    }
+    return state;
   }
 
   static async unloadPlugin(pluginId: string): Promise<void> {

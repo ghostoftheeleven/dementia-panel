@@ -6,6 +6,7 @@ import { BackupsCard } from './BackupsCard';
 
 const api = vi.hoisted(() => ({
   getBackupSettings: vi.fn(),
+  updateBackupSettings: vi.fn(),
   getBackups: vi.fn(),
   deleteBackup: vi.fn(),
   downloadBackup: vi.fn(),
@@ -39,11 +40,31 @@ function setup() {
 
 beforeEach(() => {
   api.getBackupSettings.mockReset().mockResolvedValue(settings);
+  api.updateBackupSettings.mockReset().mockResolvedValue(settings);
   api.getBackups.mockReset().mockResolvedValue({ backups: [backupFile] });
   api.deleteBackup.mockReset().mockResolvedValue(undefined);
 });
 
 describe('BackupsCard', () => {
+  it('после сохранения настроек хранилища заново загружает список удалённых копий', async () => {
+    const calls: string[] = [];
+    api.getBackups.mockImplementation(async () => {
+      calls.push('files');
+      return { backups: [backupFile] };
+    });
+    api.updateBackupSettings.mockImplementation(async () => {
+      calls.push('save');
+      return settings;
+    });
+    setup();
+    await screen.findByText('backup-2026-01-01.dpb');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Сохранить' }));
+
+    await waitFor(() => expect(screen.getByText('Настройки резервных копий сохранены')).toBeInTheDocument());
+    expect(calls).toEqual(['files', 'save', 'files']);
+  });
+
   it('удаление копии требует подтверждения и не выполняется без него', async () => {
     setup();
     fireEvent.click(await screen.findByLabelText('Удалить копию backup-2026-01-01.dpb'));

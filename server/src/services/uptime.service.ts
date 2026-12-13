@@ -1,7 +1,7 @@
 import dns from 'node:dns/promises';
 import net from 'node:net';
 import tls from 'node:tls';
-import { db, getSetting, setSetting } from '../db/index.js';
+import { db, getSetting, setSetting, transaction } from '../db/index.js';
 import { HttpError } from '../utils/http.js';
 import { assertSafeOutboundHost, assertSafeOutboundUrl } from '../utils/outbound-fetch.js';
 import { EventService } from './event.service.js';
@@ -415,9 +415,30 @@ function enrichMonitor(row: UptimeMonitorRow): UptimeMonitorView {
   };
 }
 
+function sameCheckDefinition(before: UptimeMonitorRow, after: UptimeMonitorRow): boolean {
+  return before.type === after.type
+    && before.target === after.target
+    && before.port === after.port
+    && before.timeout_ms === after.timeout_ms
+    && before.expected_status === after.expected_status
+    && before.keyword === after.keyword;
+}
+
 export class UptimeService {
   /** Переопределяется в тестах для подмены сетевых проверок */
   static executor: (monitor: UptimeMonitorRow) => Promise<UptimeCheckOutcome> = defaultExecuteCheck;
+
+  private static checkChains = new Map<number, Promise<void>>();
+
+  private static enqueueCheck<T>(id: number, fn: () => Promise<T>): Promise<T> {
+    const previous = this.checkChains.get(id) ?? Promise.resolve();
+    const next = previous.then(fn);
+    const stored = next.then(() => undefined, () => undefined);
+    this.checkChains.set(id, stored);
+    return next.finally(() => {
+      if (this.checkChains.get(id) === stored) this.checkChains.delete(id);
+    });
+  }
 
   static getSettings(): { status_page_enabled: boolean; status_page_title: string } {
     return {
@@ -526,20 +547,20 @@ export class UptimeService {
   }
 
   static async checkOne(id: number, manual = false): Promise<UptimeMonitorView> {
+    return this.enqueueCheck(id, () => this.performCheck(id, manual));
+  }
+
+  private static async performCheck(id: number, manual: boolean): Promise<UptimeMonitorView> {
     const monitor = this.getOr404(id);
     const outcome = await this.executor(monitor);
     // Пока шла проверка, монитор могли изменить или удалить — перечитываем актуальную строку
     const fresh = db.prepare('SELECT * FROM uptime_monitors WHERE id = ?').get(id) as unknown as UptimeMonitorRow | undefined;
     if (!fresh) throw new HttpError(404, 'Проверка мониторинга не найдена');
+    if (!sameCheckDefinition(monitor, fresh)) return enrichMonitor(fresh);
     const nowIso = new Date().toISOString();
 
-    db.prepare(
-      `INSERT INTO uptime_checks (monitor_id, status, latency_ms, error, checked_at)
-       VALUES (?, ?, ?, ?, ?)`,
-    ).run(id, outcome.status, outcome.latency_ms, outcome.error, nowIso);
-
-    const prevStatus = monitor.status;
-    let nextFailCount = outcome.status === 'down' ? monitor.fail_count + 1 : 0;
+    const prevStatus = fresh.status;
+    const nextFailCount = outcome.status === 'down' ? fresh.fail_count + 1 : 0;
     let nextStatus: UptimeStatus = outcome.status;
     // При автоматическом опросе переводим в down со 2-й неудачи подряд (убирает ложные срабатывания)
     if (!manual && outcome.status === 'down' && prevStatus === 'up' && nextFailCount < 2) {
@@ -555,22 +576,29 @@ export class UptimeService {
       && fresh.target === monitor.target;
     const sslExpiresAt = sslMatchesCurrent ? (outcome.ssl_expires_at ?? null) : null;
 
-    db.prepare(
-      `UPDATE uptime_monitors
-       SET status = ?, last_checked_at = ?, last_latency_ms = ?, last_error = ?, ssl_expires_at = ?, fail_count = ?
-       WHERE id = ?`,
-    ).run(nextStatus, nowIso, outcome.latency_ms, outcome.error, sslExpiresAt ?? null, nextFailCount, id);
+    transaction(() => {
+      db.prepare(
+        `INSERT INTO uptime_checks (monitor_id, status, latency_ms, error, checked_at)
+         VALUES (?, ?, ?, ?, ?)`,
+      ).run(id, outcome.status, outcome.latency_ms, outcome.error, nowIso);
+
+      db.prepare(
+        `UPDATE uptime_monitors
+         SET status = ?, last_checked_at = ?, last_latency_ms = ?, last_error = ?, ssl_expires_at = ?, fail_count = ?
+         WHERE id = ?`,
+      ).run(nextStatus, nowIso, outcome.latency_ms, outcome.error, sslExpiresAt ?? null, nextFailCount, id);
+    });
 
     if (prevStatus !== 'down' && nextStatus === 'down') {
-      const msg = `Мониторинг «${monitor.name}» недоступен${outcome.error ? `: ${outcome.error}` : ''}`;
+      const msg = `Мониторинг «${fresh.name}» недоступен${outcome.error ? `: ${outcome.error}` : ''}`;
       EventService.log('error', 'uptime.down', msg);
-      if (monitor.notify_telegram) {
+      if (fresh.notify_telegram) {
         await TelegramService.notify(`🔴 ${msg}`);
       }
     } else if (prevStatus === 'down' && nextStatus === 'up') {
-      const msg = `Мониторинг «${monitor.name}» восстановился (${outcome.latency_ms} мс)`;
+      const msg = `Мониторинг «${fresh.name}» восстановился (${outcome.latency_ms} мс)`;
       EventService.log('info', 'uptime.up', msg);
-      if (monitor.notify_telegram) {
+      if (fresh.notify_telegram) {
         await TelegramService.notify(`🟢 ${msg}`);
       }
     }
@@ -590,6 +618,7 @@ export class UptimeService {
     const rows = db.prepare('SELECT * FROM uptime_monitors WHERE enabled = 1').all() as unknown as UptimeMonitorRow[];
     const now = Date.now();
     const due = rows.filter((m) => {
+      if (this.checkChains.has(m.id)) return false;
       if (!m.last_checked_at) return true;
       const last = Date.parse(m.last_checked_at);
       if (!Number.isFinite(last)) return true;

@@ -4,8 +4,9 @@
 #
 #   update-panel.ps1 КАТАЛОГ_ПАНЕЛИ КАТАЛОГ_СОСТОЯНИЯ ВЕРСИЯ ТЕКУЩАЯ_ВЕРСИЯ
 #
-# Контракт совпадает с update-panel.sh: тег релиза, install.ps1 из него, резервная копия БД, откат при сбое,
-# состояние — КАТАЛОГ_СОСТОЯНИЯ\status.json, журнал — update.log там же (UTF-8 без BOM в обоих файлах).
+# Контракт совпадает с update-panel.sh: тег релиза, install.ps1 из него, проверенная резервная копия БД,
+# прежние dist/node_modules для offline-отката, состояние — КАТАЛОГ_СОСТОЯНИЯ\status.json, журнал — update.log там же
+# (UTF-8 без BOM в обоих файлах).
 $ErrorActionPreference = 'Continue'
 try { [Console]::OutputEncoding = New-Object Text.UTF8Encoding $false } catch {}
 $env:Path = [Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' + $env:Path
@@ -19,6 +20,7 @@ $StatusFile = Join-Path $StateDir 'status.json'
 $LogFile = Join-Path $StateDir 'update.log'
 $StartedAt = (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
 $VersionRe = '^v\d{1,4}\.\d{1,4}\.\d{1,6}$'
+$RuntimeBackupDir = Join-Path $InstallDir 'data\update-runtime'
 
 if ($Target -notmatch $VersionRe) { [Console]::Error.WriteLine("Некорректная версия: $Target"); exit 2 }
 if ($From -notmatch $VersionRe) { $From = 'unknown' }
@@ -86,12 +88,189 @@ function Ensure-Running { # панель не должна остаться ос
   }
 }
 
+# Снимок прежней работающей сборки, который install.ps1 делает до npm ci/сборки. Благодаря ему откат не зависит
+# от сети: npm ci в момент отката мог бы повторить ту же ошибку, из-за которой обновление уже не установилось.
+function Test-RuntimeBackupComplete {
+  if (-not (Test-Path (Join-Path $RuntimeBackupDir 'complete') -PathType Leaf)) { return $false }
+  if (-not (Test-Path (Join-Path $RuntimeBackupDir 'server-dist\index.js') -PathType Leaf)) { return $false }
+  if (-not (Test-Path (Join-Path $RuntimeBackupDir 'client-dist\index.html') -PathType Leaf)) { return $false }
+  $modulesDir = Join-Path $RuntimeBackupDir 'server-node_modules'
+  if (-not (Test-Path $modulesDir -PathType Container)) { return $false }
+  return (@(Get-ChildItem -LiteralPath $modulesDir -Force -ErrorAction SilentlyContinue | Select-Object -First 1).Count -gt 0)
+}
+
+function Copy-DirectoryTree($source, $destination) { # robocopy содержимого каталога; коды 0-7 — успех/мелкие расхождения копирования
+  if (-not (Test-Path -LiteralPath $source -PathType Container)) { throw "Нет каталога $source" }
+  $rc = Start-Process robocopy.exe -ArgumentList "`"$source`"", "`"$destination`"", '/E', '/XJ', '/NFL', '/NDL', '/NJH', '/NJS' -Wait -PassThru
+  if ($rc.ExitCode -ge 8) { throw "Копирование $source не удалось (robocopy, код $($rc.ExitCode))" }
+}
+
+function Copy-TreeVerified($source, $destination) { # сначала полная копия рядом, затем замена; прежнее дерево — в карантине до успеха
+  $tmp = "$destination.restore-new"
+  $old = "$destination.restore-old"
+  Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue
+  Remove-Item -LiteralPath $old -Recurse -Force -ErrorAction SilentlyContinue
+  try {
+    Copy-DirectoryTree $source $tmp
+    if (Test-Path -LiteralPath $destination) { Move-Item -LiteralPath $destination -Destination $old -ErrorAction Stop }
+    Move-Item -LiteralPath $tmp -Destination $destination -ErrorAction Stop
+    Remove-Item -LiteralPath $old -Recurse -Force -ErrorAction SilentlyContinue
+    return $true
+  } catch {
+    if ((-not (Test-Path -LiteralPath $destination)) -and (Test-Path -LiteralPath $old)) {
+      try { Move-Item -LiteralPath $old -Destination $destination -ErrorAction Stop } catch {}
+    }
+    Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue
+    return $false
+  }
+}
+
+function Restore-RuntimeBackup {
+  if (-not (Test-RuntimeBackupComplete)) { return $false }
+  if (-not (Copy-TreeVerified (Join-Path $RuntimeBackupDir 'server-dist') (Join-Path $InstallDir 'server\dist'))) { return $false }
+  if (-not (Copy-TreeVerified (Join-Path $RuntimeBackupDir 'client-dist') (Join-Path $InstallDir 'client\dist'))) { return $false }
+  if (-not (Copy-TreeVerified (Join-Path $RuntimeBackupDir 'server-node_modules') (Join-Path $InstallDir 'server\node_modules'))) { return $false }
+  return $true
+}
+
+function Get-DbBackupEntries($name, $stamp) { # строгий разбор манифеста; возвращает массив одним объектом или $null
+  $manifest = Join-Path (Join-Path $InstallDir 'data\backups') "$name.$stamp.complete"
+  if (-not (Test-Path -LiteralPath $manifest -PathType Leaf)) { return $null }
+  try {
+    $lines = [IO.File]::ReadAllLines($manifest)
+    if ($lines.Count -lt 2 -or $lines[0] -ne 'dementia-db-backup-v1') { return $null }
+    $entries = @()
+    $seenMain = $false
+    for ($i = 1; $i -lt $lines.Count; $i++) {
+      $line = $lines[$i]
+      if ([string]::IsNullOrWhiteSpace($line)) { continue }
+      $parts = $line -split '\s+'
+      if ($parts.Count -ne 3) { return $null }
+      $file = $parts[0]
+      $suffix = ''
+      if ($file -eq "$name-wal.$stamp") { $suffix = '-wal' }
+      elseif ($file -eq "$name-shm.$stamp") { $suffix = '-shm' }
+      elseif ($file -ne "$name.$stamp") { return $null }
+      if ($parts[2] -notmatch '^[0-9a-f]{64}$') { return $null }
+      $size = [int64]$parts[1]
+      if ($file -eq "$name.$stamp") {
+        if ($size -le 0) { return $null }
+        $seenMain = $true
+      }
+      $entries += [pscustomobject]@{
+        File = $file
+        Size = $size
+        Hash = $parts[2]
+        BackupPath = Join-Path (Join-Path $InstallDir 'data\backups') $file
+        Suffix = $suffix
+      }
+    }
+    if (-not $seenMain) { return $null }
+    Write-Output -NoEnumerate $entries
+  } catch {
+    return $null
+  }
+}
+
+function Test-DbBackup($name, $stamp) { # файлы, размеры и SHA-256 из манифеста
+  $entries = Get-DbBackupEntries $name $stamp
+  if ($null -eq $entries) { return $false }
+  foreach ($entry in $entries) {
+    if (-not (Test-Path -LiteralPath $entry.BackupPath -PathType Leaf)) { return $false }
+    $item = Get-Item -LiteralPath $entry.BackupPath -ErrorAction SilentlyContinue
+    if ($null -eq $item -or $item.Length -ne $entry.Size) { return $false }
+    $actualHash = (Get-FileHash -LiteralPath $entry.BackupPath -Algorithm SHA256).Hash.ToLower()
+    if ($actualHash -ne $entry.Hash) { return $false }
+  }
+  return $true
+}
+
+function Move-QuarantinedDbBack($dataDir, $quarantined) { # лучшее усилие после ошибки: оригиналы всё ещё лежат в карантине
+  foreach ($item in $quarantined) {
+    try {
+      $target = Join-Path $dataDir $item.Name
+      if (Test-Path -LiteralPath $target) { Remove-Item -LiteralPath $target -Force -ErrorAction Stop }
+      [IO.File]::Move($item.QuarantinePath, $target)
+    } catch {}
+  }
+}
+
+function Restore-DbBackup($name, $stamp) { # проверка и постановка копии без удаления живой БД заранее
+  $entries = Get-DbBackupEntries $name $stamp
+  if ($null -eq $entries) { return $false }
+  $dataDir = Join-Path $InstallDir 'data'
+  $stage = Join-Path $dataDir ".db-restore-new-$PID"
+  $live = Join-Path $dataDir ".db-restore-live-$PID"
+  Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction SilentlyContinue
+  Remove-Item -LiteralPath $live -Recurse -Force -ErrorAction SilentlyContinue
+  New-Item -ItemType Directory -Path $stage -Force | Out-Null
+  New-Item -ItemType Directory -Path $live -Force | Out-Null
+
+  try {
+    # Все части копируются во временный каталог и проверяются по SHA-256 до того,
+    # как будет тронута хотя бы одна живая часть БД.
+    foreach ($entry in $entries) {
+      $staged = Join-Path $stage $entry.File
+      [IO.File]::Copy($entry.BackupPath, $staged, $true)
+      $stagedItem = Get-Item -LiteralPath $staged -ErrorAction Stop
+      $stagedHash = (Get-FileHash -LiteralPath $staged -Algorithm SHA256).Hash.ToLower()
+      if ($stagedItem.Length -ne $entry.Size -or $stagedHash -ne $entry.Hash) { throw "Проверка копии $($entry.File) не прошла" }
+    }
+
+    # Живые файлы не удаляются, а перемещаются в карантин: даже сбой на середине замены не оставляет нас без БД.
+    $quarantined = @()
+    foreach ($dbFile in @('dementia.db', 'demension.db')) {
+      foreach ($suffix in @('', '-wal', '-shm')) {
+        $fileName = "$dbFile$suffix"
+        $source = Join-Path $dataDir $fileName
+        if (Test-Path -LiteralPath $source) {
+          $quarantinePath = Join-Path $live $fileName
+          [IO.File]::Move($source, $quarantinePath)
+          $quarantined += [pscustomobject]@{ Name = $fileName; QuarantinePath = $quarantinePath }
+        }
+      }
+    }
+  } catch {
+    Move-QuarantinedDbBack $dataDir $quarantined
+    Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $live -Recurse -Force -ErrorAction SilentlyContinue
+    return $false
+  }
+
+  try {
+    foreach ($entry in $entries) {
+      $target = Join-Path $dataDir "$name$($entry.Suffix)"
+      [IO.File]::Move((Join-Path $stage $entry.File), $target)
+      $targetHash = (Get-FileHash -LiteralPath $target -Algorithm SHA256).Hash.ToLower()
+      if ($targetHash -ne $entry.Hash) { throw "Проверка установленной копии $($entry.File) не прошла" }
+    }
+  } catch {
+    # После начала замены сначала убираем новые части этой БД, затем возвращаем оригиналы из карантина.
+    foreach ($suffix in @('', '-wal', '-shm')) {
+      Remove-Item -LiteralPath (Join-Path $dataDir "$name$suffix") -Force -ErrorAction SilentlyContinue
+    }
+    Move-QuarantinedDbBack $dataDir $quarantined
+    Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $live -Recurse -Force -ErrorAction SilentlyContinue
+    return $false
+  }
+
+  Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction SilentlyContinue
+  Remove-Item -LiteralPath $live -Recurse -Force -ErrorAction SilentlyContinue
+  return $true
+}
+
 $oldRev = ''
 $oldRevOut = & $GitExe '-c' "safe.directory=$($InstallDir -replace '\\','/')" '-C' $InstallDir rev-parse HEAD 2>$null
 if ($LASTEXITCODE -eq 0) { $oldRev = ($oldRevOut | Select-Object -First 1) }
 if (-not $oldRev) {
   Write-Status 'failed' 'Каталог панели не является клоном git: обновите панель командой установки из PowerShell'
   exit 1
+}
+
+$dbPresentBefore = $false
+foreach ($name in @('dementia.db', 'demension.db')) {
+  if (Test-Path (Join-Path $InstallDir "data\$name") -PathType Leaf) { $dbPresentBefore = $true }
 }
 
 Write-Log "--- Получение релиза $Target"
@@ -134,6 +313,7 @@ try {
 Remove-Item $installPs1 -Force -ErrorAction SilentlyContinue
 
 if ($rc -eq 0 -and (Test-PanelUp)) {
+  Remove-Item -LiteralPath $RuntimeBackupDir -Recurse -Force -ErrorAction SilentlyContinue
   Write-Log "=== Панель обновлена до $Target"
   Write-Status 'success' "Панель обновлена до $Target"
   exit 0
@@ -178,52 +358,65 @@ if ((Invoke-Git @('reset', '--hard', $oldRev)) -ne 0) {
   exit 1
 }
 
-# БД — из резервной копии этого обновления: новая версия могла изменить схему
+# БД — из резервной копии этого обновления: новая версия могла изменить схему.
+# Выбираются только наборы с полным манифестом и совпадающими SHA-256: основной файл без своего WAL — не резервная копия.
 $backupStamp = ''
 $backupName = ''
 $backupDir = Join-Path $InstallDir 'data\backups'
 foreach ($name in @('dementia.db', 'demension.db')) {
   foreach ($f in (Get-ChildItem $backupDir -Filter "$name.????????-??????" -ErrorAction SilentlyContinue)) {
     $stamp = $f.Name.Substring("$name.".Length)
-    if ($stamp -match '^\d{8}-\d{6}$' -and $stamp -ge $StartStamp -and $stamp -ge $backupStamp) {
+    if ($stamp -match '^\d{8}-\d{6}$' -and $stamp -ge $StartStamp -and $stamp -ge $backupStamp -and (Test-DbBackup $name $stamp)) {
       $backupStamp = $stamp
       $backupName = $name
     }
   }
 }
-if ($backupStamp) {
-  foreach ($n in @('dementia.db', 'demension.db')) {
-    foreach ($suffix in @('', '-wal', '-shm')) {
-      Remove-Item (Join-Path $InstallDir "data\$n$suffix") -Force -ErrorAction SilentlyContinue
-    }
+
+$dbRestored = $false
+if (-not $dbPresentBefore) {
+  $dbRestored = $true
+} elseif ($backupStamp) {
+  if (Restore-DbBackup $backupName $backupStamp) {
+    $dbRestored = $true
+    Write-Log "БД восстановлена из проверенной резервной копии $backupName.$backupStamp"
+  } else {
+    Write-Log "Не удалось проверить или поставить резервную копию $backupName.$backupStamp; живая БД сохранена без замены"
   }
-  foreach ($suffix in @('', '-wal', '-shm')) {
-    $src = Join-Path $backupDir "$backupName$suffix.$backupStamp"
-    if (Test-Path $src) { Copy-Item $src (Join-Path $InstallDir "data\$backupName$suffix") -Force }
+} else {
+  Write-Log 'Полная проверенная резервная копия БД этого обновления не найдена; живая БД сохранена без замены'
+}
+
+$rollbackBuildOk = $false
+if (Restore-RuntimeBackup) {
+  Write-Log 'Прежние dist и production-зависимости восстановлены из снимка без обращения в сеть'
+  $rollbackBuildOk = $true
+} else {
+  Write-Log 'Снимок прежней сборки недоступен — пересобираю прежнюю версию'
+  $portableNodeDir = Join-Path $env:ProgramFiles 'Dementia Panel Runtime\nodejs'
+  if (Test-Path (Join-Path $portableNodeDir 'npm.cmd')) { $env:Path = "$portableNodeDir;$env:Path" }
+  $npmCmd = (Get-Command npm.cmd -ErrorAction SilentlyContinue).Source
+  if (-not $npmCmd) { $npmCmd = 'npm.cmd' }
+  Push-Location $InstallDir
+  try {
+    & $npmCmd ci --prefix server 2>&1 | ForEach-Object { Write-Log ([string]$_) }
+    $ok = ($LASTEXITCODE -eq 0)
+    if ($ok) { & $npmCmd ci --prefix client 2>&1 | ForEach-Object { Write-Log ([string]$_) }; $ok = ($LASTEXITCODE -eq 0) }
+    if ($ok) { & $npmCmd run build 2>&1 | ForEach-Object { Write-Log ([string]$_) }; $ok = ($LASTEXITCODE -eq 0) }
+    if ($ok) { $rollbackBuildOk = $true }
+  } finally {
+    Pop-Location -ErrorAction SilentlyContinue
   }
-  Write-Log "БД восстановлена из резервной копии $backupName.$backupStamp"
 }
 
 $rollbackOk = $false
-$portableNodeDir = Join-Path $env:ProgramFiles 'Dementia Panel Runtime\nodejs'
-if (Test-Path (Join-Path $portableNodeDir 'npm.cmd')) { $env:Path = "$portableNodeDir;$env:Path" }
-$npmCmd = (Get-Command npm.cmd -ErrorAction SilentlyContinue).Source
-if (-not $npmCmd) { $npmCmd = 'npm.cmd' }
-Push-Location $InstallDir
-try {
-  & $npmCmd ci --prefix server 2>&1 | ForEach-Object { Write-Log ([string]$_) }
-  $ok = ($LASTEXITCODE -eq 0)
-  if ($ok) { & $npmCmd ci --prefix client 2>&1 | ForEach-Object { Write-Log ([string]$_) }; $ok = ($LASTEXITCODE -eq 0) }
-  if ($ok) { & $npmCmd run build 2>&1 | ForEach-Object { Write-Log ([string]$_) }; $ok = ($LASTEXITCODE -eq 0) }
-  if ($ok) {
-    try { Start-Service dementia -ErrorAction Stop } catch { Write-Log $_.Exception.GetBaseException().Message }
-    if (Test-PanelUp) { $rollbackOk = $true }
-  }
-} finally {
-  Pop-Location -ErrorAction SilentlyContinue
+if ($rollbackBuildOk -and $dbRestored) {
+  try { Start-Service dementia -ErrorAction Stop } catch { Write-Log $_.Exception.GetBaseException().Message }
+  if (Test-PanelUp) { $rollbackOk = $true }
 }
 
 if ($rollbackOk) {
+  Remove-Item -LiteralPath $RuntimeBackupDir -Recurse -Force -ErrorAction SilentlyContinue
   Write-Log "=== Откат выполнен: панель работает на $From"
   Write-Status 'rolled_back' "Обновление до $Target не удалось, панель возвращена на $From. Подробности в журнале"
   exit 1

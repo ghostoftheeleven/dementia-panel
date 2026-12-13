@@ -974,20 +974,25 @@ export class PluginService {
       if (manifest.kind === 'runtime' && !manifest.runtime) {
         throw new HttpError(400, 'Каталог не содержит runtime-бандлы плагина. Обновите официальный репозиторий плагинов.');
       }
-      if (manifest.runtime) {
-        await PluginRuntime.installBundles(item.id, item.version, manifest.runtime);
-      }
+      const persistManifest = () => {
+        db.prepare(`
+          INSERT INTO installed_plugins (id, repo_id, version, enabled, manifest_json, installed_at, updated_at)
+          VALUES (?, ?, ?, 1, ?, ?, ?)
+          ON CONFLICT(id) DO UPDATE SET
+            repo_id = excluded.repo_id,
+            version = excluded.version,
+            enabled = 1,
+            manifest_json = excluded.manifest_json,
+            updated_at = excluded.updated_at
+        `).run(item.id, item.repo_id, item.version, JSON.stringify(manifest), now, now);
+      };
 
-      db.prepare(`
-        INSERT INTO installed_plugins (id, repo_id, version, enabled, manifest_json, installed_at, updated_at)
-        VALUES (?, ?, ?, 1, ?, ?, ?)
-        ON CONFLICT(id) DO UPDATE SET
-          repo_id = excluded.repo_id,
-          version = excluded.version,
-          enabled = 1,
-          manifest_json = excluded.manifest_json,
-          updated_at = excluded.updated_at
-      `).run(item.id, item.repo_id, item.version, JSON.stringify(manifest), now, now);
+      if (manifest.runtime) {
+        // Для runtime-плагина манифест и копии бандлов фиксируются одной транзакцией в PluginRuntime.
+        await PluginRuntime.installBundles(item.id, item.version, manifest.runtime, persistManifest);
+      } else {
+        persistManifest();
+      }
 
       EventService.log('info', 'plugin.installed', `Установлен плагин «${item.name}» (${item.version})`);
       return this.getPlugin(id);

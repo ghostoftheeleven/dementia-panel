@@ -124,9 +124,13 @@ export const App: React.FC = () => {
   // (QR-коды, открытые карточки клиентов и серверов не должны показаться следующему пользователю вкладки).
   const identity = user ? `${user.id}:${user.role}` : null;
   const prevIdentityRef = useRef<string | null>(identity);
+  const hadSessionIdentityRef = useRef(Boolean(identity));
   useEffect(() => {
     if (prevIdentityRef.current === identity) return;
+    const hadSessionIdentity = hadSessionIdentityRef.current;
+    if (identity) hadSessionIdentityRef.current = true;
     prevIdentityRef.current = identity;
+    if (!hadSessionIdentity) return;
     setIsAddServerOpen(false);
     setInstallModalServer(null);
     setParamsModalServer(null);

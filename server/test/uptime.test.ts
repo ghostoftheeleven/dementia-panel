@@ -250,6 +250,109 @@ describe('Встроенный Uptime-мониторинг', () => {
     UptimeService.remove(monitor.id);
   });
 
+  it('не выполняет проверки одного монитора параллельно и применяет их результаты по порядку', async () => {
+    const monitor = UptimeService.create({
+      name: 'Гонка проверок',
+      type: 'tcp',
+      target: '198.51.100.20',
+      port: 443,
+    });
+    const resolvers: Array<(outcome: UptimeCheckOutcome) => void> = [];
+    let active = 0;
+    let maxActive = 0;
+    UptimeService.executor = () => {
+      active += 1;
+      maxActive = Math.max(maxActive, active);
+      return new Promise<UptimeCheckOutcome>((resolve) => {
+        resolvers.push((outcome) => {
+          active -= 1;
+          resolve(outcome);
+        });
+      });
+    };
+
+    const first = UptimeService.checkOne(monitor.id, true);
+    const second = UptimeService.checkOne(monitor.id, true);
+    const third = UptimeService.checkOne(monitor.id, true);
+    await vi.waitFor(() => expect(resolvers).toHaveLength(1));
+    expect(maxActive).toBe(1);
+
+    resolvers[0]({ status: 'down', latency_ms: 100, error: 'первая проверка' });
+    expect((await first).status).toBe('down');
+    await vi.waitFor(() => expect(resolvers).toHaveLength(2));
+    expect(maxActive).toBe(1);
+
+    resolvers[1]({ status: 'down', latency_ms: 90, error: 'вторая проверка' });
+    const secondView = await second;
+    expect(secondView.status).toBe('down');
+    expect(secondView.fail_count).toBe(2);
+    await vi.waitFor(() => expect(resolvers).toHaveLength(3));
+    expect(maxActive).toBe(1);
+
+    resolvers[2]({ status: 'up', latency_ms: 20, error: null });
+    const view = await third;
+    expect(view.status).toBe('up');
+    expect(view.fail_count).toBe(0);
+    expect(view.recent_checks.map((check) => check.status)).toEqual(['down', 'down', 'up']);
+
+    UptimeService.remove(monitor.id);
+  });
+
+  it('не применяет результат проверки, если во время неё изменили цель монитора', async () => {
+    const monitor = UptimeService.create({
+      name: 'Устаревший результат',
+      type: 'http',
+      target: 'https://one.example/health',
+    });
+    let release!: () => void;
+    UptimeService.executor = () =>
+      new Promise<UptimeCheckOutcome>((resolve) => {
+        release = () => resolve({ status: 'up', latency_ms: 30, error: null });
+      });
+
+    const pending = UptimeService.checkOne(monitor.id, true);
+    await vi.waitFor(() => expect(release).toBeDefined());
+    UptimeService.update(monitor.id, { target: 'https://two.example/health' });
+    release();
+    const view = await pending;
+
+    expect(view.target).toBe('https://two.example/health');
+    expect(view.status).toBe('pending');
+    expect(view.last_checked_at).toBeNull();
+    expect(view.last_latency_ms).toBeNull();
+    expect(UptimeService.getChecks(monitor.id)).toHaveLength(0);
+
+    UptimeService.remove(monitor.id);
+  });
+
+  it('фоновый обход не запускает автоматическую проверку, пока ручная ещё выполняется', async () => {
+    const monitor = UptimeService.create({
+      name: 'Ручная проверка выполняется',
+      type: 'tcp',
+      target: '198.51.100.21',
+      port: 443,
+      interval_sec: 15,
+    });
+    let calls = 0;
+    let releaseFirst!: () => void;
+    UptimeService.executor = () => {
+      calls += 1;
+      if (calls > 1) return Promise.resolve({ status: 'up', latency_ms: 10, error: null });
+      return new Promise<UptimeCheckOutcome>((resolve) => {
+        releaseFirst = () => resolve({ status: 'up', latency_ms: 20, error: null });
+      });
+    };
+
+    const pending = UptimeService.checkOne(monitor.id, true);
+    await vi.waitFor(() => expect(calls).toBe(1));
+    expect(await UptimeService.runDueChecks()).toBe(0);
+    expect(calls).toBe(1);
+
+    releaseFirst();
+    await pending;
+    UptimeService.remove(monitor.id);
+  });
+
   it('не применяет SSL из проверки, если во время неё отключили check_ssl, поставили паузу или сменили цель', async () => {
     const monitor = UptimeService.create({
       name: 'Гонка SSL',
@@ -266,12 +369,17 @@ describe('Встроенный Uptime-мониторинг', () => {
         check_ssl: true,
         enabled: true,
       });
+      let started!: () => void;
+      const startedPromise = new Promise<void>((resolve) => { started = resolve; });
       let release!: () => void;
-      UptimeService.executor = () =>
-        new Promise<UptimeCheckOutcome>((resolve) => {
+      UptimeService.executor = () => {
+        started();
+        return new Promise<UptimeCheckOutcome>((resolve) => {
           release = () => resolve({ status: 'up', latency_ms: 30, error: null, ssl_expires_at: expiry });
         });
+      };
       const pending = UptimeService.checkOne(monitor.id, true);
+      await startedPromise;
       mutate();
       release();
       const view = await pending;
@@ -284,12 +392,17 @@ describe('Встроенный Uptime-мониторинг', () => {
     };
 
     // Контроль: без изменений во время проверки срок SSL сохраняется
+    let controlStarted!: () => void;
+    const controlStartedPromise = new Promise<void>((resolve) => { controlStarted = resolve; });
     let releaseControl!: () => void;
-    UptimeService.executor = () =>
-      new Promise<UptimeCheckOutcome>((resolve) => {
+    UptimeService.executor = () => {
+      controlStarted();
+      return new Promise<UptimeCheckOutcome>((resolve) => {
         releaseControl = () => resolve({ status: 'up', latency_ms: 30, error: null, ssl_expires_at: expiry });
       });
+    };
     const control = UptimeService.checkOne(monitor.id, true);
+    await controlStartedPromise;
     releaseControl();
     expect((await control).ssl_expires_at).toBe(expiry);
 

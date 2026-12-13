@@ -1,8 +1,10 @@
 import crypto from 'node:crypto';
+import fs from 'node:fs';
 import http from 'node:http';
+import path from 'node:path';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { db, getSetting, initDatabase } from '../src/db/index.js';
-import { PluginRuntime } from '../src/services/plugin-runtime.service.js';
+import { PluginRuntime, pluginsDir } from '../src/services/plugin-runtime.service.js';
 import { createAdminApi } from './helpers/api.js';
 import { startTestServer } from './test-app.js';
 
@@ -21,14 +23,17 @@ afterAll(async () => {
 
 afterEach(async () => {
   vi.restoreAllMocks();
+  db.exec('DROP TRIGGER IF EXISTS fail_installed_plugins_insert');
+  db.exec('DROP TRIGGER IF EXISTS fail_installed_plugins_update');
   await PluginRuntime.unloadPlugin('transition-runtime').catch(() => {});
   await PluginRuntime.unloadPlugin('broken-update-runtime').catch(() => {});
+  await PluginRuntime.removeBundles('atomic-update-runtime').catch(() => {});
   db.prepare('DELETE FROM server_plugin_instances').run();
   db.prepare('DELETE FROM installed_plugins').run();
   db.prepare('DELETE FROM plugin_bundles').run();
   db.prepare('DELETE FROM plugin_repos WHERE builtin = 0').run();
   db.prepare("UPDATE plugin_repos SET cached_catalog = NULL, last_error = NULL WHERE id = 'official'").run();
-  db.prepare("DELETE FROM settings WHERE key IN ('broken_update_disposed', 'transition_disposed')").run();
+  db.prepare("DELETE FROM settings WHERE key IN ('broken_update_disposed', 'transition_disposed', 'atomic_old_disposed', 'atomic_new_disposed')").run();
   delete process.env.DEMENTIA_OFFICIAL_PLUGINS_URL;
 });
 
@@ -198,6 +203,8 @@ describe('Регрессии обновления runtime-плагинов', () 
       expect(PluginRuntime.getSubscriptionFormatter('transitionfmt')).toBeNull();
       expect(PluginRuntime.getPluginMenu('transition-runtime')).toEqual([]);
       expect(getSetting('transition_disposed')).toBe('1');
+      expect(db.prepare("SELECT 1 FROM plugin_bundles WHERE plugin_id = 'transition-runtime' AND file = 'server.mjs'").get()).toBeUndefined();
+      expect(db.prepare("SELECT version FROM plugin_bundles WHERE plugin_id = 'transition-runtime' AND file = 'client.mjs'").get()).toEqual({ version: '2.0.0' });
 
       const clientResp = await env.request('/plugin-assets/transition-runtime/client.mjs');
       expect(clientResp.status).toBe(200);
@@ -244,6 +251,87 @@ describe('Регрессии обновления runtime-плагинов', () 
       expect(db.prepare("SELECT version FROM installed_plugins WHERE id = 'broken-update-runtime'").get()).toEqual({ version: '1.0.0' });
     } finally {
       await PluginRuntime.unloadPlugin('broken-update-runtime').catch(() => {});
+      await remote.close();
+    }
+  });
+
+  it('сбой записи манифеста откатывает бандлы, сохраняет прежний runtime и не удаляет его файлы', async () => {
+    const state: RuntimeCatalogState = {
+      pluginId: 'atomic-update-runtime',
+      version: '1.0.0',
+      includeServer: true,
+      serverCode: `export function register(ctx) {
+  ctx.router.get('/ping', (_req, res) => res.json({ version: '1.0.0', plugin: ctx.pluginId }));
+  return () => { ctx.setSetting('atomic_old_disposed', '1'); };
+}
+`,
+      clientCode: `export function mount(el) { el.textContent = 'atomic-client-v1'; }\n`,
+    };
+    const remote = await startRuntimeCatalog(state);
+    process.env.DEMENTIA_OFFICIAL_PLUGINS_URL = remote.url;
+
+    try {
+      expect((await admin.api('/api/plugins/repos/official/sync', 'POST')).status).toBe(200);
+      expect((await admin.api('/api/plugins/atomic-update-runtime/install', 'POST')).status).toBe(200);
+      expect((await admin.api('/api/p/atomic-update-runtime/ping')).status).toBe(200);
+
+      const rowsBefore = db.prepare(`
+        SELECT file, version, sha256 FROM plugin_bundles
+        WHERE plugin_id = 'atomic-update-runtime' ORDER BY file
+      `).all();
+      expect(rowsBefore).toHaveLength(2);
+      expect(rowsBefore.every((row: { version: string }) => row.version === '1.0.0')).toBe(true);
+
+      state.version = '2.0.0';
+      state.serverCode = `export function register(ctx) {
+  ctx.router.get('/ping', (_req, res) => res.json({ version: '2.0.0', plugin: ctx.pluginId }));
+  return () => { ctx.setSetting('atomic_new_disposed', '1'); };
+}
+`;
+      state.clientCode = `export function mount(el) { el.textContent = 'atomic-client-v2'; }\n`;
+      expect((await admin.api('/api/plugins/repos/official/sync', 'POST')).status).toBe(200);
+
+      db.exec(`
+        CREATE TRIGGER fail_installed_plugins_insert BEFORE INSERT ON installed_plugins
+        BEGIN SELECT RAISE(ABORT, 'forced installed_plugins failure'); END;
+        CREATE TRIGGER fail_installed_plugins_update BEFORE UPDATE ON installed_plugins
+        BEGIN SELECT RAISE(ABORT, 'forced installed_plugins failure'); END;
+      `);
+      const failed = await admin.api('/api/plugins/atomic-update-runtime/install', 'POST');
+      expect(failed.status).toBe(500);
+      db.exec('DROP TRIGGER IF EXISTS fail_installed_plugins_insert; DROP TRIGGER IF EXISTS fail_installed_plugins_update');
+
+      const rowsAfterFailure = db.prepare(`
+        SELECT file, version, sha256 FROM plugin_bundles
+        WHERE plugin_id = 'atomic-update-runtime' ORDER BY file
+      `).all();
+      expect(rowsAfterFailure).toEqual(rowsBefore);
+      expect(db.prepare("SELECT version FROM installed_plugins WHERE id = 'atomic-update-runtime'").get()).toEqual({ version: '1.0.0' });
+
+      const pingAfterFailure = await admin.api('/api/p/atomic-update-runtime/ping');
+      expect(pingAfterFailure.status).toBe(200);
+      expect(pingAfterFailure.body).toEqual({ version: '1.0.0', plugin: 'atomic-update-runtime' });
+      expect(getSetting('atomic_old_disposed')).toBeNull();
+      expect(getSetting('atomic_new_disposed')).toBe('1');
+      expect(fs.existsSync(path.join(pluginsDir, 'atomic-update-runtime', '1.0.0', 'server.mjs'))).toBe(true);
+      expect(fs.existsSync(path.join(pluginsDir, 'atomic-update-runtime', '2.0.0'))).toBe(false);
+
+      const updated = await admin.api('/api/plugins/atomic-update-runtime/install', 'POST');
+      expect(updated.status).toBe(200);
+      const pingAfterRetry = await admin.api('/api/p/atomic-update-runtime/ping');
+      expect(pingAfterRetry.body).toEqual({ version: '2.0.0', plugin: 'atomic-update-runtime' });
+      expect(getSetting('atomic_old_disposed')).toBe('1');
+      const rowsAfterRetry = db.prepare(`
+        SELECT file, version, sha256 FROM plugin_bundles
+        WHERE plugin_id = 'atomic-update-runtime' ORDER BY file
+      `).all() as { version: string }[];
+      expect(rowsAfterRetry).toHaveLength(2);
+      expect(rowsAfterRetry.every((row) => row.version === '2.0.0')).toBe(true);
+      expect(fs.existsSync(path.join(pluginsDir, 'atomic-update-runtime', '1.0.0'))).toBe(false);
+      expect(fs.existsSync(path.join(pluginsDir, 'atomic-update-runtime', '2.0.0', 'server.mjs'))).toBe(true);
+    } finally {
+      db.exec('DROP TRIGGER IF EXISTS fail_installed_plugins_insert; DROP TRIGGER IF EXISTS fail_installed_plugins_update');
+      await PluginRuntime.unloadPlugin('atomic-update-runtime').catch(() => {});
       await remote.close();
     }
   });

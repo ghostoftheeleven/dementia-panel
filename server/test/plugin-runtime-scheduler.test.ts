@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { initDatabase } from '../src/db/index.js';
 import { PluginRuntime, pluginsDir } from '../src/services/plugin-runtime.service.js';
 
@@ -42,6 +42,11 @@ afterAll(async () => {
   delete (globalThis as Record<string, unknown>)[STATE_KEY];
 });
 
+afterEach(async () => {
+  for (const resolve of state()?.resolvers?.splice(0) ?? []) resolve();
+  await PluginRuntime.unloadPlugin(PLUGIN_ID).catch(() => {});
+});
+
 describe('Plugin SDK scheduleInterval', () => {
   it('не запускает следующую async-задачу, пока предыдущая ещё выполняется', async () => {
     const serverCode = `export function register(ctx) {
@@ -63,7 +68,37 @@ describe('Plugin SDK scheduleInterval', () => {
     await vi.waitFor(() => expect(state().finished).toBe(1), { timeout: 300, interval: 5 });
     await vi.waitFor(() => expect(state().started).toBeGreaterThan(1), { timeout: 300, interval: 5 });
 
-    await PluginRuntime.unloadPlugin(PLUGIN_ID);
     for (const resolve of state().resolvers.splice(0)) resolve();
+    await PluginRuntime.unloadPlugin(PLUGIN_ID);
+  });
+
+  it('при выгрузке отменяет новые запуски и ждёт уже выполняющуюся async-задачу', async () => {
+    const serverCode = `export function register(ctx) {
+  globalThis.${STATE_KEY} = { started: 0, finished: 0, resolvers: [] };
+  const state = globalThis.${STATE_KEY};
+  ctx.scheduleInterval(async () => {
+    state.started += 1;
+    await new Promise((resolve) => state.resolvers.push(resolve));
+    state.finished += 1;
+  }, 5);
+}\n`;
+    await loadSchedulerRuntime(serverCode);
+    await vi.waitFor(() => expect(state().started).toBe(1), { timeout: 300, interval: 5 });
+
+    let unloadResolved = false;
+    const unloading = PluginRuntime.unloadPlugin(PLUGIN_ID).then(() => {
+      unloadResolved = true;
+    });
+    await new Promise((resolve) => setTimeout(resolve, 55));
+    expect(unloadResolved).toBe(false);
+    expect(state().started).toBe(1);
+
+    state().resolvers.shift()?.();
+    await unloading;
+    expect(unloadResolved).toBe(true);
+    expect(state().finished).toBe(1);
+
+    await new Promise((resolve) => setTimeout(resolve, 25));
+    expect(state().started).toBe(1);
   });
 });

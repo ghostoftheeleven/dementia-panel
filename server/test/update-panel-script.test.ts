@@ -26,11 +26,48 @@ git -c safe.directory="$PWD" fetch --no-tags origin "+refs/tags/$PANEL_UPDATE_RE
 git -c safe.directory="$PWD" merge --ff-only "refs/tags/$PANEL_UPDATE_REF"
 systemctl stop dementia.service
 mkdir -p data/backups
-for f in data/dementia.db* data/demension.db*; do [ -f "$f" ] || continue; cp -a "$f" "data/backups/$(basename "$f").$(date +%Y%m%d-%H%M%S)"; done
+stamp=$(date +%Y%m%d-%H%M%S)
+for db in dementia.db demension.db; do
+  [ -f "data/$db" ] || continue
+  manifest="data/backups/$db.$stamp.complete"
+  printf 'dementia-db-backup-v1\\n' > "$manifest.tmp"
+  for suffix in "" "-wal" "-shm"; do
+    [ -f "data/$db$suffix" ] || continue
+    backup="$db$suffix.$stamp"
+    cp -a "data/$db$suffix" "data/backups/$backup"
+    size=$(stat -c '%s' "data/backups/$backup")
+    hash=$(sha256sum "data/backups/$backup" | awk '{print $1}')
+    printf '%s %s %s\\n' "$backup" "$size" "$hash" >> "$manifest.tmp"
+  done
+  if [ ! -f "$STUB_DIR/incomplete-db-backup" ]; then mv "$manifest.tmp" "$manifest"; else rm -f "$manifest.tmp"; fi
+done
+if [ -f "$STUB_DIR/corrupt-db-backup" ]; then
+  for manifest in data/backups/*.complete; do
+    [ -f "$manifest" ] || continue
+    backup=$(sed -n '2s/ .*//p' "$manifest")
+    [ -n "$backup" ] && printf 'corrupted\n' >> "data/backups/$backup"
+  done
+fi
+# Тот же контракт, что у настоящего install.sh: прежние dist и server/node_modules сохраняются
+# в data/update-runtime до разрушительной части npm ci/сборки и атомарно помечаются complete.
+if [ ! -f "$STUB_DIR/no-runtime-backup" ]; then
+  rm -rf data/update-runtime.new data/update-runtime.previous
+  mkdir -p data/update-runtime.new
+  cp -a server/dist data/update-runtime.new/server-dist
+  cp -a client/dist data/update-runtime.new/client-dist
+  cp -a server/node_modules data/update-runtime.new/server-node_modules
+  : > data/update-runtime.new/complete
+  if [ -e data/update-runtime ]; then mv data/update-runtime data/update-runtime.previous; fi
+  mv data/update-runtime.new data/update-runtime
+  rm -rf data/update-runtime.previous
+fi
 # Новая версия при запуске переименовывает файл БД версий до v0.1.4
 if [ -f data/demension.db ]; then mv data/demension.db data/dementia.db; fi
 echo "migrated by $PANEL_UPDATE_REF" > data/dementia.db
+if [ -f data/dementia.db-wal ]; then echo "migrated wal by $PANEL_UPDATE_REF" > data/dementia.db-wal; fi
 if [ -f "$STUB_DIR/install-fail" ]; then
+  # npm ci и сборка могли уйти в офлайн уже после удаления прежних node_modules/dist.
+  rm -rf server/dist client/dist server/node_modules
   printf '\\033[0;31mсборка не удалась\\033[0m\\n'
   if [ -f "$STUB_DIR/restart-after-failure" ]; then systemctl start dementia.service; fi
   exit 1
@@ -97,6 +134,12 @@ describe.skipIf(!BASH)('скрипт обновления панели (update-p
     fs.mkdirSync(path.join(installDir, 'server'), { recursive: true });
     fs.writeFileSync(path.join(installDir, 'data', 'dementia.db'), 'ORIGINAL\n');
     fs.writeFileSync(path.join(installDir, 'server', '.env'), 'PORT=3999\nNODE_ENV=production\n');
+    fs.mkdirSync(path.join(installDir, 'server', 'dist'), { recursive: true });
+    fs.writeFileSync(path.join(installDir, 'server', 'dist', 'index.js'), 'OLD_SERVER_DIST\n');
+    fs.mkdirSync(path.join(installDir, 'client', 'dist'), { recursive: true });
+    fs.writeFileSync(path.join(installDir, 'client', 'dist', 'index.html'), 'OLD_CLIENT_DIST\n');
+    fs.mkdirSync(path.join(installDir, 'server', 'node_modules', 'prod-dep'), { recursive: true });
+    fs.writeFileSync(path.join(installDir, 'server', 'node_modules', 'prod-dep', 'index.js'), 'OLD_PROD_DEP\n');
     fs.mkdirSync(stubDir);
     for (const [name, body] of Object.entries(STUBS)) fs.writeFileSync(path.join(stubDir, name), body, { mode: 0o755 });
     fs.writeFileSync(path.join(stubDir, 'up'), ''); // панель работает
@@ -118,7 +161,12 @@ describe.skipIf(!BASH)('скрипт обновления панели (update-p
       calls: read(path.join(stubDir, 'calls.log')),
       head: git(installDir, 'rev-parse', 'HEAD'),
       db: read(path.join(installDir, 'data', 'dementia.db')),
+      wal: read(path.join(installDir, 'data', 'dementia.db-wal')),
       legacyDb: read(path.join(installDir, 'data', 'demension.db')),
+      serverDist: read(path.join(installDir, 'server', 'dist', 'index.js')),
+      clientDist: read(path.join(installDir, 'client', 'dist', 'index.html')),
+      prodDep: read(path.join(installDir, 'server', 'node_modules', 'prod-dep', 'index.js')),
+      runtimeBackup: fs.existsSync(path.join(installDir, 'data', 'update-runtime')),
       up: fs.existsSync(path.join(stubDir, 'up')),
     };
   }
@@ -133,11 +181,13 @@ describe.skipIf(!BASH)('скрипт обновления панели (update-p
     expect(r.up).toBe(true);
     expect(r.log).toContain('=== Панель обновлена до v1.1.0');
     expect(r.calls).toContain('curl -fsS --max-time 2 http://127.0.0.1:3999/api/health');
-    // Временная копия install.sh удалена
+    // Временная копия install.sh и снимок прежней сборки удалены только после успешной проверки
     expect(fs.existsSync(path.join(stateDir, 'install.sh'))).toBe(false);
+    expect(r.runtimeBackup).toBe(false);
   });
 
-  it('сбой после смены кода — откат: прежний коммит, БД из резервной копии, сборка, запуск', () => {
+  it('сбой после смены кода — offline-откат: прежний коммит, проверенная БД с WAL, прежние dist и production-зависимости', () => {
+    fs.writeFileSync(path.join(installDir, 'data', 'dementia.db-wal'), 'ORIGINAL_WAL\n');
     fs.writeFileSync(path.join(stubDir, 'install-fail'), '');
     const r = update('v1.1.0');
     expect(r.code).toBe(1);
@@ -145,22 +195,30 @@ describe.skipIf(!BASH)('скрипт обновления панели (update-p
     expect(r.status.message).toContain('возвращена на v1.0.0');
     expect(r.head).toBe(rev['v1.0.0']);
     expect(r.db).toBe('ORIGINAL\n');
-    expect(r.calls).toContain('npm ci --prefix server');
-    expect(r.calls).toContain('npm run build');
+    expect(r.wal).toBe('ORIGINAL_WAL\n');
+    expect(r.serverDist).toBe('OLD_SERVER_DIST\n');
+    expect(r.clientDist).toBe('OLD_CLIENT_DIST\n');
+    expect(r.prodDep).toBe('OLD_PROD_DEP\n');
+    expect(r.calls).not.toContain('npm ci --prefix server');
+    expect(r.calls).not.toContain('npm run build');
     expect(r.calls.trim().split('\n').filter((l) => l.startsWith('systemctl')).at(-1)).not.toContain('stop');
     expect(r.up).toBe(true);
+    expect(r.runtimeBackup).toBe(false);
     expect(r.log).toContain('сборка не удалась');
-    expect(r.log).toContain('БД восстановлена из резервной копии');
+    expect(r.log).toContain('без обращения в сеть');
+    expect(r.log).toContain('БД восстановлена из проверенной резервной копии');
   }, ROLLBACK_TIMEOUT_MS);
 
-  it('не удался и откат — состояние «не удалось», служба всё равно запускается', () => {
+  it('без снимка сборки откат пересобирает прежнюю версию; при сбое npm — состояние «не удалось», служба запускается', () => {
     fs.writeFileSync(path.join(stubDir, 'install-fail'), '');
+    fs.writeFileSync(path.join(stubDir, 'no-runtime-backup'), '');
     fs.writeFileSync(path.join(stubDir, 'npm-fail'), '');
     const r = update('v1.1.0');
     expect(r.code).toBe(1);
     expect(r.status.state).toBe('failed');
     expect(r.status.message).toContain('откат не удались');
     expect(r.head).toBe(rev['v1.0.0']);
+    expect(r.calls).toContain('npm ci --prefix server');
     expect(r.calls).toContain('systemctl start dementia.service');
     expect(r.up).toBe(true);
   }, ROLLBACK_TIMEOUT_MS);
@@ -201,6 +259,35 @@ describe.skipIf(!BASH)('скрипт обновления панели (update-p
     expect(r.calls).not.toContain('systemctl stop');
   });
 
+  it('снимок БД без complete-манифеста не выбирается: живая БД не удаляется и не заменяется частями', () => {
+    fs.writeFileSync(path.join(stubDir, 'install-fail'), '');
+    fs.writeFileSync(path.join(stubDir, 'incomplete-db-backup'), '');
+
+    const r = update('v1.1.0');
+
+    expect(r.code).toBe(1);
+    expect(r.status.state).toBe('failed');
+    expect(r.head).toBe(rev['v1.0.0']);
+    expect(r.db).toBe('migrated by v1.1.0\n'); // изменённая живая БД осталась на месте, а не заменена неполной копией
+    expect(fs.existsSync(path.join(installDir, 'data', 'dementia.db'))).toBe(true);
+    expect(r.log).toContain('Полная проверенная резервная копия БД');
+    expect(r.up).toBe(true);
+  }, ROLLBACK_TIMEOUT_MS);
+
+  it('снимок БД с повреждённым файлом не проходит проверку SHA-256 и не подменяет живую БД', () => {
+    fs.writeFileSync(path.join(stubDir, 'install-fail'), '');
+    fs.writeFileSync(path.join(stubDir, 'corrupt-db-backup'), '');
+
+    const r = update('v1.1.0');
+
+    expect(r.code).toBe(1);
+    expect(r.status.state).toBe('failed');
+    expect(r.head).toBe(rev['v1.0.0']);
+    expect(r.db).toBe('migrated by v1.1.0\n');
+    expect(fs.existsSync(path.join(installDir, 'data', 'dementia.db'))).toBe(true);
+    expect(r.log).toContain('Полная проверенная резервная копия БД');
+  }, ROLLBACK_TIMEOUT_MS);
+
   it('откат с версии, где БД ещё называлась demension.db: восстанавливается файл с прежним именем', () => {
     // Установлена версия до переименования проекта (Demension): её БД — demension.db
     fs.renameSync(path.join(installDir, 'data', 'dementia.db'), path.join(installDir, 'data', 'demension.db'));
@@ -209,7 +296,7 @@ describe.skipIf(!BASH)('скрипт обновления панели (update-p
     expect(r.status.state).toBe('rolled_back');
     expect(r.legacyDb).toBe('ORIGINAL\n');
     expect(fs.existsSync(path.join(installDir, 'data', 'dementia.db'))).toBe(false);
-    expect(r.log).toContain('БД восстановлена из резервной копии demension.db.');
+    expect(r.log).toContain('БД восстановлена из проверенной резервной копии demension.db.');
   }, ROLLBACK_TIMEOUT_MS);
 
   it('успешное обновление с версии, где БД называлась demension.db', () => {

@@ -255,7 +255,7 @@ export const OFFICIAL_CATALOG: PluginCatalogDocument = {
       "description": "Развёртывание контейнеров Xray (VLESS + Reality) по SSH: подбор сайтов маскировки SNI, генерация ключей и shortId, транспорт TCP и XHTTP, опциональный вход через Cloudflare CDN, выдача в общих подписках и клиентах.",
       "author": "Dementia Team",
       "category": "vpn",
-      "version": "2.2.1",
+      "version": "2.2.3",
       "kind": "runtime",
       "provides": [
         "vpn",
@@ -265,6 +265,20 @@ export const OFFICIAL_CATALOG: PluginCatalogDocument = {
         "partners"
       ],
       "changelog": [
+        {
+          "version": "2.2.3",
+          "date": "2026-12-13",
+          "changes": [
+            "Восстановление прежнего контейнера, конфига и правил фаервола при ошибке повторного развёртывания; интервал проверки возвращает Promise"
+          ]
+        },
+        {
+          "version": "2.2.2",
+          "date": "2026-12-13",
+          "changes": [
+            "Образ Xray закреплён по SHA-256 digest: установка и обновление разворачивают точно проверенный образ независимо от изменений тега в реестре."
+          ]
+        },
         {
           "version": "2.2.1",
           "date": "2026-12-12",
@@ -342,9 +356,9 @@ export const OFFICIAL_CATALOG: PluginCatalogDocument = {
         }
       ],
       "runtime": {
-        "server_url": "https://raw.githubusercontent.com/ghostoftheeleven/dementia-plugins/7d867a36e3258adc7420050fb8c0cde1f78aaecb/plugins/vless-reality/server.mjs",
-        "server_sha256": "f47cee1ebdca7c06a4be13b19fad4efad67882893c1a57f45b54c5b0dab4a6c4",
-        "client_url": "https://raw.githubusercontent.com/ghostoftheeleven/dementia-plugins/7d867a36e3258adc7420050fb8c0cde1f78aaecb/plugins/vless-reality/client.mjs",
+        "server_url": "https://raw.githubusercontent.com/ghostoftheeleven/dementia-plugins/98142439fc90c1da18d8a679f1b5891ea3824c87/plugins/vless-reality/server.mjs",
+        "server_sha256": "354393a35ab05bda4b0ba9e2a277259c871daceb60c97065d2046b453eb4eed9",
+        "client_url": "https://raw.githubusercontent.com/ghostoftheeleven/dementia-plugins/98142439fc90c1da18d8a679f1b5891ea3824c87/plugins/vless-reality/client.mjs",
         "client_sha256": "e86f01d32c2ebecb3cd92d4ab8cd41070ac6fca09c7866414b6b010ec6905ad4"
       }
     },
@@ -355,9 +369,16 @@ export const OFFICIAL_CATALOG: PluginCatalogDocument = {
       "description": "Развёртывает официальный RustDesk Server (ID-сервер hbbs и Relay-сервер hbbr) на выбранной ноде по SSH с автозапуском, проверкой состояния и выдачей ID/Relay-адресов и публичного ключа. Приватный ключ остаётся только на ноде.",
       "author": "Dementia Team",
       "category": "service",
-      "version": "2.1.0",
+      "version": "2.1.1",
       "kind": "runtime",
       "changelog": [
+        {
+          "version": "2.1.1",
+          "date": "2026-12-13",
+          "changes": [
+            "Образ rustdesk-server закреплён по SHA-256 digest: установка и обновление разворачивают точно проверенный образ независимо от изменений тега в реестре."
+          ]
+        },
         {
           "version": "2.1.0",
           "date": "2026-12-11",
@@ -416,9 +437,9 @@ export const OFFICIAL_CATALOG: PluginCatalogDocument = {
         }
       ],
       "runtime": {
-        "server_url": "https://raw.githubusercontent.com/ghostoftheeleven/dementia-plugins/8cae63c7b5935c840b975c488a6dbbed635494d5/plugins/rustdesk/server.mjs",
-        "server_sha256": "5ad7c89f78e559fe135b6d346ed0e0fb25a20f3580908245dcaf340e21e03187",
-        "client_url": "https://raw.githubusercontent.com/ghostoftheeleven/dementia-plugins/8cae63c7b5935c840b975c488a6dbbed635494d5/plugins/rustdesk/client.mjs",
+        "server_url": "https://raw.githubusercontent.com/ghostoftheeleven/dementia-plugins/1cafab816f4d113200ad85ae0e6655f8ca364124/plugins/rustdesk/server.mjs",
+        "server_sha256": "7854cde138e35f625d1944926cbd131bc4816f13d1de6c0743372dd44050bab5",
+        "client_url": "https://raw.githubusercontent.com/ghostoftheeleven/dementia-plugins/1cafab816f4d113200ad85ae0e6655f8ca364124/plugins/rustdesk/client.mjs",
         "client_sha256": "c6b7c55a882d7b8e8ebc588c71e27acc4f84ac66d3acee3a6cd859d472c73bce"
       }
     },
@@ -429,9 +450,16 @@ export const OFFICIAL_CATALOG: PluginCatalogDocument = {
       "description": "Развёртывает официальный AdGuard Home на выбранной ноде по SSH: автоматически освобождает порт 53 от DNSStubListener (systemd-resolved) с полным откатом при удалении, генерирует и шифрует пароль администратора без открытия незащищённого мастера настройки, настраивает фаервол, показывает живую статистику запросов/блокировок и позволяет включать или приостанавливать DNS-защиту прямо из панели.",
       "author": "Dementia Team",
       "category": "network",
-      "version": "1.2.1",
+      "version": "1.2.2",
       "kind": "runtime",
       "changelog": [
+        {
+          "version": "1.2.2",
+          "date": "2026-12-13",
+          "changes": [
+            "Образ AdGuard Home закреплён по SHA-256 digest: установка и обновление разворачивают точно проверенный образ независимо от изменений тега в реестре."
+          ]
+        },
         {
           "version": "1.2.1",
           "date": "2026-12-12",
@@ -492,9 +520,9 @@ export const OFFICIAL_CATALOG: PluginCatalogDocument = {
         }
       ],
       "runtime": {
-        "server_url": "https://raw.githubusercontent.com/ghostoftheeleven/dementia-plugins/7d867a36e3258adc7420050fb8c0cde1f78aaecb/plugins/adguard-home/server.mjs",
-        "server_sha256": "14507ea19555a909fdf988d91a66190a1db984c1ac2bf76ff33828f13f4e92c0",
-        "client_url": "https://raw.githubusercontent.com/ghostoftheeleven/dementia-plugins/7d867a36e3258adc7420050fb8c0cde1f78aaecb/plugins/adguard-home/client.mjs",
+        "server_url": "https://raw.githubusercontent.com/ghostoftheeleven/dementia-plugins/1cafab816f4d113200ad85ae0e6655f8ca364124/plugins/adguard-home/server.mjs",
+        "server_sha256": "837a015f2d194ec43a5d3eecfb380d439eed093cc6036445d80e974a184999f8",
+        "client_url": "https://raw.githubusercontent.com/ghostoftheeleven/dementia-plugins/1cafab816f4d113200ad85ae0e6655f8ca364124/plugins/adguard-home/client.mjs",
         "client_sha256": "84c3aed6031c5cee3aabfcefc1d683e62c9c8799d4cbd9e1cf353f56cc0bbb11"
       }
     },
@@ -505,9 +533,17 @@ export const OFFICIAL_CATALOG: PluginCatalogDocument = {
       "description": "Развёртывает официальный Stalwart Mail Server на выбранной ноде по SSH (порты 25, 143, 465, 587, 993, 4190 и веб-админка) с опциональной лёгкой веб-почтой SnappyMail.\n\nПоддерживает автоматическое zstd-сжатие и дедупликацию писем/вложений, подключение внешнего S3-хранилища (Cloudflare R2, Backblaze B2, MinIO, Yandex S3), генерацию и проверку DNS-записей (A/MX/SPF/DMARC/PTR), проверку исходящего порта 25 у хостера и безопасное хранение начального пароля администратора в зашифрованном виде.",
       "author": "Dementia Team",
       "category": "service",
-      "version": "1.4.1",
+      "version": "1.4.2",
       "kind": "runtime",
       "changelog": [
+        {
+          "version": "1.4.2",
+          "date": "2026-12-13",
+          "changes": [
+            "Веб-почта SnappyMail обновлена с v2.38.2 до v3.3.1: теги v2 удалены из реестра (установка веб-почты уже не работала), а в v2.38.2 остались неисправленные уязвимости SSRF и XSS, закрытые в ветке v3. Том данных и порт интеграции не изменились.",
+            "Образы Stalwart и SnappyMail закреплены по SHA-256 digest: установка и обновление разворачивают точно проверенный образ независимо от изменений тегов в реестре."
+          ]
+        },
         {
           "version": "1.4.1",
           "date": "2026-12-12",
@@ -579,9 +615,9 @@ export const OFFICIAL_CATALOG: PluginCatalogDocument = {
         }
       ],
       "runtime": {
-        "server_url": "https://raw.githubusercontent.com/ghostoftheeleven/dementia-plugins/7d867a36e3258adc7420050fb8c0cde1f78aaecb/plugins/stalwart-mail/server.mjs",
-        "server_sha256": "d4a18cf39c10a6c3e233ae9dff71f31a18fa78ba0eeae9ff2989903d47cd24cc",
-        "client_url": "https://raw.githubusercontent.com/ghostoftheeleven/dementia-plugins/7d867a36e3258adc7420050fb8c0cde1f78aaecb/plugins/stalwart-mail/client.mjs",
+        "server_url": "https://raw.githubusercontent.com/ghostoftheeleven/dementia-plugins/1cafab816f4d113200ad85ae0e6655f8ca364124/plugins/stalwart-mail/server.mjs",
+        "server_sha256": "010ac76ff38a51beed89c1599215c03d920ece7e7a150f8afd354e8dd8f6f147",
+        "client_url": "https://raw.githubusercontent.com/ghostoftheeleven/dementia-plugins/1cafab816f4d113200ad85ae0e6655f8ca364124/plugins/stalwart-mail/client.mjs",
         "client_sha256": "da074b57c24b70dfdafaea3ad3329ac6c3225aecb149a3767781c529da261196"
       }
     },
@@ -592,10 +628,10 @@ export const OFFICIAL_CATALOG: PluginCatalogDocument = {
       "description": "Минималистичный self-hosted сервис для безопасной передачи паролей, ключей и конфигураций: шифрование происходит в браузере (сервер не видит текст), поддерживаются одноразовые ссылки «удалить после прочтения». Работает в одном лёгком контейнере (~15 МБ ОЗУ).\n\nВажно: контейнер слушает открытый HTTP без TLS. Шифрование содержимого выполняется на клиенте, но для защиты веб-сессии от MITM рекомендуется HTTPS-прокси или доступ через VPN.",
       "author": "Dementia Team",
       "category": "utility",
-      "version": "1.0.2",
+      "version": "1.0.3",
       "kind": "docker-service",
       "docker": {
-        "image": "privatebin/nginx-fpm-alpine:2.1.1-alpine3.25",
+        "image": "privatebin/nginx-fpm-alpine:2.1.1-alpine3.25@sha256:432163f3560adcb2179a2d73a4f94c9665fa17d8e2f73ea98e895bd5a459c83d",
         "ports": [
           {
             "host": 8088,
@@ -614,6 +650,13 @@ export const OFFICIAL_CATALOG: PluginCatalogDocument = {
         ]
       },
       "changelog": [
+        {
+          "version": "1.0.3",
+          "date": "2026-12-13",
+          "changes": [
+            "Образ закреплён по SHA-256 digest: установка и обновление разворачивают точно проверенный образ независимо от изменений тега в реестре."
+          ]
+        },
         {
           "version": "1.0.2",
           "date": "2026-12-11",
@@ -646,10 +689,10 @@ export const OFFICIAL_CATALOG: PluginCatalogDocument = {
       "description": "Лёгкий self-hosted Speedtest прямо на вашей ноде: позволяет измерять реальную пропускную способность и задержку именно до конкретного VPS без сторонних сервисов.\n\nВажно: страница теста скорости публикуется по HTTP без аутентификации — при открытом доступе сторонние пользователи могут расходовать трафик сервера; рекомендуется закрыть доступ через Caddy Manager (Basic Auth / IP allowlist) или VPN.",
       "author": "Dementia Team",
       "category": "network",
-      "version": "1.0.2",
+      "version": "1.0.3",
       "kind": "docker-service",
       "docker": {
-        "image": "ghcr.io/librespeed/speedtest:6.3.2-alpine",
+        "image": "ghcr.io/librespeed/speedtest:6.3.2-alpine@sha256:59c88999a366d7a870b98bc9e5899c5b3888fe067205b1ef9097b3d0f34d22f3",
         "ports": [
           {
             "host": 8089,
@@ -669,6 +712,13 @@ export const OFFICIAL_CATALOG: PluginCatalogDocument = {
         ]
       },
       "changelog": [
+        {
+          "version": "1.0.3",
+          "date": "2026-12-13",
+          "changes": [
+            "Образ закреплён по SHA-256 digest: установка и обновление разворачивают точно проверенный образ независимо от изменений тега в реестре."
+          ]
+        },
         {
           "version": "1.0.2",
           "date": "2026-12-12",
@@ -701,9 +751,40 @@ export const OFFICIAL_CATALOG: PluginCatalogDocument = {
       "description": "Midnight Protocol 2.0 — набор инструментов анализа угроз в изолированном read-only контейнере (вся обработка в оперативной памяти, ничего не пишется на диск).\n\nИнструменты:\n• IoC / Артефакты — проверка логов и архивов (sysdiagnose, bugreport, дампы) по базам Pegasus, Predator, TriangleDB, Candiru, Graphite, QuaDream с защитой от zip-бомб;\n• EML / MSG Analyzer — разбор писем: конверт, SPF/DKIM/DMARC, цепочка доставки, вложения с определением подмены типа по magic bytes, детекция QR-кодов (quishing), оценка фишинга 0–100 с объяснениями;\n• Email Security — аудит домена: SPF с подсчётом DNS lookups (лимит RFC 7208), DKIM с битностью ключей, DMARC, MTA-STS, TLS-RPT, BIMI, оценка A+..F;\n• Security Headers — сканер заголовков безопасности сайта (CSP, HSTS, cookies, TLS, утечки версий) с готовыми строками исправлений;\n• OSINT Hub — проверка IP/доменов/URL/хэшей: DNS, RDAP/WHOIS, TLS, редиректы, pivot-ссылки (SSRF-защита блокирует приватные адреса);\n• Port Lookup — справочник 6119 портов (cyberhunter.fr, CC BY 4.0) с рисками и рекомендациями по харденингу, экспорт CSV/JSON;\n• DataForge — локальный конструктор преобразований данных (аналог CyberChef): Base64/32/58/Hex, MD5/SHA-1/SHA-256/HMAC на чистом JS (работает даже по http://), XOR/RC4/ROT13, JWT, извлечение IoC, gzip — всё только в браузере;\n• LOLBAS Checker — мгновенная локальная проверка Windows-команд на LOLBins по базе LOLBAS Project;\n• Reverse Shell — генератор шаблонов для авторизованного тестирования с пресетами листенеров.\n\nИнтерфейс открывается на порту 8091/tcp по токену; поддерживаются command palette (Ctrl+K) с автоопределением индикаторов и переходы между инструментами (pivoting).",
       "author": "Dementia Team (форк Zero-Breach-Toolkit)",
       "category": "service",
-      "version": "2.3.1",
+      "version": "2.3.5",
       "kind": "runtime",
       "changelog": [
+        {
+          "version": "2.3.5",
+          "date": "2026-12-13",
+          "changes": [
+            "Для локального HTTP-режима показываются адрес 127.0.0.1 и команда SSH-туннеля"
+          ]
+        },
+        {
+          "version": "2.3.4",
+          "date": "2026-12-13",
+          "changes": [
+            "Образ Caddy закреплён по SHA-256 digest вместо плавающего тега 2-alpine: установка и обновление разворачивают точно проверенный образ независимо от изменений тегов в реестре.",
+            "Базовый образ python:3.12-slim в Dockerfile закреплён по digest — сборка серверного образа воспроизводима, обновления базы приходят через Dependabot."
+          ]
+        },
+        {
+          "version": "2.3.3",
+          "date": "2026-12-12",
+          "changes": [
+            "Образ Midnight Protocol 2.0.2: автоматический fallback на IPv4 при таймауте/ошибке подключения к VirusTotal, понятные сообщения при таймауте/401/403/404/429 и отказ от 30-минутного кэширования временных сетевых ошибок VirusTotal.",
+            "OSINT Lookup пропускает лишнюю HTTPS-проверку для доменов без A/AAAA-записей и выводит явное пояснение."
+          ]
+        },
+        {
+          "version": "2.3.2",
+          "date": "2026-12-12",
+          "changes": [
+            "В интерфейс плагина добавлена карточка «API-ключ VirusTotal» (статус, сохранение в зашифрованном виде, удаление и опциональное немедленное применение на всех установленных нодах).",
+            "Сохранение настройки web_bind_local при перезапуске, обновлении и смене режима доступа."
+          ]
+        },
         {
           "version": "2.3.1",
           "date": "2026-12-12",
@@ -809,10 +890,10 @@ export const OFFICIAL_CATALOG: PluginCatalogDocument = {
         }
       ],
       "runtime": {
-        "server_url": "https://raw.githubusercontent.com/ghostoftheeleven/dementia-plugins/7d867a36e3258adc7420050fb8c0cde1f78aaecb/plugins/midnight-protocol/server.mjs",
-        "server_sha256": "2206aa8db04d1c490563b6cad3f56816bd7cce9baf701be700390be2b4ba4207",
-        "client_url": "https://raw.githubusercontent.com/ghostoftheeleven/dementia-plugins/7d867a36e3258adc7420050fb8c0cde1f78aaecb/plugins/midnight-protocol/client.mjs",
-        "client_sha256": "dddbba18b36b458fb3247519b21e824b6afad758119283eecddfbbedebff00b0"
+        "server_url": "https://raw.githubusercontent.com/ghostoftheeleven/dementia-plugins/98142439fc90c1da18d8a679f1b5891ea3824c87/plugins/midnight-protocol/server.mjs",
+        "server_sha256": "f18cbb312191cb3975ca38510a2f7109172a9f625f9f04cdb2c92f6d7c6ec09f",
+        "client_url": "https://raw.githubusercontent.com/ghostoftheeleven/dementia-plugins/98142439fc90c1da18d8a679f1b5891ea3824c87/plugins/midnight-protocol/client.mjs",
+        "client_sha256": "6288c2a4b0a01570955d71e9183749c12f9ea4028e6da84ef7d1d0ae3677aec7"
       }
     },
     {
@@ -822,9 +903,23 @@ export const OFFICIAL_CATALOG: PluginCatalogDocument = {
       "description": "Развёртывает официальный Caddy (caddy:2.9.1-alpine) на выбранной ноде по SSH и управляет доменами и маршрутами обратного прокси прямо из панели.\n\nАвтоматически обнаруживает установленные на ноде веб-сервисы (PrivateBin, LibreSpeed, AdGuard Home, Midnight Protocol и др.) для подключения в 1 клик, поддерживает TLS-ALPN-01 и Cloudflare DNS-01 (через общий SDK панели), опциональную Basic Auth, IP allowlist, проверку DNS, zero-downtime caddy reload и просмотр логов.",
       "author": "Dementia Team",
       "category": "network",
-      "version": "1.0.1",
+      "version": "1.0.3",
       "kind": "runtime",
       "changelog": [
+        {
+          "version": "1.0.3",
+          "date": "2026-12-13",
+          "changes": [
+            "При смене домена DNS-01 без нового токена используется сохранённый токен маршрута"
+          ]
+        },
+        {
+          "version": "1.0.2",
+          "date": "2026-12-13",
+          "changes": [
+            "Образ Caddy закреплён по SHA-256 digest: установка и обновление разворачивают точно проверенный образ независимо от изменений тега в реестре."
+          ]
+        },
         {
           "version": "1.0.1",
           "date": "2026-12-12",
@@ -843,9 +938,9 @@ export const OFFICIAL_CATALOG: PluginCatalogDocument = {
         }
       ],
       "runtime": {
-        "server_url": "https://raw.githubusercontent.com/ghostoftheeleven/dementia-plugins/7d867a36e3258adc7420050fb8c0cde1f78aaecb/plugins/caddy-manager/server.mjs",
-        "server_sha256": "d8303d53d7e80e36b1495d94eb6b696144dae13117e8cb87aace35419279be43",
-        "client_url": "https://raw.githubusercontent.com/ghostoftheeleven/dementia-plugins/7d867a36e3258adc7420050fb8c0cde1f78aaecb/plugins/caddy-manager/client.mjs",
+        "server_url": "https://raw.githubusercontent.com/ghostoftheeleven/dementia-plugins/98142439fc90c1da18d8a679f1b5891ea3824c87/plugins/caddy-manager/server.mjs",
+        "server_sha256": "57c6aff8e140fbdcdd1b0c463915e13821324b9fdf25fe9155878cbd20674579",
+        "client_url": "https://raw.githubusercontent.com/ghostoftheeleven/dementia-plugins/98142439fc90c1da18d8a679f1b5891ea3824c87/plugins/caddy-manager/client.mjs",
         "client_sha256": "d9c8e973b986fe5c348c51d216622b9f4b778a215f735d357484af4af7496f3c"
       }
     },
@@ -856,7 +951,7 @@ export const OFFICIAL_CATALOG: PluginCatalogDocument = {
       "description": "Сирена (SIRENA — SIEM & Intrusion Response Engine for Node Audit) разворачивает на выбранных нодах лёгкий агент-коллектор по SSH с автоматической настройкой auditd (и мягким fallback на /proc при ограничениях ядра) и собирает подробную телеметрию безопасности в интерфейс панели.\n\nМониторинг: переборы и успешные входы SSH, sudo/su и смена учётных записей, запуск команд и подозрительных процессов (reverse shell, /tmp, deleted-бинарники), новые внешние подключения и слушающие порты, контроль целостности критичных файлов (FIM), события Docker, systemd, fail2ban и сканирование портов.\n\nКорреляция и реагирование: автоматические инциденты с маппингом MITRE ATT&CK, уведомления в Telegram, а также кнопки активного реагирования прямо из карточки события или инцидента — блокировка IP через nftables/iptables (на ноде или всех нодах, с TTL), завершение SSH-сессий и остановка подозрительных процессов.",
       "author": "Dementia Team",
       "category": "utility",
-      "version": "1.1.3",
+      "version": "1.1.6",
       "kind": "runtime",
       "provides": [
         "siem",
@@ -864,6 +959,33 @@ export const OFFICIAL_CATALOG: PluginCatalogDocument = {
         "monitoring"
       ],
       "changelog": [
+        {
+          "version": "1.1.6",
+          "date": "2026-12-13",
+          "changes": [
+            "Автообновление событий сохраняет текст, фокус и позицию курсора в поле фильтра"
+          ]
+        },
+        {
+          "version": "1.1.5",
+          "date": "2026-12-13",
+          "changes": [
+            "Массовое реагирование на переборы SSH: сводная карточка обрабатывает все открытые инциденты разом, выбор галочками — частично, кнопка в карточке — по одному. Переустановка агента не требуется.",
+            "Блокировка пакетами до 32 IP за одну SSH-операцию с индивидуальным подтверждением каждого IP на каждой ноде; инцидент закрывается только после подтверждения. Постоянные блокировки не укорачиваются временными, ошибки можно повторить одной кнопкой.",
+            "Инциденты с успешным входом SSH после перебора, адресами из белого списка и неподтверждёнными блокировками остаются открытыми на ручную проверку. В карточке инцидента отображается история реагирования.",
+            "Снятие блокировки по TTL и вручную помечается в базе только после успешного удаления правила на ноде."
+          ]
+        },
+        {
+          "version": "1.1.4",
+          "date": "2026-12-13",
+          "changes": [
+            "После удаления и новой установки агента чтение событий начинается заново. Обновление без удаления сохраняет позицию чтения.",
+            "Агент восстанавливает ID из журнала после аварийного завершения. Для обновления агента нажмите «Переустановить» на ноде без предварительного удаления.",
+            "Сохранение настроек применяет конфигурацию на установленных агентах и сообщает, на каких нодах её не удалось применить.",
+            "Исправлен формат JSON статуса. Пустые и повреждённые ответы больше не считаются успешной установкой или синхронизацией."
+          ]
+        },
         {
           "version": "1.1.3",
           "date": "2026-12-12",
@@ -920,10 +1042,10 @@ export const OFFICIAL_CATALOG: PluginCatalogDocument = {
         }
       ],
       "runtime": {
-        "server_url": "https://raw.githubusercontent.com/ghostoftheeleven/dementia-plugins/7d867a36e3258adc7420050fb8c0cde1f78aaecb/plugins/sirena/server.mjs",
-        "server_sha256": "857cf2da4220d3759bdbea1c580233dc42d6ee93f371b2a7805bb98fa421ab99",
-        "client_url": "https://raw.githubusercontent.com/ghostoftheeleven/dementia-plugins/7d867a36e3258adc7420050fb8c0cde1f78aaecb/plugins/sirena/client.mjs",
-        "client_sha256": "10f37fb3c42d74bb68fa316108de791e64bdb4bf02b968ea4d7f913f0fa4a068"
+        "server_url": "https://raw.githubusercontent.com/ghostoftheeleven/dementia-plugins/98142439fc90c1da18d8a679f1b5891ea3824c87/plugins/sirena/server.mjs",
+        "server_sha256": "d6f8e1d55f78df624cb2fcd281085906d3fadd3459be74bc72bdadbe13d1726c",
+        "client_url": "https://raw.githubusercontent.com/ghostoftheeleven/dementia-plugins/98142439fc90c1da18d8a679f1b5891ea3824c87/plugins/sirena/client.mjs",
+        "client_sha256": "41ed7be36599a456b0b454a6e89478f8ec60f6470ac43dd11e89f5a40374db6c"
       }
     }
   ]

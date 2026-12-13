@@ -379,12 +379,95 @@ if [ "$UPDATE" = true ] || [ "$RENAME_LEGACY" = true ]; then
   SERVICE_STOPPED=true
 fi
 
+# Прежняя работающая сборка и production-зависимости сервера сохраняются до того, как npm ci/сборка
+# начнут заменять их. Снимок атомарно помечается файлом complete: обрыв копирования не выглядит годным снимком.
+RUNTIME_BACKUP_DIR="$INSTALL_DIR/data/update-runtime"
+runtime_backup_complete() {
+  [ -f "$RUNTIME_BACKUP_DIR/complete" ] &&
+    [ -f "$RUNTIME_BACKUP_DIR/server-dist/index.js" ] &&
+    [ -f "$RUNTIME_BACKUP_DIR/client-dist/index.html" ] &&
+    [ -d "$RUNTIME_BACKUP_DIR/server-node_modules" ] &&
+    [ -n "$(ls -A "$RUNTIME_BACKUP_DIR/server-node_modules" 2>/dev/null)" ]
+}
+
+copy_tree_verified() { # copy_tree_verified ИСТОЧНИК НАЗНАЧЕНИЕ — сначала полная копия рядом, затем замена
+  local src="$1" dst="$2" tmp old
+  tmp="${dst}.restore-new"
+  old="${dst}.restore-old"
+  rm -rf "$tmp" "$old"
+  if ! cp -a "$src" "$tmp"; then
+    rm -rf "$tmp"
+    return 1
+  fi
+  if [ -e "$dst" ] || [ -L "$dst" ]; then
+    if ! mv "$dst" "$old"; then
+      rm -rf "$tmp"
+      return 1
+    fi
+  fi
+  if mv "$tmp" "$dst"; then
+    rm -rf "$old"
+    return 0
+  fi
+  if [ -e "$old" ] || [ -L "$old" ]; then mv "$old" "$dst" 2>/dev/null || true; fi
+  rm -rf "$tmp"
+  return 1
+}
+
+restore_runtime_backup() {
+  runtime_backup_complete || return 1
+  copy_tree_verified "$RUNTIME_BACKUP_DIR/server-dist" "$INSTALL_DIR/server/dist" &&
+    copy_tree_verified "$RUNTIME_BACKUP_DIR/client-dist" "$INSTALL_DIR/client/dist" &&
+    copy_tree_verified "$RUNTIME_BACKUP_DIR/server-node_modules" "$INSTALL_DIR/server/node_modules"
+}
+
+save_runtime_backup() {
+  [ "$UPDATE" = true ] || return 0
+  # Без любого из этих компонентов прежняя панель не была полностью работоспособной — снимок не считается годным.
+  [ -f "$INSTALL_DIR/server/dist/index.js" ] && [ -f "$INSTALL_DIR/client/dist/index.html" ] && [ -d "$INSTALL_DIR/server/node_modules" ] || return 0
+  local staging="$RUNTIME_BACKUP_DIR.new" previous="$RUNTIME_BACKUP_DIR.previous"
+  rm -rf "$staging" "$previous"
+  mkdir -p "$staging"
+  cp -a "$INSTALL_DIR/server/dist" "$staging/server-dist"
+  cp -a "$INSTALL_DIR/client/dist" "$staging/client-dist"
+  cp -a "$INSTALL_DIR/server/node_modules" "$staging/server-node_modules"
+  : > "$staging/complete"
+  chmod -R go-rwx "$staging" 2>/dev/null || true
+  if [ -e "$RUNTIME_BACKUP_DIR" ]; then mv "$RUNTIME_BACKUP_DIR" "$previous"; fi
+  mv "$staging" "$RUNTIME_BACKUP_DIR"
+  rm -rf "$previous"
+}
+
+write_db_backup_manifest() { # write_db_backup_manifest КАТАЛОГ БАЗА ОТМЕТКА — атомарная отметка целостного набора файлов
+  local backup_dir="$1" db_name="$2" stamp="$3" manifest tmp suffix backup_file size hash
+  manifest="$backup_dir/$db_name.$stamp.complete"
+  tmp="$manifest.tmp"
+  printf 'dementia-db-backup-v1\n' > "$tmp"
+  for suffix in "" "-wal" "-shm"; do
+    backup_file="$backup_dir/$db_name$suffix.$stamp"
+    [ -f "$backup_file" ] || continue
+    size="$(stat -c '%s' "$backup_file")"
+    hash="$(sha256sum "$backup_file" | awk '{print $1}')"
+    printf '%s %s %s\n' "$db_name$suffix.$stamp" "$size" "$hash" >> "$tmp"
+  done
+  chmod 600 "$tmp"
+  mv -f "$tmp" "$manifest"
+}
+
 restore_stopped_service() {
   # Срабатывает при выходе до успешной проверки: версия кода может не собраться (обрыв сети, память) —
-  # лучше запущенная прежняя панель, чем простой VPN-управления до ручного вмешательства
+  # лучше запущенная прежняя панель, чем простой VPN-управления до ручного вмешательства.
+  # Сначала возвращаются прежние dist/node_modules: один только restart запускал бы уже разрушенную сборку.
   if [ "${SERVICE_STOPPED:-false}" = true ] && [ "${PANEL_UP:-false}" != true ]; then
-    echo -e "${YELLOW}Установка прервана — поднимаю остановленную службу панели обратно...${NC}"
-    systemctl start "$RESTORE_SERVICE" 2>/dev/null || true
+    echo -e "${YELLOW}Установка прервана — восстанавливаю прежнюю сборку панели...${NC}"
+    systemctl stop "$RESTORE_SERVICE" 2>/dev/null || true
+    if runtime_backup_complete; then
+      restore_runtime_backup || echo -e "${YELLOW}Не удалось полностью восстановить прежнюю сборку из снимка.${NC}"
+    fi
+    if [ "${DEMENTIA_UPDATE_MANAGED:-}" != "1" ]; then
+      echo -e "${YELLOW}Поднимаю остановленную службу панели обратно...${NC}"
+      systemctl start "$RESTORE_SERVICE" 2>/dev/null || true
+    fi
   fi
 }
 # EXIT-ловушка в bash одна: обе проверки — восстановление службы и напоминание об учётных данных
@@ -414,6 +497,9 @@ if [ "$UPDATE" = true ]; then
         [ -f "$f" ] || continue
         cp -a "$f" "$BACKUP_DIR/$db_name$suffix.$STAMP"
       done
+      # Манифест появляется только после успешного копирования всех частей: оборванный набор
+      # (например, основной файл без WAL) не должен быть выбран откатом.
+      write_db_backup_manifest "$BACKUP_DIR" "$db_name" "$STAMP"
     done
     chmod -R go-rwx "$BACKUP_DIR"
     # Считаем только основные файлы копий обоих имён БД, WAL и SHM удаляем вместе с ними.
@@ -429,10 +515,11 @@ if [ "$UPDATE" = true ]; then
     )
     for entry in "${db_backups[@]:5}"; do
       read -r stamp db_prefix <<< "$entry"
-      rm -f -- "$BACKUP_DIR/$db_prefix.db.$stamp" "$BACKUP_DIR/$db_prefix.db-wal.$stamp" "$BACKUP_DIR/$db_prefix.db-shm.$stamp"
+      rm -f -- "$BACKUP_DIR/$db_prefix.db.$stamp" "$BACKUP_DIR/$db_prefix.db-wal.$stamp" "$BACKUP_DIR/$db_prefix.db-shm.$stamp" "$BACKUP_DIR/$db_prefix.db.$stamp.complete"
     done
     echo -e "${GREEN}✓ Резервная копия БД: ${BACKUP_DIR}/dementia.db.${STAMP}${NC}"
   fi
+  save_runtime_backup
 fi
 
 if [ -d "$INSTALL_DIR/.git" ]; then
@@ -793,6 +880,11 @@ if [ "$PANEL_UP" != true ]; then
   exit 1
 fi
 echo -e "${GREEN}✓ Панель запущена.${NC}"
+# При ручном обновлении снимок прежней сборки больше не нужен. При управляемом обновлении его удаляет
+# update-panel.sh только после собственной проверки /api/health — иначе откату пришлось бы идти в сеть.
+if [ "$UPDATE" = true ] && [ "${DEMENTIA_UPDATE_MANAGED:-}" != "1" ]; then
+  rm -rf "$RUNTIME_BACKUP_DIR"
+fi
 
 # Перенос: новая панель работает — прежняя замораживается, а её ссылки подписок перенаправляются на новый адрес.
 # Без терминала адрес прежней панели берётся только из MIGRATE_FROM (при переносе из файла его может и не быть).

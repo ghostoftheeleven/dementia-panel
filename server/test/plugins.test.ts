@@ -69,7 +69,7 @@ describe('Система плагинов и сторонние репозито
     });
     expect(initial.body.catalog.find((p: { id: string }) => p.id === 'vless-reality')).toMatchObject({
       kind: 'runtime',
-      version: '2.2.1',
+      version: '2.2.3',
       provides: ['vpn', 'subscribers', 'subscription', 'bridges', 'partners'],
     });
 
@@ -96,9 +96,9 @@ describe('Система плагинов и сторонние репозито
       expect(plugin.runtime?.server_sha256).toMatch(/^[0-9a-f]{64}$/);
       expect(plugin.runtime?.client_sha256).toMatch(/^[0-9a-f]{64}$/);
     }
-    expect(validated.plugins.find((p) => p.id === 'midnight-protocol')).toMatchObject({ kind: 'runtime', version: '2.3.1' });
-    expect(validated.plugins.find((p) => p.id === 'caddy-manager')).toMatchObject({ kind: 'runtime', version: '1.0.1' });
-    expect(validated.plugins.find((p) => p.id === 'sirena')).toMatchObject({ kind: 'runtime', version: '1.1.3' });
+    expect(validated.plugins.find((p) => p.id === 'midnight-protocol')).toMatchObject({ kind: 'runtime', version: '2.3.5' });
+    expect(validated.plugins.find((p) => p.id === 'caddy-manager')).toMatchObject({ kind: 'runtime', version: '1.0.3' });
+    expect(validated.plugins.find((p) => p.id === 'sirena')).toMatchObject({ kind: 'runtime', version: '1.1.6' });
   });
 
   it('операции install/uninstall одного плагина сериализуются per-plugin mutex', async () => {
@@ -124,10 +124,11 @@ describe('Система плагинов и сторонние репозито
 
     let active = 0;
     let maxActive = 0;
-    const track = async () => {
+    const track = async (_id?: unknown, _version?: unknown, _runtime?: unknown, onCommit?: () => void) => {
       active += 1;
       maxActive = Math.max(maxActive, active);
       await new Promise((resolve) => setTimeout(resolve, 20));
+      onCommit?.();
       active -= 1;
     };
     vi.spyOn(PluginRuntime, 'installBundles').mockImplementation(track);

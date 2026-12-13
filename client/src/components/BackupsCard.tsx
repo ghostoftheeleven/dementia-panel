@@ -33,6 +33,7 @@ export const BackupsCard: React.FC = () => {
   const save = () => action(async () => {
     const saved = await api.updateBackupSettings({ ...form, ...Object.fromEntries(Object.entries(secrets).filter(([, value]) => value)) });
     setForm(saved); setSecrets({ yandex_password: '', google_client_secret: '', google_refresh_token: '' });
+    await loadFiles();
     setMessage({ ok: true, text: 'Настройки резервных копий сохранены' });
   });
 

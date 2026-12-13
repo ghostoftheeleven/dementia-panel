@@ -489,6 +489,52 @@ describe('новая панель: импорт архива CLI в чистый
     expect(fs.readdirSync(backupDir).some((name) => name.includes('secret.key'))).toBe(true);
   }, 180000);
 
+  it('БД с неизвестной схемой считается данными: без --replace импорт отказывает и ничего не меняет', async () => {
+    const dataDir = newDataDir();
+    const file = path.join(dataDir, 'incoming.dpm');
+    fs.writeFileSync(file, archive);
+
+    // База существует, но у неё чужая/обрезанная схема: по ней нельзя доказать, что терять нечего
+    const dbPath = path.join(dataDir, 'dementia.db');
+    const unknown = new DatabaseSync(dbPath);
+    unknown.exec('CREATE TABLE legacy_only (id INTEGER PRIMARY KEY, value TEXT)');
+    unknown.close();
+    const before = fs.readFileSync(dbPath);
+
+    const refused = await runCli(['file', '--path', file], dataDir, { MIGRATION_CODE: code });
+    expect(refused.status).toBe(3);
+    expect(refused.stderr).toContain('--replace');
+    expect(fs.readFileSync(dbPath).equals(before)).toBe(true);
+    expect(fs.existsSync(path.join(dataDir, 'secret.key'))).toBe(false);
+  }, 120000);
+
+  it('повреждённая БД требует --replace, а замена сохраняет её и служебные файлы в резервной копии', async () => {
+    const dataDir = newDataDir();
+    const file = path.join(dataDir, 'incoming.dpm');
+    fs.writeFileSync(file, archive);
+
+    const dbPath = path.join(dataDir, 'dementia.db');
+    const corruptedDb = Buffer.from('this is not a sqlite database, but it may be all that remains of a panel');
+    const corruptedWal = Buffer.from('unread wal bytes');
+    const oldSecret = Buffer.from('destination-secret-key\n');
+    fs.writeFileSync(dbPath, corruptedDb);
+    fs.writeFileSync(`${dbPath}-wal`, corruptedWal);
+    fs.writeFileSync(path.join(dataDir, 'secret.key'), oldSecret);
+
+    const refused = await runCli(['file', '--path', file], dataDir, { MIGRATION_CODE: code });
+    expect(refused.status).toBe(3);
+    expect(fs.readFileSync(dbPath).equals(corruptedDb)).toBe(true);
+
+    const replaced = await runCli(['file', '--path', file, '--replace'], dataDir, { MIGRATION_CODE: code });
+    expect(replaced.status, replaced.stderr).toBe(0);
+    const backupDir = replaced.values.backup_dir;
+    expect(backupDir).toContain(path.join(dataDir, 'backups', 'pre-migration-'));
+    expect(fs.readFileSync(path.join(backupDir, 'dementia.db')).equals(corruptedDb)).toBe(true);
+    expect(fs.readFileSync(path.join(backupDir, 'dementia.db-wal')).equals(corruptedWal)).toBe(true);
+    expect(fs.readFileSync(path.join(backupDir, 'secret.key')).equals(oldSecret)).toBe(true);
+    expect(fs.readFileSync(path.join(dataDir, 'secret.key'), 'utf8').trim()).toBe(oldSecretKey);
+  }, 180000);
+
   it('другой DEMENTIA_SECRET_KEY в окружении отклоняется до записи: иначе SSH-доступы к нодам не расшифровались бы', async () => {
     const dataDir = newDataDir();
     const file = path.join(dataDir, 'incoming.dpm');
