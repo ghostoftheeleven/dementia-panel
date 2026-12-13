@@ -92,8 +92,8 @@ function Copy-DirectoryTree($source, $destination) { # robocopy содержим
 }
 
 function Copy-TreeVerified($source, $destination) { # сначала полная копия рядом, затем замена; прежнее дерево — в карантине до успеха
-  $tmp = "$Destination.restore-new"
-  $old = "$Destination.restore-old"
+  $tmp = "$destination.restore-new"
+  $old = "$destination.restore-old"
   Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue
   Remove-Item -LiteralPath $old -Recurse -Force -ErrorAction SilentlyContinue
   try {
@@ -522,6 +522,7 @@ if (Test-Path (Join-Path $InstallDir '.git')) {
 }
 
 if ($Update) {
+  try {
   Stop-PanelService
   $script:ServiceStopped = $true
   # Резервная копия БД перед обновлением (как в install.sh): data\backups\dementia.db[-wal|-shm].stamp, не более 5 наборов
@@ -565,6 +566,11 @@ if ($Update) {
     }
     Write-Ok "✓ Резервная копия БД: $backupDir\dementia.db.$stamp"
     break
+  }
+  } catch {
+    Restore-StoppedService
+    Print-PendingCredentials
+    throw
   }
 }
 

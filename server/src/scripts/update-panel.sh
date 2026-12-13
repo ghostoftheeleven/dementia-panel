@@ -160,26 +160,40 @@ restore_quarantined_db_after_partial_write() { # после начала зам�
 
 restore_db_backup() { # restore_db_backup БАЗА ОТМЕТКА — проверка и постановка копии без удаления живой БД заранее
   local db_name="$1" stamp="$2" backup_dir="$INSTALL_DIR/data/backups" data_dir="$INSTALL_DIR/data" manifest stage live
-  local file size hash extra suffix target entries=()
+  local file size hash extra suffix target i actual_size actual_hash name
+  local files=() sizes=() hashes=()
   manifest="$backup_dir/$db_name.$stamp.complete"
   stage="$data_dir/.db-restore-new.$$"
   live="$data_dir/.db-restore-live.$$"
   rm -rf "$stage" "$live"
   mkdir -p "$stage" "$live" || return 1
-
-  while read -r file size hash extra; do
-    [ -n "${file:-}" ] || continue
-    entries+=("$file")
-  done < <(tail -n +2 "$manifest")
-  if [ "${#entries[@]}" -eq 0 ]; then
+  if ! verify_db_backup_manifest "$backup_dir" "$db_name" "$stamp"; then
     rm -rf "$stage" "$live"
     return 1
   fi
 
-  # Все части копируются во временный каталог и побайтово сравниваются с резервной копией до того,
-  # как будет тронута хотя бы одна живая часть БД.
-  for file in "${entries[@]}"; do
+  while read -r file size hash extra; do
+    [ -n "${file:-}" ] || continue
+    files+=("$file")
+    sizes+=("$size")
+    hashes+=("$hash")
+  done < <(tail -n +2 "$manifest")
+  if [ "${#files[@]}" -eq 0 ]; then
+    rm -rf "$stage" "$live"
+    return 1
+  fi
+
+  # Все части копируются во временный каталог, сверяются с размером/SHA-256 из манифеста и побайтово
+  # с резервной копией до того, как будет тронута хотя бы одна живая часть БД.
+  for i in "${!files[@]}"; do
+    file="${files[$i]}"
     if ! cp -a "$backup_dir/$file" "$stage/$file" || ! cmp -s "$backup_dir/$file" "$stage/$file"; then
+      rm -rf "$stage" "$live"
+      return 1
+    fi
+    actual_size="$(stat -c '%s' "$stage/$file" 2>/dev/null || true)"
+    actual_hash="$(sha256sum "$stage/$file" 2>/dev/null | awk '{print $1}')"
+    if [ "$actual_size" != "${sizes[$i]}" ] || [ "$actual_hash" != "${hashes[$i]}" ]; then
       rm -rf "$stage" "$live"
       return 1
     fi
@@ -198,12 +212,20 @@ restore_db_backup() { # restore_db_backup БАЗА ОТМЕТКА — прове
     done
   done
 
-  for file in "${entries[@]}"; do
+  for i in "${!files[@]}"; do
+    file="${files[$i]}"
     suffix=""
     if [ "$file" = "$db_name-wal.$stamp" ]; then suffix="-wal"; fi
     if [ "$file" = "$db_name-shm.$stamp" ]; then suffix="-shm"; fi
     target="$data_dir/$db_name$suffix"
     if ! mv "$stage/$file" "$target" || ! cmp -s "$backup_dir/$file" "$target"; then
+      restore_quarantined_db_after_partial_write "$data_dir" "$live" "$db_name"
+      rm -rf "$stage" "$live"
+      return 1
+    fi
+    actual_size="$(stat -c '%s' "$target" 2>/dev/null || true)"
+    actual_hash="$(sha256sum "$target" 2>/dev/null | awk '{print $1}')"
+    if [ "$actual_size" != "${sizes[$i]}" ] || [ "$actual_hash" != "${hashes[$i]}" ]; then
       restore_quarantined_db_after_partial_write "$data_dir" "$live" "$db_name"
       rm -rf "$stage" "$live"
       return 1

@@ -183,6 +183,7 @@ interface LoadedPluginState {
   version: string;
   router: Router;
   inFlight: number;
+  schedulerLifecycle: { cancelled: boolean };
   scheduledCallbacks: ScheduledCallbackState[];
   formatters: Map<string, SubscriptionFormatterFn>;
   nodeTeardowns: NodeTeardownHandler[];
@@ -303,6 +304,7 @@ function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
 }
 
 function cancelScheduledCallbacks(state: LoadedPluginState): void {
+  state.schedulerLifecycle.cancelled = true;
   for (const callback of state.scheduledCallbacks) {
     callback.cancelled = true;
     if (callback.timer) clearInterval(callback.timer);
@@ -381,6 +383,32 @@ function writeAtomic(filePath: string, content: Buffer): void {
 }
 
 type BundleFile = 'server.mjs' | 'client.mjs';
+
+type BundleFileSnapshot = { existed: boolean; content: Buffer | null };
+
+function snapshotBundleFiles(dir: string): Map<BundleFile, BundleFileSnapshot> {
+  const result = new Map<BundleFile, BundleFileSnapshot>();
+  for (const file of ['server.mjs', 'client.mjs'] as BundleFile[]) {
+    try {
+      result.set(file, { existed: true, content: fs.readFileSync(path.join(dir, file)) });
+    } catch {
+      result.set(file, { existed: false, content: null });
+    }
+  }
+  return result;
+}
+
+function restoreBundleFiles(dir: string, snapshots: Map<BundleFile, BundleFileSnapshot>, dirExisted: boolean): void {
+  if (!dirExisted) {
+    fs.rmSync(dir, { recursive: true, force: true });
+    return;
+  }
+  for (const [file, snapshot] of snapshots.entries()) {
+    const filePath = path.join(dir, file);
+    if (snapshot.existed && snapshot.content) writeAtomic(filePath, snapshot.content);
+    else fs.rmSync(filePath, { force: true });
+  }
+}
 
 /** Проверенный бандл дополнительно хранится в БД: data/plugins не входит в архив переноса панели */
 function upsertBundleRow(pluginId: string, file: BundleFile, version: string, sha256: string, content: Buffer): void {
@@ -520,12 +548,6 @@ export function getUsedPortsForServer(server: ServerRow, excludePluginId?: strin
  * - отдаёт `client.mjs` с того же origin (`/plugin-assets/<id>/client.mjs`) для соблюдения CSP.
  */
 export class PluginRuntime {
-  /**
-   * Скачивает и проверяет runtime-бандлы, затем активирует серверный модуль.
-   * persistManifest вызывается внутри одной SQLite-транзакции вместе с записью
-   * проверенных бандлов в plugin_bundles: обновление installed_plugins и копий
-   * бандлов либо фиксируется целиком, либо откатывается без выгрузки прежнего runtime.
-   */
   static async installBundles(
     pluginId: string,
     version: string,
@@ -538,14 +560,22 @@ export class PluginRuntime {
     if (runtime.server_url) {
       if (!runtime.server_sha256) throw new HttpError(400, `Для server_url плагина ${pluginId} требуется server_sha256`);
       const buf = await downloadVerifiedBundle(runtime.server_url, runtime.server_sha256, `${pluginId}/server.mjs`);
-      writeAtomic(path.join(dir, 'server.mjs'), buf);
       verified.push({ file: 'server.mjs', sha256: runtime.server_sha256, buf });
     }
     if (runtime.client_url) {
       if (!runtime.client_sha256) throw new HttpError(400, `Для client_url плагина ${pluginId} требуется client_sha256`);
       const buf = await downloadVerifiedBundle(runtime.client_url, runtime.client_sha256, `${pluginId}/client.mjs`);
-      writeAtomic(path.join(dir, 'client.mjs'), buf);
       verified.push({ file: 'client.mjs', sha256: runtime.client_sha256, buf });
+    }
+    const dirExisted = fs.existsSync(dir);
+    const fileSnapshots = snapshotBundleFiles(dir);
+    try {
+      for (const item of verified) {
+        writeAtomic(path.join(dir, item.file), item.buf);
+      }
+    } catch (err) {
+      restoreBundleFiles(dir, fileSnapshots, dirExisted);
+      throw err;
     }
 
     const persistVerified = () => {
@@ -568,11 +598,10 @@ export class PluginRuntime {
         if (!staged) {
           throw new HttpError(500, `Серверный модуль плагина ${pluginId} не найден после установки`);
         }
-        // До фиксации манифеста и копий бандлов прежний модуль остаётся активным.
         persistVerified();
       } catch (err) {
         if (staged) await unloadLoadedPluginState(pluginId, staged);
-        fs.rmSync(dir, { recursive: true, force: true });
+        restoreBundleFiles(dir, fileSnapshots, dirExisted);
         throw err;
       }
       await this.activatePlugin(pluginId, staged!);
@@ -580,15 +609,13 @@ export class PluginRuntime {
       try {
         persistVerified();
       } catch (err) {
-        fs.rmSync(dir, { recursive: true, force: true });
+        restoreBundleFiles(dir, fileSnapshots, dirExisted);
         throw err;
       }
-      // Переход на client-only версию зафиксирован в БД; теперь старый серверный модуль можно выгрузить.
       await this.unloadPlugin(pluginId);
     }
 
-    // Успешная установка: каталоги других версий больше не нужны. Очистка выполняется
-    // только после фиксации манифеста и копий бандлов, чтобы сбой БД не оставил панель без отката.
+    // Успешная установка: каталоги других версий больше не нужны
     const parent = path.join(pluginsDir, safeSegment(pluginId));
     try {
       for (const entry of fs.readdirSync(parent)) {
@@ -613,11 +640,6 @@ export class PluginRuntime {
     if (previous) await unloadLoadedPluginState(pluginId, previous);
   }
 
-  /**
-   * Импортирует server.mjs и выполняет register(ctx), но не подменяет активный плагин.
-   * Это позволяет сначала атомарно сохранить новый манифест и бандлы, а прежнюю версию
-   * выгрузить только после успешной фиксации обновления.
-   */
   private static async stagePlugin(pluginId: string, version: string, runtime: PluginRuntimeSpec, access: PluginRuntimeAccess = {}): Promise<LoadedPluginState | null> {
     if (!runtime.server_url || !runtime.server_sha256) return null;
 
@@ -633,6 +655,7 @@ export class PluginRuntime {
     }
 
     const pluginRouter = express.Router();
+    const schedulerLifecycle = { cancelled: false };
     const scheduledCallbacks: ScheduledCallbackState[] = [];
     const formatters = new Map<string, SubscriptionFormatterFn>();
     const nodeTeardowns: NodeTeardownHandler[] = [];
@@ -715,12 +738,13 @@ export class PluginRuntime {
         }
       },
       scheduleInterval(fn, ms) {
+        if (schedulerLifecycle.cancelled) return;
         const callback: ScheduledCallbackState = { timer: null, cancelled: false, running: 0 };
         callback.timer = setInterval(() => {
-          if (callback.cancelled || MigrationService.isBackgroundPaused() || callback.running > 0) return;
+          if (schedulerLifecycle.cancelled || callback.cancelled || MigrationService.isBackgroundPaused() || callback.running > 0) return;
           callback.running += 1;
           void Promise.resolve()
-            .then(() => fn())
+            .then(() => (schedulerLifecycle.cancelled || callback.cancelled ? undefined : fn()))
             .catch((err) => console.error(`[PLUGIN:${pluginId}]`, err))
             .finally(() => {
               callback.running -= 1;
@@ -745,6 +769,7 @@ export class PluginRuntime {
       version,
       router: pluginRouter,
       inFlight: 0,
+      schedulerLifecycle,
       scheduledCallbacks,
       formatters,
       nodeTeardowns,

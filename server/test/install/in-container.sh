@@ -143,6 +143,36 @@ grep_q "продолжает работать" /tmp/install7.out || fail "нет
 grep_q "stop" /var/log/systemctl-shim.log && fail "служба остановлена, хотя обновление не скачалось"
 curl -fsS --max-time 5 http://127.0.0.1:3001/api/health >/dev/null || fail "панель не отвечает после неудачного обновления"
 
+section "13. Сбой npm после остановки службы: прежние dist и production-зависимости восстановлены без отката вручную"
+# Обновление уже скачано (локальный origin доступен), но npm падает до сборки. install.sh обязан вернуть снимок
+# прежней работающей сборки и поднять службу, а не оставить частично удалённые node_modules/dist.
+G -C /opt/dementia-panel remote set-url origin /tmp/origin
+DIST_HASH_BEFORE=$(sha256sum /opt/dementia-panel/server/dist/index.js | awk '{print $1}')
+DEP_HASH_BEFORE=$(sha256sum /opt/dementia-panel/server/node_modules/express/package.json | awk '{print $1}')
+mkdir -p /tmp/npmfailbin
+cat > /tmp/npmfailbin/npm <<'SHIM'
+#!/bin/bash
+if [ "${1:-}" = "-v" ]; then echo "10.0.0"; exit 0; fi
+# npm ci сначала удаляет node_modules, а обрыв сети может случиться до повторной установки/сборки.
+rm -rf server/dist client/dist server/node_modules
+echo 'forced npm offline failure for installer regression test' >&2
+exit 1
+SHIM
+chmod +x /tmp/npmfailbin/npm
+PATH="/tmp/npmfailbin:$PATH" bash install.sh > /tmp/install-npmfail.out 2>&1
+CODE=$?
+rm -rf /tmp/npmfailbin
+sed 's/\x1b\[[0-9;]*m//g' /tmp/install-npmfail.out | tail -12
+[ "$CODE" -ne 0 ] || fail "принудительный сбой npm не вернул ошибку установки"
+grep_q 'восстанавливаю прежнюю сборку панели' /tmp/install-npmfail.out || fail "install.sh не восстановил снимок прежней сборки"
+[ "$(sha256sum /opt/dementia-panel/server/dist/index.js | awk '{print $1}')" = "$DIST_HASH_BEFORE" ] || fail "server/dist после сбоя npm не совпадает с прежним"
+[ "$(sha256sum /opt/dementia-panel/server/node_modules/express/package.json | awk '{print $1}')" = "$DEP_HASH_BEFORE" ] || fail "production-зависимости после сбоя npm не совпадают с прежними"
+for _ in 1 2 3 4 5 6 7 8 9 10; do
+  curl -fsS --max-time 2 http://127.0.0.1:3001/api/health >/dev/null 2>&1 && break
+  sleep 1
+done
+curl -fsS --max-time 5 http://127.0.0.1:3001/api/health >/dev/null || fail "панель не отвечает после восстановления прежней сборки"
+
 echo
 if [ "$FAILED" -eq 0 ]; then echo "=== ВСЕ ПРОВЕРКИ УСТАНОВКИ ПРОЙДЕНЫ ==="; else echo "=== ЕСТЬ ПРОВАЛЕННЫЕ ПРОВЕРКИ ==="; fi
 exit "$FAILED"

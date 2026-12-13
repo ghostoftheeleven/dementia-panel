@@ -1021,7 +1021,6 @@ export class PluginService {
       };
 
       if (manifest.runtime) {
-        // Для runtime-плагина манифест и копии бандлов фиксируются одной транзакцией в PluginRuntime.
         await PluginRuntime.installBundles(item.id, item.version, manifest.runtime, persistManifest, {
           sdk_version: manifest.sdk_version,
           permissions: manifest.permissions,

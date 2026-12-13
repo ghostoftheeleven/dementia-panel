@@ -196,6 +196,7 @@ function Move-QuarantinedDbBack($dataDir, $quarantined) { # лучшее уси�
 }
 
 function Restore-DbBackup($name, $stamp) { # проверка и постановка копии без удаления живой БД заранее
+  if (-not (Test-DbBackup $name $stamp)) { return $false }
   $entries = Get-DbBackupEntries $name $stamp
   if ($null -eq $entries) { return $false }
   $dataDir = Join-Path $InstallDir 'data'

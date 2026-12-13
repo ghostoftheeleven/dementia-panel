@@ -60,6 +60,7 @@ if [ ! -f "$STUB_DIR/no-runtime-backup" ]; then
   if [ -e data/update-runtime ]; then mv data/update-runtime data/update-runtime.previous; fi
   mv data/update-runtime.new data/update-runtime
   rm -rf data/update-runtime.previous
+  if [ -f "$STUB_DIR/incomplete-runtime-backup" ]; then rm -f data/update-runtime/complete; fi
 fi
 # Новая версия при запуске переименовывает файл БД версий до v0.1.4
 if [ -f data/demension.db ]; then mv data/demension.db data/dementia.db; fi
@@ -223,6 +224,19 @@ describe.skipIf(!BASH)('скрипт обновления панели (update-p
     expect(r.up).toBe(true);
   }, ROLLBACK_TIMEOUT_MS);
 
+  it('неполный снимок прежней сборки отвергается: откат не доверяет дереву без complete-маркера', () => {
+    fs.writeFileSync(path.join(stubDir, 'install-fail'), '');
+    fs.writeFileSync(path.join(stubDir, 'incomplete-runtime-backup'), '');
+    fs.writeFileSync(path.join(stubDir, 'npm-fail'), '');
+
+    const r = update('v1.1.0');
+
+    expect(r.code).toBe(1);
+    expect(r.status.state).toBe('failed');
+    expect(r.log).toContain('Снимок прежней сборки недоступен');
+    expect(r.calls).toContain('npm ci --prefix server'); // неполный снимок не использован — сработал запасной путь пересборки
+  }, ROLLBACK_TIMEOUT_MS);
+
   it('откатывает несобираемый релиз, даже если установщик снова запустил службу', () => {
     fs.writeFileSync(path.join(stubDir, 'install-fail'), '');
     fs.writeFileSync(path.join(stubDir, 'restart-after-failure'), '');
@@ -312,5 +326,34 @@ describe.skipIf(!BASH)('скрипт обновления панели (update-p
     expect(r.code).toBe(2);
     expect(r.status).toBeNull();
     expect(r.head).toBe(rev['v1.0.0']);
+  });
+});
+
+describe('зеркальный Windows-контракт install.ps1/update-panel.ps1', () => {
+  const root = path.resolve(__dirname, '../..');
+  const installPs1 = fs.readFileSync(path.join(root, 'install.ps1'), 'utf8');
+  const updatePs1 = fs.readFileSync(path.join(root, 'server/src/scripts/update-panel.ps1'), 'utf8');
+
+  it('содержит тот же атомарный манифест БД, проверку SHA-256 и управляемый режим обновления', () => {
+    for (const text of [installPs1, updatePs1]) {
+      expect(text).toContain('dementia-db-backup-v1');
+      expect(text).toContain('SHA256');
+    }
+    expect(installPs1).toContain('Move-Item -LiteralPath $manifestTmp -Destination $manifest -Force');
+    expect(installPs1).toContain('DEMENTIA_UPDATE_MANAGED');
+    expect(updatePs1).toContain('Restore-DbBackup');
+    expect(updatePs1).toContain('живая БД сохранена без замены');
+  });
+
+  it('содержит тот же complete-маркер снимка dist/server-node_modules и offline-откат без npm', () => {
+    for (const text of [installPs1, updatePs1]) {
+      expect(text).toContain('data\\update-runtime');
+      expect(text).toContain('server-dist\\index.js');
+      expect(text).toContain('client-dist\\index.html');
+      expect(text).toContain('server-node_modules');
+      expect(text).toContain('Test-RuntimeBackupComplete');
+    }
+    expect(installPs1).toContain('Save-RuntimeBackup');
+    expect(updatePs1).toContain('production-зависимости восстановлены из снимка без обращения в сеть');
   });
 });

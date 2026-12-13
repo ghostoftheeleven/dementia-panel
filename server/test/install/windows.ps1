@@ -188,6 +188,9 @@ $envContent2 = [IO.File]::ReadAllText("$InstallDir\server\.env")
 Assert-True ($envContent2 -match 'MY_CUSTOM=1') 'MY_CUSTOM=1 сохранилась в .env'
 $backups = Get-ChildItem "$InstallDir\data\backups\dementia.db.????????-??????" -ErrorAction SilentlyContinue
 Assert-True ($backups.Count -gt 0) 'создана резервная копия БД перед обновлением'
+$backupManifests = Get-ChildItem "$InstallDir\data\backups\dementia.db.????????-??????.complete" -ErrorAction SilentlyContinue
+Assert-True ($backupManifests.Count -gt 0) 'у резервной копии БД есть complete-манифест'
+Assert-True (-not (Test-Path "$InstallDir\data\update-runtime")) 'снимок прежней сборки удалён после успешного ручного обновления'
 
 # ============ 3. Перенос панели из архива ============
 Section 'Перенос панели в новую установку'
@@ -305,6 +308,8 @@ Assert-True ($null -ne $health2 -and $health2.StatusCode -eq 200) 'панель 
 if (-not $health2) { Print-ServiceLogs }
 $logText = [IO.File]::ReadAllText("$stateDir\update.log", [Text.Encoding]::UTF8)
 Assert-True ($logText -match 'Откат') 'update.log читается как UTF-8 и содержит кириллицу («Откат»)'
+Assert-True ($logText -match 'production-зависимости восстановлены из снимка без обращения в сеть') 'откат использовал сохранённую прежнюю сборку без npm/сети'
+Assert-True (-not (Test-Path "$InstallDir\data\update-runtime")) 'снимок прежней сборки удалён после успешного отката'
 if ($status.state -ne 'rolled_back') { Write-Host ((Get-Content "$stateDir\update.log" -Encoding UTF8 -Tail 40) -join "`n") }
 
 # Успешное обновление на чинящий v9.9.11
