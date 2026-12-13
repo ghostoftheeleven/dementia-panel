@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { CloudDownload, DatabaseBackup, KeyRound, Loader2, Play, Save, Trash2 } from 'lucide-react';
+import { CheckCircle2, CloudDownload, DatabaseBackup, KeyRound, Loader2, Play, Save, ShieldCheck, Trash2 } from 'lucide-react';
 import { api } from '../api';
 import type { BackupSettings, RemoteBackup } from '../types';
 import { useFeedback } from './ui/feedback-context';
@@ -70,8 +70,16 @@ export const BackupsCard: React.FC = () => {
         <input aria-label="ID папки Google" placeholder="ID папки (необязательно)" value={form.google_folder_id} onChange={(e) => setForm({ ...form, google_folder_id: e.target.value })} className={input} />
       </div>}
       {form.last_error && <div className="text-xs text-bad">Последняя ошибка: {form.last_error}</div>}
+      {form.last_verify_error && <div className="text-xs text-bad">Проверка копии не пройдена: {form.last_verify_error}</div>}
+      {!form.last_verify_error && form.last_verified_at && form.last_verified_file && (
+        <div className="flex items-center gap-2 text-xs text-ok">
+          <CheckCircle2 className="w-4 h-4 shrink-0" />
+          <span>Последняя проверка пройдена: <span className="font-mono">{form.last_verified_file}</span> ({new Date(form.last_verified_at).toLocaleString('ru-RU')})</span>
+        </div>
+      )}
       <div className="flex flex-wrap justify-end gap-2">
         <button disabled={busy} onClick={() => action(async () => { const result = await api.testBackups(); setMessage({ ok: result.success, text: result.message }); })} className="px-4 py-2 rounded-lg btn-press bg-paper text-ink text-sm">Проверить подключение</button>
+        <button disabled={busy} onClick={() => action(async () => { const result = await api.verifyBackup(); if (!result.success) throw new Error(result.error || 'Проверка не пройдена'); setForm(await api.getBackupSettings()); setMessage({ ok: true, text: `Копия «${result.file}» проверена (схема v${result.db_version})` }); })} className="flex items-center gap-2 px-4 py-2 rounded-lg btn-press bg-paper text-ink text-sm"><ShieldCheck className="w-4 h-4" />Проверить копию</button>
         <button disabled={busy} onClick={() => action(async () => { const result = await api.runBackup(); if (!result.success) throw new Error(result.error); setMessage({ ok: true, text: 'Копия создана' }); await loadFiles(); })} className="flex items-center gap-2 px-4 py-2 rounded-lg btn-press bg-paper text-ink text-sm"><Play className="w-4 h-4" />Создать сейчас</button>
         <button disabled={busy} onClick={save} className="flex items-center gap-2 px-4 py-2 rounded-lg btn-press bg-brand text-on-accent text-sm font-bold">{busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}Сохранить</button>
       </div>

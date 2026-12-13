@@ -1,5 +1,6 @@
 import React, { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
-import { Building2, Globe2, Map as MapIcon, LayoutGrid, ArrowRight, ArrowLeft, Search, RefreshCw } from 'lucide-react';
+import { Building2, Globe2, Map as MapIcon, LayoutGrid, ArrowRight, ArrowLeft, Search, RefreshCw, CheckSquare, Square, Tag } from 'lucide-react';
+import { useFeedback } from './ui/feedback-context';
 import type { Bridge, CatalogPluginItem, Client, PluginDashboardWidget, PluginWidgetTone, Server, Subscriber } from '../types';
 import { api } from '../api';
 import { nodeKey, type Selection } from '../topology/model';
@@ -270,13 +271,55 @@ const PluginWidgetsRow: React.FC = () => {
  * Список пользователей/клиентов вынесен в отдельный раздел «Пользователи и подписки».
  */
 export const ServersView: React.FC<ServersViewProps> = (props) => {
-  const { servers, bridges, subscribers, selectedServerId, onSelectServer } = props;
+  const { servers, bridges, subscribers, selectedServerId, onSelectServer, onServerChanged } = props;
+  const { toast } = useFeedback();
   const [mode, setMode] = useState<ViewMode>(readMode);
   const [selection, setSelection] = useState<Selection | null>(null);
   const [serverQuery, setServerQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<ServerStatusFilter>('all');
+  const [tagFilter, setTagFilter] = useState<string | null>(null);
+  const [bulkMode, setBulkMode] = useState(false);
+  const [selectedIds, setSelectedIds] = useState<number[]>([]);
+  const [bulkTag, setBulkTag] = useState('');
+  const [bulkBusy, setBulkBusy] = useState(false);
   const [serverSort, setServerSort] = useState<ServerSort>(readSort);
   const inspectorRef = useRef<HTMLDivElement>(null);
+
+  const allTags = Array.from(
+    new Map(
+      servers.flatMap((s) => s.tags ?? []).map((t) => [t.toLowerCase(), t]),
+    ).values(),
+  ).sort((a, b) => nameCollator.compare(a, b));
+
+  const toggleSelect = (id: number) => {
+    setSelectedIds((prev) => (prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]));
+  };
+
+  const runBulk = async (action: 'sync' | 'add_tag' | 'remove_tag') => {
+    if (selectedIds.length === 0) return;
+    if ((action === 'add_tag' || action === 'remove_tag') && !bulkTag.trim()) return;
+    setBulkBusy(true);
+    try {
+      const res = await api.bulkServersAction({
+        action,
+        server_ids: selectedIds,
+        ...(action !== 'sync' ? { tag: bulkTag.trim() } : {}),
+      });
+      if (action === 'sync') {
+        const okCount = (res.results ?? []).filter((r) => r.ok).length;
+        const total = (res.results ?? []).length;
+        toast(`Синхронизация: ${okCount} из ${total}`, okCount === total ? 'success' : 'info');
+      } else {
+        setBulkTag('');
+        toast(action === 'add_tag' ? `Тег «${bulkTag.trim()}» добавлен` : `Тег «${bulkTag.trim()}» удалён`, 'success');
+      }
+      onServerChanged();
+    } catch (err: any) {
+      toast(err.message, 'error');
+    } finally {
+      setBulkBusy(false);
+    }
+  };
 
   const changeSort = (next: ServerSort) => {
     setServerSort(next);
@@ -500,6 +543,7 @@ export const ServersView: React.FC<ServersViewProps> = (props) => {
     bad: queryMatchedServers.filter((s) => serverIndicator(s) === 'bad').length,
   };
   const visibleServers = queryMatchedServers.filter((server) => {
+    if (tagFilter && !(server.tags ?? []).some((t) => t.toLowerCase() === tagFilter.toLowerCase())) return false;
     if (statusFilter === 'all') return true;
     if (statusFilter === 'ok') return serverIndicator(server) === 'ok';
     if (statusFilter === 'bad') return serverIndicator(server) === 'bad';
@@ -508,6 +552,7 @@ export const ServersView: React.FC<ServersViewProps> = (props) => {
   const resetServerFilters = () => {
     setServerQuery('');
     setStatusFilter('all');
+    setTagFilter(null);
   };
 
   if (mode === 'overview') {
@@ -517,7 +562,73 @@ export const ServersView: React.FC<ServersViewProps> = (props) => {
 
         <div className="flex items-center justify-between gap-3 flex-wrap">
           {toggle}
+          {!props.readOnly && servers.length > 0 && (
+            <button
+              type="button"
+              onClick={() => { setBulkMode((v) => !v); setSelectedIds([]); }}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs border transition ${
+                bulkMode ? 'bg-brand text-on-accent border-brand font-semibold' : 'bg-card border-line text-muted hover:text-ink'
+              }`}
+            >
+              <CheckSquare className="w-3.5 h-3.5" />
+              <span>{bulkMode ? 'Готово' : 'Выбрать'}</span>
+            </button>
+          )}
         </div>
+
+        {bulkMode && !props.readOnly && (
+          <div className="bg-card border border-line rounded-2xl p-3.5 flex flex-wrap items-center gap-2.5">
+            <span className="text-xs text-muted font-medium">Выбрано: <span className="font-mono text-ink">{selectedIds.length}</span></span>
+            <button
+              type="button"
+              onClick={() => setSelectedIds(visibleServers.map((s) => s.id))}
+              className="px-2.5 py-1.5 rounded-lg bg-paper border border-line text-xs text-muted hover:text-ink"
+            >
+              Все ({visibleServers.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => setSelectedIds([])}
+              className="px-2.5 py-1.5 rounded-lg bg-paper border border-line text-xs text-muted hover:text-ink"
+            >
+              Сбросить
+            </button>
+            <div className="flex items-center gap-1.5 flex-1 min-w-44">
+              <input
+                value={bulkTag}
+                onChange={(e) => setBulkTag(e.target.value)}
+                maxLength={32}
+                placeholder="Тег (например, EU)"
+                className="flex-1 min-w-0 bg-paper border border-line rounded-lg px-2.5 py-1.5 text-xs text-ink placeholder-faint focus:outline-none focus:border-brand"
+              />
+              <button
+                type="button"
+                disabled={bulkBusy || selectedIds.length === 0 || !bulkTag.trim()}
+                onClick={() => void runBulk('add_tag')}
+                className="px-3 py-1.5 rounded-lg bg-paper border border-line text-xs text-ink hover:bg-soft disabled:opacity-40"
+              >
+                + Тег
+              </button>
+              <button
+                type="button"
+                disabled={bulkBusy || selectedIds.length === 0 || !bulkTag.trim()}
+                onClick={() => void runBulk('remove_tag')}
+                className="px-3 py-1.5 rounded-lg bg-paper border border-line text-xs text-muted hover:text-ink hover:bg-soft disabled:opacity-40"
+              >
+                − Тег
+              </button>
+            </div>
+            <button
+              type="button"
+              disabled={bulkBusy || selectedIds.length === 0}
+              onClick={() => void runBulk('sync')}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-brand text-on-accent text-xs font-semibold btn-press disabled:opacity-40"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${bulkBusy ? 'animate-spin' : ''}`} />
+              <span>Синхронизировать</span>
+            </button>
+          </div>
+        )}
 
         {servers.length >= 2 && (
           <div className="bg-card border border-line rounded-2xl p-3 flex flex-col lg:flex-row lg:items-center gap-3">
@@ -574,6 +685,36 @@ export const ServersView: React.FC<ServersViewProps> = (props) => {
           </div>
         )}
 
+        {allTags.length > 0 && (
+          <div className="flex items-center gap-1.5 flex-wrap" role="group" aria-label="Фильтр серверов по тегам">
+            <Tag className="w-3.5 h-3.5 text-faint shrink-0" />
+            <button
+              type="button"
+              onClick={() => setTagFilter(null)}
+              className={`px-2.5 py-1 rounded-lg text-xs border transition ${
+                tagFilter === null ? 'bg-soft-2 border-line text-ink font-medium' : 'bg-paper border-line text-muted hover:text-ink'
+              }`}
+            >
+              Все теги
+            </button>
+            {allTags.map((tag) => {
+              const active = tagFilter?.toLowerCase() === tag.toLowerCase();
+              return (
+                <button
+                  key={tag}
+                  type="button"
+                  onClick={() => setTagFilter(active ? null : tag)}
+                  className={`px-2.5 py-1 rounded-lg text-xs border transition ${
+                    active ? 'bg-soft-2 border-line text-ink font-medium' : 'bg-paper border-line text-muted hover:text-ink'
+                  }`}
+                >
+                  {tag}
+                </button>
+              );
+            })}
+          </div>
+        )}
+
         {/* Компактная сводка */}
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
           <div className="bg-card border border-line rounded-2xl px-4 py-3">
@@ -621,20 +762,28 @@ export const ServersView: React.FC<ServersViewProps> = (props) => {
         {/* Карточки серверов */}
         {visibleServers.length > 0 ? (
         <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4" role="list" aria-label="Список серверов">
-          {visibleServers.map((s) => (
+          {visibleServers.map((s) => {
+            const isSelected = bulkMode && selectedIds.includes(s.id);
+            return (
             <button
               key={s.id}
               type="button"
               role="listitem"
               aria-label={`Сервер ${s.name}: ${statusLabel(s)}`}
               data-guest-ok
-              onClick={() => onSelectServer(s.id)}
-              className="group text-left bg-card border border-line hover:border-muted/50 rounded-2xl p-4 space-y-3.5 transition cursor-pointer"
+              onClick={() => (bulkMode ? toggleSelect(s.id) : onSelectServer(s.id))}
+              className={`group text-left bg-card border rounded-2xl p-4 space-y-3.5 transition cursor-pointer ${
+                isSelected ? 'border-brand bg-soft/30' : 'border-line hover:border-muted/50'
+              }`}
             >
               <div className="flex items-start justify-between gap-2">
                 <div className="min-w-0">
                   <div className="flex items-center gap-2">
-                    <span aria-hidden="true" title={statusLabel(s)} className={`w-2 h-2 rounded-full shrink-0 ${statusDot(s)}`} />
+                    {bulkMode ? (
+                      isSelected ? <CheckSquare className="w-4 h-4 text-ink shrink-0" /> : <Square className="w-4 h-4 text-faint shrink-0" />
+                    ) : (
+                      <span aria-hidden="true" title={statusLabel(s)} className={`w-2 h-2 rounded-full shrink-0 ${statusDot(s)}`} />
+                    )}
                     <span className="text-sm font-semibold text-ink truncate">{s.name}</span>
                   </div>
                   <div className="text-xs font-mono text-faint mt-0.5 pl-4 truncate">{s.host}</div>
@@ -645,6 +794,16 @@ export const ServersView: React.FC<ServersViewProps> = (props) => {
                   </span>
                 )}
               </div>
+              {s.tags && s.tags.length > 0 && (
+                <div className="flex flex-wrap gap-1.5">
+                  {s.tags.slice(0, 4).map((tag) => (
+                    <span key={tag} className="px-2 py-0.5 rounded-md bg-paper border border-line text-xs text-muted">
+                      {tag}
+                    </span>
+                  ))}
+                  {s.tags.length > 4 && <span className="text-xs text-faint">+{s.tags.length - 4}</span>}
+                </div>
+              )}
 
               {s.remote_panel_id === null ? (
                 <div className="grid grid-cols-3 gap-3">
@@ -676,7 +835,8 @@ export const ServersView: React.FC<ServersViewProps> = (props) => {
                 </span>
               </div>
             </button>
-          ))}
+            );
+          })}
         </div>
         ) : servers.length > 0 ? (
           <div className="bg-card border border-line rounded-2xl p-8 text-center space-y-3">

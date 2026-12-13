@@ -7,6 +7,9 @@ import { MigrationCard } from './MigrationCard';
 import { TelegramCard } from './TelegramCard';
 import { BackupsCard } from './BackupsCard';
 import { GuestAccessCard } from './GuestAccessCard';
+import { OperatorAccessCard } from './OperatorAccessCard';
+import { NotificationsCard } from './NotificationsCard';
+import { ApiKeysCard } from './ApiKeysCard';
 import { HttpsCard } from './security/HttpsCard';
 import { Fail2banCard } from './security/Fail2banCard';
 import { PanelIpCard } from './security/PanelIpCard';
@@ -60,7 +63,10 @@ export const SecurityView: React.FC<{
     <div className="space-y-8">
       <PanelSettingsCard onSaved={onSettingsSaved} />
       <GuestAccessCard />
+      <OperatorAccessCard />
       <TelegramCard />
+      <NotificationsCard />
+      <ApiKeysCard />
       <BackupsCard />
       {loadError && (
         <div role="alert" className="flex flex-wrap items-center gap-3 p-4 rounded-2xl bg-bad-soft border border-line text-xs text-bad">

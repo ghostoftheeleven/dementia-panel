@@ -834,8 +834,32 @@ export interface BackupSettings {
   google_folder_id: string;
   last_run: string | null;
   last_error: string | null;
+  last_verified_at?: string | null;
+  last_verified_file?: string | null;
+  last_verify_error?: string | null;
 }
 export interface RemoteBackup { id: string; name: string; created_at: string; size: number }
+
+export interface NotificationSettings {
+  webhook_enabled: boolean;
+  webhook_url_saved: boolean;
+  webhook_secret_saved: boolean;
+  quiet_hours_enabled: boolean;
+  quiet_start_hour: number;
+  quiet_end_hour: number;
+}
+
+export type ApiKeyScope = 'subscribers:read' | 'subscribers:write' | 'servers:read' | 'uptime:read';
+
+export interface ApiKeyInfo {
+  id: number;
+  name: string;
+  key_prefix: string;
+  scopes: ApiKeyScope[];
+  last_used_at: string | null;
+  expires_at: string | null;
+  created_at: string;
+}
 
 export interface CdnInput {
   domain: string;

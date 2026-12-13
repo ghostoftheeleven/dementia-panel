@@ -1,5 +1,7 @@
 import type {
   AdminUser,
+  ApiKeyInfo,
+  ApiKeyScope,
   BackupSettings,
   CloudflarePanelStatus,
   CloudflareZone,
@@ -8,6 +10,7 @@ import type {
   Fail2banStatus,
   GuestAccess,
   MigrationStatus,
+  NotificationSettings,
   PanelIpApplyResult,
   PanelIpStatus,
   PanelSettings,
@@ -104,6 +107,51 @@ export const adminApi = {
 
   saveGuestAccess(input: { enabled: boolean; username: string; password?: string; current_password: string }): Promise<GuestAccess> {
     return request(`${API_BASE}/auth/guest`, { method: 'PUT', ...json(input) }, 'Ошибка сохранения гостевого доступа');
+  },
+
+  getOperatorAccess(): Promise<GuestAccess> {
+    return request(`${API_BASE}/auth/operator`, {}, 'Ошибка загрузки доступа оператора');
+  },
+
+  saveOperatorAccess(input: { enabled: boolean; username: string; password?: string; current_password: string }): Promise<GuestAccess> {
+    return request(`${API_BASE}/auth/operator`, { method: 'PUT', ...json(input) }, 'Ошибка сохранения доступа оператора');
+  },
+
+  async getNotificationSettings(): Promise<NotificationSettings> {
+    const data = await request<{ settings: NotificationSettings }>(`${API_BASE}/notifications/settings`, {}, 'Ошибка загрузки настроек уведомлений');
+    return data.settings;
+  },
+
+  async saveNotificationSettings(input: {
+    webhook_enabled: boolean;
+    webhook_url?: string;
+    webhook_secret?: string;
+    quiet_hours_enabled: boolean;
+    quiet_start_hour: number;
+    quiet_end_hour: number;
+  }): Promise<NotificationSettings> {
+    const data = await request<{ settings: NotificationSettings }>(
+      `${API_BASE}/notifications/settings`,
+      { method: 'PUT', ...json(input) },
+      'Ошибка сохранения настроек уведомлений',
+    );
+    return data.settings;
+  },
+
+  testNotificationWebhook(input?: { webhook_url?: string; webhook_secret?: string }): Promise<{ success: boolean; message: string }> {
+    return request(`${API_BASE}/notifications/test-webhook`, { method: 'POST', ...json(input ?? {}) }, 'Ошибка проверки webhook');
+  },
+
+  getApiKeys(): Promise<{ keys: ApiKeyInfo[]; available_scopes: ApiKeyScope[] }> {
+    return request(`${API_BASE}/api-keys`, {}, 'Ошибка загрузки API-ключей');
+  },
+
+  createApiKey(input: { name: string; scopes: ApiKeyScope[]; expires_at?: string | null }): Promise<{ key: string; record: ApiKeyInfo }> {
+    return request(`${API_BASE}/api-keys`, { method: 'POST', ...json(input) }, 'Ошибка создания API-ключа');
+  },
+
+  revokeApiKey(id: number): Promise<{ success: boolean }> {
+    return request(`${API_BASE}/api-keys/${id}`, { method: 'DELETE' }, 'Ошибка отзыва API-ключа');
   },
 
   async getSessions(): Promise<Array<{ id: number; ip: string; user_agent: string; last_activity: string; created_at: string; current: boolean; role?: 'admin' | 'guest' }>> {
@@ -340,6 +388,9 @@ export const adminApi = {
   },
   runBackup(): Promise<{ success: boolean; error?: string }> {
     return request(`${API_BASE}/backups/run`, { method: 'POST' }, 'Ошибка создания копии');
+  },
+  verifyBackup(): Promise<{ success: boolean; file?: string; db_version?: number; error?: string }> {
+    return request(`${API_BASE}/backups/verify`, { method: 'POST' }, 'Ошибка проверки копии');
   },
   getBackups(): Promise<{ backups: RemoteBackup[] }> {
     return request(`${API_BASE}/backups`, {}, 'Ошибка загрузки списка копий');

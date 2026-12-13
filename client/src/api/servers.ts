@@ -50,6 +50,18 @@ export const serversApi = {
     return request(`${API_BASE}/servers/${id}/country`, { method: 'PUT', ...json({ country }) }, 'Ошибка сохранения страны');
   },
 
+  updateServerTags(id: number, tags: string[]): Promise<Server> {
+    return request(`${API_BASE}/servers/${id}/tags`, { method: 'PUT', ...json({ tags }) }, 'Ошибка сохранения тегов');
+  },
+
+  bulkServersAction(input: {
+    action: 'sync' | 'add_tag' | 'remove_tag' | 'probe';
+    server_ids?: number[];
+    tag?: string;
+  }): Promise<{ success: boolean; action: string; updated_ids?: number[]; results?: { server_id: number; ok: boolean; error?: string }[] }> {
+    return request(`${API_BASE}/servers/bulk`, { method: 'POST', ...json(input) }, 'Ошибка групповой операции');
+  },
+
   /** Запасные UDP-порты ноды AmneziaWG; на установленной ноде применяются сразу */
   updateServerExtraPorts(id: number, ports: number[]): Promise<Server> {
     return request(`${API_BASE}/servers/${id}/extra-ports`, { method: 'PUT', ...json({ ports }) }, 'Ошибка сохранения запасных портов');
