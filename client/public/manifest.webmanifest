@@ -2,7 +2,7 @@
   "id": "/",
   "name": "Dementia Panel",
   "short_name": "Dementia",
-  "description": "Панель управления нодами AmneziaWG",
+  "description": "Панель управления Linux-серверами, VPN и плагинами",
   "lang": "ru",
   "dir": "ltr",
   "start_url": "/",
