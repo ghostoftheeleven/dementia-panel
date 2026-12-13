@@ -107,7 +107,7 @@ if (!after.servers[0] || after.servers[0].probe_port !== null) { console.error('
 [ "$(sha256sum /opt/dementia-panel/data/ssl/privkey.pem | cut -d' ' -f1)" = "$CERT_BEFORE" ] || fail "сертификат TLS изменился"
 [ "$(cat /opt/dementia-panel/data/secret.key)" = "$KEY_BEFORE" ] || fail "ключ шифрования изменился"
 BACKUPS=/opt/dementia-panel/data/backups
-copies=("$BACKUPS"/{dementia,demension}.db.[0-9]*)
+copies=("$BACKUPS"/{dementia,demension}.db.????????-??????)
 [ "${#copies[@]}" -eq 5 ] || fail "после обновления должно остаться пять копий БД"
 find "$BACKUPS" -maxdepth 1 -name 'demension.db.*' ! -name '*.20000101-*' | grep_q . || fail "резервная копия БД перед обновлением не создана"
 [ -f "$BACKUPS/demension.db.20000101-000003" ] && [ -f "$BACKUPS/demension.db-wal.20000101-000003" ] &&
@@ -118,6 +118,7 @@ for i in 1 2; do
   done
 done
 [ -f "$BACKUPS/pre-migration-fixture/dementia.db" ] || fail "удалена резервная копия переноса"
+find "$BACKUPS" -maxdepth 1 -name 'demension.db.[0-9]*.complete' | grep_q . || fail "у резервной копии БД нет complete-манифеста"
 # Переименование проекта: каталог, служба, файл БД и переменные .env переехали, старые имена остались ссылками
 [ -d /opt/dementia-panel ] && [ ! -L /opt/dementia-panel ] || fail "панель не перенесена в /opt/dementia-panel"
 [ "$(readlink /opt/demension-panel)" = /opt/dementia-panel ] || fail "/opt/demension-panel не стал ссылкой на новый каталог"
@@ -179,6 +180,7 @@ VERSION=$(api GET /api/version | node -p "JSON.parse(require('fs').readFileSync(
 node /harness/dump-db.mjs "$PANEL/data/dementia.db" > /tmp/after6.json
 node /harness/compare-dumps.mjs /tmp/before6.json /tmp/after6.json sessions || fail "данные изменились при обновлении из панели"
 grep_q -x 'TRUST_PROXY=loopback' "$PANEL/server/.env" || fail "переменная .env потеряна при обновлении из панели"
+[ ! -e "$PANEL/data/update-runtime" ] || fail "снимок прежней сборки не удалён после успешного обновления"
 
 bash "$PANEL/server/dist/scripts/update-panel.sh" "$PANEL" "$PANEL/data/update" "$BROKEN" "$NEXT"
 CODE=$?
@@ -191,6 +193,9 @@ VERSION=$(api GET /api/version | node -p "JSON.parse(require('fs').readFileSync(
 [ "$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:3001/sub/$SUB_TOKEN")" = 200 ] || fail "подписка не работает после отката"
 node /harness/dump-db.mjs "$PANEL/data/dementia.db" > /tmp/after6b.json
 node /harness/compare-dumps.mjs /tmp/before6.json /tmp/after6b.json sessions || fail "данные изменились после отката"
+grep_q 'Прежние dist и production-зависимости восстановлены из снимка без обращения в сеть' "$PANEL/data/update/update.log" ||
+  fail "откат не использовал сохранённую прежнюю сборку (offline rollback)"
+[ ! -e "$PANEL/data/update-runtime" ] || fail "снимок прежней сборки не удалён после успешного отката"
 
 echo
 if [ "$FAILED" -eq 0 ]; then echo "=== ОБНОВЛЕНИЕ С $FROM_TAG: ВСЕ ПРОВЕРКИ ПРОЙДЕНЫ ==="; else echo "=== ОБНОВЛЕНИЕ С $FROM_TAG: ЕСТЬ ПРОВАЛЕННЫЕ ПРОВЕРКИ ==="; fi
