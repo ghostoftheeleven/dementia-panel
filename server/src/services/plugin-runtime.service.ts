@@ -536,9 +536,16 @@ export class PluginRuntime {
         }
       },
       scheduleInterval(fn, ms) {
+        let running = false;
         const handle = setInterval(() => {
-          if (MigrationService.isBackgroundPaused()) return;
-          void Promise.resolve(fn()).catch((err) => console.error(`[PLUGIN:${pluginId}]`, err));
+          if (MigrationService.isBackgroundPaused() || running) return;
+          running = true;
+          void Promise.resolve()
+            .then(() => fn())
+            .catch((err) => console.error(`[PLUGIN:${pluginId}]`, err))
+            .finally(() => {
+              running = false;
+            });
         }, ms);
         timers.push(handle);
       },

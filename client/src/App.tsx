@@ -18,6 +18,9 @@ import { useFeedback } from './components/ui/feedback-context';
 import type { Server, Client, Subscriber, QrCodeData, AdminUser } from './types';
 import { api, getToken } from './api';
 import { usePanelData } from './hooks/usePanelData';
+import { useHashRoute } from './hooks/useHashRoute';
+import { guestCanOpenTab } from './navigation';
+import { parseHashRoute } from './routing';
 import { ShieldCheck, Plus, Terminal, Zap, Sparkles, AlertTriangle, Eye, WifiOff } from 'lucide-react';
 import { ConnectionLost } from './components/ConnectionLost';
 
@@ -50,10 +53,11 @@ export const App: React.FC = () => {
   // Сессия есть, но сервер недоступен (сеть, перезапуск панели): не показываем форму входа и не стираем токен
   const [connectionLost, setConnectionLost] = useState(false);
 
-  const [activeTab, setActiveTab] = useState<AppTab>('servers');
-  const [activePluginId, setActivePluginId] = useState<string | null>(null);
-  const [activePluginSection, setActivePluginSection] = useState<PluginSectionId | null>(null);
-  const [catalogFocusPluginId, setCatalogFocusPluginId] = useState<string | null>(null);
+  const [initialRoute] = useState(() => parseHashRoute(window.location.hash));
+  const [activeTab, setActiveTab] = useState<AppTab>(initialRoute.activeTab);
+  const [activePluginId, setActivePluginId] = useState<string | null>(initialRoute.activePluginId);
+  const [activePluginSection, setActivePluginSection] = useState<PluginSectionId | null>(initialRoute.activePluginSection);
+  const [catalogFocusPluginId, setCatalogFocusPluginId] = useState<string | null>(initialRoute.catalogFocusPluginId);
   const [isCommandPaletteOpen, setIsCommandPaletteOpen] = useState(false);
 
   // Modals state
@@ -94,7 +98,28 @@ export const App: React.FC = () => {
     migrationState,
     live,
     loadData,
-  } = usePanelData({ user, isGuest });
+  } = usePanelData({ user, isGuest, initialSelectedServerId: initialRoute.selectedServerId });
+
+  useHashRoute({
+    activeTab,
+    selectedServerId,
+    activePluginId,
+    activePluginSection,
+    catalogFocusPluginId,
+  }, {
+    setActiveTab,
+    setSelectedServerId,
+    setActivePluginId,
+    setActivePluginSection,
+    setCatalogFocusPluginId,
+    resetClients: () => setClients([]),
+  });
+
+  // Deep link не обходит гостевое меню: закрытые разделы ядра заменяются общим обзором серверов.
+  useEffect(() => {
+    if (isGuest && !guestCanOpenTab(activeTab)) setActiveTab('servers');
+  }, [isGuest, activeTab]);
+
   // Выход, 401 или смена пользователя/роли: закрываем все модальные окна и стираем выбор прежней сессии
   // (QR-коды, открытые карточки клиентов и серверов не должны показаться следующему пользователю вкладки).
   const identity = user ? `${user.id}:${user.role}` : null;

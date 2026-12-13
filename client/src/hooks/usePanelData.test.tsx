@@ -36,6 +36,14 @@ describe('usePanelData: очистка данных прежней сессии'
     expect(result.current.publicUrl).toBe('https://panel.example.com');
   });
 
+  it('использует начально выбранную ноду из deep link и загружает её клиентов', async () => {
+    vi.mocked(api.getClients).mockClear();
+    const { result } = renderHook(() => usePanelData({ user: admin, isGuest: false, initialSelectedServerId: 1 }));
+
+    await waitFor(() => expect(result.current.selectedServerId).toBe(1));
+    expect(api.getClients).toHaveBeenCalledWith(1);
+  });
+
   it('при выходе (user=null) все авторизованные данные стираются', async () => {
     const { result, rerender } = renderHook(({ user }) => usePanelData({ user, isGuest: false }), {
       initialProps: { user: admin as AdminUser | null },

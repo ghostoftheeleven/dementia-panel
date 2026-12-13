@@ -6,11 +6,12 @@ import type { AdminUser, Bridge, CatalogPluginItem, Client, MigrationStatus, Ser
 interface UsePanelDataOptions {
   user: AdminUser | null;
   isGuest: boolean;
+  initialSelectedServerId?: number | null;
 }
 
-export function usePanelData({ user, isGuest }: UsePanelDataOptions) {
+export function usePanelData({ user, isGuest, initialSelectedServerId = null }: UsePanelDataOptions) {
   const [servers, setServers] = useState<Server[]>([]);
-  const [selectedServerId, setSelectedServerId] = useState<number | null>(null);
+  const [selectedServerId, setSelectedServerId] = useState<number | null>(initialSelectedServerId);
   const [clients, setClients] = useState<Client[]>([]);
   const [subscribers, setSubscribers] = useState<Subscriber[]>([]);
   const [bridges, setBridges] = useState<Bridge[]>([]);

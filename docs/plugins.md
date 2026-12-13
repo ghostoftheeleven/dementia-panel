@@ -262,7 +262,7 @@ export function register(ctx) {
 - `helpers` — общие построители конфигураций VPN (`paramsFromRow`, `buildClashDirectRules`, `buildSingboxOutbound`, `buildMihomoProxy`);
 - `registerSubscriptionFormatter(format, handler)` — генератор дополнительного формата подписки;
 - `registerProtocolProvider(protocol, provider)` — Protocol Provider SDK v3: регистрация реализации VPN-протокола;
-- `scheduleInterval(fn, ms)` — периодическая задача плагина с автоматической остановкой при выгрузке;
+- `scheduleInterval(fn, ms)` — периодическая задача плагина с автоматической остановкой при выгрузке; следующий запуск пропускается, пока предыдущая async-задача того же интервала ещё выполняется;
 - `tls` (SDK v4) — общий сервис ACME v2 DNS-01 через Cloudflare (`validateCloudflareToken`, `getPanelCloudflareToken`, `issueDns01Cert`, `checkCertExpiry`, `deployCertToNode`);
 - `telegram.notify(text)` (SDK v4) — отправка уведомлений в Telegram-бот панели;
 - `registerBackupHook(handler)` (SDK v4) — хук, вызываемый перед созданием резервной копии панели;

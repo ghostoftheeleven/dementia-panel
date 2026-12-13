@@ -1,6 +1,6 @@
 {
   "name": "dementia-panel",
-  "version": "0.2.91",
+  "version": "0.2.92",
   "description": "Agentless management panel for AmneziaWG and VLESS nodes",
   "private": true,
   "scripts": {
