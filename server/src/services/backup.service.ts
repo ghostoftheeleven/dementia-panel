@@ -9,6 +9,7 @@ import { PluginRuntime } from './plugin-runtime.service.js';
 
 const BACKUP_RETRY_BASE_MS = 5 * 60_000;
 const BACKUP_RETRY_MAX_MS = 6 * 3_600_000;
+const BACKUP_VERIFY_INTERVAL_MS = 7 * 24 * 3_600_000;
 const BACKUP_RETRY_COUNT_KEY = 'backup_retry_count';
 const BACKUP_NEXT_RETRY_KEY = 'backup_next_retry_at';
 const BACKUP_NAME_DATE_PATTERN = /^dementia-(\d{4})-(\d{2})-(\d{2})T(\d{2})-(\d{2})-(\d{2})(?:-(\d{3}))?Z\.dpm$/;
@@ -27,10 +28,14 @@ export interface BackupSettings {
   google_folder_id: string;
   last_run: string | null;
   last_error: string | null;
+  last_verified_at: string | null;
+  last_verified_file: string | null;
+  last_verify_error: string | null;
 }
 
 export class BackupService {
   private static running = false;
+  private static verifying = false;
 
   static getSettings(): BackupSettings {
     return {
@@ -46,6 +51,9 @@ export class BackupService {
       google_folder_id: getSetting('backup_google_folder_id') ?? '',
       last_run: getSetting('backup_last_run'),
       last_error: getSetting('backup_last_error'),
+      last_verified_at: getSetting('backup_last_verified_at'),
+      last_verified_file: getSetting('backup_last_verified_file'),
+      last_verify_error: getSetting('backup_last_verify_error'),
     };
   }
 
@@ -101,6 +109,52 @@ export class BackupService {
     const retryAt = Date.parse(getSetting(BACKUP_NEXT_RETRY_KEY) ?? '');
     if (Number.isFinite(retryAt) && now < retryAt) return false;
     await this.runNow();
+    return true;
+  }
+
+  /** Скачивает последний автоматический архив из хранилища, расшифровывает его и проверяет целостность SQLite */
+  static async verifyLatest(): Promise<{ success: boolean; file?: string; db_version?: number; error?: string }> {
+    if (this.verifying || this.running) return { success: false, error: 'Операция с резервными копиями уже выполняется' };
+    if (MigrationService.isBackgroundPaused()) return { success: false, error: 'Проверка недоступна во время переноса панели' };
+    this.verifying = true;
+    try {
+      const storage = this.getStorage();
+      const files = (await storage.list())
+        .filter((file) => BACKUP_FILE_NAME_PATTERN.test(file.name))
+        .sort((a, b) => this.backupTime(b) - this.backupTime(a));
+      const latest = files[0];
+      if (!latest) {
+        const message = 'В хранилище нет автоматических резервных копий для проверки';
+        setSetting('backup_last_verify_error', message);
+        return { success: false, error: message };
+      }
+      const archive = await storage.download(latest.id);
+      const result = PanelArchiveService.verify(archive, Buffer.from(this.recoveryKey(), 'base64'));
+      const now = new Date().toISOString();
+      setSetting('backup_last_verified_at', now);
+      setSetting('backup_last_verified_file', latest.name);
+      setSetting('backup_last_verify_error', null);
+      EventService.log('info', 'backup.verified', `Проверка резервной копии «${latest.name}» пройдена (схема v${result.dbVersion})`);
+      return { success: true, file: latest.name, db_version: result.dbVersion };
+    } catch (err) {
+      const message = err instanceof Error ? err.message.slice(0, 500) : 'Неизвестная ошибка';
+      setSetting('backup_last_verify_error', message);
+      EventService.log('error', 'backup.verify_failed', `Проверка целостности резервной копии не пройдена: ${message}`);
+      return { success: false, error: message };
+    } finally {
+      this.verifying = false;
+    }
+  }
+
+  static async verifyIfDue(): Promise<boolean> {
+    const settings = this.getSettings();
+    if (!settings.enabled || !settings.last_run || MigrationService.isBackgroundPaused() || this.running || this.verifying) {
+      return false;
+    }
+    const now = Date.now();
+    const lastVerified = settings.last_verified_at ? Date.parse(settings.last_verified_at) : 0;
+    if (Number.isFinite(lastVerified) && now - lastVerified < BACKUP_VERIFY_INTERVAL_MS) return false;
+    await this.verifyLatest();
     return true;
   }
 

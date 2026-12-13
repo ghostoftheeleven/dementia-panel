@@ -3,6 +3,12 @@
 Формат версий `vX.Y.Z` и правила выбора номера — в [docs/releases.md](docs/releases.md). Каждая версия публикуется на GitHub
 как релиз; текст релиза берётся из соответствующего раздела этого файла.
 
+## v0.3.4 — 2026-12-13
+
+- **Единая шина уведомлений (`ctx.notify`).** Добавлены настройки `/api/notifications/settings` (HTTPS webhook с опциональной HMAC-SHA256 подписью `X-Dementia-Signature`, тихие часы UTC с пропуском `error` и дедупликация по `dedupeKey`) и API `ctx.notify` для runtime-плагинов.
+- **Проверка целостности резервных копий.** Панель умеет проверять последний облачный архив вручную (`POST /api/backups/verify`) и автоматически раз в 7 дней: расшифровка, проверка `secret.key` и `PRAGMA integrity_check` для SQLite.
+- **Поддержка ARM64 для VLESS Reality.** Обновлён стартовый каталог: `vless-reality` 2.3.1 поддерживает развёртывание на `aarch64`/`arm64`-нодах.
+
 ## v0.3.3 — 2026-12-13
 
 - **Plugin SDK v5 для всех официальных плагинов.** Обновлён стартовый снимок официального каталога: `amneziawg`, `vless-reality`, `rustdesk`, `adguard-home`, `stalwart-mail`, `midnight-protocol` и `caddy-manager` переведены на SDK v5 с явным списком минимальных разрешений и дашборд-виджетами на экране серверов.

@@ -28,6 +28,7 @@ import { ProbeService } from './services/probe.service.js';
 import { bridgesRouter } from './routes/bridges.js';
 import { eventsRouter } from './routes/events.js';
 import { telegramRouter } from './routes/telegram.js';
+import { notificationsRouter } from './routes/notifications.js';
 import { backupsRouter } from './routes/backups.js';
 import { nodeUpdatesRouter } from './routes/node-updates.js';
 import { providersRouter } from './routes/providers.js';
@@ -167,6 +168,7 @@ protectedApi.use('/probes', probesRouter);
 protectedApi.use('/bridges', bridgesRouter);
 protectedApi.use('/events', eventsRouter);
 protectedApi.use('/telegram', telegramRouter);
+protectedApi.use('/notifications', notificationsRouter);
 protectedApi.use('/backups', backupsRouter);
 protectedApi.use('/node-updates', nodeUpdatesRouter);
 protectedApi.use('/providers', providersRouter);
@@ -451,6 +453,7 @@ async function backupLoop() {
   try {
     if (shuttingDown) return;
     await BackupService.runIfDue();
+    await BackupService.verifyIfDue();
   } catch (err) {
     console.error('[BACKUP] Ошибка фонового копирования:', err);
   } finally {

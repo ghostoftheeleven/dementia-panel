@@ -299,7 +299,7 @@ export const OFFICIAL_CATALOG: PluginCatalogDocument = {
       "description": "Развёртывание контейнеров Xray (VLESS + Reality) по SSH: подбор сайтов маскировки SNI, генерация ключей и shortId, транспорт TCP и XHTTP, опциональный вход через Cloudflare CDN, выдача в общих подписках и клиентах.",
       "author": "Dementia Team",
       "category": "vpn",
-      "version": "2.3.0",
+      "version": "2.3.1",
       "kind": "runtime",
       "provides": [
         "vpn",
@@ -309,6 +309,13 @@ export const OFFICIAL_CATALOG: PluginCatalogDocument = {
         "partners"
       ],
       "changelog": [
+        {
+          "version": "2.3.1",
+          "date": "2026-12-13",
+          "changes": [
+            "Добавлена поддержка ARM64-нод (aarch64/arm64) для установки Xray."
+          ]
+        },
         {
           "version": "2.3.0",
           "date": "2026-12-13",
@@ -407,9 +414,9 @@ export const OFFICIAL_CATALOG: PluginCatalogDocument = {
         }
       ],
       "runtime": {
-        "server_url": "https://raw.githubusercontent.com/ghostoftheeleven/dementia-plugins/3cb78d82df20296ef384835f8e9da376778f6156/plugins/vless-reality/server.mjs",
-        "server_sha256": "09eb818ededfd53d880dab46c87a1ab15c8f22e0f07a7357cd58053e70fe8b74",
-        "client_url": "https://raw.githubusercontent.com/ghostoftheeleven/dementia-plugins/3cb78d82df20296ef384835f8e9da376778f6156/plugins/vless-reality/client.mjs",
+        "server_url": "https://raw.githubusercontent.com/ghostoftheeleven/dementia-plugins/c89c4464be91e74f0c37da4f922168d24e4d5bdd/plugins/vless-reality/server.mjs",
+        "server_sha256": "5d41a83f441a358a3e589731c2ccbcd434de0c6e6b7c94b84766d6a39c5add90",
+        "client_url": "https://raw.githubusercontent.com/ghostoftheeleven/dementia-plugins/c89c4464be91e74f0c37da4f922168d24e4d5bdd/plugins/vless-reality/client.mjs",
         "client_sha256": "e86f01d32c2ebecb3cd92d4ab8cd41070ac6fca09c7866414b6b010ec6905ad4"
       },
       "sdk_version": 5,

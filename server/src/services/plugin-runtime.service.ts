@@ -24,6 +24,7 @@ import { parseExtraPorts } from '../utils/extra-ports.js';
 import { nodeProtocol } from '../utils/vless-params.js';
 import { AcmeDnsService } from './acme-dns.service.js';
 import { TelegramService } from './telegram.service.js';
+import { NotificationService, type NotificationPayload, type NotificationResult } from './notification.service.js';
 
 export interface SubscriptionFormatterInput {
   format: string;
@@ -141,6 +142,8 @@ export interface PluginServerContext {
   telegram: {
     notify: typeof TelegramService.notify;
   };
+  /** Единая шина уведомлений (Telegram + webhook + тихие часы + дедупликация) */
+  notify: (payload: string | Omit<NotificationPayload, 'source'>) => Promise<NotificationResult>;
   registerSubscriptionFormatter: (format: string, handler: SubscriptionFormatterFn) => void;
   /** Хук перед созданием резервной копии; ошибки хуков логируются и не отменяют backup */
   registerBackupHook: (handler: () => void | Promise<void>) => void;
@@ -256,7 +259,7 @@ function removeContextKeys(ctx: PluginServerContext, keys: (keyof PluginServerCo
 function applySdk5Permissions(ctx: PluginServerContext, permissions: Set<PluginPermission>): void {
   if (!permissions.has('db')) removeContextKeys(ctx, ['db', 'transaction']);
   if (!permissions.has('ssh')) removeContextKeys(ctx, ['ssh']);
-  if (!permissions.has('telegram')) removeContextKeys(ctx, ['telegram']);
+  if (!permissions.has('telegram')) removeContextKeys(ctx, ['telegram', 'notify']);
   if (!permissions.has('settings')) removeContextKeys(ctx, ['getSetting', 'setSetting']);
   if (!permissions.has('scheduler')) removeContextKeys(ctx, ['scheduleInterval']);
   if (!permissions.has('lifecycle')) {
@@ -706,6 +709,17 @@ export class PluginRuntime {
       },
       telegram: {
         notify: TelegramService.notify.bind(TelegramService),
+      },
+      notify(payload) {
+        const normalized: NotificationPayload = typeof payload === 'string'
+          ? { message: payload }
+          : { ...payload };
+        const dedupeKey = normalized.dedupeKey ? `${pluginId}:${normalized.dedupeKey}` : undefined;
+        return NotificationService.notify({
+          ...normalized,
+          source: `plugin:${pluginId}`,
+          dedupeKey,
+        });
       },
       registerSubscriptionFormatter(format, handler) {
         if (typeof format === 'string' && /^[a-z0-9_-]{1,32}$/i.test(format) && typeof handler === 'function') {

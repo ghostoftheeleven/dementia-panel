@@ -70,7 +70,7 @@ describe('Система плагинов и сторонние репозито
     });
     expect(initial.body.catalog.find((p: { id: string }) => p.id === 'vless-reality')).toMatchObject({
       kind: 'runtime',
-      version: '2.3.0',
+      version: '2.3.1',
       sdk_version: 5,
       provides: ['vpn', 'subscribers', 'subscription', 'bridges', 'partners'],
     });

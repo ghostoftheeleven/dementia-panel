@@ -46,6 +46,10 @@ backupsRouter.post('/run', asyncHandler(async (_req, res) => {
   const result = await BackupService.runNow();
   res.status(result.success ? 200 : 409).json(result);
 }));
+backupsRouter.post('/verify', asyncHandler(async (_req, res) => {
+  const result = await BackupService.verifyLatest();
+  res.status(result.success ? 200 : 400).json(result);
+}));
 backupsRouter.get('/', asyncHandler(async (_req, res) => res.json({ backups: await BackupService.list() })));
 backupsRouter.get('/:id/download', asyncHandler(async (req, res) => {
   const files = await BackupService.list();

@@ -267,6 +267,7 @@ export function register(ctx) {
 - `scheduleInterval(fn, ms)` — периодическая задача плагина с автоматической остановкой при выгрузке; следующий запуск пропускается, пока предыдущая async-задача того же интервала ещё выполняется;
 - `tls` (SDK v4) — общий сервис ACME v2 DNS-01 через Cloudflare (`validateCloudflareToken`, `getPanelCloudflareToken`, `issueDns01Cert`, `checkCertExpiry`, `deployCertToNode`);
 - `telegram.notify(text)` (SDK v4) — отправка уведомлений в Telegram-бот панели;
+- `notify(payload)` — единая шина уведомлений панели (Telegram + HTTPS webhook с опциональной HMAC-SHA256 подписью, тихие часы и дедупликация по `dedupeKey`; в SDK v5 требует разрешение `telegram`);
 - `registerBackupHook(handler)` (SDK v4) — хук, вызываемый перед созданием резервной копии панели;
 - `registerMenu(items)` (SDK v4) — декларативные подвкладки меню плагина в сайдбаре;
 - `registerDashboardWidget(widget)` (SDK v5) — компактная сводка плагина для администратора на экране серверов.

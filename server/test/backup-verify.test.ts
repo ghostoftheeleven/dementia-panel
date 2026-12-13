@@ -1,0 +1,78 @@
+import crypto from 'node:crypto';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { initDatabase, setSetting } from '../src/db/index.js';
+import { createAdminApi, type TestEnv } from './helpers/api.js';
+import { startTestServer } from './test-app.js';
+import { PanelArchiveService } from '../src/services/panel-archive.service.js';
+import { BackupService } from '../src/services/backup.service.js';
+import { YandexDiskStorage } from '../src/services/backup-storage.js';
+import { encryptSecret } from '../src/services/secrets.service.js';
+
+describe('Проверка целостности резервных копий (PanelArchiveService.verify & BackupService.verifyLatest)', () => {
+  let env: TestEnv;
+  let admin: ReturnType<typeof createAdminApi>;
+
+  beforeAll(async () => {
+    initDatabase();
+    env = await startTestServer();
+    admin = createAdminApi(env, 'backupverifyadmin');
+  });
+
+  beforeEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  afterAll(async () => {
+    await env.close();
+  });
+
+  it('PanelArchiveService.verify принимает валидный архив и отклоняет повреждённый или с неверным ключом', () => {
+    const key = crypto.randomBytes(32);
+    const archive = PanelArchiveService.create(key);
+    const result = PanelArchiveService.verify(archive, key);
+    expect(result.dbVersion).toBeGreaterThan(0);
+    expect(result.panelVersion).toBeTruthy();
+
+    const wrongKey = crypto.randomBytes(32);
+    expect(() => PanelArchiveService.verify(archive, wrongKey)).toThrow();
+
+    const tampered = Buffer.from(archive);
+    tampered[tampered.length - 1] ^= 0xff;
+    expect(() => PanelArchiveService.verify(tampered, key)).toThrow();
+  });
+
+  it('POST /api/backups/verify скачивает последний архив, проверяет его и обновляет статус в настройках', async () => {
+    setSetting('backup_provider', 'yandex');
+    setSetting('backup_yandex_username', 'user@yandex.ru');
+    setSetting('backup_yandex_password', encryptSecret('app-pass'));
+
+    const key = Buffer.from(BackupService.recoveryKey(), 'base64');
+    const validArchive = PanelArchiveService.create(key);
+
+    vi.spyOn(YandexDiskStorage.prototype, 'list').mockResolvedValue([
+      { id: '1', name: 'dementia-2026-12-13T10-00-00Z.dpm', size: validArchive.length, created_at: '2026-12-13T10:00:00Z' },
+    ]);
+    vi.spyOn(YandexDiskStorage.prototype, 'download').mockResolvedValue(validArchive);
+
+    const okRes = await admin.api('/api/backups/verify', 'POST');
+    expect(okRes.status).toBe(200);
+    expect(okRes.body).toMatchObject({
+      success: true,
+      file: 'dementia-2026-12-13T10-00-00Z.dpm',
+    });
+
+    const settingsAfterOk = BackupService.getSettings();
+    expect(settingsAfterOk.last_verified_file).toBe('dementia-2026-12-13T10-00-00Z.dpm');
+    expect(settingsAfterOk.last_verified_at).toBeTruthy();
+    expect(settingsAfterOk.last_verify_error).toBeNull();
+
+    const broken = Buffer.from(validArchive);
+    broken[broken.length - 1] ^= 0xff;
+    vi.spyOn(YandexDiskStorage.prototype, 'download').mockResolvedValue(broken);
+
+    const failRes = await admin.api('/api/backups/verify', 'POST');
+    expect(failRes.status).toBe(400);
+    expect(failRes.body.success).toBe(false);
+    expect(BackupService.getSettings().last_verify_error).toBeTruthy();
+  });
+});

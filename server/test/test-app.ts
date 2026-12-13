@@ -17,6 +17,7 @@ import { probesRouter } from '../src/routes/probes.js';
 import { bridgesRouter } from '../src/routes/bridges.js';
 import { eventsRouter } from '../src/routes/events.js';
 import { telegramRouter } from '../src/routes/telegram.js';
+import { notificationsRouter } from '../src/routes/notifications.js';
 import { backupsRouter } from '../src/routes/backups.js';
 import { nodeUpdatesRouter } from '../src/routes/node-updates.js';
 import { providersRouter } from '../src/routes/providers.js';
@@ -81,6 +82,7 @@ export function createTestApp() {
   protectedApi.use('/bridges', bridgesRouter);
   protectedApi.use('/events', eventsRouter);
   protectedApi.use('/telegram', telegramRouter);
+  protectedApi.use('/notifications', notificationsRouter);
   protectedApi.use('/backups', backupsRouter);
   protectedApi.use('/node-updates', nodeUpdatesRouter);
   protectedApi.use('/providers', providersRouter);
