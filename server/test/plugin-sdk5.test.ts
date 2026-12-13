@@ -327,6 +327,11 @@ describe('Plugin SDK v5: виджеты и загрузка', () => {
       expect((await admin.api('/api/plugins/widgets')).body.widgets).toEqual([
         { plugin_id: 'sdk5-install-runtime', id: 'status', title: 'Статус', value: '3', detail: 'открыто', tone: 'warn' },
       ]);
+      const catalogRes = await admin.api('/api/plugins');
+      expect(catalogRes.status).toBe(200);
+      const item = catalogRes.body.catalog.find((p: { id: string }) => p.id === 'sdk5-install-runtime');
+      expect(item?.installed_sdk_version).toBe(5);
+      expect(item?.installed_permissions).toEqual(['db', 'scheduler', 'lifecycle']);
     } finally {
       if (previous === undefined) delete process.env.DEMENTIA_OFFICIAL_PLUGINS_URL;
       else process.env.DEMENTIA_OFFICIAL_PLUGINS_URL = previous;

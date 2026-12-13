@@ -81,6 +81,10 @@ export interface CatalogPluginItem extends PluginManifest {
   installed: boolean;
   enabled: boolean;
   installed_version: string | null;
+  /** Версия Plugin SDK установленного манифеста (для сравнения при обновлении) */
+  installed_sdk_version?: number;
+  /** Разрешения, выданные установленной версии плагина */
+  installed_permissions?: PluginPermission[];
   update_available: boolean;
   /** Установлен и проверен клиентский ESM-бандл (client.mjs) */
   has_client_bundle?: boolean;
@@ -911,6 +915,14 @@ export class PluginService {
         if (seen.has(manifest.id)) continue;
         seen.add(manifest.id);
         const inst = installedMap.get(manifest.id);
+        let installedManifest: PluginManifest | null = null;
+        if (inst) {
+          try {
+            installedManifest = JSON.parse(inst.manifest_json) as PluginManifest;
+          } catch {
+            installedManifest = null;
+          }
+        }
         const runtimeMenu = PluginRuntime.getPluginMenu(manifest.id);
         items.push({
           ...manifest,
@@ -920,6 +932,10 @@ export class PluginService {
           installed: Boolean(inst),
           enabled: inst ? Boolean(inst.enabled) : false,
           installed_version: inst?.version ?? null,
+          ...(installedManifest ? {
+            installed_sdk_version: installedManifest.sdk_version ?? 1,
+            ...(Array.isArray(installedManifest.permissions) ? { installed_permissions: installedManifest.permissions } : {}),
+          } : {}),
           update_available: inst ? compareVersions(manifest.version, inst.version) > 0 : false,
           has_client_bundle: Boolean(inst && inst.enabled && PluginRuntime.getClientBundlePath(manifest.id)),
           ...(runtimeMenu.length > 0 ? { menu: runtimeMenu } : {}),

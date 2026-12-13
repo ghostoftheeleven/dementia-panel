@@ -125,16 +125,50 @@ export const PluginsView: React.FC<PluginsViewProps> = ({ readOnly = false, init
 
   const confirmSdk5Review = async (plugin: CatalogPluginItem): Promise<boolean> => {
     if (!isSdk5RuntimePlugin(plugin)) return true;
+    const nextPerms = plugin.permissions ?? [];
     const labels = permissionLabels(plugin);
     const action = plugin.installed ? 'обновлением' : 'установкой';
-    const permissionsText = labels.length > 0
-      ? labels.map((label) => `• ${label}`).join('\n')
-      : '• Плагин не запрашивает дополнительных разрешений SDK';
+    const nextSdk = pluginSdkVersion(plugin);
+
+    let detailsText: string;
+    if (plugin.installed && (plugin.installed_sdk_version ?? 0) >= 5 && Array.isArray(plugin.installed_permissions)) {
+      const prevSet = new Set(plugin.installed_permissions);
+      const nextSet = new Set(nextPerms);
+      const added = nextPerms.filter((p) => !prevSet.has(p));
+      const removed = plugin.installed_permissions.filter((p) => !nextSet.has(p));
+      const kept = nextPerms.filter((p) => prevSet.has(p));
+      const sections: string[] = [];
+      if (added.length > 0) {
+        sections.push(`Новые разрешения:\n${added.map((p) => `+ ${PERMISSION_LABELS[p] ?? p}`).join('\n')}`);
+      }
+      if (removed.length > 0) {
+        sections.push(`Снятые разрешения:\n${removed.map((p) => `− ${PERMISSION_LABELS[p] ?? p}`).join('\n')}`);
+      }
+      if (kept.length > 0) {
+        const heading = added.length === 0 && removed.length === 0 ? 'Состав разрешений не изменился:' : 'Сохраняются:';
+        sections.push(`${heading}\n${kept.map((p) => `• ${PERMISSION_LABELS[p] ?? p}`).join('\n')}`);
+      }
+      detailsText = sections.length > 0
+        ? sections.join('\n\n')
+        : '• Плагин не запрашивает дополнительных разрешений SDK';
+    } else if (plugin.installed && plugin.installed_sdk_version !== undefined && plugin.installed_sdk_version < 5) {
+      const permissionsText = labels.length > 0
+        ? labels.map((label) => `• ${label}`).join('\n')
+        : '• Плагин не запрашивает дополнительных разрешений SDK';
+      detailsText =
+        `Переход с SDK v${plugin.installed_sdk_version} на SDK v${nextSdk}: права плагина теперь ограничены явным списком:\n\n` +
+        permissionsText;
+    } else {
+      detailsText = labels.length > 0
+        ? labels.map((label) => `• ${label}`).join('\n')
+        : '• Плагин не запрашивает дополнительных разрешений SDK';
+    }
+
     return confirm({
       title: `Разрешения плагина «${plugin.name}»`,
       message:
-        `Перед ${action} проверьте возможности, которые получит модуль Plugin SDK v${pluginSdkVersion(plugin)}:\n\n` +
-        `${permissionsText}\n\n` +
+        `Перед ${action} проверьте возможности, которые получит модуль Plugin SDK v${nextSdk}:\n\n` +
+        `${detailsText}\n\n` +
         `Код runtime-плагина выполняется в процессе панели. Продолжайте только если доверяете источнику «${plugin.repo_name}».`,
       confirmLabel: plugin.installed ? 'Обновить' : 'Установить',
       cancelLabel: 'Отмена',

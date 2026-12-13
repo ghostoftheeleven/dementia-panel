@@ -140,6 +140,8 @@ export interface CatalogPluginItem {
   installed: boolean;
   enabled: boolean;
   installed_version: string | null;
+  installed_sdk_version?: number;
+  installed_permissions?: PluginPermission[];
   update_available: boolean;
   has_client_bundle?: boolean;
   menu?: CatalogPluginMenuItem[];

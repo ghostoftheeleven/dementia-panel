@@ -64,12 +64,14 @@ describe('Система плагинов и сторонние репозито
     expect(initial.body.catalog.some((p: { kind: string }) => p.kind === 'builtin')).toBe(false);
     expect(initial.body.catalog.find((p: { id: string }) => p.id === 'amneziawg')).toMatchObject({
       kind: 'runtime',
-      version: '2.3.0',
+      version: '2.4.0',
+      sdk_version: 5,
       provides: ['vpn', 'subscribers', 'subscription', 'bridges', 'partners'],
     });
     expect(initial.body.catalog.find((p: { id: string }) => p.id === 'vless-reality')).toMatchObject({
       kind: 'runtime',
-      version: '2.2.3',
+      version: '2.3.0',
+      sdk_version: 5,
       provides: ['vpn', 'subscribers', 'subscription', 'bridges', 'partners'],
     });
 
@@ -91,13 +93,15 @@ describe('Система плагинов и сторонние репозито
     const validated = validateCatalog(OFFICIAL_CATALOG, true);
     expect(validated.plugins.length).toBeGreaterThan(0);
     for (const plugin of validated.plugins.filter((p) => p.kind === 'runtime')) {
+      expect(plugin.sdk_version, plugin.id).toBe(5);
+      expect(Array.isArray(plugin.permissions), plugin.id).toBe(true);
       expect(plugin.runtime?.server_url, plugin.id).toBeTruthy();
       expect(plugin.runtime?.client_url, plugin.id).toBeTruthy();
       expect(plugin.runtime?.server_sha256).toMatch(/^[0-9a-f]{64}$/);
       expect(plugin.runtime?.client_sha256).toMatch(/^[0-9a-f]{64}$/);
     }
-    expect(validated.plugins.find((p) => p.id === 'midnight-protocol')).toMatchObject({ kind: 'runtime', version: '2.3.5' });
-    expect(validated.plugins.find((p) => p.id === 'caddy-manager')).toMatchObject({ kind: 'runtime', version: '1.0.3' });
+    expect(validated.plugins.find((p) => p.id === 'midnight-protocol')).toMatchObject({ kind: 'runtime', version: '2.4.0', sdk_version: 5 });
+    expect(validated.plugins.find((p) => p.id === 'caddy-manager')).toMatchObject({ kind: 'runtime', version: '1.1.0', sdk_version: 5 });
     expect(validated.plugins.find((p) => p.id === 'sirena')).toMatchObject({ kind: 'runtime', version: '1.3.0', sdk_version: 5, permissions: expect.arrayContaining(['db', 'telegram']) });
   });
 

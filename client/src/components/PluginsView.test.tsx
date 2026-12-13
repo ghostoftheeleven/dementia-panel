@@ -266,4 +266,44 @@ describe('PluginsView', () => {
     fireEvent.click(within(dialog).getByRole('button', { name: 'Обновить' }));
     await waitFor(() => expect(api.installPlugin).toHaveBeenCalledWith('sirena'));
   });
+
+  it('показывает diff новых и снятых разрешений при обновлении SDK v5 плагина', async () => {
+    const installedSdk5 = {
+      ...sdk5Plugin,
+      installed: true,
+      enabled: true,
+      installed_version: '1.3.0',
+      version: '1.4.0',
+      installed_sdk_version: 5,
+      installed_permissions: ['db', 'ssh', 'settings'] as const,
+      permissions: ['db', 'ssh', 'telegram'] as const,
+      update_available: true,
+    };
+    vi.mocked(api.getPlugins).mockResolvedValue({
+      ...sampleOverview,
+      installed_ids: ['sirena'],
+      catalog: [installedSdk5 as unknown as CatalogPluginItem],
+    });
+    vi.mocked(api.installPlugin).mockClear().mockResolvedValue({
+      ...(installedSdk5 as unknown as CatalogPluginItem),
+      installed_version: '1.4.0',
+      update_available: false,
+    });
+    render(
+      <FeedbackProvider>
+        <PluginsView />
+      </FeedbackProvider>,
+    );
+
+    fireEvent.click(await screen.findByText('Сирена'));
+    fireEvent.click(screen.getByRole('button', { name: 'Обновить до v1.4.0' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Разрешения плагина «Сирена»' });
+    expect(dialog).toHaveTextContent('Новые разрешения:');
+    expect(dialog).toHaveTextContent('+ Уведомления в Telegram');
+    expect(dialog).toHaveTextContent('Снятые разрешения:');
+    expect(dialog).toHaveTextContent('− Настройки плагина');
+    expect(dialog).toHaveTextContent('Сохраняются:');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Обновить' }));
+    await waitFor(() => expect(api.installPlugin).toHaveBeenCalledWith('sirena'));
+  });
 });
