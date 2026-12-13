@@ -6,6 +6,33 @@
 export type PluginCategory = 'vpn' | 'service' | 'network' | 'utility';
 export type PluginKind = 'builtin' | 'docker-service' | 'runtime';
 
+export type PluginPermission =
+  | 'db'
+  | 'ssh'
+  | 'telegram'
+  | 'settings'
+  | 'scheduler'
+  | 'lifecycle'
+  | 'tls'
+  | 'secrets'
+  | 'protocols'
+  | 'backups'
+  | 'subscriptions';
+
+export const PLUGIN_PERMISSIONS: readonly PluginPermission[] = [
+  'db',
+  'ssh',
+  'telegram',
+  'settings',
+  'scheduler',
+  'lifecycle',
+  'tls',
+  'secrets',
+  'protocols',
+  'backups',
+  'subscriptions',
+];
+
 export interface PluginChangelogEntry {
   version: string;
   date: string;
@@ -89,6 +116,7 @@ export interface PluginManifest {
   runtime?: PluginRuntimeSpec;
   /** Минимально требуемая версия Plugin SDK (по умолчанию 1) */
   sdk_version?: number;
+  permissions?: PluginPermission[];
   /** Минимально требуемая версия Dementia Panel (X.Y.Z) */
   min_panel_version?: string;
   changelog: PluginChangelogEntry[];
@@ -951,7 +979,7 @@ export const OFFICIAL_CATALOG: PluginCatalogDocument = {
       "description": "Сирена (SIRENA — SIEM & Intrusion Response Engine for Node Audit) разворачивает на выбранных нодах лёгкий агент-коллектор по SSH с автоматической настройкой auditd (и мягким fallback на /proc при ограничениях ядра) и собирает подробную телеметрию безопасности в интерфейс панели.\n\nМониторинг: переборы и успешные входы SSH, sudo/su и смена учётных записей, запуск команд и подозрительных процессов (reverse shell, /tmp, deleted-бинарники), новые внешние подключения и слушающие порты, контроль целостности критичных файлов (FIM), события Docker, systemd, fail2ban и сканирование портов.\n\nКорреляция и реагирование: автоматические инциденты с маппингом MITRE ATT&CK, уведомления в Telegram, а также кнопки активного реагирования прямо из карточки события или инцидента — блокировка IP через nftables/iptables (на ноде или всех нодах, с TTL), завершение SSH-сессий и остановка подозрительных процессов.",
       "author": "Dementia Team",
       "category": "utility",
-      "version": "1.1.6",
+      "version": "1.3.0",
       "kind": "runtime",
       "provides": [
         "siem",
@@ -959,6 +987,23 @@ export const OFFICIAL_CATALOG: PluginCatalogDocument = {
         "monitoring"
       ],
       "changelog": [
+        {
+          "version": "1.3.0",
+          "date": "2026-12-13",
+          "changes": [
+            "Аналитика за 1, 7 и 30 дней, общие IP на нескольких нодах, журнал действий с инцидентами и виджет открытых инцидентов. Требуется панель 0.3.1 с SDK v5."
+          ]
+        },
+        {
+          "version": "1.2.0",
+          "date": "2026-12-13",
+          "changes": [
+            "Добавлены парсеры VPN и прокси-нод (Xray/VLESS Reality, AmneziaWG/WireGuard, Caddy/Traefik/HAProxy в Docker)",
+            "Добавлен сбор логов Docker-сервисов (Stalwart Mail, AdGuard Home, RustDesk, Midnight Protocol и контейнерные БД)",
+            "Расширены веб- и БД-парсеры: ModSecurity WAF, Nginx/Apache error.log и PHP-FPM, MongoDB, ClickHouse, FTP (vsftpd/ProFTPD/Pure-FTPd)",
+            "Добавлены системные парсеры: PAM, подозрительные задачи cron/crontab, kernel OOM/segfault/модули ядра, ClamAV и всплески блокировок UFW/nftables/iptables"
+          ]
+        },
         {
           "version": "1.1.6",
           "date": "2026-12-13",
@@ -1042,11 +1087,21 @@ export const OFFICIAL_CATALOG: PluginCatalogDocument = {
         }
       ],
       "runtime": {
-        "server_url": "https://raw.githubusercontent.com/ghostoftheeleven/dementia-plugins/98142439fc90c1da18d8a679f1b5891ea3824c87/plugins/sirena/server.mjs",
-        "server_sha256": "d6f8e1d55f78df624cb2fcd281085906d3fadd3459be74bc72bdadbe13d1726c",
-        "client_url": "https://raw.githubusercontent.com/ghostoftheeleven/dementia-plugins/98142439fc90c1da18d8a679f1b5891ea3824c87/plugins/sirena/client.mjs",
-        "client_sha256": "41ed7be36599a456b0b454a6e89478f8ec60f6470ac43dd11e89f5a40374db6c"
-      }
+        "server_url": "https://raw.githubusercontent.com/ghostoftheeleven/dementia-plugins/e6be045a6d8ff2603cda78a3036603bb98cf0386/plugins/sirena/server.mjs",
+        "server_sha256": "fcc6fc51b60ed3b19bd06e7fc998910f009ff175dfdc7da86b1afedda0994003",
+        "client_url": "https://raw.githubusercontent.com/ghostoftheeleven/dementia-plugins/e6be045a6d8ff2603cda78a3036603bb98cf0386/plugins/sirena/client.mjs",
+        "client_sha256": "e78f1699175682534f75efe14613c34bd78b188a3afb61de0c1cfe26d4d34257"
+      },
+      "sdk_version": 5,
+      "min_panel_version": "0.3.1",
+      "permissions": [
+        "db",
+        "ssh",
+        "telegram",
+        "settings",
+        "scheduler",
+        "lifecycle"
+      ]
     }
   ]
 };

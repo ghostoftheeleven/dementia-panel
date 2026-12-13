@@ -17,6 +17,7 @@ vi.mock('../api', () => ({
     getNodeUpdates: vi.fn().mockResolvedValue({ settings: { auto_update: false, hour_utc: 3 }, running: false, active_server: null, nodes: [] }),
     getServerMetrics: vi.fn().mockResolvedValue({ range: '24h', latest: null, points: [] }),
     getServerPlugins: vi.fn().mockResolvedValue([]),
+    getPluginWidgets: vi.fn().mockResolvedValue({ widgets: [] }),
     getProbes: vi.fn().mockResolvedValue({
       settings: { enabled: false, countries: [], interval_minutes: 30, show_in_name: false, show_in_description: false },
       status: { running: false, last_run: null, error: null, next_run: null },
@@ -40,12 +41,14 @@ const subscribers = [{ id: 1, name: 'Маша', country: 'ru', server_ids: [1], 
 function setup(
   servers = [server(1), server(2, { status: 'offline', last_error: 'timeout' })],
   selectedServerId: number | null = null,
+  readOnly = false,
 ) {
   const onSelectServer = vi.fn();
   const onEditParams = vi.fn();
   render(
     <FeedbackProvider>
       <ServersView
+        readOnly={readOnly}
         servers={servers}
         bridges={[bridge]}
         subscribers={subscribers}
@@ -274,6 +277,61 @@ describe('ServersView', () => {
     fireEvent.change(sort, { target: { value: 'disk' } });
     expect(cardNames()).toEqual(['z-bad', 'a-ok', 'm-warn']);
     window.localStorage.removeItem('dementia.servers.sort.v1');
+  });
+
+  it('показывает администратору компактные виджеты плагинов и обновляет их вручную', async () => {
+    window.localStorage.clear();
+    vi.mocked(api.getPluginWidgets).mockClear().mockResolvedValue({
+      widgets: [{
+        plugin_id: 'sirena',
+        id: 'sirena-open-incidents',
+        title: 'Сирена: открытые инциденты',
+        value: '3',
+        detail: 'Критичных: 1, высоких: 2, средних: 0',
+        tone: 'bad',
+      }],
+    });
+    setup();
+
+    const section = await screen.findByLabelText('Сводки плагинов');
+    expect(within(section).getByText('Сирена: открытые инциденты')).toBeInTheDocument();
+    expect(within(section).getByText('3')).toBeInTheDocument();
+    expect(within(section).getByText('Критичных: 1, высоких: 2, средних: 0')).toBeInTheDocument();
+    expect(api.getPluginWidgets).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(within(section).getByRole('button', { name: 'Обновить сводки плагинов' }));
+    await waitFor(() => expect(api.getPluginWidgets).toHaveBeenCalledTimes(2));
+  });
+
+  it('показывает ошибку загрузки виджетов и повторяет запрос', async () => {
+    window.localStorage.clear();
+    vi.mocked(api.getPluginWidgets)
+      .mockClear()
+      .mockRejectedValueOnce(new Error('widget backend unavailable'))
+      .mockResolvedValueOnce({
+        widgets: [{
+          plugin_id: 'sirena',
+          id: 'sirena-open-incidents',
+          title: 'Сирена: открытые инциденты',
+          value: '0',
+          detail: 'Открытых инцидентов нет',
+          tone: 'ok',
+        }],
+      });
+    setup();
+
+    expect(await screen.findByText('widget backend unavailable')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Повторить' }));
+    expect(await screen.findByText('Сирена: открытые инциденты')).toBeInTheDocument();
+    expect(api.getPluginWidgets).toHaveBeenCalledTimes(2);
+  });
+
+  it('не запрашивает и не показывает виджеты плагинов гостю', () => {
+    window.localStorage.clear();
+    vi.mocked(api.getPluginWidgets).mockClear();
+    setup([server(1)], null, true);
+    expect(api.getPluginWidgets).not.toHaveBeenCalled();
+    expect(screen.queryByLabelText('Сводки плагинов')).toBeNull();
   });
 });
 

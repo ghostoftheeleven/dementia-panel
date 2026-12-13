@@ -8,6 +8,7 @@ import {
   OFFICIAL_CATALOG,
   OFFICIAL_CATALOG_URL,
   OFFICIAL_REPO_ID,
+  PLUGIN_PERMISSIONS,
   type DockerInputSpec,
   type DockerServiceSpec,
   type PluginCatalogDocument,
@@ -15,6 +16,7 @@ import {
   type PluginChangelogEntry,
   type PluginKind,
   type PluginManifest,
+  type PluginPermission,
   type PluginRuntimeSpec,
 } from '../plugins/official-catalog.js';
 import { HttpError, readBodyLimited } from '../utils/http.js';
@@ -27,7 +29,7 @@ import { PluginRuntime, getUsedPortsForServer, type PluginMenuItem } from './plu
 import { decryptSecret, encryptSecret } from './secrets.service.js';
 import { PANEL_VERSION, parseVersion } from './version.service.js';
 
-export const CURRENT_PLUGIN_SDK_VERSION = 4;
+export const CURRENT_PLUGIN_SDK_VERSION = 5;
 
 function isPanelVersionBelow(minVersion: string): boolean {
   const cur = parseVersion(PANEL_VERSION);
@@ -118,6 +120,7 @@ const CPUS_RE = /^\d+(\.\d+)?$/;
 const CAP_DROP_RE = /^[A-Z_]{2,32}$/;
 const CATEGORIES: ReadonlySet<string> = new Set(['vpn', 'service', 'network', 'utility']);
 const KINDS: ReadonlySet<string> = new Set(['builtin', 'docker-service', 'runtime']);
+const SDK5_PERMISSIONS: ReadonlySet<string> = new Set(PLUGIN_PERMISSIONS);
 const MAX_CATALOG_BYTES = 2 * 1024 * 1024;
 const FETCH_TIMEOUT_MS = 10_000;
 
@@ -353,6 +356,31 @@ function validateDockerSpec(raw: unknown, allowHostNetwork = false): DockerServi
   return { image: d.image.trim(), ports, env, volumes, network_mode, command, script_url, script_sha256, read_only, inputs, memory_limit, cpus, cap_drop, output };
 }
 
+function validateSdk5Permissions(raw: unknown, pluginId: string): PluginPermission[] {
+  if (raw === undefined) {
+    throw new HttpError(400, `Runtime-плагин ${pluginId} на Plugin SDK v5 должен объявить permissions (можно пустой массив)`);
+  }
+  if (!Array.isArray(raw)) {
+    throw new HttpError(400, `Поле permissions плагина ${pluginId} должно быть массивом строк`);
+  }
+  const seen = new Set<string>();
+  const result: PluginPermission[] = [];
+  for (const permission of raw) {
+    if (typeof permission !== 'string' || permission.length === 0) {
+      throw new HttpError(400, `Элементы permissions плагина ${pluginId} должны быть непустыми строками`);
+    }
+    if (!SDK5_PERMISSIONS.has(permission)) {
+      throw new HttpError(400, `Неизвестное разрешение плагина ${pluginId}: ${permission}`);
+    }
+    if (seen.has(permission)) {
+      throw new HttpError(400, `Дублирующееся разрешение плагина ${pluginId}: ${permission}`);
+    }
+    seen.add(permission);
+    result.push(permission as PluginPermission);
+  }
+  return result;
+}
+
 export function validateManifest(raw: unknown, allowBuiltin = false): PluginManifest {
   if (!raw || typeof raw !== 'object') throw new HttpError(400, 'Некорректный манифест плагина');
   const m = raw as Record<string, unknown>;
@@ -414,6 +442,9 @@ export function validateManifest(raw: unknown, allowBuiltin = false): PluginMani
     }
     min_panel_version = m.min_panel_version;
   }
+  const permissions = m.kind === 'runtime' && sdk_version === 5
+    ? validateSdk5Permissions(m.permissions, m.id)
+    : undefined;
   let runtime: PluginRuntimeSpec | undefined;
   if (m.runtime !== undefined) {
     if (!allowBuiltin) {
@@ -452,6 +483,7 @@ export function validateManifest(raw: unknown, allowBuiltin = false): PluginMani
     docker,
     runtime,
     sdk_version,
+    permissions,
     min_panel_version,
     changelog,
   };
@@ -954,6 +986,7 @@ export class PluginService {
         docker: item.docker,
         runtime: item.runtime,
         sdk_version: item.sdk_version,
+        permissions: item.permissions,
         min_panel_version: item.min_panel_version,
         changelog: item.changelog,
       };
@@ -989,7 +1022,10 @@ export class PluginService {
 
       if (manifest.runtime) {
         // Для runtime-плагина манифест и копии бандлов фиксируются одной транзакцией в PluginRuntime.
-        await PluginRuntime.installBundles(item.id, item.version, manifest.runtime, persistManifest);
+        await PluginRuntime.installBundles(item.id, item.version, manifest.runtime, persistManifest, {
+          sdk_version: manifest.sdk_version,
+          permissions: manifest.permissions,
+        });
       } else {
         persistManifest();
       }
@@ -1088,8 +1124,8 @@ export class PluginService {
     }
     const catalogItem = this.getCatalog().find((item) => item.id === pluginId);
     if (catalogItem) {
-      const { id, name, short_description, description, author, category, version, kind, provides, docker, runtime, changelog } = catalogItem;
-      return { id, name, short_description, description, author, category, version, kind, provides, docker, runtime, changelog };
+      const { id, name, short_description, description, author, category, version, kind, provides, docker, runtime, sdk_version, permissions, min_panel_version, changelog } = catalogItem;
+      return { id, name, short_description, description, author, category, version, kind, provides, docker, runtime, sdk_version, permissions, min_panel_version, changelog };
     }
     return parsed && parsed.id ? (parsed as PluginManifest) : null;
   }

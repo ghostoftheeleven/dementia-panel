@@ -14,7 +14,7 @@ import {
   ArrowUpCircle,
   ExternalLink,
 } from 'lucide-react';
-import type { CatalogPluginItem, PluginCategory, PluginRepoInfo } from '../types';
+import type { CatalogPluginItem, PluginCategory, PluginPermission, PluginRepoInfo } from '../types';
 import { api } from '../api';
 import { useFeedback } from './ui/feedback-context';
 
@@ -32,6 +32,27 @@ const CATEGORY_LABELS: Record<'all' | PluginCategory, string> = {
   network: 'Сеть',
   utility: 'Утилиты',
 };
+
+const PERMISSION_LABELS: Record<PluginPermission, string> = {
+  db: 'База данных панели',
+  ssh: 'SSH-доступ к нодам',
+  telegram: 'Уведомления в Telegram',
+  settings: 'Настройки плагина',
+  scheduler: 'Фоновые задачи',
+  lifecycle: 'Жизненный цикл нод',
+  tls: 'TLS-сертификаты',
+  secrets: 'Шифрование секретов',
+  protocols: 'VPN-протоколы',
+  backups: 'Резервные копии',
+  subscriptions: 'Подписки',
+};
+
+const pluginSdkVersion = (plugin: CatalogPluginItem): number => plugin.sdk_version ?? 1;
+const isSdk5RuntimePlugin = (plugin: CatalogPluginItem): boolean => plugin.kind === 'runtime' && pluginSdkVersion(plugin) >= 5;
+const permissionLabels = (plugin: CatalogPluginItem): string[] =>
+  (plugin.permissions ?? []).map((permission) => PERMISSION_LABELS[permission] ?? permission);
+
+const sdkBadge = (plugin: CatalogPluginItem): string => `SDK v${pluginSdkVersion(plugin)}`;
 
 export const PluginsView: React.FC<PluginsViewProps> = ({ readOnly = false, initialPluginId = null, onOpenPlugin, onChanged }) => {
   const { toast, confirm } = useFeedback();
@@ -102,7 +123,26 @@ export const PluginsView: React.FC<PluginsViewProps> = ({ readOnly = false, init
     [catalog],
   );
 
+  const confirmSdk5Review = async (plugin: CatalogPluginItem): Promise<boolean> => {
+    if (!isSdk5RuntimePlugin(plugin)) return true;
+    const labels = permissionLabels(plugin);
+    const action = plugin.installed ? 'обновлением' : 'установкой';
+    const permissionsText = labels.length > 0
+      ? labels.map((label) => `• ${label}`).join('\n')
+      : '• Плагин не запрашивает дополнительных разрешений SDK';
+    return confirm({
+      title: `Разрешения плагина «${plugin.name}»`,
+      message:
+        `Перед ${action} проверьте возможности, которые получит модуль Plugin SDK v${pluginSdkVersion(plugin)}:\n\n` +
+        `${permissionsText}\n\n` +
+        `Код runtime-плагина выполняется в процессе панели. Продолжайте только если доверяете источнику «${plugin.repo_name}».`,
+      confirmLabel: plugin.installed ? 'Обновить' : 'Установить',
+      cancelLabel: 'Отмена',
+    });
+  };
+
   const handleInstall = async (plugin: CatalogPluginItem) => {
+    if (!(await confirmSdk5Review(plugin))) return;
     setBusyId(plugin.id);
     try {
       await api.installPlugin(plugin.id);
@@ -121,6 +161,9 @@ export const PluginsView: React.FC<PluginsViewProps> = ({ readOnly = false, init
 
   const handleUpdateAll = async () => {
     if (updateProgress || updatablePlugins.length === 0) return;
+    for (const plugin of updatablePlugins) {
+      if (!(await confirmSdk5Review(plugin))) return;
+    }
     const total = updatablePlugins.length;
     let updated = 0;
     let failed = 0;
@@ -246,6 +289,11 @@ export const PluginsView: React.FC<PluginsViewProps> = ({ readOnly = false, init
                 <span className="text-xs font-mono px-2 py-0.5 rounded bg-soft text-muted">
                   v{selected.version}
                 </span>
+                {selected.kind === 'runtime' && (
+                  <span className="text-xs font-mono px-2 py-0.5 rounded bg-info-soft text-info">
+                    {sdkBadge(selected)}
+                  </span>
+                )}
                 <span className="text-xs px-2 py-0.5 rounded bg-soft text-muted">
                   {CATEGORY_LABELS[selected.category]}
                 </span>
@@ -324,6 +372,30 @@ export const PluginsView: React.FC<PluginsViewProps> = ({ readOnly = false, init
             <h3 className="text-xs font-medium text-muted">Описание</h3>
             <p className="text-sm text-ink/90 leading-relaxed whitespace-pre-line">{selected.description}</p>
           </div>
+
+          {isSdk5RuntimePlugin(selected) && (
+            <div className="pt-4 border-t border-line space-y-3">
+              <div className="space-y-1">
+                <h3 className="text-xs font-medium text-muted">Разрешения Plugin SDK v{pluginSdkVersion(selected)}</h3>
+                <p className="text-xs text-faint">
+                  Разрешения управляют доступом к API SDK. Код плагина выполняется в процессе панели без изоляции.
+                </p>
+              </div>
+              {permissionLabels(selected).length > 0 ? (
+                <div className="flex flex-wrap gap-1.5">
+                  {permissionLabels(selected).map((label) => (
+                    <span key={label} className="px-2.5 py-1 rounded-full bg-info-soft text-info border border-line text-xs font-medium">
+                      {label}
+                    </span>
+                  ))}
+                </div>
+              ) : (
+                <p className="text-xs text-muted bg-paper border border-line rounded-lg px-3 py-2">
+                  Плагин не запрашивает дополнительных разрешений SDK.
+                </p>
+              )}
+            </div>
+          )}
 
           {selected.kind === 'docker-service' && selected.docker && (
             <div className="pt-4 border-t border-line space-y-2">
@@ -475,9 +547,34 @@ export const PluginsView: React.FC<PluginsViewProps> = ({ readOnly = false, init
                       <Puzzle className="w-4 h-4 text-muted shrink-0" />
                       <span className="text-sm font-semibold text-ink truncate">{p.name}</span>
                     </div>
-                    <span className="text-xs font-mono text-faint shrink-0">v{p.version}</span>
+                    <span className="shrink-0 text-right">
+                      <span className="block text-xs font-mono text-faint">v{p.version}</span>
+                      {p.kind === 'runtime' && (
+                        <span className="block text-xs font-mono text-info mt-0.5">{sdkBadge(p)}</span>
+                      )}
+                    </span>
                   </div>
                   <p className="text-xs text-muted leading-relaxed line-clamp-2">{p.short_description}</p>
+                  {isSdk5RuntimePlugin(p) && (
+                    <div className="flex flex-wrap gap-1 pt-0.5">
+                      {permissionLabels(p).length > 0 ? (
+                        <>
+                          {permissionLabels(p).slice(0, 2).map((label) => (
+                            <span key={label} className="px-2 py-0.5 rounded-full bg-info-soft text-info text-xs">
+                              {label}
+                            </span>
+                          ))}
+                          {permissionLabels(p).length > 2 && (
+                            <span className="px-2 py-0.5 rounded-full bg-soft text-muted text-xs">
+                              +{permissionLabels(p).length - 2}
+                            </span>
+                          )}
+                        </>
+                      ) : (
+                        <span className="px-2 py-0.5 rounded-full bg-soft text-muted text-xs">Без дополнительных разрешений SDK</span>
+                      )}
+                    </div>
+                  )}
                 </div>
 
                 <div className="pt-2.5 border-t border-line/70 flex items-center justify-between gap-2 text-xs">

@@ -1,4 +1,4 @@
-import type { CatalogPluginItem, PluginRepoInfo, PluginsOverview, ServerPluginInstanceInfo } from '../types';
+import type { CatalogPluginItem, PluginRepoInfo, PluginWidgetsResponse, PluginsOverview, ServerPluginInstanceInfo } from '../types';
 import { API_BASE, json, request } from './client';
 
 export const pluginsApi = {
@@ -8,6 +8,10 @@ export const pluginsApi = {
 
   getPlugin(id: string): Promise<CatalogPluginItem> {
     return request(`${API_BASE}/plugins/${encodeURIComponent(id)}`, {}, 'Ошибка загрузки плагина');
+  },
+
+  getPluginWidgets(): Promise<PluginWidgetsResponse> {
+    return request(`${API_BASE}/plugins/widgets`, {}, 'Ошибка загрузки сводок плагинов');
   },
 
   installPlugin(id: string): Promise<CatalogPluginItem> {

@@ -268,7 +268,44 @@ export function register(ctx) {
 - `tls` (SDK v4) — общий сервис ACME v2 DNS-01 через Cloudflare (`validateCloudflareToken`, `getPanelCloudflareToken`, `issueDns01Cert`, `checkCertExpiry`, `deployCertToNode`);
 - `telegram.notify(text)` (SDK v4) — отправка уведомлений в Telegram-бот панели;
 - `registerBackupHook(handler)` (SDK v4) — хук, вызываемый перед созданием резервной копии панели;
-- `registerMenu(items)` (SDK v4) — декларативные подвкладки меню плагина в сайдбаре.
+- `registerMenu(items)` (SDK v4) — декларативные подвкладки меню плагина в сайдбаре;
+- `registerDashboardWidget(widget)` (SDK v5) — компактная сводка плагина для администратора на экране серверов.
+
+### Plugin SDK v5: разрешения и виджеты
+
+Runtime-плагин с `sdk_version: 5` обязан явно объявить поле `permissions` — массив уникальных строк. Пустой массив означает, что плагину не нужны привилегированные API ядра. Допустимые значения и открываемые ими части `ctx`:
+
+- `db` — `db` и `transaction`;
+- `ssh` — `ssh` и выполнение команд на нодах;
+- `telegram` — `telegram.notify`;
+- `settings` — `getSetting` и `setSetting`;
+- `scheduler` — `scheduleInterval`;
+- `lifecycle` — `getUsedPorts`, `registerNodeTeardown`, `registerReservedPorts`, `registerUninstallBlocker`, `registerNodeBadges`;
+- `tls` — `tls`;
+- `secrets` — `encryptSecret` и `decryptSecret`;
+- `protocols` — `registerProtocolProvider`;
+- `backups` — `registerBackupHook`;
+- `subscriptions` — `registerSubscriptionFormatter`.
+
+Каталог отклоняется, если у runtime-плагина SDK v5 нет `permissions`, значение не является массивом строк, встречается неизвестное или повторяющееся разрешение. Базовые безопасные части контекста (`pluginId`, `version`, `router`, инструменты маршрутов, `events`, `live`, `migration`, `helpers`, `registerMenu` и `registerDashboardWidget`) доступны без отдельных разрешений. Невыданные привилегированные API удаляются из `ctx` до вызова `register(ctx)`, поэтому плагин должен проверять их наличие или объявлять нужное разрешение.
+
+Это capability-контракт для доверенных официальных runtime-плагинов, которые выполняются в процессе панели, а не sandbox: он уменьшает поверхность ошибочного или избыточного доступа, но не является границей безопасности против намеренно вредоносного кода. Для манифестов SDK v1–v4 поведение не меняется: поле `permissions` не требуется и игнорируется, а прежний полный контекст сохраняется для совместимости. Разрешения выбранной версии сохраняются в закреплённом `installed_plugins.manifest_json` и применяются как при установке/обновлении, так и при загрузке плагина после перезапуска панели.
+
+Виджет регистрируется только серверным модулем SDK v5:
+
+```js
+ctx.registerDashboardWidget({
+  id: 'incidents',
+  title: 'Инциденты',
+  load: async () => ({
+    value: '3',
+    detail: 'открытых инцидента',
+    tone: 'warn', // ok | warn | bad | info
+  }),
+});
+```
+
+`load` обязан вернуть объект `{ value: string, detail: string, tone: 'ok' | 'warn' | 'bad' | 'info' }`. Панель вызывает виджеты всех загруженных плагинов параллельно для `GET /api/plugins/widgets`; ответ имеет вид `{ widgets: [{ plugin_id, id, title, value, detail, tone }] }`. Каждый виджет ограничен таймаутом 1200 мс; ошибка, таймаут или невалидный результат одного виджета логируются и не мешают остальным. Маршрут доступен только администратору (гость получает 403), потому что сводки могут раскрывать состояние инфраструктуры.
 
 ### Хуки интеграции с нодами
 

@@ -1,8 +1,9 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import { FeedbackProvider } from './ui/Feedback';
 import { PluginsView } from './PluginsView';
 import { api } from '../api';
+import type { CatalogPluginItem } from '../types';
 
 vi.mock('../api', () => ({
   api: {
@@ -49,6 +50,18 @@ const sampleOverview = {
       update_available: false,
     },
   ],
+};
+
+const sdk5Plugin: CatalogPluginItem = {
+  ...sampleOverview.catalog[0],
+  id: 'sirena',
+  name: 'Сирена',
+  short_description: 'Мини-SIEM для нод',
+  description: 'Корреляция событий безопасности на нодах',
+  version: '1.3.0',
+  kind: 'runtime' as const,
+  sdk_version: 5,
+  permissions: ['db', 'ssh', 'telegram', 'settings', 'scheduler', 'lifecycle'],
 };
 
 describe('PluginsView', () => {
@@ -149,5 +162,108 @@ describe('PluginsView', () => {
     failSecond(new Error('registry unavailable'));
     expect(await screen.findByText('Обновлено: 1, не удалось: 1')).toBeInTheDocument();
     expect(vi.mocked(api.installPlugin).mock.calls.map(([id]) => id)).toEqual(['first-plugin', 'second-plugin']);
+  });
+
+  it('показывает SDK v5 и русские разрешения в каталоге и на странице плагина', async () => {
+    vi.mocked(api.getPlugins).mockResolvedValue({
+      ...sampleOverview,
+      catalog: [sdk5Plugin],
+    });
+    render(
+      <FeedbackProvider>
+        <PluginsView />
+      </FeedbackProvider>,
+    );
+
+    expect(await screen.findByText('База данных панели')).toBeInTheDocument();
+    expect(screen.getByText('SSH-доступ к нодам')).toBeInTheDocument();
+    fireEvent.click(screen.getByText('Сирена'));
+    expect(screen.getAllByText('SDK v5').length).toBeGreaterThan(0);
+    expect(screen.getByText('Разрешения Plugin SDK v5')).toBeInTheDocument();
+    for (const label of ['База данных панели', 'SSH-доступ к нодам', 'Уведомления в Telegram', 'Фоновые задачи']) {
+      expect(screen.getByText(label)).toBeInTheDocument();
+    }
+  });
+
+  it('требует явного просмотра разрешений перед установкой SDK v5 и отменяет установку', async () => {
+    vi.mocked(api.getPlugins).mockResolvedValue({
+      ...sampleOverview,
+      catalog: [sdk5Plugin],
+    });
+    vi.mocked(api.installPlugin).mockClear();
+    render(
+      <FeedbackProvider>
+        <PluginsView />
+      </FeedbackProvider>,
+    );
+
+    fireEvent.click(await screen.findByText('Сирена'));
+    fireEvent.click(screen.getByRole('button', { name: 'Установить' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Разрешения плагина «Сирена»' });
+    expect(dialog).toHaveTextContent('База данных панели');
+    expect(dialog).toHaveTextContent('SSH-доступ к нодам');
+    expect(dialog).toHaveTextContent('выполняется в процессе панели');
+    expect(api.installPlugin).not.toHaveBeenCalled();
+
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Отмена' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(api.installPlugin).not.toHaveBeenCalled();
+  });
+
+  it('после подтверждения разрешений устанавливает SDK v5 плагин', async () => {
+    vi.mocked(api.getPlugins).mockResolvedValue({
+      ...sampleOverview,
+      catalog: [sdk5Plugin],
+    });
+    vi.mocked(api.installPlugin).mockClear().mockResolvedValue({
+      ...sdk5Plugin,
+      permissions: sdk5Plugin.permissions,
+      installed: true,
+      enabled: true,
+      installed_version: sdk5Plugin.version,
+    });
+    render(
+      <FeedbackProvider>
+        <PluginsView />
+      </FeedbackProvider>,
+    );
+
+    fireEvent.click(await screen.findByText('Сирена'));
+    fireEvent.click(screen.getByRole('button', { name: 'Установить' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Разрешения плагина «Сирена»' });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Установить' }));
+    await waitFor(() => expect(api.installPlugin).toHaveBeenCalledWith('sirena'));
+  });
+
+  it('требует повторного просмотра разрешений перед обновлением SDK v5 плагина', async () => {
+    const installedSdk5 = {
+      ...sdk5Plugin,
+      installed: true,
+      enabled: true,
+      installed_version: '1.2.0',
+      update_available: true,
+    };
+    vi.mocked(api.getPlugins).mockResolvedValue({
+      ...sampleOverview,
+      installed_ids: ['sirena'],
+      catalog: [installedSdk5],
+    });
+    vi.mocked(api.installPlugin).mockClear().mockResolvedValue({
+      ...installedSdk5,
+      installed_version: sdk5Plugin.version,
+      update_available: false,
+    });
+    render(
+      <FeedbackProvider>
+        <PluginsView />
+      </FeedbackProvider>,
+    );
+
+    fireEvent.click(await screen.findByText('Сирена'));
+    fireEvent.click(screen.getByRole('button', { name: 'Обновить до v1.3.0' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Разрешения плагина «Сирена»' });
+    expect(dialog).toHaveTextContent('Перед обновлением проверьте возможности');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Обновить' }));
+    await waitFor(() => expect(api.installPlugin).toHaveBeenCalledWith('sirena'));
   });
 });

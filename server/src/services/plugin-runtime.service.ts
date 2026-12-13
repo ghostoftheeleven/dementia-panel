@@ -5,7 +5,7 @@ import { pathToFileURL } from 'node:url';
 import express, { type Router } from 'express';
 import { dataDir } from '../config.js';
 import { db, getSetting, setSetting, transaction } from '../db/index.js';
-import type { PluginManifest, PluginRuntimeSpec } from '../plugins/official-catalog.js';
+import { PLUGIN_PERMISSIONS, type PluginManifest, type PluginPermission, type PluginRuntimeSpec } from '../plugins/official-catalog.js';
 import type { ServerRow } from '../db/types.js';
 import { requireAuth } from '../middleware/auth.middleware.js';
 import { asyncHandler, HttpError, parseId, readBodyLimited } from '../utils/http.js';
@@ -68,6 +68,31 @@ export interface PluginMenuItem {
   guestAllowed?: boolean;
 }
 
+export type DashboardWidgetTone = 'ok' | 'warn' | 'bad' | 'info';
+
+export interface DashboardWidgetOutput {
+  value: string;
+  detail: string;
+  tone: DashboardWidgetTone;
+}
+
+export interface DashboardWidgetDefinition {
+  id: string;
+  title: string;
+  load: () => DashboardWidgetOutput | Promise<DashboardWidgetOutput>;
+}
+
+export interface DashboardWidgetSummary extends DashboardWidgetOutput {
+  plugin_id: string;
+  id: string;
+  title: string;
+}
+
+export interface PluginRuntimeAccess {
+  sdk_version?: number;
+  permissions?: PluginPermission[];
+}
+
 export interface PluginServerContext {
   pluginId: string;
   version: string;
@@ -121,6 +146,7 @@ export interface PluginServerContext {
   registerBackupHook: (handler: () => void | Promise<void>) => void;
   /** Декларативные подвкладки рабочей области runtime-плагина */
   registerMenu: (items: PluginMenuItem[]) => void;
+  registerDashboardWidget?: (widget: DashboardWidgetDefinition) => void;
   scheduleInterval: (fn: () => void | Promise<void>, ms: number) => void;
   /** Порты ноды, занятые ядром и другими плагинами (сам плагин из списка исключён) */
   getUsedPorts: (server: ServerRow) => Set<number>;
@@ -166,6 +192,7 @@ interface LoadedPluginState {
   protocolProviders: Map<string, ProtocolProvider>;
   backupHooks: BackupHookHandler[];
   menu: Map<string, Required<PluginMenuItem>>;
+  dashboardWidgets: Map<string, DashboardWidgetDefinition>;
   dispose?: () => void | Promise<void>;
 }
 
@@ -195,6 +222,84 @@ function normalizePluginMenuItems(items: PluginMenuItem[]): Required<PluginMenuI
     result.set(id, { id, label, icon, guestAllowed: raw.guestAllowed === true });
   }
   return [...result.values()];
+}
+
+const DASHBOARD_WIDGET_TONES: ReadonlySet<string> = new Set(['ok', 'warn', 'bad', 'info']);
+export const DASHBOARD_WIDGET_TIMEOUT_MS = 1200;
+const MAX_DASHBOARD_WIDGETS_PER_PLUGIN = 8;
+
+function normalizeDashboardWidget(raw: unknown): DashboardWidgetDefinition | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const widget = raw as Record<string, unknown>;
+  const id = typeof widget.id === 'string' ? widget.id.trim() : '';
+  const title = typeof widget.title === 'string' ? widget.title.trim().slice(0, 80) : '';
+  if (!id || id.length > 64 || !title || typeof widget.load !== 'function') return null;
+  return { id, title, load: widget.load as DashboardWidgetDefinition['load'] };
+}
+
+function normalizePermissionSet(permissions: unknown): Set<PluginPermission> {
+  const allowed: ReadonlySet<string> = new Set(PLUGIN_PERMISSIONS);
+  const result = new Set<PluginPermission>();
+  if (!Array.isArray(permissions)) return result;
+  for (const permission of permissions) {
+    if (typeof permission === 'string' && allowed.has(permission)) result.add(permission as PluginPermission);
+  }
+  return result;
+}
+
+function removeContextKeys(ctx: PluginServerContext, keys: (keyof PluginServerContext)[]): void {
+  const target = ctx as unknown as Record<string, unknown>;
+  for (const key of keys) delete target[key];
+}
+
+function applySdk5Permissions(ctx: PluginServerContext, permissions: Set<PluginPermission>): void {
+  if (!permissions.has('db')) removeContextKeys(ctx, ['db', 'transaction']);
+  if (!permissions.has('ssh')) removeContextKeys(ctx, ['ssh']);
+  if (!permissions.has('telegram')) removeContextKeys(ctx, ['telegram']);
+  if (!permissions.has('settings')) removeContextKeys(ctx, ['getSetting', 'setSetting']);
+  if (!permissions.has('scheduler')) removeContextKeys(ctx, ['scheduleInterval']);
+  if (!permissions.has('lifecycle')) {
+    removeContextKeys(ctx, [
+      'getUsedPorts',
+      'registerNodeTeardown',
+      'registerReservedPorts',
+      'registerUninstallBlocker',
+      'registerNodeBadges',
+    ]);
+  }
+  if (!permissions.has('tls')) removeContextKeys(ctx, ['tls']);
+  if (!permissions.has('secrets')) removeContextKeys(ctx, ['encryptSecret', 'decryptSecret']);
+  if (!permissions.has('protocols')) removeContextKeys(ctx, ['registerProtocolProvider']);
+  if (!permissions.has('backups')) removeContextKeys(ctx, ['registerBackupHook']);
+  if (!permissions.has('subscriptions')) removeContextKeys(ctx, ['registerSubscriptionFormatter']);
+}
+
+function validDashboardWidgetOutput(raw: unknown): DashboardWidgetOutput | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const output = raw as Record<string, unknown>;
+  if (typeof output.value !== 'string' || typeof output.detail !== 'string' || typeof output.tone !== 'string') return null;
+  if (!DASHBOARD_WIDGET_TONES.has(output.tone)) return null;
+  return {
+    value: output.value.trim().slice(0, 120),
+    detail: output.detail.trim().slice(0, 240),
+    tone: output.tone as DashboardWidgetTone,
+  };
+}
+
+function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error('timeout')), ms);
+    promise.then(
+      (value) => {
+        clearTimeout(timer);
+        resolve(value);
+      },
+      (err) => {
+        clearTimeout(timer);
+        reject(err);
+      },
+    );
+  });
 }
 
 function cancelScheduledCallbacks(state: LoadedPluginState): void {
@@ -426,6 +531,7 @@ export class PluginRuntime {
     version: string,
     runtime: PluginRuntimeSpec,
     persistManifest?: () => void,
+    access: PluginRuntimeAccess = {},
   ): Promise<void> {
     const dir = bundleDir(pluginId, version);
     const verified: { file: BundleFile; sha256: string; buf: Buffer }[] = [];
@@ -458,7 +564,7 @@ export class PluginRuntime {
     if (runtime.server_url) {
       let staged: LoadedPluginState | null = null;
       try {
-        staged = await this.stagePlugin(pluginId, version, runtime);
+        staged = await this.stagePlugin(pluginId, version, runtime, access);
         if (!staged) {
           throw new HttpError(500, `Серверный модуль плагина ${pluginId} не найден после установки`);
         }
@@ -495,8 +601,8 @@ export class PluginRuntime {
     }
   }
 
-  static async loadPlugin(pluginId: string, version: string, runtime: PluginRuntimeSpec): Promise<void> {
-    const staged = await this.stagePlugin(pluginId, version, runtime);
+  static async loadPlugin(pluginId: string, version: string, runtime: PluginRuntimeSpec, access: PluginRuntimeAccess = {}): Promise<void> {
+    const staged = await this.stagePlugin(pluginId, version, runtime, access);
     if (!staged) return;
     await this.activatePlugin(pluginId, staged);
   }
@@ -512,7 +618,7 @@ export class PluginRuntime {
    * Это позволяет сначала атомарно сохранить новый манифест и бандлы, а прежнюю версию
    * выгрузить только после успешной фиксации обновления.
    */
-  private static async stagePlugin(pluginId: string, version: string, runtime: PluginRuntimeSpec): Promise<LoadedPluginState | null> {
+  private static async stagePlugin(pluginId: string, version: string, runtime: PluginRuntimeSpec, access: PluginRuntimeAccess = {}): Promise<LoadedPluginState | null> {
     if (!runtime.server_url || !runtime.server_sha256) return null;
 
     const filePath = path.join(bundleDir(pluginId, version), 'server.mjs');
@@ -536,6 +642,7 @@ export class PluginRuntime {
     const protocolProviders = new Map<string, ProtocolProvider>();
     const backupHooks: BackupHookHandler[] = [];
     const menu = new Map<string, Required<PluginMenuItem>>();
+    const dashboardWidgets = new Map<string, DashboardWidgetDefinition>();
     const { ProvisionService } = await import('./provision.service.js');
     const ctx: PluginServerContext = {
       pluginId,
@@ -623,6 +730,16 @@ export class PluginRuntime {
       },
     };
 
+    if (Number(access.sdk_version ?? 1) >= 5) {
+      ctx.registerDashboardWidget = (rawWidget) => {
+        const widget = normalizeDashboardWidget(rawWidget);
+        if (!widget) return;
+        if (!dashboardWidgets.has(widget.id) && dashboardWidgets.size >= MAX_DASHBOARD_WIDGETS_PER_PLUGIN) return;
+        dashboardWidgets.set(widget.id, widget);
+      };
+      applySdk5Permissions(ctx, normalizePermissionSet(access.permissions));
+    }
+
     const state: LoadedPluginState = {
       id: pluginId,
       version,
@@ -637,6 +754,7 @@ export class PluginRuntime {
       protocolProviders,
       backupHooks,
       menu,
+      dashboardWidgets,
     };
     try {
       const dispose = await mod.register(ctx);
@@ -758,6 +876,33 @@ export class PluginRuntime {
     return [...state.menu.values()].map((item) => ({ ...item }));
   }
 
+  static async getDashboardWidgets(timeoutMs = DASHBOARD_WIDGET_TIMEOUT_MS): Promise<DashboardWidgetSummary[]> {
+    const entries: { pluginId: string; widget: DashboardWidgetDefinition }[] = [];
+    for (const [pluginId, state] of loaded.entries()) {
+      for (const widget of state.dashboardWidgets.values()) entries.push({ pluginId, widget });
+    }
+    const results = await Promise.all(entries.map(async ({ pluginId, widget }) => {
+      try {
+        const raw = await withTimeout(Promise.resolve().then(() => widget.load()), timeoutMs);
+        const output = validDashboardWidgetOutput(raw);
+        if (!output) {
+          console.error(`[PLUGIN:${pluginId}] Виджет ${widget.id} вернул некорректную сводку`);
+          return null;
+        }
+        return {
+          plugin_id: pluginId,
+          id: widget.id,
+          title: widget.title,
+          ...output,
+        };
+      } catch (err) {
+        console.error(`[PLUGIN:${pluginId}] Ошибка виджета ${widget.id}:`, err);
+        return null;
+      }
+    }));
+    return results.filter((item): item is DashboardWidgetSummary => item !== null);
+  }
+
   static async removeBundles(pluginId: string): Promise<void> {
     await this.unloadPlugin(pluginId);
     const dir = path.join(pluginsDir, safeSegment(pluginId));
@@ -787,10 +932,11 @@ export class PluginRuntime {
           }
           const serverOk = fs.existsSync(path.join(dir, 'server.mjs'));
           const clientOk = !needClient || fs.existsSync(path.join(dir, 'client.mjs'));
+          const access: PluginRuntimeAccess = { sdk_version: manifest.sdk_version, permissions: manifest.permissions };
           if (serverOk && clientOk) {
-            await this.loadPlugin(row.id, row.version, manifest.runtime);
+            await this.loadPlugin(row.id, row.version, manifest.runtime, access);
           } else {
-            await this.installBundles(row.id, row.version, manifest.runtime);
+            await this.installBundles(row.id, row.version, manifest.runtime, undefined, access);
           }
         }
       } catch (err) {

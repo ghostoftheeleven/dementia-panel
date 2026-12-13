@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import { PluginService } from '../services/plugin.service.js';
+import { PluginRuntime } from '../services/plugin-runtime.service.js';
 import { asyncHandler } from '../utils/http.js';
 import type { AuthenticatedRequest } from '../middleware/auth.middleware.js';
 
@@ -15,6 +16,13 @@ pluginsRouter.get('/', (req: AuthenticatedRequest, res) => {
     installed_ids: PluginService.getInstalledIds(),
   });
 });
+
+pluginsRouter.get('/widgets', asyncHandler(async (req: AuthenticatedRequest, res) => {
+  if (req.user?.role !== 'admin') {
+    return res.status(403).json({ error: 'Виджеты плагинов доступны только администратору' });
+  }
+  res.json({ widgets: await PluginRuntime.getDashboardWidgets() });
+}));
 
 // Страничка одного плагина с полной историей версий
 pluginsRouter.get('/:id', (req, res) => {

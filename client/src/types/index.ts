@@ -72,6 +72,18 @@ export interface ServerMetricsHistory {
 
 export type PluginCategory = 'vpn' | 'service' | 'network' | 'utility';
 export type PluginKind = 'builtin' | 'docker-service' | 'runtime';
+export type PluginPermission =
+  | 'db'
+  | 'ssh'
+  | 'telegram'
+  | 'settings'
+  | 'scheduler'
+  | 'lifecycle'
+  | 'tls'
+  | 'secrets'
+  | 'protocols'
+  | 'backups'
+  | 'subscriptions';
 
 export interface PluginChangelogEntry {
   version: string;
@@ -107,6 +119,11 @@ export interface CatalogPluginItem {
   version: string;
   kind: PluginKind;
   provides?: string[];
+  /** Версия Plugin SDK runtime-плагина (по умолчанию на сервере — 1) */
+  sdk_version?: number;
+  /** Разрешения, явно запрошенные runtime-плагином Plugin SDK v5 */
+  permissions?: PluginPermission[];
+  min_panel_version?: string;
   docker?: {
     image: string;
     ports?: { host: number; container: number; protocol?: 'tcp' | 'udp' }[];
@@ -143,6 +160,21 @@ export interface PluginsOverview {
   catalog: CatalogPluginItem[];
   repos: PluginRepoInfo[];
   installed_ids: string[];
+}
+
+export type PluginWidgetTone = 'ok' | 'warn' | 'bad' | 'info';
+
+export interface PluginDashboardWidget {
+  plugin_id: string;
+  id: string;
+  title: string;
+  value: string;
+  detail: string;
+  tone: PluginWidgetTone;
+}
+
+export interface PluginWidgetsResponse {
+  widgets: PluginDashboardWidget[];
 }
 
 export interface ServerPluginInstanceInfo {
