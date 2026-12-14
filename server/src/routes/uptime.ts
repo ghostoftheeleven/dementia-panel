@@ -1,3 +1,4 @@
+import { incidents, timeline } from '../services/incident.service.js';
 import { Router } from 'express';
 import { UptimeService } from '../services/uptime.service.js';
 import { asyncHandler, parseId } from '../utils/http.js';
@@ -46,4 +47,20 @@ uptimeRouter.get('/:id/checks', (req, res) => {
   const id = parseId(req.params.id);
   const limit = Number(req.query.limit) || 100;
   res.json(UptimeService.getChecks(id, limit));
+});
+
+uptimeRouter.put('/:id/maintenance', (req, res) => {
+  res.json(UptimeService.maintenance(parseId(req.params.id), req.body ?? {}));
+});
+
+uptimeRouter.delete('/:id/maintenance', (req, res) => {
+  res.json(UptimeService.maintenance(parseId(req.params.id), null));
+});
+
+uptimeRouter.get('/incidents', (req, res) => {
+  res.json(incidents(Number(req.query.offset ?? 0), req.query.open === '1'));
+});
+
+uptimeRouter.get('/incidents/:id', (req, res) => {
+  res.json(timeline(parseId(req.params.id)));
 });

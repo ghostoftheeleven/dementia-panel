@@ -1,3 +1,5 @@
+import { insertServer } from './helpers/db.js';
+import { TelegramService } from '../src/services/telegram.service.js';
 import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach, vi } from 'vitest';
 import { db, initDatabase } from '../src/db/index.js';
 import { startTestServer } from './test-app.js';
@@ -449,4 +451,82 @@ describe('Встроенный Uptime-мониторинг', () => {
 
     UptimeService.remove(monitor.id);
   });
+  it('сохраняет один инцидент, подавляет обе рассылки и повторно проверяет после окна', async () => {
+    const m = UptimeService.create({ name: 'Сайт', type: 'http', target: 'https://example.com/private', interval_sec: 3600 });
+    const url = '/api/uptime/' + m.id;
+    const notify = vi.spyOn(TelegramService, 'notify').mockResolvedValue(true);
+    const deliver = vi.spyOn(TelegramService, 'deliverEvent').mockResolvedValue(undefined);
+    try {
+      expect((await api(url + '/maintenance', 'PUT', { minutes: 10081 })).status).toBe(400);
+      expect((await api(url + '/maintenance', 'PUT', { minutes: 2 })).status).toBe(200);
+      UptimeService.executor = async () => ({ status: 'down', latency_ms: 3, error: 'private' });
+      await UptimeService.checkOne(m.id);
+      await UptimeService.checkOne(m.id);
+      expect(notify).not.toHaveBeenCalled();
+      expect(deliver).not.toHaveBeenCalled();
+      const open = await api('/api/uptime/incidents?open=1');
+      const incident = open.body.items[0];
+      expect(incident).toMatchObject({ monitor_id: m.id, maintenance: 1, closed_at: null });
+      db.prepare("UPDATE uptime_monitors SET maintenance_end='2000-01-01T00:00:00.000Z' WHERE id=?").run(m.id);
+      await UptimeService.runDueChecks();
+      expect(notify.mock.calls.filter(([s]) => s.includes('«Сайт»'))).toHaveLength(1);
+      expect(deliver).toHaveBeenCalled();
+      UptimeService.executor = async () => ({ status: 'up', latency_ms: 1, error: null });
+      await UptimeService.checkOne(m.id);
+      const history = await api('/api/uptime/incidents');
+      expect(history.body.items[0]).toMatchObject({ id: incident.id, reason: 'recovered' });
+      const timeline = await api('/api/uptime/incidents/' + incident.id);
+      expect(timeline.status).toBe(200);
+      expect(timeline.body).toContainEqual(expect.objectContaining({ kind: 'check', state: 'down' }));
+      expect(JSON.stringify(timeline.body)).not.toContain('private');
+    } finally {
+      notify.mockRestore();
+      deliver.mockRestore();
+      UptimeService.remove(m.id);
+    }
+  });
+
+  it('отменяет будущее окно и сохраняет причину закрытия при удалении', async () => {
+    const m = UptimeService.create({ name: 'DNS', type: 'dns', target: 'example.com' });
+    UptimeService.maintenance(m.id, { start: new Date(Date.now() + 60000).toISOString(), minutes: 5 });
+    expect((await api('/api/uptime/' + m.id + '/maintenance', 'DELETE')).body.maintenance_start).toBeNull();
+    UptimeService.executor = async () => ({ status: 'down', latency_ms: 1, error: null });
+    await UptimeService.checkOne(m.id);
+    UptimeService.remove(m.id);
+    expect((await api('/api/uptime/incidents')).body.items[0]).toMatchObject({ maintenance: 0, reason: 'deleted' });
+  });
+
+  it('не считает запрос из окна контрольным и закрывает сбой при смене цели', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const m = UptimeService.create({ name: 'Проверка', type: 'dns', target: 'example.com' });
+    UptimeService.maintenance(m.id, { minutes: 1 });
+    UptimeService.executor = async () => {
+      vi.setSystemTime(Date.now() + 61000);
+      return { status: 'down', latency_ms: 1, error: null };
+    };
+    expect((await UptimeService.checkOne(m.id)).maintenance_end).toBeTruthy();
+    expect((await UptimeService.checkOne(m.id)).maintenance_end).toBeNull();
+    expect(UptimeService.update(m.id, { target: 'example.org' }).status).toBe('pending');
+    expect(db.prepare('SELECT reason FROM uptime_incidents WHERE monitor_id=?').get(m.id)).toEqual({ reason: 'changed' });
+    UptimeService.remove(m.id);
+  });
+
+  it('включает в шкалу только связанные события и задания без их содержимого', async () => {
+    const server = insertServer();
+    const m = UptimeService.create({ name: 'DNS', type: 'dns', target: 'example.com', server_id: server });
+    const job = db.prepare("INSERT INTO sync_jobs(actor,created_at) VALUES ('private',?)").run(new Date().toISOString());
+    db.prepare("INSERT INTO sync_items(job_id,server_id,state,error) VALUES (?,?,'failed','private')").run(job.lastInsertRowid, server);
+    const event = db.prepare("INSERT INTO events(level,type,message,entity_kind,entity_id) VALUES ('info',?,'private','server',?)");
+    event.run('server.updated', String(server));
+    event.run('server.deleted', String(server + 1));
+    UptimeService.executor = async () => ({ status: 'down', latency_ms: 1, error: null });
+    await UptimeService.checkOne(m.id);
+    const id = (await api('/api/uptime/incidents')).body.items[0].id;
+    const timeline = (await api('/api/uptime/incidents/' + id)).body;
+    expect(timeline).toContainEqual(expect.objectContaining({ kind: 'event', state: 'server.updated' }));
+    expect(timeline).toContainEqual(expect.objectContaining({ kind: 'sync', state: 'failed' }));
+    expect(JSON.stringify(timeline)).not.toMatch(/private|server.deleted/);
+    UptimeService.remove(m.id);
+  });
+
 });

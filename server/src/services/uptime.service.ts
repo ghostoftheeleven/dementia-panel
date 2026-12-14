@@ -1,3 +1,4 @@
+import { openIncident, closeIncident } from './incident.service.js';
 import dns from 'node:dns/promises';
 import net from 'node:net';
 import tls from 'node:tls';
@@ -23,6 +24,9 @@ export type UptimeMonitorType = 'http' | 'tcp' | 'dns';
 export type UptimeStatus = 'pending' | 'up' | 'down';
 
 export interface UptimeMonitorRow {
+  maintenance_start: string | null;
+  maintenance_end: string | null;
+  recheck_due: number;
   id: number;
   name: string;
   type: UptimeMonitorType;
@@ -494,35 +498,71 @@ export class UptimeService {
       && data.type === existing.type
       && data.target === existing.target;
     const sslExpiresAt = keepSslExpiry ? existing.ssl_expires_at : null;
-    db.prepare(
-      `UPDATE uptime_monitors
-       SET name = ?, type = ?, target = ?, port = ?, interval_sec = ?, timeout_ms = ?,
-           expected_status = ?, keyword = ?, check_ssl = ?, server_id = ?, notify_telegram = ?, enabled = ?, ssl_expires_at = ?
-       WHERE id = ?`,
-    ).run(
-      data.name,
-      data.type,
-      data.target,
-      data.port ?? null,
-      data.interval_sec ?? 60,
-      data.timeout_ms ?? 10000,
-      data.expected_status ?? 200,
-      data.keyword ?? null,
-      data.check_ssl ? 1 : 0,
-      data.server_id ?? null,
-      data.notify_telegram ? 1 : 0,
-      data.enabled ? 1 : 0,
-      sslExpiresAt,
-      id,
-    );
+    transaction(() => {
+      db.prepare(
+        `UPDATE uptime_monitors
+         SET name = ?, type = ?, target = ?, port = ?, interval_sec = ?, timeout_ms = ?,
+             expected_status = ?, keyword = ?, check_ssl = ?, server_id = ?, notify_telegram = ?, enabled = ?, ssl_expires_at = ?
+         WHERE id = ?`,
+      ).run(
+        data.name,
+        data.type,
+        data.target,
+        data.port ?? null,
+        data.interval_sec ?? 60,
+        data.timeout_ms ?? 10000,
+        data.expected_status ?? 200,
+        data.keyword ?? null,
+        data.check_ssl ? 1 : 0,
+        data.server_id ?? null,
+        data.notify_telegram ? 1 : 0,
+        data.enabled ? 1 : 0,
+        sslExpiresAt,
+        id,
+      );
+      if (!sameCheckDefinition(existing, this.getOr404(id))) {
+        closeIncident(id, 'changed');
+        db.prepare(`UPDATE uptime_monitors SET status='pending',last_checked_at=NULL,last_error=NULL,
+          last_latency_ms=NULL,fail_count=0,maintenance_start=NULL,maintenance_end=NULL,recheck_due=0 WHERE id=?`).run(id);
+      }
+    });
+    EventService.log('info', 'uptime.changed', 'Изменены настройки проверки', { kind: 'uptime', id }, { silent: true });
     const updated = this.getOr404(id);
     LiveService.notify('uptime');
     return enrichMonitor(updated);
   }
 
+  static maintenance(id: number, input: { start?: string; minutes?: number } | null): UptimeMonitorView {
+    const m = this.getOr404(id);
+    const now = Date.now();
+    let start = null;
+    let end = null;
+    if (input !== null) {
+      const time = input.start === undefined ? now : typeof input.start === 'string' ? Date.parse(input.start) : NaN;
+      const minutes = input.minutes;
+      if ((input.start !== undefined && (typeof input.start !== 'string' || !input.start.includes('T')))
+          || !Number.isFinite(time) || time < now - 60000 || time > now + 365 * 86400000
+          || !minutes || !Number.isInteger(minutes) || minutes < 1 || minutes > 10080) {
+        throw new HttpError(400, 'Укажите начало в ближайший год и длительность от 1 до 10080 минут');
+      }
+      start = new Date(Math.max(time, now)).toISOString();
+      end = new Date(Math.max(time, now) + minutes * 60000).toISOString();
+    }
+    const due = m.recheck_due || (m.maintenance_start && Date.parse(m.maintenance_start) <= now ? 1 : 0);
+    db.prepare('UPDATE uptime_monitors SET maintenance_start=?, maintenance_end=?, recheck_due=? WHERE id=?')
+      .run(start, end, due, id);
+    EventService.log('info', input ? 'uptime.scheduled' : 'uptime.cancelled',
+      input ? 'Назначено обслуживание' : 'Обслуживание отменено', { kind: 'uptime', id }, { silent: true });
+    LiveService.notify('uptime');
+    return enrichMonitor(this.getOr404(id));
+  }
+
   static remove(id: number): void {
     this.getOr404(id);
-    db.prepare('DELETE FROM uptime_monitors WHERE id = ?').run(id);
+    transaction(() => {
+      closeIncident(id, 'deleted');
+      db.prepare('DELETE FROM uptime_monitors WHERE id = ?').run(id);
+    });
     LiveService.notify('uptime');
   }
 
@@ -540,6 +580,7 @@ export class UptimeService {
 
   private static async performCheck(id: number, manual: boolean): Promise<UptimeMonitorView> {
     const monitor = this.getOr404(id);
+    const startedAt = new Date().toISOString();
     const outcome = await this.executor(monitor);
     // Пока шла проверка, монитор могли изменить или удалить — перечитываем актуальную строку
     const fresh = db.prepare('SELECT * FROM uptime_monitors WHERE id = ?').get(id) as unknown as UptimeMonitorRow | undefined;
@@ -547,6 +588,12 @@ export class UptimeService {
     if (!sameCheckDefinition(monitor, fresh)) return enrichMonitor(fresh);
     const nowIso = new Date().toISOString();
 
+    const expired = !!fresh.maintenance_end && fresh.maintenance_end <= nowIso;
+    // Проверка, начавшаяся до конца окна, не заменяет контрольный запрос после работ.
+    const crossed = expired && startedAt < fresh.maintenance_end!;
+    const silent = !!fresh.maintenance_start && fresh.maintenance_start <= nowIso && (!expired || crossed);
+    const followUp = expired || !!fresh.recheck_due;
+    const entity = { kind: 'uptime', id };
     const prevStatus = fresh.status;
     const nextFailCount = outcome.status === 'down' ? fresh.fail_count + 1 : 0;
     let nextStatus: UptimeStatus = outcome.status;
@@ -575,18 +622,22 @@ export class UptimeService {
          SET status = ?, last_checked_at = ?, last_latency_ms = ?, last_error = ?, ssl_expires_at = ?, fail_count = ?
          WHERE id = ?`,
       ).run(nextStatus, nowIso, outcome.latency_ms, outcome.error, sslExpiresAt ?? null, nextFailCount, id);
+      if (expired && !crossed) db.prepare('UPDATE uptime_monitors SET maintenance_start=NULL,maintenance_end=NULL WHERE id=?').run(id);
+      if (fresh.recheck_due) db.prepare('UPDATE uptime_monitors SET recheck_due=0 WHERE id=?').run(id);
+      if (prevStatus !== 'down' && nextStatus === 'down') openIncident(fresh, nowIso, silent);
+      if (prevStatus === 'down' && nextStatus === 'up') closeIncident(id, 'recovered', nowIso);
     });
 
-    if (prevStatus !== 'down' && nextStatus === 'down') {
+    if ((prevStatus !== 'down' || followUp) && nextStatus === 'down') {
       const msg = `Мониторинг «${fresh.name}» недоступен${outcome.error ? `: ${outcome.error}` : ''}`;
-      EventService.log('error', 'uptime.down', msg);
-      if (fresh.notify_telegram) {
+      EventService.log('error', 'uptime.down', msg, entity, { silent });
+      if (!silent && fresh.notify_telegram) {
         await TelegramService.notify(`🔴 ${msg}`);
       }
     } else if (prevStatus === 'down' && nextStatus === 'up') {
       const msg = `Мониторинг «${fresh.name}» восстановился (${outcome.latency_ms} мс)`;
-      EventService.log('info', 'uptime.up', msg);
-      if (fresh.notify_telegram) {
+      EventService.log('info', 'uptime.up', msg, entity, { silent });
+      if (!silent && fresh.notify_telegram) {
         await TelegramService.notify(`🟢 ${msg}`);
       }
     }
@@ -607,7 +658,7 @@ export class UptimeService {
     const now = Date.now();
     const due = rows.filter((m) => {
       if (this.checkChains.has(m.id)) return false;
-      if (!m.last_checked_at) return true;
+      if (m.recheck_due || (m.maintenance_end && Date.parse(m.maintenance_end) <= now) || !m.last_checked_at) return true;
       const last = Date.parse(m.last_checked_at);
       if (!Number.isFinite(last)) return true;
       return now - last >= m.interval_sec * 1000;

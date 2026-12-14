@@ -906,7 +906,34 @@ export interface UptimeMonitor {
   uptime_7d: number | null;
   uptime_30d: number | null;
   avg_latency_24h: number | null;
+  /** Начало и конец запланированного обслуживания (ISO UTC); во время него проверки идут, уведомления Telegram отключены */
+  maintenance_start: string | null;
+  maintenance_end: string | null;
   recent_checks: UptimeCheckPoint[];
+}
+
+export interface UptimeIncident {
+  id: number;
+  monitor_id: number;
+  name: string;
+  opened_at: string;
+  closed_at: string | null;
+  /** 1 — сбой попал в окно обслуживания */
+  maintenance: number;
+  /** Причина закрытия: recovered/deleted/changed; null у открытого инцидента */
+  reason: string | null;
+}
+
+export interface UptimeIncidentsPage {
+  items: UptimeIncident[];
+  total: number;
+}
+
+/** Безопасная запись хронологии инцидента: без цели монитора, текстов ошибок и внутренних данных */
+export interface UptimeIncidentTimelineEntry {
+  at: string;
+  kind: string;
+  state: string;
 }
 
 export interface UptimeSettings {

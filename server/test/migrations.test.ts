@@ -277,3 +277,16 @@ describe('транзакционность', () => {
     expect(version(db)).toBe(5);
   });
 });
+
+it('при обновлении v35 создаёт один инцидент для уже недоступной проверки', async () => {
+  const { db, initDatabase } = await openFresh();
+  initDatabase(35);
+  db.exec(`INSERT INTO uptime_monitors(name,type,target,status,last_checked_at) VALUES
+    ('A','dns','example.com','down','2026-12-10T00:00:00.000Z'),
+    ('B','dns','example.org','up',NULL)`);
+  initDatabase();
+  initDatabase();
+  expect(db.prepare('SELECT name,opened_at,closed_at FROM uptime_incidents').all()).toEqual([
+    { name: 'A', opened_at: '2026-12-10T00:00:00.000Z', closed_at: null },
+  ]);
+});

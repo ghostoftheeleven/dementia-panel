@@ -818,6 +818,28 @@ const migrations: Array<() => void> = [
   `),
   // v35: последняя успешная синхронизация локальной ноды.
   () => addColumn('servers', 'last_peer_sync TEXT'),
+  // v36: история сохраняется при удалении монитора.
+  () => {
+    addColumn('uptime_monitors', 'maintenance_start TEXT');
+    addColumn('uptime_monitors', 'maintenance_end TEXT');
+    addColumn('uptime_monitors', 'recheck_due INTEGER NOT NULL DEFAULT 0');
+    db.exec(`
+      CREATE TABLE uptime_incidents (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        monitor_id INTEGER NOT NULL,
+        server_id INTEGER,
+        name TEXT NOT NULL,
+        opened_at TEXT NOT NULL,
+        closed_at TEXT,
+        maintenance INTEGER NOT NULL,
+        reason TEXT
+      );
+      CREATE UNIQUE INDEX idx_open_incident ON uptime_incidents(monitor_id) WHERE closed_at IS NULL;
+      INSERT INTO uptime_incidents(monitor_id,server_id,name,opened_at,maintenance)
+        SELECT id,server_id,name,coalesce(last_checked_at,strftime('%Y-%m-%dT%H:%M:%fZ','now')),0
+        FROM uptime_monitors WHERE status='down';
+    `);
+  },
 ];
 
 /** Версия схемы, которую умеет эта сборка панели (число миграций) */

@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Activity,
+  CalendarClock,
   Copy,
   Globe,
   Pause,
@@ -12,9 +13,13 @@ import {
   ShieldAlert,
   ShieldCheck,
   Trash2,
+  X,
 } from 'lucide-react';
 import { api } from '../api';
 import type { Server, UptimeMonitor, UptimeMonitorInput, UptimeMonitorType, UptimeSettings } from '../types';
+import { UptimeIncidents } from './UptimeIncidents';
+import { UptimeMaintenanceModal } from './UptimeMaintenanceModal';
+import { UptimeMaintenanceStatus } from './UptimeMaintenanceStatus';
 import { ModalShell } from './ui/Modal';
 import { useFeedback } from './ui/feedback-context';
 
@@ -64,6 +69,8 @@ export const UptimeView: React.FC<UptimeViewProps> = ({ servers, readOnly = fals
   const [form, setForm] = useState<UptimeMonitorInput>(EMPTY_FORM);
   const [saving, setSaving] = useState(false);
   const [savingSettings, setSavingSettings] = useState(false);
+  const [maintenanceMonitor, setMaintenanceMonitor] = useState<UptimeMonitor | null>(null);
+  const [cancelingMaintenanceId, setCancelingMaintenanceId] = useState<number | null>(null);
   const mountedRef = useRef(false);
   const inFlightRef = useRef(false);
 
@@ -190,6 +197,34 @@ export const UptimeView: React.FC<UptimeViewProps> = ({ servers, readOnly = fals
       toast('Проверка удалена', 'success');
     } catch (err) {
       toast(err instanceof Error ? err.message : 'Не удалось удалить проверку', 'error');
+    }
+  };
+
+  const replaceMonitor = useCallback((updated: UptimeMonitor) => {
+    setMonitors((prev) => prev.map((item) => (item.id === updated.id ? updated : item)));
+  }, []);
+
+  const handleMaintenanceSaved = (updated: UptimeMonitor) => {
+    replaceMonitor(updated);
+    setMaintenanceMonitor(null);
+  };
+
+  const handleCancelMaintenance = async (m: UptimeMonitor) => {
+    const ok = await confirm({
+      title: `Отменить обслуживание «${m.name}»?`,
+      message: 'Проверки продолжатся в обычном режиме, а уведомления Telegram снова будут отправляться при сбоях.',
+      confirmLabel: 'Отменить обслуживание',
+    });
+    if (!ok) return;
+    setCancelingMaintenanceId(m.id);
+    try {
+      const updated = await api.cancelUptimeMaintenance(m.id);
+      replaceMonitor(updated);
+      toast('Обслуживание отменено', 'success');
+    } catch (err) {
+      toast(err instanceof Error ? err.message : 'Не удалось отменить обслуживание', 'error');
+    } finally {
+      setCancelingMaintenanceId(null);
     }
   };
 
@@ -390,6 +425,25 @@ export const UptimeView: React.FC<UptimeViewProps> = ({ servers, readOnly = fals
                     {m.last_error && (
                       <div className="text-xs text-bad break-all">{m.last_error}</div>
                     )}
+                    {m.maintenance_start && m.maintenance_end && (
+                      <div className="mt-2 flex items-start gap-2 rounded-lg border border-line bg-info-soft/40 px-3 py-2">
+                        <CalendarClock className="w-4 h-4 text-info mt-0.5 shrink-0" />
+                        <div className="min-w-0 flex-1">
+                          <UptimeMaintenanceStatus start={m.maintenance_start} end={m.maintenance_end} />
+                        </div>
+                        {!readOnly && (
+                          <button
+                            type="button"
+                            title="Отменить обслуживание"
+                            disabled={cancelingMaintenanceId === m.id}
+                            onClick={() => void handleCancelMaintenance(m)}
+                            className="min-h-10 min-w-10 lg:min-h-0 lg:min-w-0 inline-flex items-center justify-center p-2 rounded-lg text-muted hover:text-bad hover:bg-bad-soft transition disabled:opacity-40 btn-press"
+                          >
+                            <X className={`w-3.5 h-3.5 ${cancelingMaintenanceId === m.id ? 'animate-pulse' : ''}`} />
+                          </button>
+                        )}
+                      </div>
+                    )}
                   </div>
 
                   <div className="flex flex-wrap items-center gap-4 shrink-0">
@@ -435,6 +489,14 @@ export const UptimeView: React.FC<UptimeViewProps> = ({ servers, readOnly = fals
                         </button>
                         <button
                           type="button"
+                          title={m.maintenance_start && m.maintenance_end ? 'Изменить обслуживание' : 'Запланировать обслуживание'}
+                          onClick={() => setMaintenanceMonitor(m)}
+                          className="min-h-10 min-w-10 inline-flex items-center justify-center lg:min-h-0 lg:min-w-0 p-2 rounded-lg bg-soft hover:bg-soft-2 border border-line text-ink btn-press"
+                        >
+                          <CalendarClock className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
                           title="Редактировать"
                           onClick={() => openEdit(m)}
                           className="min-h-10 min-w-10 inline-flex items-center justify-center lg:min-h-0 lg:min-w-0 p-2 rounded-lg bg-soft hover:bg-soft-2 border border-line text-ink btn-press"
@@ -474,6 +536,16 @@ export const UptimeView: React.FC<UptimeViewProps> = ({ servers, readOnly = fals
             );
           })}
         </div>
+      )}
+
+      <UptimeIncidents />
+
+      {maintenanceMonitor && (
+        <UptimeMaintenanceModal
+          monitor={maintenanceMonitor}
+          onClose={() => setMaintenanceMonitor(null)}
+          onSaved={handleMaintenanceSaved}
+        />
       )}
 
       {modalOpen && (

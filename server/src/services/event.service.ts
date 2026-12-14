@@ -22,7 +22,7 @@ export class EventService {
     this.insertsSincePrune = 0;
   }
 
-  static log(level: EventLevel, type: string, message: string, entity?: { kind: string; id: number | string }): void {
+  static log(level: EventLevel, type: string, message: string, entity?: { kind: string; id: number | string }, options?: { silent: boolean }): void {
     db.prepare('INSERT INTO events(level, type, message, entity_kind, entity_id) VALUES (?, ?, ?, ?, ?)').run(
       level,
       type.slice(0, 100),
@@ -34,7 +34,7 @@ export class EventService {
     if (this.insertsSincePrune >= this.PRUNE_EVERY) {
       this.prune();
     }
-    void TelegramService.deliverEvent({ level, type, message });
+    if (!options?.silent) void TelegramService.deliverEvent({ level, type, message });
   }
 
   /** `hideAccount` — без событий входа и учётной записи (их не показывают гостю: в них логин администратора и адреса) */

@@ -149,9 +149,10 @@ export const PanelUpdateModal: React.FC<PanelUpdateModalProps> = ({ info, onClos
           {requirements === null && <p className="text-warn text-xs">Требования плагинов не проверены</p>}
           {requirements && requirements.length > 0 && <div className="space-y-2 text-xs">
             <h3 className="font-semibold">Требования установленных плагинов</h3>
-            {requirements.map(p => <p key={p.id} className={p.meets_minimum ? 'text-muted' : 'text-warn'}>
+            {requirements.map(p => <p key={p.id} className={p.meets_minimum && (p.sdk ?? 1) <= (p.current_sdk ?? Infinity) ? 'text-muted' : 'text-warn'}>
               {p.id} · {p.version} · {p.meets_minimum === null ? 'Не удалось прочитать манифест' :
                 `SDK ${p.sdk} · ${p.minimum ? 'панель от ' + p.minimum : 'минимум не указан'}${p.meets_minimum ? '' : ' · версия панели слишком старая'}`}
+              {p.sdk && p.current_sdk && p.sdk > p.current_sdk && <span> · установленная панель поддерживает только SDK {p.current_sdk}</span>}
             </p>)}
             <p className="text-muted">Сверена минимальная версия панели. Поддержку SDK в новом релизе проверьте в описании обновления.</p>
           </div>}

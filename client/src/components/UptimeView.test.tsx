@@ -12,6 +12,10 @@ vi.mock('../api', () => ({
     deleteUptimeMonitor: vi.fn(),
     checkUptimeMonitor: vi.fn(),
     saveUptimeSettings: vi.fn(),
+    scheduleUptimeMaintenance: vi.fn(),
+    cancelUptimeMaintenance: vi.fn(),
+    getUptimeIncidents: vi.fn(),
+    getUptimeIncidentTimeline: vi.fn(),
   },
 }));
 
@@ -40,6 +44,8 @@ const sampleMonitor = (patch: Partial<UptimeMonitor> = {}): UptimeMonitor => ({
   uptime_7d: 100,
   uptime_30d: 100,
   avg_latency_24h: 42,
+  maintenance_start: null,
+  maintenance_end: null,
   recent_checks: [],
   ...patch,
 });
@@ -55,6 +61,7 @@ const sampleData = (monitors: UptimeMonitor[] = [sampleMonitor()]): { monitors: 
 describe('UptimeView', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    vi.mocked(api.getUptimeIncidents).mockResolvedValue({ items: [], total: 0 });
   });
 
   afterEach(() => {
