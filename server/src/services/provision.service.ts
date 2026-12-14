@@ -1047,6 +1047,48 @@ export class ProvisionService {
     });
   }
 
+  /**
+   * Отправляет на локальную ноду отложенную команду перезагрузки ОС по SSH.
+   * Задержка в 1 секунду и закрытие дескрипторов позволяют SSH-сессии завершиться
+   * с кодом 0 до разрыва соединения.
+   */
+  static async reboot(serverId: number): Promise<OperationResult> {
+    return runExclusive(serverId, async () => {
+      const server = loadLocalServer(serverId);
+      if (installing.has(serverId)) {
+        return { success: false, error: 'Дождитесь окончания установки' };
+      }
+      try {
+        const credentials = this.getCredentials(server);
+        const script = [
+          'if command -v systemctl >/dev/null 2>&1; then',
+          "  nohup sh -c 'sleep 1; systemctl reboot' >/dev/null 2>&1 </dev/null &",
+          'elif command -v reboot >/dev/null 2>&1; then',
+          "  nohup sh -c 'sleep 1; reboot' >/dev/null 2>&1 </dev/null &",
+          'elif command -v shutdown >/dev/null 2>&1; then',
+          "  nohup sh -c 'sleep 1; shutdown -r now' >/dev/null 2>&1 </dev/null &",
+          'else',
+          '  echo "Не найдена команда перезагрузки (systemctl/reboot/shutdown)" >&2',
+          '  exit 1',
+          'fi',
+          'echo "---DEMENTIA_REBOOT_QUEUED---"',
+        ].join('\n');
+        const result = await SshService.executeCommand(
+          credentials,
+          `${SshService.sudo(credentials)}sh -c ${shellQuote(script)}`,
+          { timeoutMs: 30000 }
+        );
+        if (result.code !== 0 || !result.stdout.includes('---DEMENTIA_REBOOT_QUEUED---')) {
+          throw new Error(result.stderr.trim() || `код ${result.code}`);
+        }
+        EventService.log('info', 'server.rebooted', `Отправлена команда перезагрузки ноды «${server.name}»`, { kind: 'server', id: serverId });
+        return { success: true };
+      } catch (err) {
+        return { success: false, error: errorMessage(err) };
+      }
+    });
+  }
+
   // ==============================================================================
   // Заглушка проверки доступности (docs/probes.md)
   // ==============================================================================

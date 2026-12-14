@@ -179,6 +179,31 @@ describe('изменение сервера (PUT)', () => {
 });
 
 describe('действия над сервером', () => {
+  it('reboot отправляет команду перезагрузки по SSH, логирует событие и отклоняет ошибки/партнёров', async () => {
+    const id = (await admin.api('/api/servers', 'POST', newServer())).body.id;
+    const ssh = stubSsh((call) => (call.command.includes('DEMENTIA_REBOOT_QUEUED') ? { stdout: '---DEMENTIA_REBOOT_QUEUED---\n' } : {}));
+
+    const ok = await admin.api(`/api/servers/${id}/reboot`, 'POST');
+    expect(ok.status).toBe(200);
+    expect(ok.body.success).toBe(true);
+    expect(ssh.calls.some((c) => c.command.includes('systemctl reboot'))).toBe(true);
+    const event = db.prepare("SELECT type FROM events WHERE type = 'server.rebooted' AND entity_id = ?").get(String(id)) as { type: string } | undefined;
+    expect(event?.type).toBe('server.rebooted');
+
+    stubSsh(() => ({ code: 1, stderr: 'permission denied' }));
+    const fail = await admin.api(`/api/servers/${id}/reboot`, 'POST');
+    expect(fail.status).toBe(502);
+    expect(fail.body.error).toContain('permission denied');
+
+    // Партнёрская нода не поддерживает SSH-перезагрузку
+    const remotePanelId = Number(
+      db.prepare("INSERT INTO remote_panels (name, base_url, token, status) VALUES ('p', 'https://p.example', 'enc', 'online')").run().lastInsertRowid
+    );
+    const partnerId = (await admin.api('/api/servers', 'POST', newServer())).body.id;
+    db.prepare('UPDATE servers SET remote_panel_id = ? WHERE id = ?').run(remotePanelId, partnerId);
+    expect((await admin.api(`/api/servers/${partnerId}/reboot`, 'POST')).status).toBe(400);
+  });
+
   it('randomize-params меняет параметры в пределах версии и сохраняет I1–I5 и дополнительные параметры', async () => {
     const id = (await admin.api('/api/servers', 'POST', newServer())).body.id;
     db.prepare("UPDATE servers SET i1 = '<b 0x0102>', extra_params = ? WHERE id = ?").run(JSON.stringify({ RekeyTimeout: '10' }), id);

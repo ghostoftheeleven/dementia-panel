@@ -833,6 +833,18 @@ serversRouter.post('/:id/test-ssh', asyncHandler(async (req, res) => {
   res.json(result);
 }));
 
+// POST reboot server OS via SSH
+serversRouter.post('/:id/reboot', asyncHandler(async (req, res) => {
+  const id = parseId(req.params.id);
+  getLocalServerOr404(id);
+  if (ProvisionService.isInstalling(id)) throw new HttpError(409, 'Дождитесь окончания установки');
+  const result = await ProvisionService.reboot(id);
+  if (!result.success) {
+    throw new HttpError(502, `Не удалось перезагрузить ноду: ${result.error || 'неизвестная ошибка'}`);
+  }
+  res.json({ success: true, message: 'Команда перезагрузки отправлена на ноду' });
+}));
+
 // POST /:id/reality-candidates — подбор сайта маскировки Reality с ноды
 serversRouter.post('/:id/reality-candidates', asyncHandler(async (req, res) => {
   const id = parseId(req.params.id);

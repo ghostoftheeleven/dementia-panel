@@ -1,5 +1,5 @@
 import React, { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
-import { Building2, Globe2, Map as MapIcon, LayoutGrid, ArrowRight, ArrowLeft, Search, RefreshCw, CheckSquare, Square, Tag } from 'lucide-react';
+import { Building2, Globe2, Map as MapIcon, LayoutGrid, ArrowRight, ArrowLeft, Search, RefreshCw, CheckSquare, Square, Tag, RotateCw } from 'lucide-react';
 import { useBulkServers, BULK_ACTION_LABEL } from './useBulkServers';
 import type { Bridge, CatalogPluginItem, Client, PluginDashboardWidget, PluginWidgetTone, Server, Subscriber } from '../types';
 import { api } from '../api';
@@ -14,6 +14,7 @@ import { ProbeBadges } from './ProbeBadges';
 import { NodeCountry } from './NodeCountry';
 import { SERVER_INDICATOR_DOT, SERVER_INDICATOR_LABEL, serverIndicator, serverReachable } from '../serverHealth';
 import { countryName } from '../utils';
+import { useFeedback } from './ui/feedback-context';
 
 const TopologyGlobe = lazy(() => import('./TopologyGlobe').then(({ TopologyGlobe }) => ({ default: TopologyGlobe })));
 // Город тянет Three.js — грузится отдельным чанком, только когда выбран этот вид
@@ -279,7 +280,33 @@ export const ServersView: React.FC<ServersViewProps> = (props) => {
   const [statusFilter, setStatusFilter] = useState<ServerStatusFilter>('all');
   const [tagFilter, setTagFilter] = useState<string | null>(null);
   const [serverSort, setServerSort] = useState<ServerSort>(readSort);
+  const [rebootingIds, setRebootingIds] = useState<Record<number, boolean>>({});
   const inspectorRef = useRef<HTMLDivElement>(null);
+  const { toast, confirm } = useFeedback();
+
+  const handleRebootServer = async (server: Server) => {
+    if (rebootingIds[server.id]) return;
+    const ok = await confirm({
+      title: 'Перезагрузить ноду?',
+      message: `Отправить команду перезагрузки ОС на «${server.name}»?\n\nVPN и сервисы на ноде будут недоступны 1–2 минуты, пока сервер запускается.`,
+      danger: true,
+      confirmLabel: 'Перезагрузить',
+    });
+    if (!ok) return;
+    setRebootingIds((prev) => ({ ...prev, [server.id]: true }));
+    try {
+      const res = await api.rebootServer(server.id);
+      toast(res.message ?? `Команда перезагрузки отправлена на «${server.name}»`, 'success');
+    } catch (err: any) {
+      toast(err?.message || 'Ошибка перезагрузки ноды', 'error');
+    } finally {
+      setRebootingIds((prev) => {
+        const next = { ...prev };
+        delete next[server.id];
+        return next;
+      });
+    }
+  };
 
   const allTags = Array.from(
     new Map(
@@ -786,8 +813,17 @@ export const ServersView: React.FC<ServersViewProps> = (props) => {
         <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4" role="list" aria-label="Список серверов">
           {visibleServers.map((s) => {
             const isSelected = bulkMode && selectedIds.includes(s.id);
+            const isRebooting = Boolean(rebootingIds[s.id]);
+            const canReboot = !props.readOnly && !bulkMode && s.remote_panel_id === null && s.status !== 'installing';
             return (
-            <div key={s.id} role="listitem" aria-label={`Сервер ${s.name}: ${statusLabel(s)}`}>
+            <div
+              key={s.id}
+              role="listitem"
+              aria-label={`Сервер ${s.name}: ${statusLabel(s)}`}
+              className={`group flex flex-col bg-card border rounded-2xl transition ${
+                isSelected ? 'border-brand bg-soft/30' : 'border-line hover:border-muted/50'
+              }`}
+            >
             <button
               type="button"
               aria-pressed={bulkMode ? isSelected : undefined}
@@ -795,9 +831,7 @@ export const ServersView: React.FC<ServersViewProps> = (props) => {
               aria-label={`Сервер ${s.name}: ${statusLabel(s)}`}
               data-guest-ok
               onClick={() => (bulkMode ? toggleSelect(s.id) : onSelectServer(s.id))}
-              className={`group w-full h-full text-left bg-card border rounded-2xl p-4 space-y-3.5 transition cursor-pointer ${
-                isSelected ? 'border-brand bg-soft/30' : 'border-line hover:border-muted/50'
-              }`}
+              className="w-full flex-1 text-left p-4 pb-3 space-y-3.5 cursor-pointer rounded-t-2xl focus:outline-none focus-visible:ring-2 focus-visible:ring-brand/60"
             >
               <div className="flex items-start justify-between gap-2">
                 <div className="min-w-0">
@@ -843,8 +877,9 @@ export const ServersView: React.FC<ServersViewProps> = (props) => {
               {cardError(s) && (
                 <div className="text-xs text-bad truncate">{cardError(s)}</div>
               )}
+            </button>
 
-              <div className="pt-2.5 border-t border-line/70 flex items-center justify-between gap-2 text-xs">
+              <div className="mx-4 pb-3 pt-2.5 border-t border-line/70 flex items-center justify-between gap-2 text-xs">
                 <div className="min-w-0 flex items-center gap-1.5 overflow-hidden">
                   {s.probes && s.probes.length > 0 ? (
                     <ProbeBadges probes={s.probes} showRtt />
@@ -852,12 +887,31 @@ export const ServersView: React.FC<ServersViewProps> = (props) => {
                     <span className="text-faint font-mono">SSH :{s.ssh_port}</span>
                   )}
                 </div>
-                <span className="inline-flex items-center gap-1 text-muted group-hover:text-ink transition shrink-0">
-                  <span>{bulkMode ? (isSelected ? 'Выбрано' : 'Выбрать ноду') : 'Открыть'}</span>
-                  <ArrowRight className="w-3.5 h-3.5" />
-                </span>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  {canReboot && (
+                    <button
+                      type="button"
+                      disabled={isRebooting}
+                      aria-label={`Перезагрузить ноду ${s.name}`}
+                      title="Перезагрузить ноду"
+                      onClick={() => void handleRebootServer(s)}
+                      className="inline-flex items-center justify-center min-h-10 min-w-10 sm:min-h-7 sm:min-w-7 rounded-lg border border-line bg-paper text-muted hover:text-warn hover:bg-warn-soft transition btn-press disabled:opacity-50"
+                    >
+                      <RotateCw className={`w-3.5 h-3.5 ${isRebooting ? 'animate-spin' : ''}`} />
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    disabled={bulkBusy}
+                    data-guest-ok
+                    onClick={() => (bulkMode ? toggleSelect(s.id) : onSelectServer(s.id))}
+                    className="inline-flex items-center gap-1 text-muted hover:text-ink group-hover:text-ink transition px-1.5 py-1 rounded-lg"
+                  >
+                    <span>{bulkMode ? (isSelected ? 'Выбрано' : 'Выбрать ноду') : 'Открыть'}</span>
+                    <ArrowRight className="w-3.5 h-3.5" />
+                  </button>
+                </div>
               </div>
-            </button>
             </div>
             );
           })}

@@ -44,6 +44,7 @@ HTTP-кодом. Тела — JSON.
 | PUT | `/:id/country` | Локальная метка для глобуса: `{country: "FI"}` или `{country: null}`. Возвращает сервер, поддерживает партнёрские ноды |
 | DELETE | `/:id?teardown=1&force=1` | Удалить из панели (опционально с teardown VPN и сервисов runtime-плагинов на локальной ноде) |
 | POST | `/:id/test-ssh` | Проверка SSH |
+| POST | `/:id/reboot` | Отложенная перезагрузка ОС локальной ноды по SSH (`systemctl reboot` / `reboot` / `shutdown -r now`); для партнёрских нод — 400, во время установки — 409 |
 | POST | `/:id/scan` | Найти и подключить установленный AmneziaWG |
 | POST | `/:id/sync` | Синхронизировать пиры |
 | POST | `/:id/apply` | Применить параметры (перезапуск) |

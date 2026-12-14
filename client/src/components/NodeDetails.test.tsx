@@ -11,10 +11,12 @@ vi.mock('../utils', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../utils')>()),
   copyToClipboard: utilsMock.copyToClipboard,
 }));
+const apiMock = vi.hoisted(() => ({
+  testSsh: vi.fn(),
+  rebootServer: vi.fn(),
+}));
 vi.mock('../api', () => ({
-  api: {
-    testSsh: vi.fn(),
-  },
+  api: apiMock,
 }));
 
 const server = (patch: Partial<Server> = {}): Server => ({
@@ -80,6 +82,8 @@ function renderDetails(value: Server) {
 describe('NodeDetails', () => {
   beforeEach(() => {
     utilsMock.copyToClipboard.mockReset().mockResolvedValue(true);
+    apiMock.testSsh.mockReset();
+    apiMock.rebootServer.mockReset().mockResolvedValue({ success: true, message: 'Команда перезагрузки отправлена на ноду' });
   });
 
   it('копирует SSH-команду локального сервера без пароля и ключа', async () => {
@@ -113,5 +117,30 @@ describe('NodeDetails', () => {
 
     renderDetails(server({ ssh_user: undefined as unknown as string, ssh_port: undefined as unknown as number }));
     expect(screen.queryByRole('button', { name: 'Скопировать команду SSH' })).toBeNull();
+  });
+
+  it('перезагружает локальную ноду после подтверждения и скрывает кнопку у партнёра', async () => {
+    const { unmount } = render(
+      <FeedbackProvider>
+        <NodeDetails
+          server={server({ remote_panel_id: 2, remote_panel_name: 'partner' })}
+          showResources={false}
+          onServerDeleted={vi.fn()}
+          onEditServer={vi.fn()}
+          onServerChanged={vi.fn()}
+        />
+      </FeedbackProvider>,
+    );
+    expect(screen.queryByRole('button', { name: 'Перезагрузить' })).toBeNull();
+    unmount();
+
+    renderDetails(server());
+    fireEvent.click(screen.getByRole('button', { name: 'Перезагрузить' }));
+    const dialog = await screen.findByRole('dialog');
+    const confirmBtn = Array.from(dialog.querySelectorAll('button')).find((b) => b.textContent?.trim() === 'Перезагрузить');
+    expect(confirmBtn).toBeTruthy();
+    fireEvent.click(confirmBtn!);
+    await waitFor(() => expect(apiMock.rebootServer).toHaveBeenCalledWith(1));
+    expect(await screen.findByText('Команда перезагрузки отправлена на ноду')).toBeInTheDocument();
   });
 });

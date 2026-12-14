@@ -94,6 +94,10 @@ export const serversApi = {
     return request(`${API_BASE}/servers/${id}/test-ssh`, { method: 'POST' }, 'Ошибка проверки SSH');
   },
 
+  rebootServer(id: number): Promise<{ success: boolean; message?: string }> {
+    return request(`${API_BASE}/servers/${id}/reboot`, { method: 'POST' }, 'Ошибка перезагрузки ноды');
+  },
+
   realityCandidates(id: number, domain?: string): Promise<{ candidates: { domain: string; latency_ms: number | null; suitable: boolean }[] }> {
     return request(
       `${API_BASE}/servers/${id}/reality-candidates`,

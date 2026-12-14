@@ -6,6 +6,7 @@ import {
   Pencil,
   AlertTriangle,
   Copy,
+  RotateCw,
 } from 'lucide-react';
 import type { Server } from '../types';
 import { api } from '../api';
@@ -42,6 +43,7 @@ export const NodeDetails: React.FC<NodeDetailsProps> = ({
 }) => {
   const { toast, confirm } = useFeedback();
   const [busySsh, setBusySsh] = useState(false);
+  const [busyReboot, setBusyReboot] = useState(false);
 
   const handleTestSsh = async () => {
     setBusySsh(true);
@@ -52,6 +54,25 @@ export const NodeDetails: React.FC<NodeDetailsProps> = ({
       toast(err.message, 'error');
     } finally {
       setBusySsh(false);
+    }
+  };
+
+  const handleReboot = async () => {
+    const ok = await confirm({
+      title: 'Перезагрузить ноду?',
+      message: `Отправить команду перезагрузки ОС на «${server.name}»?\n\nVPN и сервисы на ноде будут недоступны 1–2 минуты, пока сервер запускается.`,
+      danger: true,
+      confirmLabel: 'Перезагрузить',
+    });
+    if (!ok) return;
+    setBusyReboot(true);
+    try {
+      const res = await api.rebootServer(server.id);
+      toast(res.message ?? 'Команда перезагрузки отправлена на ноду', 'success');
+    } catch (err: any) {
+      toast(err.message, 'error');
+    } finally {
+      setBusyReboot(false);
     }
   };
 
@@ -149,6 +170,15 @@ export const NodeDetails: React.FC<NodeDetailsProps> = ({
             <button type="button" disabled={busySsh} onClick={handleTestSsh} className={actionButton}>
               <KeyRound className="w-3.5 h-3.5 text-muted" />
               <span>{busySsh ? 'Проверка SSH...' : 'Тест SSH'}</span>
+            </button>
+            <button
+              type="button"
+              disabled={busyReboot || server.status === 'installing'}
+              onClick={handleReboot}
+              className="flex items-center gap-1.5 bg-soft hover:bg-warn-soft text-warn text-xs font-medium px-3 py-2 rounded-lg border border-line transition disabled:opacity-50"
+            >
+              <RotateCw className={`w-3.5 h-3.5 ${busyReboot ? 'animate-spin' : ''}`} />
+              <span>{busyReboot ? 'Перезагрузка...' : 'Перезагрузить'}</span>
             </button>
             <button
               type="button"
