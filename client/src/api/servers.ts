@@ -14,7 +14,22 @@ import type {
 } from '../types';
 import { API_BASE, errorMessage, fetchWithAuth, json, request } from './client';
 
+export interface SyncJob {
+  id: number;
+  actor: string;
+  created_at: string;
+  finished_at: string | null;
+  items: { server_id: number; state: 'queued' | 'running' | 'failed' | 'done'; error: string | null }[];
+}
+
 export const serversApi = {
+  getSyncJobs(): Promise<SyncJob[]> {
+    return request(`${API_BASE}/servers/operations`, {}, 'Ошибка загрузки операций');
+  },
+  enqueueSync(server_ids: number[]): Promise<{ id: number }> {
+    return request(`${API_BASE}/servers/operations`, { method: 'POST', ...json({ server_ids }) }, 'Не удалось начать синхронизацию');
+  },
+
   getNodeUpdates(): Promise<NodeUpdatesOverview> {
     return request(`${API_BASE}/node-updates`, {}, 'Ошибка загрузки обновлений нод');
   },

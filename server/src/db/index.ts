@@ -779,6 +779,45 @@ const migrations: Array<() => void> = [
   () => {
     addColumn('servers', "tags TEXT NOT NULL DEFAULT '[]'");
   },
+  // v33: история фоновой синхронизации. Храним результаты даже после удаления ноды.
+  () => db.exec(`
+    CREATE TABLE sync_jobs (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      actor TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      finished_at TEXT
+    );
+    CREATE TABLE sync_items (
+      job_id INTEGER NOT NULL REFERENCES sync_jobs(id) ON DELETE CASCADE,
+      server_id INTEGER NOT NULL,
+      state TEXT NOT NULL DEFAULT 'queued',
+      error TEXT,
+      PRIMARY KEY(job_id, server_id)
+    );
+  `),
+  // v34: учёт месячного расхода нод с момента обновления панели.
+  () => db.exec(`
+    CREATE TABLE node_month_usage (
+      server_id INTEGER NOT NULL REFERENCES servers(id) ON DELETE CASCADE,
+      client_id INTEGER NOT NULL,
+      month TEXT NOT NULL,
+      bytes INTEGER NOT NULL,
+      PRIMARY KEY (server_id, client_id)
+    );
+    CREATE TRIGGER record_month_usage AFTER UPDATE OF total_rx, total_tx ON clients
+    WHEN (NEW.total_rx > OLD.total_rx OR NEW.total_tx > OLD.total_tx)
+      AND EXISTS (SELECT 1 FROM servers WHERE id=NEW.server_id AND remote_panel_id IS NULL)
+    BEGIN
+      INSERT INTO node_month_usage(server_id,client_id,month,bytes)
+      VALUES(NEW.server_id, NEW.id, strftime('%Y-%m','now'),
+        MAX(0, NEW.total_rx - OLD.total_rx) + MAX(0, NEW.total_tx - OLD.total_tx))
+      ON CONFLICT(server_id,client_id) DO UPDATE SET
+        bytes=excluded.bytes + CASE WHEN month=excluded.month THEN bytes ELSE 0 END,
+        month=excluded.month;
+    END;
+  `),
+  // v35: последняя успешная синхронизация локальной ноды.
+  () => addColumn('servers', 'last_peer_sync TEXT'),
 ];
 
 /** Версия схемы, которую умеет эта сборка панели (число миграций) */

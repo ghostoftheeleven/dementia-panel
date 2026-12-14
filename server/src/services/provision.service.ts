@@ -858,7 +858,7 @@ export class ProvisionService {
       if (result.code !== 0) {
         throw new Error(`Ошибка синхронизации конфигурации: ${result.stderr.trim() || `код ${result.code}`}`);
       }
-      db.prepare('UPDATE servers SET needs_sync = 0, last_error = NULL WHERE id = ?').run(serverId);
+      db.prepare('UPDATE servers SET needs_sync = 0, last_peer_sync = CURRENT_TIMESTAMP, last_error = NULL WHERE id = ?').run(serverId);
       return { success: true };
     } catch (err) {
       const message = errorMessage(err);
@@ -880,7 +880,7 @@ export class ProvisionService {
       if (result.code !== 0) {
         throw new Error(`Ошибка синхронизации конфигурации: ${result.stderr.trim() || `код ${result.code}`}`);
       }
-      db.prepare('UPDATE servers SET needs_sync = 0, last_error = NULL WHERE id = ?').run(serverId);
+      db.prepare('UPDATE servers SET needs_sync = 0, last_peer_sync = CURRENT_TIMESTAMP, last_error = NULL WHERE id = ?').run(serverId);
       return { success: true };
     } catch (err) {
       const message = errorMessage(err);
@@ -954,7 +954,7 @@ export class ProvisionService {
       if (result.code !== 0) {
         throw new Error(`Ошибка применения параметров: ${result.stderr.trim() || `код ${result.code}`}`);
       }
-      db.prepare('UPDATE servers SET needs_apply = 0, needs_sync = 0, last_error = NULL WHERE id = ?').run(serverId);
+      db.prepare('UPDATE servers SET needs_apply = 0, needs_sync = 0, last_peer_sync = CURRENT_TIMESTAMP, last_error = NULL WHERE id = ?').run(serverId);
       // server прочитан из БД до применения — это и есть параметры, которые теперь заведомо работают на ноде
       saveBaseline(server);
       await this.reapplyExtraPorts(serverId);
@@ -993,7 +993,7 @@ export class ProvisionService {
       if (result.code !== 0) {
         throw new Error(`Ошибка применения параметров: ${result.stderr.trim() || `код ${result.code}`}`);
       }
-      db.prepare('UPDATE servers SET needs_apply = 0, needs_sync = 0, last_error = NULL WHERE id = ?').run(serverId);
+      db.prepare('UPDATE servers SET needs_apply = 0, needs_sync = 0, last_peer_sync = CURRENT_TIMESTAMP, last_error = NULL WHERE id = ?').run(serverId);
       saveBaseline(server);
       return { success: true };
     } catch (err) {

@@ -133,11 +133,6 @@ function derBitString(payload: Buffer): Buffer {
   return der(0x03, Buffer.concat([Buffer.from([0]), payload]));
 }
 
-function pemBlock(type: string, derBytes: Buffer): string {
-  const body = derBytes.toString('base64').match(/.{1,64}/g)?.join('\n') || '';
-  return `-----BEGIN ${type}-----\n${body}\n-----END ${type}-----\n`;
-}
-
 function createCsr(domain: string): { csrDer: Buffer; keyPem: string } {
   const keyPair = crypto.generateKeyPairSync('rsa', { modulusLength: 2048 });
   const spki = keyPair.publicKey.export({ format: 'der', type: 'spki' }) as Buffer;

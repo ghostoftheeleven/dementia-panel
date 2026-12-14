@@ -1,3 +1,4 @@
+import { NodeCosts, ProviderCosts } from './ProviderCosts';
 import React, { useCallback, useEffect, useState } from 'react';
 import { BellRing, CreditCard, ExternalLink, Eye, EyeOff, Loader2, RefreshCw, Save } from 'lucide-react';
 import { api } from '../api';
@@ -94,6 +95,7 @@ const ProviderCard: React.FC<{ item: ProviderItem; onSaved: (items: ProviderItem
           </span>
         )}
       </header>
+      <NodeCosts item={item} />
 
       <div className="grid md:grid-cols-2 gap-4">
         <div>
@@ -289,6 +291,7 @@ export const ProvidersView: React.FC = () => {
 
       {data && (
         <>
+          <ProviderCosts items={data.items} />
           <RemindersCard settings={data.settings} telegramReady={data.telegram_ready} onSaved={(settings) => setData({ ...data, settings })} />
           <div className="grid gap-4 xl:grid-cols-2">
             {data.items.map((item) => (

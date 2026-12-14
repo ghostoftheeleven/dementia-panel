@@ -34,6 +34,7 @@ interface CommandPaletteProps {
   servers: Server[];
   installedCatalogPlugins: CatalogPluginItem[];
   readOnly?: boolean;
+  operator?: boolean;
   onClose: () => void;
   onSelectServer: (id: number) => void;
   onSelectTab: (tab: CoreTabId) => void;
@@ -73,6 +74,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
   servers,
   installedCatalogPlugins,
   readOnly = false,
+  operator = false,
   onClose,
   onSelectServer,
   onSelectTab,
@@ -101,7 +103,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
         server,
       }));
 
-    const coreTabs = CORE_TABS.filter(({ id }) => !readOnly || GUEST_CORE_TABS.includes(id));
+    const coreTabs = CORE_TABS.filter(({ id }) => (id !== 'operations' || !operator) && (!readOnly || GUEST_CORE_TABS.includes(id)));
     const tabItems: PaletteItem[] = coreTabs
       .filter((tab) => matches(q, [tab.label]))
       .map((tab) => ({
@@ -124,7 +126,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
       }));
 
     return [...serverItems, ...tabItems, ...pluginItems];
-  }, [installedCatalogPlugins, query, readOnly, servers]);
+  }, [installedCatalogPlugins, query, readOnly, operator, servers]);
 
   const activeIndex = items.length === 0 ? 0 : Math.min(activeIndexState, items.length - 1);
   const activeItem = items[activeIndex] ?? null;

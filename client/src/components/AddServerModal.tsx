@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useId, useState } from 'react';
 import { X, Server, Key, Lock } from 'lucide-react';
 import { api } from '../api';
 import type { Server as ServerType, ServerUpdate } from '../types';
@@ -30,6 +30,12 @@ export const AddServerModal: React.FC<AddServerModalProps> = ({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [resetHostKey, setResetHostKey] = useState(false);
+  const nameId = useId();
+  const hostId = useId();
+  const sshPortId = useId();
+  const sshUserId = useId();
+  const sshPasswordId = useId();
+  const sshKeyId = useId();
 
   const editing = Boolean(editingServer);
 
@@ -117,16 +123,17 @@ export const AddServerModal: React.FC<AddServerModalProps> = ({
 
         <form onSubmit={handleSubmit} className="p-6 space-y-4 overflow-y-auto">
           {error && (
-            <div className="p-3 bg-bad-soft border border-line rounded-xl text-bad text-sm">
+            <div role="alert" className="p-3 bg-bad-soft border border-line rounded-xl text-bad text-sm">
               {error}
             </div>
           )}
 
           <div>
-            <label className="block text-xs font-medium text-muted mb-1">
+            <label htmlFor={nameId} className="block text-xs font-medium text-muted mb-1">
               Название сервера
             </label>
             <input
+              id={nameId}
               type="text"
               required
               placeholder="например: Frankfurt-01"
@@ -138,10 +145,11 @@ export const AddServerModal: React.FC<AddServerModalProps> = ({
 
           <div className="grid grid-cols-3 gap-3">
             <div className="col-span-2">
-              <label className="block text-xs font-medium text-muted mb-1">
+              <label htmlFor={hostId} className="block text-xs font-medium text-muted mb-1">
                 IP адрес / Хост
               </label>
               <input
+                id={hostId}
                 type="text"
                 required
                 placeholder="194.87.12.34"
@@ -151,10 +159,11 @@ export const AddServerModal: React.FC<AddServerModalProps> = ({
               />
             </div>
             <div>
-              <label className="block text-xs font-medium text-muted mb-1">
+              <label htmlFor={sshPortId} className="block text-xs font-medium text-muted mb-1">
                 SSH Порт
               </label>
               <input
+                id={sshPortId}
                 type="number"
                 value={sshPort}
                 onChange={(e) => setSshPort(e.target.value)}
@@ -164,10 +173,11 @@ export const AddServerModal: React.FC<AddServerModalProps> = ({
           </div>
 
           <div>
-            <label className="block text-xs font-medium text-muted mb-1">
+            <label htmlFor={sshUserId} className="block text-xs font-medium text-muted mb-1">
               Пользователь SSH
             </label>
             <input
+              id={sshUserId}
               type="text"
               value={sshUser}
               onChange={(e) => setSshUser(e.target.value)}
@@ -175,13 +185,14 @@ export const AddServerModal: React.FC<AddServerModalProps> = ({
             />
           </div>
 
-          <div>
-            <label className="block text-xs font-medium text-muted mb-1.5">
+          <fieldset className="mx-0 min-w-0 border-0 p-0">
+            <legend className="block text-xs font-medium text-muted mb-1.5">
               Аутентификация SSH
-            </label>
+            </legend>
             <div className="grid grid-cols-2 gap-2 p-1 bg-paper border border-line rounded-xl mb-3">
               <button
                 type="button"
+                aria-pressed={authType === 'password'}
                 onClick={() => setAuthType('password')}
                 className={`flex items-center justify-center gap-2 py-1.5 text-xs font-medium rounded-lg transition ${
                   authType === 'password'
@@ -194,6 +205,7 @@ export const AddServerModal: React.FC<AddServerModalProps> = ({
               </button>
               <button
                 type="button"
+                aria-pressed={authType === 'key'}
                 onClick={() => setAuthType('key')}
                 className={`flex items-center justify-center gap-2 py-1.5 text-xs font-medium rounded-lg transition ${
                   authType === 'key'
@@ -207,23 +219,31 @@ export const AddServerModal: React.FC<AddServerModalProps> = ({
             </div>
 
             {authType === 'password' ? (
-              <input
-                type="password"
-                placeholder={editing && editingServer?.has_ssh_password ? 'Оставьте пустым, чтобы не менять' : 'Введите пароль SSH'}
-                value={sshPassword}
-                onChange={(e) => setSshPassword(e.target.value)}
-                className="w-full bg-paper border border-line rounded-xl px-3.5 py-2 text-ink placeholder-faint focus:outline-none focus:border-brand transition text-sm"
-              />
+              <>
+                <label htmlFor={sshPasswordId} className="sr-only">Пароль SSH</label>
+                <input
+                  id={sshPasswordId}
+                  type="password"
+                  placeholder={editing && editingServer?.has_ssh_password ? 'Оставьте пустым, чтобы не менять' : 'Введите пароль SSH'}
+                  value={sshPassword}
+                  onChange={(e) => setSshPassword(e.target.value)}
+                  className="w-full bg-paper border border-line rounded-xl px-3.5 py-2 text-ink placeholder-faint focus:outline-none focus:border-brand transition text-sm"
+                />
+              </>
             ) : (
-              <textarea
-                rows={3}
-                placeholder={editing && editingServer?.has_ssh_key ? 'Оставьте пустым, чтобы не менять ключ' : 'Вставьте приватный ключ (-----BEGIN OPENSSH PRIVATE KEY-----)'}
-                value={sshKey}
-                onChange={(e) => setSshKey(e.target.value)}
-                className="w-full bg-paper border border-line rounded-xl px-3.5 py-2 text-ink placeholder-faint focus:outline-none focus:border-brand transition font-mono text-xs"
-              />
+              <>
+                <label htmlFor={sshKeyId} className="sr-only">Приватный ключ SSH</label>
+                <textarea
+                  id={sshKeyId}
+                  rows={3}
+                  placeholder={editing && editingServer?.has_ssh_key ? 'Оставьте пустым, чтобы не менять ключ' : 'Вставьте приватный ключ (-----BEGIN OPENSSH PRIVATE KEY-----)'}
+                  value={sshKey}
+                  onChange={(e) => setSshKey(e.target.value)}
+                  className="w-full bg-paper border border-line rounded-xl px-3.5 py-2 text-ink placeholder-faint focus:outline-none focus:border-brand transition font-mono text-xs"
+                />
+              </>
             )}
-          </div>
+          </fieldset>
 
           {!editing && (
             <p className="text-xs text-muted bg-paper border border-line rounded-xl px-3.5 py-2.5">

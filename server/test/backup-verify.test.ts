@@ -63,6 +63,7 @@ describe('Проверка целостности резервных копий 
 
     const settingsAfterOk = BackupService.getSettings();
     expect(settingsAfterOk.last_verified_file).toBe('dementia-2026-12-13T10-00-00Z.dpm');
+    expect(settingsAfterOk.restore_check_ms).toBeGreaterThan(0);
     expect(settingsAfterOk.last_verified_at).toBeTruthy();
     expect(settingsAfterOk.last_verify_error).toBeNull();
 

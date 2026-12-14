@@ -2,6 +2,10 @@
 const chains = new Map<number | string, Promise<unknown>>();
 const pending = new Map<number | string, number>();
 
+export function hasQueuedOperations(): boolean {
+  return pending.size > 0;
+}
+
 /** Есть ли активная или ожидающая операция с этой нодой/мостом */
 export function isExclusiveBusy(serverId: number | string): boolean {
   return (pending.get(serverId) ?? 0) > 0;

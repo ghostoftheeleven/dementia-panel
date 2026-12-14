@@ -1,3 +1,4 @@
+import { changePreview } from './changePreview';
 import { useState, type FormEvent } from 'react';
 import { Cloud, Loader2, Search, Shuffle, X } from 'lucide-react';
 import { api } from '../api';
@@ -80,7 +81,8 @@ export function VlessParamsModal({ server, onClose, onUpdated }: VlessParamsModa
     try {
       if (server.status !== 'uninstalled' && !(await confirm({
         title: randomize ? 'Сгенерировать параметры Reality?' : 'Сохранить параметры Reality?',
-        message: warning,
+        message: changePreview(current, randomize ? [] : (Object.keys(form) as (keyof typeof form)[])
+          .filter(key => form[key] !== toForm(current)[key]), 'При изменении параметров Xray возможен разрыв соединений. ' + warning),
       }))) return;
       const updated = await request();
       onUpdated(updated);

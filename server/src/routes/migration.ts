@@ -36,7 +36,7 @@ function requireMigrationAuth(req: Request, res: Response, next: NextFunction) {
 
 // GET /api/migration/archive — зашифрованный архив для нового сервера (по коду переноса)
 migrationRouter.get('/archive', requireMigrationAuth, asyncHandler(async (req, res) => {
-  const archive = MigrationService.buildArchive();
+  const archive = await MigrationService.exportWhenIdle();
   console.log(`[MIGRATION] Архив переноса передан ${req.ip ?? 'неизвестному адресу'}: изменения в панели заблокированы до завершения переноса`);
   res.setHeader('Cache-Control', 'no-store');
   res.type('application/octet-stream').send(archive);
@@ -90,7 +90,7 @@ migrationRouter.post('/prepare', asyncHandler(async (req: AuthenticatedRequest, 
 
 // GET /api/migration/download — тот же архив файлом (если новому серверу недоступен адрес этой панели)
 migrationRouter.get('/download', asyncHandler(async (_req, res) => {
-  const archive = MigrationService.buildArchive();
+  const archive = await MigrationService.exportWhenIdle();
   console.log('[MIGRATION] Архив переноса скачан администратором: изменения в панели заблокированы до завершения переноса');
   res.setHeader('Cache-Control', 'no-store');
   res.setHeader('Content-Disposition', contentDisposition('attachment', `dementia-migration-${new Date().toISOString().slice(0, 10)}.dpm`));

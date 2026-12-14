@@ -358,29 +358,17 @@ async function defaultExecuteCheck(monitor: UptimeMonitorRow): Promise<UptimeChe
   }
 }
 
-function calcUptimePct(monitorId: number, windowMs: number, nowMs: number): { pct: number | null; avgLatency: number | null } {
-  const sinceIso = new Date(nowMs - windowMs).toISOString();
-  const row = db
-    .prepare(
-      `SELECT COUNT(*) AS total,
-              SUM(CASE WHEN status = 'up' THEN 1 ELSE 0 END) AS up_count,
-              AVG(CASE WHEN status = 'up' THEN latency_ms END) AS avg_ms
-       FROM uptime_checks
-       WHERE monitor_id = ? AND checked_at >= ?`,
-    )
-    .get(monitorId, sinceIso) as { total: number; up_count: number | null; avg_ms: number | null };
-
-  if (!row || row.total === 0) return { pct: null, avgLatency: null };
-  const pct = Math.round(((row.up_count ?? 0) / row.total) * 10000) / 100;
-  const avgLatency = row.avg_ms !== null ? Math.round(row.avg_ms) : null;
-  return { pct, avgLatency };
-}
-
 function enrichMonitor(row: UptimeMonitorRow): UptimeMonitorView {
   const nowMs = Date.now();
-  const s24 = calcUptimePct(row.id, DAY_MS, nowMs);
-  const s7 = calcUptimePct(row.id, 7 * DAY_MS, nowMs);
-  const s30 = calcUptimePct(row.id, 30 * DAY_MS, nowMs);
+  const cutoff = (days: number) => new Date(nowMs - days * DAY_MS).toISOString();
+  const stats = db.prepare(`
+    SELECT AVG(status='up') FILTER (WHERE checked_at >= $day) AS day,
+           AVG(status='up') FILTER (WHERE checked_at >= $week) AS week,
+           AVG(status='up') AS month,
+           AVG(latency_ms) FILTER (WHERE checked_at >= $day AND status='up') AS latency
+    FROM uptime_checks WHERE monitor_id=$id AND checked_at >= $month
+  `).get({ $id: row.id, $day: cutoff(1), $week: cutoff(7), $month: cutoff(30) }) as Record<string, number | null>;
+  const pct = (fraction: number | null) => fraction === null ? null : Math.round(fraction * 10000) / 100;
   const recent = db
     .prepare(
       `SELECT status, latency_ms, checked_at
@@ -406,10 +394,10 @@ function enrichMonitor(row: UptimeMonitorRow): UptimeMonitorView {
   return {
     ...row,
     ssl_expires_at: sslExpiresAt,
-    uptime_24h: s24.pct,
-    uptime_7d: s7.pct,
-    uptime_30d: s30.pct,
-    avg_latency_24h: s24.avgLatency,
+    uptime_24h: pct(stats.day),
+    uptime_7d: pct(stats.week),
+    uptime_30d: pct(stats.month),
+    avg_latency_24h: stats.latency === null ? null : Math.round(stats.latency),
     ssl_days_remaining: sslDaysRemaining,
     recent_checks: recent.reverse(),
   };

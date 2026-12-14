@@ -29,6 +29,7 @@ import { defaultPluginSection, type PluginSectionId } from './plugins/menu';
 const SecurityView = React.lazy(() => import('./components/SecurityView').then((m) => ({ default: m.SecurityView })));
 const ProvidersView = React.lazy(() => import('./components/ProvidersView').then((m) => ({ default: m.ProvidersView })));
 const UptimeView = React.lazy(() => import('./components/UptimeView').then((m) => ({ default: m.UptimeView })));
+const OperationsView = React.lazy(() => import('./components/OperationsView'));
 const EventsView = React.lazy(() => import('./components/EventsView').then((m) => ({ default: m.EventsView })));
 const PluginsView = React.lazy(() => import('./components/PluginsView').then((m) => ({ default: m.PluginsView })));
 const PluginWorkspaceView = React.lazy(() => import('./components/PluginWorkspaceView').then((m) => ({ default: m.PluginWorkspaceView })));
@@ -90,6 +91,7 @@ export const App: React.FC = () => {
     catalogPlugins,
     loading,
     offline,
+    resourceErrors = {},
     publicUrl,
     setPublicUrl,
     setSubscriptionUrl,
@@ -98,6 +100,7 @@ export const App: React.FC = () => {
     migrationState,
     live,
     loadData,
+    refresh,
   } = usePanelData({ user, isGuest, initialSelectedServerId: initialRoute.selectedServerId });
 
   useHashRoute({
@@ -117,8 +120,8 @@ export const App: React.FC = () => {
 
   // Deep link не обходит гостевое меню: закрытые разделы ядра заменяются общим обзором серверов.
   useEffect(() => {
-    if (isGuest && !guestCanOpenTab(activeTab)) setActiveTab('servers');
-  }, [isGuest, activeTab]);
+    if ((isGuest && !guestCanOpenTab(activeTab)) || (user?.role === 'operator' && activeTab === 'operations')) setActiveTab('servers');
+  }, [isGuest, activeTab, user?.role]);
 
   // Выход, 401 или смена пользователя/роли: закрываем все модальные окна и стираем выбор прежней сессии
   // (QR-коды, открытые карточки клиентов и серверов не должны показаться следующему пользователю вкладки).
@@ -294,6 +297,15 @@ export const App: React.FC = () => {
         setUser(null);
       }}
     >
+      {!offline && Object.keys(resourceErrors).length > 0 && (
+        <div role="status" className="bg-warn-soft text-warn px-4 py-2 text-xs flex flex-wrap items-center gap-2">
+          <span>Не удалось обновить {Object.keys(resourceErrors).map(key => ({
+            servers: 'серверы', subscribers: 'подписки', bridges: 'мосты', settings: 'настройки',
+            migration: 'перенос', panelIp: 'IP панели', plugins: 'плагины', clients: 'клиенты',
+          } as Record<string, string>)[key]).join(', ')}. Данные могут быть устаревшими.</span>
+          <button className="rounded-lg btn-press underline min-h-10" onClick={() => refresh()}>Обновить</button>
+        </div>
+      )}
       {offline && (
         <div role="status" className="bg-warn-soft border-b border-line text-warn text-xs">
           <div className="max-w-[1440px] mx-auto px-4 sm:px-6 py-2.5 flex flex-wrap items-center gap-2">
@@ -418,6 +430,8 @@ export const App: React.FC = () => {
               </button>
             </div>
           )
+        ) : activeTab === 'operations' ? (
+          isGuest || user.role === 'operator' ? null : <OperationsView servers={servers} />
         ) : activeTab === 'events' ? (
           <EventsView />
         ) : activeTab === 'uptime' ? (
@@ -518,6 +532,7 @@ export const App: React.FC = () => {
 
       {isCommandPaletteOpen && (
         <CommandPalette
+          operator={user.role === 'operator'}
           servers={servers}
           installedCatalogPlugins={installedCatalogPlugins}
           readOnly={isGuest}

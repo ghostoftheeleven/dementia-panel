@@ -124,3 +124,18 @@ describe('usePanelData: очистка данных прежней сессии'
     await waitFor(() => expect(result.current.servers.length).toBe(1));
   });
 });
+
+it('при частичной ошибке сохраняет успешные ответы и снимает предупреждение после восстановления', async () => {
+  const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+  try {
+    vi.mocked(api.getSubscribers).mockRejectedValueOnce(new Error('Нет подписок'));
+    const { result } = renderHook(() => usePanelData({ user: admin, isGuest: false }));
+    await waitFor(() => expect(result.current.resourceErrors.subscribers).toBe('Нет подписок'));
+    expect(result.current.offline).toBe(false);
+    expect(result.current.servers.length).toBe(1);
+    await act(async () => { await result.current.loadData(); });
+    expect(result.current.resourceErrors.subscribers).toBeUndefined();
+  } finally {
+    log.mockRestore();
+  }
+});

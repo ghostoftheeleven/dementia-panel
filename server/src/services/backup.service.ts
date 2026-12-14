@@ -1,3 +1,4 @@
+import { checkRestore } from './restore-check.js';
 import crypto from 'node:crypto';
 import { getSetting, setSetting } from '../db/index.js';
 import { decryptSecret, encryptSecret } from './secrets.service.js';
@@ -31,6 +32,7 @@ export interface BackupSettings {
   last_verified_at: string | null;
   last_verified_file: string | null;
   last_verify_error: string | null;
+  restore_check_ms: number | null;
 }
 
 export class BackupService {
@@ -53,6 +55,7 @@ export class BackupService {
       last_error: getSetting('backup_last_error'),
       last_verified_at: getSetting('backup_last_verified_at'),
       last_verified_file: getSetting('backup_last_verified_file'),
+      restore_check_ms: Number(getSetting('backup_restore_check_ms')) || null,
       last_verify_error: getSetting('backup_last_verify_error'),
     };
   }
@@ -66,6 +69,7 @@ export class BackupService {
   }
 
   static async runNow(): Promise<{ success: boolean; error?: string }> {
+    if (this.verifying) return { success: false, error: 'Идёт проверка резервной копии' };
     if (this.running) return { success: false, error: 'Резервное копирование уже выполняется' };
     if (MigrationService.isBackgroundPaused()) return { success: false, error: 'Копирование недоступно во время переноса панели' };
     this.running = true;
@@ -78,6 +82,7 @@ export class BackupService {
       setSetting('backup_last_run', new Date().toISOString());
       setSetting('backup_last_error', null);
       this.clearRetryBackoff();
+      setSetting('backup_verify_retry_at', null);
       EventService.log('info', 'backup.created', `Резервная копия «${name}» загружена во внешнее хранилище`);
       try {
         await this.prune(storage, this.getSettings().retention);
@@ -102,7 +107,7 @@ export class BackupService {
 
   static async runIfDue(): Promise<boolean> {
     const settings = this.getSettings();
-    if (!settings.enabled || MigrationService.isBackgroundPaused() || this.running) return false;
+    if (!settings.enabled || MigrationService.isBackgroundPaused() || this.running || this.verifying) return false;
     const now = Date.now();
     const last = settings.last_run ? Date.parse(settings.last_run) : 0;
     if (now - last < settings.interval_hours * 3600000) return false;
@@ -123,17 +128,18 @@ export class BackupService {
         .filter((file) => BACKUP_FILE_NAME_PATTERN.test(file.name))
         .sort((a, b) => this.backupTime(b) - this.backupTime(a));
       const latest = files[0];
-      if (!latest) {
-        const message = 'В хранилище нет автоматических резервных копий для проверки';
-        setSetting('backup_last_verify_error', message);
-        return { success: false, error: message };
-      }
+      if (!latest) throw new Error('В хранилище нет автоматических резервных копий для проверки');
       const archive = await storage.download(latest.id);
-      const result = PanelArchiveService.verify(archive, Buffer.from(this.recoveryKey(), 'base64'));
+      const key = Buffer.from(this.recoveryKey(), 'base64');
+      const result = PanelArchiveService.verify(archive, key);
+      const start = Date.now();
+      await checkRestore(archive, key);
+      setSetting('backup_restore_check_ms', String(Math.max(1, Date.now() - start)));
       const now = new Date().toISOString();
       setSetting('backup_last_verified_at', now);
       setSetting('backup_last_verified_file', latest.name);
       setSetting('backup_last_verify_error', null);
+      setSetting('backup_verify_retry_at', null);
       EventService.log('info', 'backup.verified', `Проверка резервной копии «${latest.name}» пройдена (схема v${result.dbVersion})`);
       return { success: true, file: latest.name, db_version: result.dbVersion };
     } catch (err) {
@@ -154,7 +160,12 @@ export class BackupService {
     const now = Date.now();
     const lastVerified = settings.last_verified_at ? Date.parse(settings.last_verified_at) : 0;
     if (Number.isFinite(lastVerified) && now - lastVerified < BACKUP_VERIFY_INTERVAL_MS) return false;
-    await this.verifyLatest();
+    const retryAt = Date.parse(getSetting('backup_verify_retry_at') ?? '');
+    if (now < retryAt) return false;
+    const result = await this.verifyLatest();
+    if (!result.success) {
+      setSetting('backup_verify_retry_at', new Date(Date.now() + 3_600_000).toISOString());
+    }
     return true;
   }
 

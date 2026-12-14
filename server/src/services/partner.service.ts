@@ -37,6 +37,14 @@ interface PartnerUsageProjection {
   tx: number;
 }
 
+interface PartnerUsageGroupProjection extends PartnerUsageProjection {
+  partner_id: number;
+}
+
+function zeroUsage(): PartnerUsage {
+  return { clients: 0, upload: 0, download: 0, used: 0 };
+}
+
 export class PartnerService {
   static findByToken(token: string): PartnerRow | null {
     if (!token.startsWith(TOKEN_PREFIX)) return null;
@@ -49,6 +57,16 @@ export class PartnerService {
       FROM clients WHERE partner_id = ?
     `).get(partnerId) as unknown as PartnerUsageProjection;
     return { clients: row.clients, upload: row.rx, download: row.tx, used: row.rx + row.tx };
+  }
+
+  private static allUsage(): Map<number, PartnerUsage> {
+    const rows = db.prepare(`
+      SELECT partner_id, COUNT(*) AS clients, COALESCE(SUM(total_rx), 0) AS rx, COALESCE(SUM(total_tx), 0) AS tx
+      FROM clients
+      WHERE partner_id IS NOT NULL
+      GROUP BY partner_id
+    `).all() as unknown as PartnerUsageGroupProjection[];
+    return new Map(rows.map((row) => [row.partner_id, { clients: row.clients, upload: row.rx, download: row.tx, used: row.rx + row.tx }]));
   }
 
   static isExpired(partner: { expire_at: string | null }): boolean {
@@ -89,15 +107,19 @@ export class PartnerService {
    * Пересчёт приостановки партнёров по сроку и лимиту трафика; клиенты приостановленного партнёра
    * снимаются с нод (см. ProvisionService.getServerClients)
    */
-  static refreshSuspension(): void {
+  static refreshSuspension(): boolean {
+    let changed = false;
+    const usages = this.allUsage();
     for (const partner of db.prepare('SELECT * FROM partners').all() as unknown as PartnerRow[]) {
-      const usage = this.usage(partner.id);
+      const usage = usages.get(partner.id) ?? zeroUsage();
       const suspended = this.isExpired(partner) || (partner.traffic_limit > 0 && usage.used >= partner.traffic_limit) ? 1 : 0;
       if (suspended === partner.suspended) continue;
+      changed = true;
       db.prepare('UPDATE partners SET suspended = ? WHERE id = ?').run(suspended, partner.id);
       this.audit(partner.id, suspended ? 'suspended' : 'resumed', suspended ? 'срок истёк или исчерпан лимит трафика' : null, null);
       this.syncPartnerServers(partner.id);
     }
+    return changed;
   }
 
   /**

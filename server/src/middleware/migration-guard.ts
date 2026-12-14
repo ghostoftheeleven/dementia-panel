@@ -1,3 +1,4 @@
+import { beginActivity } from '../services/activity.js';
 import type { NextFunction, Request, Response } from 'express';
 import { MigrationService } from '../services/migration.service.js';
 
@@ -7,7 +8,15 @@ import { MigrationService } from '../services/migration.service.js';
  */
 export function migrationGuard(req: Request, res: Response, next: NextFunction) {
   const state = MigrationService.getState();
-  if (state === 'idle' || state === 'prepared') return next();
+  if (state === 'idle' || state === 'prepared') {
+    if (!['GET', 'HEAD', 'OPTIONS'].includes(req.method)) {
+      if (MigrationService.isDraining()) return res.status(423).json({ error: 'Идёт подготовка снимка панели' });
+      const release = beginActivity();
+      res.once('finish', release);
+      res.once('close', release);
+    }
+    return next();
+  }
 
   if (state === 'exporting') {
     const readOnly = req.method === 'GET' || req.method === 'HEAD' || req.method === 'OPTIONS';

@@ -9,6 +9,24 @@ interface UsePanelDataOptions {
   initialSelectedServerId?: number | null;
 }
 
+export type PanelDataResource = 'servers' | 'subscribers' | 'bridges' | 'settings' | 'migration' | 'panelIp' | 'plugins' | 'clients';
+export type PanelDataResourceErrors = Partial<Record<PanelDataResource, string>>;
+
+type SettledRead<T> = { ok: true; value: T } | { ok: false; error: unknown } | null;
+
+async function settleRead<T>(read: (() => Promise<T>) | null): Promise<SettledRead<T>> {
+  if (!read) return null;
+  try {
+    return { ok: true, value: await read() };
+  } catch (error) {
+    return { ok: false, error };
+  }
+}
+
+function errorText(error: unknown): string {
+  return error instanceof Error && error.message ? error.message : 'Неизвестная ошибка загрузки';
+}
+
 export function usePanelData({ user, isGuest, initialSelectedServerId = null }: UsePanelDataOptions) {
   const [servers, setServers] = useState<Server[]>([]);
   const [selectedServerId, setSelectedServerId] = useState<number | null>(initialSelectedServerId);
@@ -19,6 +37,7 @@ export function usePanelData({ user, isGuest, initialSelectedServerId = null }: 
   const [catalogPlugins, setCatalogPlugins] = useState<CatalogPluginItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [offline, setOffline] = useState(false);
+  const [resourceErrors, setResourceErrors] = useState<PanelDataResourceErrors>({});
   const [publicUrl, setPublicUrl] = useState<string | null>(null);
   // База ссылок подписок: резервный домен (через мосты), если включён, иначе публичный адрес панели
   const [subscriptionUrl, setSubscriptionUrl] = useState<string | null>(null);
@@ -52,25 +71,48 @@ export function usePanelData({ user, isGuest, initialSelectedServerId = null }: 
       const needSubscribers = needFull || scopes.has('subscribers') || scopes.has('clients');
       const needBridges = needFull || scopes.has('bridges');
       const needSettings = needFull || scopes.has('settings') || scopes.has('security');
-      const needMigration = !isGuest && (needFull || scopes.has('migration'));
-      const needPanelIp = !isGuest && (needFull || scopes.has('security'));
+      const needMigration = !isGuest && user.role !== 'operator' && (needFull || scopes.has('migration'));
+      const needPanelIp = !isGuest && user.role !== 'operator' && (needFull || scopes.has('security'));
 
-      const [serversData, subscribersData, bridgesData, settings, migration, panelIp, pluginsData] = await Promise.all([
-        needServers ? api.getServers() : Promise.resolve(null),
-        needSubscribers ? api.getSubscribers() : Promise.resolve(null),
-        needBridges ? api.getBridges().catch(() => null) : Promise.resolve(null),
-        needSettings ? api.getSettings().catch(() => null) : Promise.resolve(null),
-        needMigration ? api.getMigrationStatus().catch(() => null) : Promise.resolve(null),
-        needPanelIp ? api.getPanelIp().catch(() => null) : Promise.resolve(null),
-        needFull || scopes?.has('plugins') ? api.getPlugins().catch(() => null) : Promise.resolve(null),
+      const [serversResult, subscribersResult, bridgesResult, settingsResult, migrationResult, panelIpResult, pluginsResult] = await Promise.all([
+        settleRead(needServers ? () => api.getServers() : null),
+        settleRead(needSubscribers ? () => api.getSubscribers() : null),
+        settleRead(needBridges ? () => api.getBridges() : null),
+        settleRead(needSettings ? () => api.getSettings() : null),
+        settleRead(needMigration ? () => api.getMigrationStatus() : null),
+        settleRead(needPanelIp ? () => api.getPanelIp() : null),
+        settleRead(needFull || scopes?.has('plugins') ? () => api.getPlugins() : null),
       ]);
       if (epoch !== identityEpochRef.current) return;
+
+      const successfulResources = new Set<PanelDataResource>();
+      const failedResources = new Map<PanelDataResource, string>();
+      let requestedResources = 0;
+      const readValue = <T,>(resource: PanelDataResource, result: SettledRead<T>): T | null => {
+        if (result === null) return null;
+        requestedResources += 1;
+        if (result.ok) {
+          successfulResources.add(resource);
+          return result.value;
+        }
+        failedResources.set(resource, errorText(result.error));
+        return null;
+      };
+
+      const serversData = readValue('servers', serversResult);
+      const subscribersData = readValue('subscribers', subscribersResult);
+      const bridgesData = readValue('bridges', bridgesResult);
+      const settings = readValue('settings', settingsResult);
+      const migration = readValue('migration', migrationResult);
+      const panelIp = readValue('panelIp', panelIpResult);
+      const pluginsData = readValue('plugins', pluginsResult);
+
       if (pluginsData) {
         setInstalledPlugins(pluginsData.installed_ids);
         setCatalogPlugins(pluginsData.catalog);
       }
       if (migration) setMigrationState(migration.state);
-      if (needPanelIp) setPanelIpChange(panelIp?.changed ? { known: panelIp.known, detected: panelIp.detected } : null);
+      if (panelIp) setPanelIpChange(panelIp.changed ? { known: panelIp.known, detected: panelIp.detected } : null);
       if (serversData) {
         setServers(serversData);
         setSelectedServerId((current) =>
@@ -83,7 +125,34 @@ export function usePanelData({ user, isGuest, initialSelectedServerId = null }: 
         setPublicUrl(settings.public_url || null);
         setSubscriptionUrl(settings.subscription_url || null);
       }
-      setOffline(false);
+
+      if (requestedResources > 0) {
+        setResourceErrors((current) => {
+          const next = { ...current };
+          let changed = false;
+          for (const resource of successfulResources) {
+            if (resource in next) {
+              delete next[resource];
+              changed = true;
+            }
+          }
+          for (const [resource, message] of failedResources) {
+            if (next[resource] !== message) {
+              next[resource] = message;
+              changed = true;
+            }
+          }
+          return changed ? next : current;
+        });
+      }
+      if (failedResources.size > 0) {
+        console.error('Ошибка частичной загрузки данных:', Object.fromEntries(failedResources));
+      }
+      if (successfulResources.size > 0) {
+        setOffline(false);
+      } else if (needFull && requestedResources > 0) {
+        setOffline(true);
+      }
     } catch (err) {
       if (epoch === identityEpochRef.current) {
         console.error('Ошибка загрузки данных:', err);
@@ -105,11 +174,22 @@ export function usePanelData({ user, isGuest, initialSelectedServerId = null }: 
   const loadClients = async (serverId: number) => {
     const requestId = ++clientsRequestRef.current;
     const epoch = identityEpochRef.current;
+    const currentRequest = () => requestId === clientsRequestRef.current && epoch === identityEpochRef.current;
     try {
       const data = await api.getClients(serverId);
-      if (requestId === clientsRequestRef.current && epoch === identityEpochRef.current) setClients(data);
+      if (!currentRequest()) return;
+      setClients(data);
+      setResourceErrors((current) => {
+        if (!current.clients) return current;
+        const next = { ...current };
+        delete next.clients;
+        return next;
+      });
     } catch (err) {
-      if (epoch === identityEpochRef.current) console.error('Ошибка загрузки клиентов:', err);
+      if (!currentRequest()) return;
+      console.error('Ошибка загрузки клиентов:', err);
+      const message = errorText(err);
+      setResourceErrors((current) => current.clients === message ? current : { ...current, clients: message });
     }
   };
 
@@ -141,6 +221,7 @@ export function usePanelData({ user, isGuest, initialSelectedServerId = null }: 
     setMigrationState('idle');
     setLoading(true);
     setOffline(false);
+    setResourceErrors({});
   }, [identity]);
 
   const loadersRef = useRef({ loadData, loadClients });
@@ -209,6 +290,7 @@ export function usePanelData({ user, isGuest, initialSelectedServerId = null }: 
     catalogPlugins,
     loading,
     offline,
+    resourceErrors,
     publicUrl,
     setPublicUrl,
     subscriptionUrl,
@@ -218,5 +300,6 @@ export function usePanelData({ user, isGuest, initialSelectedServerId = null }: 
     migrationState,
     live,
     loadData,
+    refresh,
   };
 }

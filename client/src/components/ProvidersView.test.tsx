@@ -118,3 +118,13 @@ describe('ProvidersView', () => {
     expect(vi.mocked(api.saveProvider).mock.calls[0][2]).toMatchObject({ password: 'new-secret' });
   });
 });
+
+it('разделяет валюты и показывает стоимость измеренного трафика ноды', async () => {
+  vi.mocked(api.getProviders).mockResolvedValue(data([
+    item({ amount: 100, currency: 'USD', month_usage: { clients: 2, bytes: 1e12 } }),
+    item({ target_id: 2, amount: 10, currency: 'EUR', pay_month: 2 }),
+  ]));
+  render(<ProvidersView />);
+  expect(await screen.findAllByText(/в год/, { selector: 'p' })).toHaveLength(2);
+  expect(screen.getByText(/за клиента/)).toHaveTextContent(/50.*за клиента.*100.*за ТБ/);
+});

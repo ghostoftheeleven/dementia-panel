@@ -1,3 +1,4 @@
+import { trackActivity } from '../services/activity.js';
 import type { NextFunction, Request, RequestHandler, Response as ExpressResponse } from 'express';
 
 export class HttpError extends Error {
@@ -13,7 +14,10 @@ export function asyncHandler<T extends Request = Request>(
   fn: (req: T, res: ExpressResponse, next: NextFunction) => unknown
 ): RequestHandler {
   return (req, res, next) => {
-    Promise.resolve(fn(req as T, res, next)).catch(next);
+    // Закрытие сокета клиентом не завершает асинхронную запись.
+    const handle = async () => fn(req as T, res, next);
+    const read = req.method === 'GET' || req.method === 'HEAD' || req.method === 'OPTIONS';
+    void (read ? handle() : trackActivity(handle)).catch(next);
   };
 }
 

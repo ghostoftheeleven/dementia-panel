@@ -12,6 +12,16 @@ export interface SubscriberUsage {
   used: number;
 }
 
+interface SubscriberUsageProjection {
+  subscriber_id: number;
+  rx: number;
+  tx: number;
+}
+
+function zeroUsage(): SubscriberUsage {
+  return { upload: 0, download: 0, used: 0 };
+}
+
 export class SubscriptionService {
   /**
    * Трафик подписчика по всем нодам: rx сервера = upload клиента, tx сервера = download клиента
@@ -22,6 +32,16 @@ export class SubscriptionService {
       FROM clients WHERE subscriber_id = ?
     `).get(subscriberId) as { rx: number; tx: number };
     return { upload: row.rx, download: row.tx, used: row.rx + row.tx };
+  }
+
+  private static getAllUsage(): Map<number, SubscriberUsage> {
+    const rows = db.prepare(`
+      SELECT subscriber_id, COALESCE(SUM(total_rx), 0) AS rx, COALESCE(SUM(total_tx), 0) AS tx
+      FROM clients
+      WHERE subscriber_id IS NOT NULL
+      GROUP BY subscriber_id
+    `).all() as unknown as SubscriberUsageProjection[];
+    return new Map(rows.map((row) => [row.subscriber_id, { upload: row.rx, download: row.tx, used: row.rx + row.tx }]));
   }
 
   static isExpired(sub: { expire_at: string | null }): boolean {
@@ -35,13 +55,16 @@ export class SubscriptionService {
   /**
    * Пересчитать признак приостановки (истёк срок / превышен лимит) и синхронизировать затронутые ноды
    */
-  static refreshSuspension(subscriberId?: number): void {
-    const subs = (subscriberId
+  static refreshSuspension(subscriberId?: number): boolean {
+    let changed = false;
+    const single = subscriberId !== undefined;
+    const subs = (single
       ? db.prepare('SELECT * FROM subscribers WHERE id = ?').all(subscriberId)
       : db.prepare('SELECT * FROM subscribers').all()) as unknown as SubscriberRow[];
+    const usages = single ? null : this.getAllUsage();
 
     for (const sub of subs) {
-      const usage = this.getUsage(sub.id);
+      const usage = single ? this.getUsage(sub.id) : usages?.get(sub.id) ?? zeroUsage();
       const expired = this.isExpired(sub);
       const overLimit = this.isOverLimit(sub, usage);
       const suspended = expired || overLimit ? 1 : 0;
@@ -64,6 +87,7 @@ export class SubscriptionService {
 
       if (suspended === sub.suspended) continue;
 
+      changed = true;
       db.prepare('UPDATE subscribers SET suspended = ? WHERE id = ?').run(suspended, sub.id);
       const servers = db.prepare(`
         SELECT DISTINCT c.server_id FROM clients c JOIN servers s ON s.id = c.server_id
@@ -85,5 +109,6 @@ export class SubscriptionService {
       }
       console.log(`[SUB] Подписка "${sub.name}" ${suspended ? 'приостановлена (срок/лимит)' : 'возобновлена'}`);
     }
+    return changed;
   }
 }

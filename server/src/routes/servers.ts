@@ -1,3 +1,5 @@
+import type { AuthenticatedRequest } from '../middleware/auth.middleware.js';
+import { listSyncJobs, enqueueSync } from '../services/sync-jobs.js';
 import { CdnService } from '../services/cdn.service.js';
 import { Router } from 'express';
 import { db, transaction, getSetting } from '../db/index.js';
@@ -267,6 +269,16 @@ serversRouter.get('/', (req, res) => {
   res.json(serialized);
 });
 
+serversRouter.get('/operations', (_req, res) => res.json(listSyncJobs()));
+serversRouter.post('/operations', (req: AuthenticatedRequest, res) => {
+  const ids: unknown = req.body?.server_ids;
+  if (!Array.isArray(ids) || !ids.length || ids.length > 1000) {
+    throw new HttpError(400, 'Выберите от 1 до 1000 нод');
+  }
+  const unique = [...new Set(ids.map(id => parseId(String(id))))];
+  res.status(202).json({ id: enqueueSync(unique, req.user!.username) });
+});
+
 // Массовые операции над выбранными серверами: синхронизация, теги, запуск проб
 serversRouter.post('/bulk', asyncHandler(async (req, res) => {
   const body = req.body ?? {};
@@ -317,8 +329,8 @@ serversRouter.post('/bulk', asyncHandler(async (req, res) => {
       continue;
     }
     try {
-      await ProvisionService.requestSync(id);
-      results.push({ server_id: id, ok: true });
+      const result = await ProvisionService.requestSync(id);
+      results.push({ server_id: id, ok: result.success, error: result.error });
     } catch (err) {
       results.push({ server_id: id, ok: false, error: err instanceof Error ? err.message : 'Ошибка синхронизации' });
     }

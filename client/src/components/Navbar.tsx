@@ -78,7 +78,7 @@ export const Navbar: React.FC<NavbarProps> = ({
   const vlessCount = servers.filter((s) => s.protocol === 'vless').length;
   const pluginUpdatesCount = installedCatalogPlugins.filter((p) => p.installed && p.update_available).length;
 
-  const coreTabs = CORE_TABS.filter(({ id }) => !readOnly || GUEST_CORE_TABS.includes(id));
+  const coreTabs = CORE_TABS.filter(({ id }) => (id !== 'operations' || user?.role !== 'operator') && (!readOnly || GUEST_CORE_TABS.includes(id)));
   const currentCore = CORE_TABS.find((t) => t.id === activeTab) ?? CORE_TABS[0];
   const selectedServer = activeTab === 'servers' && selectedServerId !== null
     ? servers.find((s) => s.id === selectedServerId) ?? null

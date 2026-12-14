@@ -2,6 +2,9 @@ import type { CatalogPluginItem, PluginRepoInfo, PluginWidgetsResponse, PluginsO
 import { API_BASE, json, request } from './client';
 
 export const pluginsApi = {
+  checkPluginRequirements(target: string): Promise<{id: string; version: string; minimum?: string; sdk?: number; meets_minimum: boolean | null}[]> {
+    return request(`${API_BASE}/plugins/compatibility?target=${encodeURIComponent(target)}`, {}, 'Не удалось проверить требования плагинов');
+  },
   getPlugins(): Promise<PluginsOverview> {
     return request(`${API_BASE}/plugins`, {}, 'Ошибка загрузки каталога плагинов');
   },

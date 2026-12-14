@@ -146,6 +146,22 @@ describe('Встроенный Uptime-мониторинг', () => {
     await expect(assertSafeOutboundHost('::ffff:127.0.0.1')).rejects.toThrow(/loopback/i);
   });
 
+  it('читает все периоды одним агрегатом и учитывает задержку только успешных ответов', () => {
+    const monitor = UptimeService.create({name: 'Окна', type: 'tcp', target: '192.0.2.1', port: 80, enabled: false});
+    expect(monitor.uptime_24h).toBeNull();
+    insertUptimeCheck(monitor.id, 'up', new Date().toISOString(), 25);
+    insertUptimeCheck(monitor.id, 'down', new Date().toISOString(), 900);
+    const spy = vi.spyOn(db, 'prepare');
+    try {
+      const rows = UptimeService.list();
+      expect(rows.find(r => r.id === monitor.id)).toMatchObject({ uptime_24h: 50, avg_latency_24h: 25 });
+      expect(spy.mock.calls.filter(([sql]) => sql.includes('AVG('))).toHaveLength(rows.length);
+    } finally {
+      spy.mockRestore();
+      UptimeService.remove(monitor.id);
+    }
+  });
+
   it('учитывает проверки точно на ISO-границах 24ч/7д/30д и отбрасывает более старые', () => {
     vi.useFakeTimers();
     try {

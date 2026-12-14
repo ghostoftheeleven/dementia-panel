@@ -21,6 +21,16 @@ export const PanelUpdateModal: React.FC<PanelUpdateModalProps> = ({ info, onClos
   const [status, setStatus] = useState<PanelUpdateStatus | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [starting, setStarting] = useState(false);
+  const [requirements, setRequirements] = useState<Awaited<ReturnType<typeof api.checkPluginRequirements>> | null>();
+  useEffect(() => {
+    let ignore = false;
+    if (info.latest) {
+      api.checkPluginRequirements(info.latest).then(rows => {
+        if (!ignore) setRequirements(rows);
+      }).catch(() => { if (!ignore) setRequirements(null); });
+    }
+    return () => { ignore = true; };
+  }, [info.latest]);
   const [confirm, setConfirm] = useState(false);
   // Панель не отвечает: идёт сборка или перезапуск службы
   const [restarting, setRestarting] = useState(false);
@@ -136,6 +146,15 @@ export const PanelUpdateModal: React.FC<PanelUpdateModalProps> = ({ info, onClos
             </div>
           </div>
 
+          {requirements === null && <p className="text-warn text-xs">Требования плагинов не проверены</p>}
+          {requirements && requirements.length > 0 && <div className="space-y-2 text-xs">
+            <h3 className="font-semibold">Требования установленных плагинов</h3>
+            {requirements.map(p => <p key={p.id} className={p.meets_minimum ? 'text-muted' : 'text-warn'}>
+              {p.id} · {p.version} · {p.meets_minimum === null ? 'Не удалось прочитать манифест' :
+                `SDK ${p.sdk} · ${p.minimum ? 'панель от ' + p.minimum : 'минимум не указан'}${p.meets_minimum ? '' : ' · версия панели слишком старая'}`}
+            </p>)}
+            <p className="text-muted">Сверена минимальная версия панели. Поддержку SDK в новом релизе проверьте в описании обновления.</p>
+          </div>}
           {info.latest_url && (
             <a
               href={info.latest_url}

@@ -1,16 +1,26 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { AlertTriangle, ChevronLeft, ChevronRight, Download, Info, RefreshCw, Search, XCircle } from 'lucide-react';
+import { AlertTriangle, ChevronLeft, ChevronRight, Info, RefreshCw, XCircle } from 'lucide-react';
 import { api } from '../api';
 import type { EventLevel, EventsPage } from '../types';
 import { parseServerDate } from '../utils';
+import { EventsTimelineFilters } from './EventsTimelineFilters';
 
 const labels: Record<EventLevel, string> = { info: 'Информация', warning: 'Предупреждение', error: 'Ошибка' };
 const icons = { info: Info, warning: AlertTriangle, error: XCircle };
 const colors = { info: 'text-info bg-info-soft', warning: 'text-warn bg-warn-soft', error: 'text-bad bg-bad-soft' };
 
+const localDateTimeMs = (value: string, endOfMinute = false): number | null => {
+  if (!value) return null;
+  const parsed = new Date(value);
+  if (Number.isNaN(parsed.getTime())) return null;
+  return parsed.getTime() + (endOfMinute && value.length === 16 ? 59999 : 0);
+};
+
 export const EventsView: React.FC = () => {
   const [level, setLevel] = useState<EventLevel | ''>('');
   const [query, setQuery] = useState('');
+  const [from, setFrom] = useState('');
+  const [to, setTo] = useState('');
   const [offset, setOffset] = useState(0);
   const [page, setPage] = useState<EventsPage>({ items: [], total: 0 });
   const [loading, setLoading] = useState(true);
@@ -38,16 +48,27 @@ export const EventsView: React.FC = () => {
   useEffect(() => { void Promise.resolve().then(load); }, [load]);
 
   const normalizedQuery = query.trim().toLowerCase();
+  const fromMs = localDateTimeMs(from);
+  const toMs = localDateTimeMs(to, true);
+  const filtersActive = Boolean(normalizedQuery || from || to);
   const filteredEvents = page.items.filter((event) => {
+    const eventMs = parseServerDate(event.created_at).getTime();
+    if (fromMs !== null && eventMs < fromMs) return false;
+    if (toMs !== null && eventMs > toMs) return false;
     if (!normalizedQuery) return true;
-    return [event.message, event.type, event.entity_kind ?? '']
+    return [event.message, event.type, event.entity_kind ?? '', event.level, labels[event.level]]
       .join(' ')
       .toLowerCase()
       .includes(normalizedQuery);
   });
 
   const exportJson = () => {
-    const blob = new Blob([JSON.stringify(filteredEvents, null, 2)], { type: 'application/json' });
+    const safeEvents = filteredEvents.map((event) => ({
+      type: event.type,
+      created_at: event.created_at,
+      level: event.level,
+    }));
+    const blob = new Blob([JSON.stringify(safeEvents, null, 2)], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
@@ -66,36 +87,28 @@ export const EventsView: React.FC = () => {
           <p className="text-sm text-muted mt-1">Последние 5000 событий панели</p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <label className="relative">
-            <span className="sr-only">Поиск событий</span>
-            <Search className="w-4 h-4 text-faint absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-            <input
-              type="search"
-              aria-label="Поиск событий"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              placeholder="Текст или категория"
-              className="w-48 sm:w-64 bg-paper border border-line rounded-xl pl-9 pr-3 py-2 text-xs text-ink placeholder-faint focus:outline-none focus:border-brand transition"
-            />
-          </label>
           <select aria-label="Уровень событий" value={level} onChange={(e) => { setLevel(e.target.value as EventLevel | ''); setOffset(0); }} className="bg-paper border border-line rounded-xl px-3 py-2 text-sm text-ink">
             <option value="">Все уровни</option>
             <option value="info">Информация</option>
             <option value="warning">Предупреждения</option>
             <option value="error">Ошибки</option>
           </select>
-          <button
-            type="button"
-            onClick={exportJson}
-            disabled={filteredEvents.length === 0}
-            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-paper hover:bg-soft border border-line text-xs text-muted hover:text-ink transition disabled:opacity-40"
-          >
-            <Download className="w-3.5 h-3.5" />
-            <span>Экспорт JSON</span>
-          </button>
           <button type="button" onClick={() => void load()} className="p-2 rounded-full bg-paper text-muted hover:text-ink" title="Обновить"><RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} /></button>
         </div>
       </div>
+
+      <EventsTimelineFilters
+        query={query}
+        from={from}
+        to={to}
+        filteredCount={filteredEvents.length}
+        loadedCount={page.items.length}
+        onQueryChange={setQuery}
+        onFromChange={setFrom}
+        onToChange={setTo}
+        onResetTime={() => { setFrom(''); setTo(''); }}
+        onExport={exportJson}
+      />
 
       {error && (
         <div role="alert" className="flex flex-wrap items-center gap-2 p-3 rounded-xl bg-bad-soft border border-line text-xs text-bad">
@@ -125,7 +138,7 @@ export const EventsView: React.FC = () => {
             </div>
           );
         })}
-        {!loading && filteredEvents.length === 0 && <div className="py-12 text-center text-sm text-muted">{error ? 'События не загрузились' : normalizedQuery ? 'По запросу ничего не найдено' : 'Событий пока нет'}</div>}
+        {!loading && filteredEvents.length === 0 && <div className="py-12 text-center text-sm text-muted">{error ? 'События не загрузились' : filtersActive ? 'По фильтрам ничего не найдено' : 'Событий пока нет'}</div>}
       </div>
 
       <div className="flex items-center justify-between text-sm text-muted">

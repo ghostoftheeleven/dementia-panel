@@ -42,6 +42,21 @@ export function clearToken() {
   }
 }
 
+/** Чтения не должны зависать дольше короткого интервала опроса; записи не ограничиваем — они могут ждать операции на нодах */
+export const READ_TIMEOUT_MS = 10_000;
+
+export class ReadTimeoutError extends Error {
+  constructor() {
+    super('Превышено время ожидания ответа панели (10 с)');
+    this.name = 'ReadTimeoutError';
+  }
+}
+
+function isReadRequest(options: RequestInit): boolean {
+  const method = (options.method ?? 'GET').toUpperCase();
+  return method === 'GET' || method === 'HEAD';
+}
+
 export async function fetchWithAuth(url: string, options: RequestInit = {}): Promise<Response> {
   const token = getToken();
   const headers = new Headers(options.headers || {});
@@ -54,8 +69,7 @@ export async function fetchWithAuth(url: string, options: RequestInit = {}): Pro
   }
 
   const res = await fetch(url, { ...options, headers });
-
-  if (res.status === 401) {
+  if (res.status === 401 && token === getToken()) {
     clearToken();
     window.dispatchEvent(new Event('auth_unauthorized'));
   }
@@ -77,9 +91,24 @@ export async function errorMessage(res: Response, fallback: string): Promise<str
 }
 
 export async function request<T>(url: string, options: RequestInit, fallback: string): Promise<T> {
-  const res = await fetchWithAuth(url, options);
-  if (!res.ok) throw new Error(await errorMessage(res, fallback));
-  return res.json();
+  // Таймаут включает чтение JSON. Файлы и потенциально долгие команды SSH идут отдельно.
+  const bounded = isReadRequest(options) && /^\/api\/(?:servers(?:\/\d+\/clients|\/operations)?|subscribers|bridges|settings|plugins|migration\/status|security\/panel-ip|uptime)(?:\?|$)/.test(url);
+  const controller = new AbortController();
+  const abort = () => controller.abort(options.signal?.reason);
+  if (options.signal?.aborted) abort();
+  else options.signal?.addEventListener('abort', abort, { once: true });
+  const timer = bounded ? setTimeout(() => controller.abort(), READ_TIMEOUT_MS) : null;
+  try {
+    const res = await fetchWithAuth(url, bounded ? { ...options, signal: controller.signal } : options);
+    if (!res.ok) throw new Error(await errorMessage(res, fallback));
+    return await res.json();
+  } catch (error) {
+    if (controller.signal.aborted && !options.signal?.aborted) throw new ReadTimeoutError();
+    throw error;
+  } finally {
+    if (timer !== null) clearTimeout(timer);
+    options.signal?.removeEventListener('abort', abort);
+  }
 }
 
 export const json = (body: unknown): RequestInit => ({ body: JSON.stringify(body) });

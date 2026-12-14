@@ -1,3 +1,5 @@
+import { hasActivity } from './activity.js';
+import { hasQueuedOperations } from './provision-queue.js';
 import crypto from 'node:crypto';
 import { db, getSetting, setSetting } from '../db/index.js';
 import { HttpError } from '../utils/http.js';
@@ -50,6 +52,30 @@ export interface MigrationStatus {
 }
 
 export class MigrationService {
+  private static draining = false;
+
+  static isDraining(): boolean {
+    return this.draining;
+  }
+
+  static async exportWhenIdle(timeoutMs = 30_000): Promise<Buffer> {
+    if (this.draining) throw new HttpError(409, 'Подготовка снимка уже запущена');
+    const key = getSetting('migration_key');
+    if (!key) throw new HttpError(409, 'Перенос не подготовлен');
+    this.draining = true;
+    try {
+      const deadline = Date.now() + timeoutMs;
+      while (hasActivity() || hasQueuedOperations()) {
+        if (Date.now() >= deadline) throw new HttpError(409, 'Операции панели ещё выполняются. Повторите перенос позже');
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+      if (key !== getSetting('migration_key')) throw new HttpError(409, 'Код переноса изменился');
+      return this.buildArchive();
+    } finally {
+      this.draining = false;
+    }
+  }
+
   /** Текущее состояние; просроченные prepared/exporting сбрасываются в idle */
   static getState(): MigrationState {
     const state = getSetting('migration_state');
@@ -79,7 +105,7 @@ export class MigrationService {
   /** Фоновые задачи (опрос нод, партнёры, продление сертификата) не должны работать, пока ноды переходят к другой панели */
   static isBackgroundPaused(): boolean {
     const state = this.getState();
-    return state === 'exporting' || state === 'migrated';
+    return this.draining || state === 'exporting' || state === 'migrated';
   }
 
   /** Выдаёт код переноса. Предыдущий код и неотданный архив аннулируются */

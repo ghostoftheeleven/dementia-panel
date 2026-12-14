@@ -2,6 +2,13 @@ import type { DirectRouting, Subscriber, SubscriptionServer, SubscriptionSetting
 import { API_BASE, json, request } from './client';
 
 export const subscribersApi = {
+  getSubscriberDiagnostics(id: number): Promise<{
+    reasons: string[]; remaining: number | null;
+    nodes: { id: number; name: string; status: string; needs_sync: number; needs_apply: number;
+      synced_at: string | null; reason: string | null; bridge: string | null; direct: boolean }[];
+  }> {
+    return request(`${API_BASE}/subscribers/${id}/diagnostics`, {}, 'Не удалось загрузить диагностику');
+  },
   // Subscribers
   getSubscribers(): Promise<Subscriber[]> {
     return request(`${API_BASE}/subscribers`, {}, 'Ошибка загрузки подписчиков');

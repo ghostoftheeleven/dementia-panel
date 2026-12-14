@@ -23,7 +23,7 @@ export const BackupsCard: React.FC = () => {
     api.getBackupSettings().then((settings) => { setForm(settings); if (settings.yandex_password_saved || settings.google_refresh_token_saved) void loadFiles(); })
       .catch((err) => setMessage({ ok: false, text: err.message }));
   }, []);
-  if (!form) return null;
+  if (!form) return message ? <p role="alert" className="text-bad text-sm">{message.text}</p> : null;
 
   const action = async (fn: () => Promise<void>) => {
     setBusy(true); setMessage(null);
@@ -69,12 +69,16 @@ export const BackupsCard: React.FC = () => {
         <input aria-label="Токен обновления OAuth" type="password" placeholder="Токен обновления OAuth" value={secrets.google_refresh_token} onChange={(e) => setSecrets({ ...secrets, google_refresh_token: e.target.value })} className={input} />
         <input aria-label="ID папки Google" placeholder="ID папки (необязательно)" value={form.google_folder_id} onChange={(e) => setForm({ ...form, google_folder_id: e.target.value })} className={input} />
       </div>}
+      {form.last_run && <p className="text-xs text-muted">Последняя загрузка · {new Date(form.last_run).toLocaleString('ru-RU')}</p>}
+      <p className="text-xs text-muted">Проверка включает пробное восстановление во временный каталог. Рабочие данные остаются на месте.</p>
       {form.last_error && <div className="text-xs text-bad">Последняя ошибка: {form.last_error}</div>}
       {form.last_verify_error && <div className="text-xs text-bad">Проверка копии не пройдена: {form.last_verify_error}</div>}
       {!form.last_verify_error && form.last_verified_at && form.last_verified_file && (
         <div className="flex items-center gap-2 text-xs text-ok">
           <CheckCircle2 className="w-4 h-4 shrink-0" />
-          <span>Последняя проверка пройдена: <span className="font-mono">{form.last_verified_file}</span> ({new Date(form.last_verified_at).toLocaleString('ru-RU')})</span>
+          <span>Последняя проверка пройдена: <span className="font-mono">{form.last_verified_file}</span> ({new Date(form.last_verified_at).toLocaleString('ru-RU')})
+            {form.restore_check_ms && <> · схема совместима, пробное восстановление за {(form.restore_check_ms / 1000).toFixed(2)} с</>}
+          </span>
         </div>
       )}
       <div className="flex flex-wrap justify-end gap-2">

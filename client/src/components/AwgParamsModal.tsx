@@ -1,3 +1,4 @@
+import { changePreview } from './changePreview';
 import React, { useState } from 'react';
 import { X, Dna, Shuffle, Save, Info, KeyRound, ArrowUpCircle } from 'lucide-react';
 import { api } from '../api';
@@ -120,7 +121,7 @@ const AwgParamsForm: React.FC<{ server: Server; onClose: () => void; onUpdated: 
   const set = (key: keyof FormState) => (value: string) => setForm((prev) => ({ ...prev, [key]: value }));
 
   const handleRandomize = async () => {
-    if (installed && !(await confirm(CHANGE_WARNING))) return;
+    if (installed && !(await confirm(changePreview(server, [], CHANGE_WARNING)))) return;
     try {
       setLoading(true);
       const updated = await api.randomizeParams(server.id);
@@ -173,10 +174,9 @@ const AwgParamsForm: React.FC<{ server: Server; onClose: () => void; onUpdated: 
     e.preventDefault();
     // I1–I5 есть только в конфигурации клиента: если изменились лишь они, нода не перезапускается
     const initial = toForm(server);
-    const restart = installed && (Object.keys(form) as (keyof FormState)[]).some(
-      (key) => !CLIENT_ONLY_KEYS.includes(key) && form[key].trim() !== initial[key]
-    );
-    if (restart && !(await confirm(CHANGE_WARNING))) return;
+    const changed = (Object.keys(form) as (keyof FormState)[]).filter(key => form[key].trim() !== initial[key]);
+    const restart = installed && changed.some(key => !CLIENT_ONLY_KEYS.includes(key));
+    if (restart && !(await confirm(changePreview(server, changed.map(key => key.toUpperCase()), CHANGE_WARNING)))) return;
     const update: ServerUpdate = {
       jc: Number(form.jc),
       jmin: Number(form.jmin),

@@ -50,7 +50,7 @@ describe('EventsView', () => {
     expect(screen.getByText('событие-2')).toBeInTheDocument();
   });
 
-  it('ищет по тексту и категории, экспортирует отфильтрованные события в JSON', async () => {
+  it('ищет по тексту и категории, экспортирует отфильтрованные события без чувствительных деталей', async () => {
     api.getEvents.mockResolvedValue({
       items: [
         event(1, { type: 'backup.created', message: 'Резервная копия загружена' }),
@@ -76,11 +76,54 @@ describe('EventsView', () => {
     expect(anchorClick).toHaveBeenCalledTimes(1);
     expect(createObjectURL).toHaveBeenCalledTimes(1);
     const blob = createObjectURL.mock.calls[0][0] as Blob;
-    const exported = JSON.parse(await blob.text()) as PanelEvent[];
+    const exported = JSON.parse(await blob.text()) as Array<Record<string, unknown>>;
     expect(exported).toHaveLength(1);
-    expect(exported[0]).toMatchObject({ type: 'backup.created', message: 'Резервная копия загружена' });
+    expect(exported[0]).toEqual({
+      type: 'backup.created',
+      created_at: expect.any(String),
+      level: 'info',
+    });
+    expect(Object.keys(exported[0]).sort()).toEqual(['created_at', 'level', 'type']);
+    expect(exported[0]).not.toHaveProperty('message');
+    expect(exported[0]).not.toHaveProperty('entity_kind');
+    expect(exported[0]).not.toHaveProperty('entity_id');
     expect(revokeObjectURL).toHaveBeenCalledWith('blob:events');
     anchorClick.mockRestore();
+  });
+
+  it('фильтрует загруженную ленту по периоду и сбрасывает время', async () => {
+    const localMinute = (iso: string) => {
+      const date = new Date(iso);
+      const pad = (value: number) => String(value).padStart(2, '0');
+      return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
+    };
+    api.getEvents.mockResolvedValue({
+      items: [
+        event(1, { message: 'До периода', created_at: '2026-01-10T09:59:59.000Z' }),
+        event(2, { message: 'Внутри периода', created_at: '2026-01-10T10:00:30.000Z' }),
+        event(3, { message: 'После периода', created_at: '2026-01-10T10:01:00.000Z' }),
+      ],
+      total: 3,
+    });
+
+    render(<EventsView />);
+    expect(await screen.findByText('До периода')).toBeInTheDocument();
+    expect(screen.getByText('Внутри периода')).toBeInTheDocument();
+    expect(screen.getByText('После периода')).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText('События с'), { target: { value: localMinute('2026-01-10T10:00:00.000Z') } });
+    fireEvent.change(screen.getByLabelText('События по'), { target: { value: localMinute('2026-01-10T10:00:00.000Z') } });
+
+    expect(screen.queryByText('До периода')).toBeNull();
+    expect(screen.getByText('Внутри периода')).toBeInTheDocument();
+    expect(screen.queryByText('После периода')).toBeNull();
+    expect(screen.getByText('Показано 1 из 3')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Сбросить время' }));
+    expect(screen.getByText('До периода')).toBeInTheDocument();
+    expect(screen.getByText('Внутри периода')).toBeInTheDocument();
+    expect(screen.getByText('После периода')).toBeInTheDocument();
+    expect(screen.getByText('Показано 3 из 3')).toBeInTheDocument();
   });
 
   it('показывает ошибку загрузки и повторяет запрос по кнопке', async () => {

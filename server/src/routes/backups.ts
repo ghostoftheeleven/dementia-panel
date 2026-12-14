@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { db, setSetting } from '../db/index.js';
+import { db, setSetting, transaction } from '../db/index.js';
 import { requireAuth, AuthenticatedRequest } from '../middleware/auth.middleware.js';
 import { reauthLimiter } from '../middleware/rate-limit.js';
 import { AuthService } from '../services/auth.service.js';
@@ -19,10 +19,7 @@ backupsRouter.put('/settings', (req, res) => {
   if (!Number.isInteger(interval) || interval < 1 || interval > 168 || !Number.isInteger(retention) || retention < 1 || retention > 100) {
     throw new HttpError(400, 'Период — 1–168 часов, хранить — 1–100 копий');
   }
-  setSetting('backup_enabled', body.enabled ? '1' : '0');
-  setSetting('backup_provider', body.provider);
-  setSetting('backup_interval_hours', String(interval));
-  setSetting('backup_retention', String(retention));
+  const updates: [string, string | null][] = [];
   for (const [field, key, secret] of [
     ['yandex_username', 'backup_yandex_username', false],
     ['yandex_password', 'backup_yandex_password', true],
@@ -33,8 +30,15 @@ backupsRouter.put('/settings', (req, res) => {
   ] as const) {
     if (body[field] === undefined) continue;
     if (typeof body[field] !== 'string' || body[field].length > 4096) throw new HttpError(400, 'Некорректные настройки хранилища');
-    setSetting(key, secret ? encryptSecret(body[field].trim() || null) : body[field].trim() || null);
+    updates.push([key, secret ? encryptSecret(body[field].trim() || null) : body[field].trim() || null]);
   }
+  transaction(() => {
+    setSetting('backup_enabled', body.enabled ? '1' : '0');
+    setSetting('backup_provider', body.provider);
+    setSetting('backup_interval_hours', String(interval));
+    setSetting('backup_retention', String(retention));
+    for (const [key, value] of updates) setSetting(key, value);
+  });
   res.json({ settings: BackupService.getSettings() });
 });
 

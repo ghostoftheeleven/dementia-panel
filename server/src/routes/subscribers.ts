@@ -1,3 +1,4 @@
+import { BridgeService } from '../services/bridge.service.js';
 import { Router } from 'express';
 import crypto from 'node:crypto';
 import { db, transaction } from '../db/index.js';
@@ -161,6 +162,42 @@ subscribersRouter.get('/', (_req, res) => {
     usage.get(sub.id) ?? { upload: 0, download: 0, used: 0 },
     peersBySubscriber.get(sub.id) ?? [],
   )));
+});
+
+// Отдельная проекция без ключей, адресов, токена и текста удалённых ошибок.
+subscribersRouter.get('/:id/diagnostics', (req, res) => {
+  const id = parseId(req.params.id);
+  const sub = db.prepare('SELECT * FROM subscribers WHERE id=?').get(id) as SubscriberRow | undefined;
+  if (!sub) throw new HttpError(404, 'Пользователь не найден');
+  const usage = SubscriptionService.getUsage(id);
+  const reasons: string[] = [];
+  if (!sub.enabled) reasons.push('Доступ выключен');
+  if (SubscriptionService.isExpired(sub)) reasons.push('Срок истёк');
+  if (SubscriptionService.isOverLimit(sub, usage)) reasons.push('Лимит исчерпан');
+  const routes = BridgeService.routesFor(sub.country);
+  const peers = db.prepare(`
+    SELECT s.id, s.name, s.status, s.needs_sync, s.needs_apply,
+      COALESCE(r.last_sync_at, s.last_peer_sync) AS synced_at,
+      CASE
+        WHEN c.enabled = 0 THEN 'Клиент выключен'
+        WHEN c.external = 1 THEN 'Внешний клиент'
+        WHEN c.owner_blocked = 1 OR c.remote_state = 'blocked' THEN 'Заблокировано владельцем'
+        WHEN s.status = 'uninstalled' THEN 'VPN не установлен'
+        WHEN c.client_ip LIKE 'pending:%' THEN 'Ожидается ответ партнёра'
+        WHEN s.server_public_key IS NULL THEN 'Нода не настроена'
+        WHEN s.protocol = 'vless' AND COALESCE(c.client_uuid, '') = '' THEN 'Нет идентификатора VLESS'
+      END AS reason
+    FROM clients c JOIN servers s ON c.server_id=s.id
+    LEFT JOIN remote_panels r ON r.id=s.remote_panel_id
+    WHERE c.subscriber_id=? ORDER BY s.sub_order, s.id
+  `).all(id);
+  res.json({
+    reasons, remaining: sub.traffic_limit > 0 ? Math.max(0, sub.traffic_limit - usage.used) : null,
+    nodes: peers.map(peer => {
+      const route = routes.get(Number(peer.id));
+      return { ...peer, bridge: route?.bridge_name ?? null, direct: !route || route.keepDirect };
+    }),
+  });
 });
 
 // POST /api/subscribers

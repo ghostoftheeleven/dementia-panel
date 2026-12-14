@@ -902,6 +902,25 @@ export class PluginService {
     EventService.log('info', 'plugin.repo.deleted', `Удалён репозиторий плагинов «${repo.name}»`);
   }
 
+  static checkRequirements(target: string) {
+    const version = target.replace(/^v/, '');
+    if (!/^\d+\.\d+\.\d+$/.test(version)) throw new HttpError(400, 'Некорректная версия панели');
+    const rows = db.prepare('SELECT id, version, manifest_json FROM installed_plugins ORDER BY id').all() as unknown as InstalledPluginRow[];
+    return rows.map(row => {
+      const info = { id: row.id, version: row.version };
+      try {
+        const manifest = JSON.parse(row.manifest_json) as PluginManifest;
+        const minimum = manifest.min_panel_version;
+        const sdk = manifest.sdk_version ?? 1;
+        if (manifest.id !== row.id || manifest.version !== row.version || !Number.isInteger(sdk) || sdk < 1 ||
+            (minimum !== undefined && (typeof minimum !== 'string' || !VERSION_RE.test(minimum)))) throw new Error();
+        return { ...info, minimum, sdk, meets_minimum: !minimum || compareVersions(version, minimum) >= 0 };
+      } catch {
+        return { ...info, meets_minimum: null };
+      }
+    });
+  }
+
   static getCatalog(): CatalogPluginItem[] {
     const repos = db.prepare('SELECT * FROM plugin_repos ORDER BY builtin DESC, created_at ASC').all() as unknown as PluginRepoRow[];
     const installedRows = db.prepare('SELECT * FROM installed_plugins').all() as unknown as InstalledPluginRow[];

@@ -1,5 +1,5 @@
-import React, { useState, useEffect } from 'react';
-import { X, UserPlus, Server as ServerIcon, CheckSquare, Square, Shield } from 'lucide-react';
+import React, { useState, useEffect, useId } from 'react';
+import { X, UserPlus, Server as ServerIcon, Shield } from 'lucide-react';
 import type { Server, Subscriber } from '../types';
 import { api } from '../api';
 import { GIB } from '../utils';
@@ -34,6 +34,10 @@ export const AddSubscriberModal: React.FC<AddSubscriberModalProps> = ({
   const [country, setCountry] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const nameId = useId();
+  const limitId = useId();
+  const expireId = useId();
+  const nodesId = useId();
 
   // Форма заполняется только при открытии: периодический опрос серверов не должен затирать ввод
   useEffect(() => {
@@ -143,16 +147,17 @@ export const AddSubscriberModal: React.FC<AddSubscriberModalProps> = ({
         {/* Form */}
         <form onSubmit={handleSubmit} className="p-6 space-y-5 overflow-y-auto">
           {error && (
-            <div className="p-3 bg-bad-soft border border-line rounded-xl text-bad text-xs">
+            <div role="alert" className="p-3 bg-bad-soft border border-line rounded-xl text-bad text-xs">
               {error}
             </div>
           )}
 
           <div>
-            <label className="block text-xs font-medium text-muted mb-1.5">
+            <label htmlFor={nameId} className="block text-xs font-medium text-muted mb-1.5">
               Имя пользователя / Клиента
             </label>
             <input
+              id={nameId}
               type="text"
               required
               autoFocus
@@ -165,8 +170,9 @@ export const AddSubscriberModal: React.FC<AddSubscriberModalProps> = ({
 
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <label className="block text-xs font-medium text-muted mb-1.5">Лимит трафика, ГБ</label>
+              <label htmlFor={limitId} className="block text-xs font-medium text-muted mb-1.5">Лимит трафика, ГБ</label>
               <input
+                id={limitId}
                 type="number"
                 min="0"
                 step="0.1"
@@ -177,8 +183,9 @@ export const AddSubscriberModal: React.FC<AddSubscriberModalProps> = ({
               />
             </div>
             <div>
-              <label className="block text-xs font-medium text-muted mb-1.5">Действует до</label>
+              <label htmlFor={expireId} className="block text-xs font-medium text-muted mb-1.5">Действует до</label>
               <input
+                id={expireId}
                 type="date"
                 value={expireDate}
                 onChange={(e) => setExpireDate(e.target.value)}
@@ -188,11 +195,12 @@ export const AddSubscriberModal: React.FC<AddSubscriberModalProps> = ({
           </div>
 
           <div>
-            <label className="block text-xs font-medium text-muted mb-1.5">Страна пользователя</label>
+            <span className="block text-xs font-medium text-muted mb-1.5">Страна пользователя</span>
             <CountrySelect
               value={country}
               onChange={setCountry}
               emptyLabel="Не задана"
+              label="Страна пользователя"
               className="w-full bg-paper border border-line rounded-xl px-3.5 py-2.5 text-ink focus:outline-none focus:border-brand transition text-sm"
             />
             <p className="text-xs text-faint mt-1">
@@ -203,10 +211,10 @@ export const AddSubscriberModal: React.FC<AddSubscriberModalProps> = ({
           {/* Node Selection Checkboxes */}
           <div>
             <div className="flex items-center justify-between mb-2">
-              <label className="text-xs font-medium text-ink flex items-center gap-1.5">
+              <span id={`${nodesId}-label`} className="text-xs font-medium text-ink flex items-center gap-1.5">
                 <ServerIcon className="w-3.5 h-3.5 text-ok" />
                 <span>Доступные ноды (серверы):</span>
-              </label>
+              </span>
 
               <div className="flex items-center gap-2 text-xs">
                 <button
@@ -232,48 +240,51 @@ export const AddSubscriberModal: React.FC<AddSubscriberModalProps> = ({
                 Нет добавленных серверов. Сначала добавьте хотя бы один сервер AmneziaWG.
               </div>
             ) : (
-              <div className="space-y-2 max-h-56 overflow-y-auto pr-1">
+              <div role="group" aria-labelledby={`${nodesId}-label`} className="space-y-2 max-h-56 overflow-y-auto pr-1">
                 {servers.map((s) => {
                   const isChecked = selectedServerIds.includes(s.id);
                   const isOnline = s.status === 'online';
+                  const serverNameId = `${nodesId}-server-${s.id}-name`;
 
                   return (
-                    <div
+                    <label
                       key={s.id}
-                      onClick={() => toggleServer(s.id)}
-                      className={`flex items-center justify-between p-3 rounded-2xl border cursor-pointer transition select-none ${
+                      className={`flex items-center justify-between gap-3 p-3 rounded-2xl border cursor-pointer transition select-none ${
                         isChecked
                           ? 'bg-soft border-line text-ink'
                           : 'bg-paper border-line text-muted hover:bg-card'
                       }`}
                     >
-                      <div className="flex items-center gap-3">
-                        {isChecked ? (
-                          <CheckSquare className="w-4 h-4 text-ok flex-shrink-0" />
-                        ) : (
-                          <Square className="w-4 h-4 text-faint flex-shrink-0" />
-                        )}
-                        <div>
-                          <div className="flex items-center gap-2">
-                            <span className="text-xs font-semibold text-ink">{s.name}</span>
+                      <input
+                        type="checkbox"
+                        checked={isChecked}
+                        onChange={() => toggleServer(s.id)}
+                        aria-labelledby={serverNameId}
+                        className="h-4 w-4 shrink-0"
+                      />
+                      <span className="flex min-w-0 flex-1 items-center gap-3">
+                        <span className="min-w-0">
+                          <span className="flex items-center gap-2">
+                            <span id={serverNameId} className="text-xs font-semibold text-ink">{s.name}</span>
                             <span
+                              title={isOnline ? 'В сети' : 'Не в сети'}
                               className={`w-1.5 h-1.5 rounded-full ${
                                 isOnline ? 'bg-ok' : 'bg-faint'
                               }`}
                             />
-                          </div>
-                          <p className="text-xs font-mono text-faint">
+                          </span>
+                          <span className="block text-xs font-mono text-faint">
                             {s.host}:{s.awg_port}
                             {s.remote_panel_name && <span className="font-sans text-warn"> · партнёр: {s.remote_panel_name}</span>}
-                          </p>
-                        </div>
-                      </div>
+                          </span>
+                        </span>
+                      </span>
 
-                      <div className="flex items-center gap-1.5 text-xs font-mono text-faint">
+                      <span className="flex items-center gap-1.5 text-xs font-mono text-faint">
                         <Shield className="w-3 h-3 text-ok" />
                         <span>AWG</span>
-                      </div>
-                    </div>
+                      </span>
+                    </label>
                   );
                 })}
               </div>

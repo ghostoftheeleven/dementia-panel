@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import {
   Link2,
+  Stethoscope,
   Trash2,
   Power,
   Search,
@@ -14,7 +15,7 @@ import {
 } from 'lucide-react';
 import type { Subscriber } from '../types';
 import { api } from '../api';
-import { countryFlag, countryName, formatBytes } from '../utils';
+import { parseServerDate, countryFlag, countryName, formatBytes } from '../utils';
 import { useFeedback } from './ui/feedback-context';
 
 interface SubscribersListProps {
@@ -34,8 +35,30 @@ export const SubscribersList: React.FC<SubscribersListProps> = ({
   onSubscriberUpdated,
   onSubscriberDeleted,
 }) => {
-  const { toast, confirm } = useFeedback();
+  const { toast, confirm, alert } = useFeedback();
   const [search, setSearch] = useState('');
+
+  const [page, setPage] = useState(0);
+  const diagnose = async (sub: Subscriber) => {
+    try {
+      const { reasons, remaining, nodes } = await api.getSubscriberDiagnostics(sub.id);
+      const lines = [
+        reasons.join(', ') || 'Доступ включён',
+        remaining === null ? 'Без лимита трафика' : 'Осталось ' + formatBytes(remaining),
+      ];
+      if (!nodes.length) lines.push('Ноды не назначены');
+      for (const node of nodes) {
+        const route = node.bridge ? 'Мост «' + node.bridge + '»' + (node.direct ? ', запасной прямой адрес' : '') : 'Напрямую';
+        lines.push('', node.name + ' · ' + (node.reason || (reasons.length ? 'Доступ ограничен' : route)));
+        if (node.status === 'offline') lines.push('Нода временно недоступна');
+        if (node.needs_sync || node.needs_apply) lines.push('Есть неприменённые изменения');
+        lines.push(node.synced_at ? 'Синхронизация · ' + parseServerDate(node.synced_at).toLocaleString('ru-RU') : 'Нет отметки синхронизации');
+      }
+      await alert(lines.join('\n'), 'Диагностика · ' + sub.name);
+    } catch (err) {
+      toast(err instanceof Error ? err.message : 'Ошибка диагностики', 'error');
+    }
+  };
 
   const handleToggle = async (sub: Subscriber) => {
     try {
@@ -70,6 +93,10 @@ export const SubscribersList: React.FC<SubscribersListProps> = ({
   const filteredSubscribers = subscribers.filter((s) =>
     s.name.toLowerCase().includes(search.toLowerCase())
   );
+
+  const pages = Math.ceil(filteredSubscribers.length / 50);
+  const current = Math.max(0, Math.min(page, pages - 1));
+  const shown = filteredSubscribers.slice(current * 50, current * 50 + 50);
 
   // Части строки — общие для таблицы (широкий экран) и карточек (телефон)
   const nameOf = (sub: Subscriber) => (
@@ -149,6 +176,9 @@ export const SubscribersList: React.FC<SubscribersListProps> = ({
           <Link2 className="w-3.5 h-3.5" />
           <span>Подписка</span>
         </button>
+        <button onClick={() => void diagnose(sub)} title="Диагностика" aria-label={`Диагностика «${sub.name}»`} className={`${icon} text-muted hover:text-info rounded-lg btn-press border border-line`}>
+          <Stethoscope className="w-4 h-4" />
+        </button>
         <button onClick={() => onEditSubscriber(sub)} title="Настроить доступ к серверам" aria-label={`Настроить «${sub.name}»`} className={`${icon} text-muted hover:text-info hover:bg-soft rounded-lg transition border border-line`}>
           <Settings className="w-4 h-4" />
         </button>
@@ -188,7 +218,7 @@ export const SubscribersList: React.FC<SubscribersListProps> = ({
               placeholder="Поиск по имени..."
               aria-label="Поиск пользователей"
               value={search}
-              onChange={(e) => setSearch(e.target.value)}
+              onChange={(e) => { setSearch(e.target.value); setPage(0); }}
               className="bg-paper border border-line rounded-xl pl-8 pr-3 py-2 sm:py-1.5 text-sm sm:text-xs text-ink placeholder-faint focus:outline-none focus:border-brand w-full sm:w-60 transition"
             />
             <Search className="w-3.5 h-3.5 text-faint absolute left-2.5 top-1/2 -translate-y-1/2" />
@@ -204,6 +234,11 @@ export const SubscribersList: React.FC<SubscribersListProps> = ({
         </div>
       </div>
 
+      {pages > 1 && <div data-guest-ok className="flex items-center gap-3 text-xs text-muted">
+        <button className="min-h-10 btn-press rounded-lg px-3 border border-line" disabled={!current} onClick={() => setPage(current - 1)}>Назад</button>
+        <span>{current + 1} / {pages}</span>
+        <button className="min-h-10 btn-press rounded-lg px-3 border border-line" disabled={current + 1 === pages} onClick={() => setPage(current + 1)}>Далее</button>
+      </div>}
       {filteredSubscribers.length === 0 ? (
         <div className="text-center py-12 border border-dashed border-line rounded-xl">
           <Users className="w-10 h-10 text-faint mx-auto mb-2" />
@@ -216,7 +251,7 @@ export const SubscribersList: React.FC<SubscribersListProps> = ({
         <>
           {/* Телефон: карточки */}
           <ul className="md:hidden space-y-3" aria-label="Пользователи">
-            {filteredSubscribers.map((sub) => (
+            {shown.map((sub) => (
               <li key={sub.id} className="bg-paper border border-line rounded-xl p-3.5 space-y-3">
                 <div className="flex items-start justify-between gap-3">
                   <div className="font-medium text-ink text-sm min-w-0">{nameOf(sub)}</div>
@@ -242,7 +277,7 @@ export const SubscribersList: React.FC<SubscribersListProps> = ({
                 </tr>
               </thead>
               <tbody className="divide-y divide-line">
-                {filteredSubscribers.map((sub) => (
+                {shown.map((sub) => (
                   <tr key={sub.id} className="hover:bg-soft transition">
                     <td className="py-3 pr-3 font-medium text-ink">{nameOf(sub)}</td>
                     <td className="py-3 pr-3">{serversOf(sub)}</td>

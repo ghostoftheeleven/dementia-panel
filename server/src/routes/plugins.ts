@@ -6,6 +6,10 @@ import type { AuthenticatedRequest } from '../middleware/auth.middleware.js';
 
 export const pluginsRouter = Router();
 
+pluginsRouter.get('/compatibility', (req, res) => {
+  res.json(PluginService.checkRequirements(String(req.query.target ?? '')));
+});
+
 // Каталог плагинов, список репозиториев и активные ID (доступен и гостю — секретов нет;
 // адреса сторонних репозиториев гостю скрываются: в них могут быть токены доступа)
 pluginsRouter.get('/', (req: AuthenticatedRequest, res) => {

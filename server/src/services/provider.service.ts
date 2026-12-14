@@ -25,6 +25,7 @@ export interface ProviderItem {
   pay_month: number | null;
   next_due: string | null;
   days_left: number | null;
+  month_usage?: { bytes: number; clients: number };
 }
 
 export interface ProviderSettings {
@@ -95,6 +96,11 @@ export class ProviderService {
 
   static list(now = new Date()): ProviderItem[] {
     const accounts = this.accounts();
+    const usage = db.prepare(`
+      SELECT server_id, SUM(bytes) AS bytes, COUNT(*) AS clients FROM node_month_usage
+      WHERE month=? GROUP BY server_id
+    `).all(now.toISOString().slice(0, 7)) as { server_id: number; bytes: number; clients: number }[];
+    const byServer = new Map(usage.map(({ server_id, bytes, clients }) => [server_id, { bytes, clients }]));
     return this.targets().map((t) => {
       const a = accounts.get(`${t.type}:${t.id}`);
       let nextDue: string | null = null;
@@ -109,6 +115,7 @@ export class ProviderService {
         url: a?.url ?? null, login: a?.login ?? null, password_saved: Boolean(a?.password),
         amount: a?.amount ?? null, currency: a?.currency ?? 'RUB', pay_day: a?.pay_day ?? null, pay_month: a?.pay_month ?? null,
         next_due: nextDue, days_left: daysLeft,
+        ...(t.type === 'node' && { month_usage: byServer.get(t.id) ?? { bytes: 0, clients: 0 } }),
       };
     });
   }

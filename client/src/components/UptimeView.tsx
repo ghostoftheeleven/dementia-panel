@@ -85,7 +85,7 @@ export const UptimeView: React.FC<UptimeViewProps> = ({ servers, readOnly = fals
 
   useEffect(() => {
     mountedRef.current = true;
-    void load();
+    void Promise.resolve().then(() => { if (mountedRef.current) void load(); });
     const timer = window.setInterval(() => {
       void load();
     }, 15000);

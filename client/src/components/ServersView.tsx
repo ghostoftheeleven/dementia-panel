@@ -32,6 +32,54 @@ const STATUS_SORT_RANK: Record<ReturnType<typeof serverIndicator>, number> = {
   ok: 4,
 };
 
+type BulkAction = 'sync' | 'add_tag' | 'remove_tag';
+type BulkFailure = { id: number; error: string };
+type BulkReport = {
+  action: BulkAction;
+  tag?: string;
+  total: number;
+  processed: number;
+  okCount: number;
+  failures: BulkFailure[];
+};
+
+const BULK_BATCH_SIZE = 100;
+const BULK_ACTION_LABEL: Record<BulkAction, string> = {
+  sync: 'Синхронизация',
+  add_tag: 'Добавление тега',
+  remove_tag: 'Удаление тега',
+};
+
+function bulkBatchOutcome(
+  action: BulkAction,
+  ids: number[],
+  response: {
+    updated_ids?: number[];
+    results?: { server_id: number; ok: boolean; error?: string }[];
+  },
+): { okIds: number[]; failures: BulkFailure[] } {
+  if (action === 'sync') {
+    const results = new Map((response.results ?? []).map((result) => [result.server_id, result]));
+    const okIds: number[] = [];
+    const failures: BulkFailure[] = [];
+    for (const id of ids) {
+      const result = results.get(id);
+      if (result?.ok) okIds.push(id);
+      else failures.push({ id, error: result?.error || 'Нет результата синхронизации' });
+    }
+    return { okIds, failures };
+  }
+
+  const updatedIds = new Set(response.updated_ids ?? []);
+  const okIds: number[] = [];
+  const failures: BulkFailure[] = [];
+  for (const id of ids) {
+    if (updatedIds.has(id)) okIds.push(id);
+    else failures.push({ id, error: 'Сервер не найден или не обновлён' });
+  }
+  return { okIds, failures };
+}
+
 function readMode(): ViewMode {
   let stored: string | null = null;
   try {
@@ -282,6 +330,8 @@ export const ServersView: React.FC<ServersViewProps> = (props) => {
   const [selectedIds, setSelectedIds] = useState<number[]>([]);
   const [bulkTag, setBulkTag] = useState('');
   const [bulkBusy, setBulkBusy] = useState(false);
+  const [bulkReport, setBulkReport] = useState<BulkReport | null>(null);
+  const bulkRunningRef = useRef(false);
   const [serverSort, setServerSort] = useState<ServerSort>(readSort);
   const inspectorRef = useRef<HTMLDivElement>(null);
 
@@ -295,30 +345,63 @@ export const ServersView: React.FC<ServersViewProps> = (props) => {
     setSelectedIds((prev) => (prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]));
   };
 
-  const runBulk = async (action: 'sync' | 'add_tag' | 'remove_tag') => {
-    if (selectedIds.length === 0) return;
-    if ((action === 'add_tag' || action === 'remove_tag') && !bulkTag.trim()) return;
+  const runBulk = async (action: BulkAction, idsOverride?: number[], tagOverride?: string) => {
+    const ids = [...new Set(idsOverride ?? selectedIds)].filter((id) => Number.isInteger(id) && id > 0);
+    const tag = (tagOverride ?? bulkTag).trim();
+    if (ids.length === 0 || bulkRunningRef.current) return;
+    if ((action === 'add_tag' || action === 'remove_tag') && !tag) return;
+
+    bulkRunningRef.current = true;
     setBulkBusy(true);
+    let processed = 0;
+    let okCount = 0;
+    let failures: BulkFailure[] = [];
+    const reportBase = { action, ...(action === 'sync' ? {} : { tag }), total: ids.length };
+    setBulkReport({ ...reportBase, processed, okCount, failures });
+
     try {
-      const res = await api.bulkServersAction({
-        action,
-        server_ids: selectedIds,
-        ...(action !== 'sync' ? { tag: bulkTag.trim() } : {}),
-      });
+      for (let start = 0; start < ids.length; start += BULK_BATCH_SIZE) {
+        const batch = ids.slice(start, start + BULK_BATCH_SIZE);
+        try {
+          const res = await api.bulkServersAction({
+            action,
+            server_ids: batch,
+            ...(action !== 'sync' ? { tag } : {}),
+          });
+          const outcome = bulkBatchOutcome(action, batch, res);
+          okCount += outcome.okIds.length;
+          failures = [...failures, ...outcome.failures];
+        } catch (err: any) {
+          failures = [
+            ...failures,
+            ...batch.map((id) => ({ id, error: err?.message || 'Ошибка групповой операции' })),
+          ];
+        }
+        processed += batch.length;
+        setBulkReport({ ...reportBase, processed, okCount, failures });
+      }
+
+      const kind = failures.length === 0 ? 'success' : okCount > 0 ? 'info' : 'error';
       if (action === 'sync') {
-        const okCount = (res.results ?? []).filter((r) => r.ok).length;
-        const total = (res.results ?? []).length;
-        toast(`Синхронизация: ${okCount} из ${total}`, okCount === total ? 'success' : 'info');
+        toast(`Синхронизация: ${okCount} из ${ids.length}`, kind);
       } else {
-        setBulkTag('');
-        toast(action === 'add_tag' ? `Тег «${bulkTag.trim()}» добавлен` : `Тег «${bulkTag.trim()}» удалён`, 'success');
+        toast(`${action === 'add_tag' ? 'Тег добавлен' : 'Тег удалён'}: ${okCount} из ${ids.length}`, kind);
+        if (failures.length === 0) setBulkTag('');
       }
       onServerChanged();
-    } catch (err: any) {
-      toast(err.message, 'error');
     } finally {
+      bulkRunningRef.current = false;
       setBulkBusy(false);
     }
+  };
+
+  const retryBulkFailures = () => {
+    if (!bulkReport || bulkReport.failures.length === 0) return;
+    void runBulk(
+      bulkReport.action,
+      bulkReport.failures.map((failure) => failure.id),
+      bulkReport.tag,
+    );
   };
 
   const changeSort = (next: ServerSort) => {
@@ -565,8 +648,9 @@ export const ServersView: React.FC<ServersViewProps> = (props) => {
           {!props.readOnly && servers.length > 0 && (
             <button
               type="button"
-              onClick={() => { setBulkMode((v) => !v); setSelectedIds([]); }}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs border transition ${
+              disabled={bulkBusy}
+              onClick={() => { setBulkMode((v) => !v); setSelectedIds([]); setBulkReport(null); }}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs border transition disabled:opacity-40 ${
                 bulkMode ? 'bg-brand text-on-accent border-brand font-semibold' : 'bg-card border-line text-muted hover:text-ink'
               }`}
             >
@@ -581,15 +665,17 @@ export const ServersView: React.FC<ServersViewProps> = (props) => {
             <span className="text-xs text-muted font-medium">Выбрано: <span className="font-mono text-ink">{selectedIds.length}</span></span>
             <button
               type="button"
+              disabled={bulkBusy}
               onClick={() => setSelectedIds(visibleServers.map((s) => s.id))}
-              className="px-2.5 py-1.5 rounded-lg bg-paper border border-line text-xs text-muted hover:text-ink"
+              className="px-2.5 py-1.5 rounded-lg bg-paper border border-line text-xs text-muted hover:text-ink disabled:opacity-40"
             >
               Все ({visibleServers.length})
             </button>
             <button
               type="button"
+              disabled={bulkBusy}
               onClick={() => setSelectedIds([])}
-              className="px-2.5 py-1.5 rounded-lg bg-paper border border-line text-xs text-muted hover:text-ink"
+              className="px-2.5 py-1.5 rounded-lg bg-paper border border-line text-xs text-muted hover:text-ink disabled:opacity-40"
             >
               Сбросить
             </button>
@@ -597,9 +683,10 @@ export const ServersView: React.FC<ServersViewProps> = (props) => {
               <input
                 value={bulkTag}
                 onChange={(e) => setBulkTag(e.target.value)}
+                disabled={bulkBusy}
                 maxLength={32}
                 placeholder="Тег (например, EU)"
-                className="flex-1 min-w-0 bg-paper border border-line rounded-lg px-2.5 py-1.5 text-xs text-ink placeholder-faint focus:outline-none focus:border-brand"
+                className="flex-1 min-w-0 bg-paper border border-line rounded-lg px-2.5 py-1.5 text-xs text-ink placeholder-faint focus:outline-none focus:border-brand disabled:opacity-40"
               />
               <button
                 type="button"
@@ -627,6 +714,58 @@ export const ServersView: React.FC<ServersViewProps> = (props) => {
               <RefreshCw className={`w-3.5 h-3.5 ${bulkBusy ? 'animate-spin' : ''}`} />
               <span>Синхронизировать</span>
             </button>
+
+            {bulkReport && (
+              <div className="basis-full space-y-2 pt-1" aria-live="polite" data-testid="bulk-report">
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs">
+                  <span className="text-muted font-medium">{BULK_ACTION_LABEL[bulkReport.action]}</span>
+                  <span className="font-mono text-ink">{bulkReport.processed}/{bulkReport.total}</span>
+                  <span className="text-faint">успешно: <span className="font-mono text-ok">{bulkReport.okCount}</span></span>
+                  {bulkReport.failures.length > 0 && (
+                    <span className="text-bad">ошибок: <span className="font-mono">{bulkReport.failures.length}</span></span>
+                  )}
+                  {!bulkBusy && bulkReport.processed === bulkReport.total && bulkReport.failures.length === 0 && (
+                    <span className="text-ok">Готово</span>
+                  )}
+                  {!bulkBusy && bulkReport.failures.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={retryBulkFailures}
+                      className="px-2.5 py-1 rounded-lg bg-soft hover:bg-soft-2 border border-line text-xs font-medium text-ink transition"
+                    >
+                      Повторить неудачные ({bulkReport.failures.length})
+                    </button>
+                  )}
+                </div>
+                {(bulkBusy || bulkReport.processed < bulkReport.total) && (
+                  <div
+                    role="progressbar"
+                    aria-label="Прогресс групповой операции"
+                    aria-valuemin={0}
+                    aria-valuemax={bulkReport.total}
+                    aria-valuenow={bulkReport.processed}
+                    className="h-1.5 w-full rounded-full bg-soft overflow-hidden"
+                  >
+                    <div
+                      className="h-full rounded-full bg-brand transition-all"
+                      style={{ width: `${Math.round((bulkReport.processed / bulkReport.total) * 100)}%` }}
+                    />
+                  </div>
+                )}
+                {bulkReport.failures.length > 0 && (
+                  <ul className="max-h-28 overflow-y-auto space-y-1 pr-1" aria-label="Ошибки групповой операции">
+                    {bulkReport.failures.map((failure) => {
+                      const failedServer = servers.find((server) => server.id === failure.id);
+                      return (
+                        <li key={failure.id} className="text-xs text-bad break-words">
+                          <span className="font-mono">{failedServer?.name ?? `Сервер #${failure.id}`}</span>: {failure.error}
+                        </li>
+                      );
+                    })}
+                  </ul>
+                )}
+              </div>
+            )}
           </div>
         )}
 
@@ -765,14 +904,15 @@ export const ServersView: React.FC<ServersViewProps> = (props) => {
           {visibleServers.map((s) => {
             const isSelected = bulkMode && selectedIds.includes(s.id);
             return (
+            <div key={s.id} role="listitem" aria-label={`Сервер ${s.name}: ${statusLabel(s)}`}>
             <button
-              key={s.id}
               type="button"
-              role="listitem"
+              aria-pressed={bulkMode ? isSelected : undefined}
+              disabled={bulkBusy}
               aria-label={`Сервер ${s.name}: ${statusLabel(s)}`}
               data-guest-ok
               onClick={() => (bulkMode ? toggleSelect(s.id) : onSelectServer(s.id))}
-              className={`group text-left bg-card border rounded-2xl p-4 space-y-3.5 transition cursor-pointer ${
+              className={`group w-full h-full text-left bg-card border rounded-2xl p-4 space-y-3.5 transition cursor-pointer ${
                 isSelected ? 'border-brand bg-soft/30' : 'border-line hover:border-muted/50'
               }`}
             >
@@ -830,11 +970,12 @@ export const ServersView: React.FC<ServersViewProps> = (props) => {
                   )}
                 </div>
                 <span className="inline-flex items-center gap-1 text-muted group-hover:text-ink transition shrink-0">
-                  <span>Открыть</span>
+                  <span>{bulkMode ? (isSelected ? 'Выбрано' : 'Выбрать ноду') : 'Открыть'}</span>
                   <ArrowRight className="w-3.5 h-3.5" />
                 </span>
               </div>
             </button>
+            </div>
             );
           })}
         </div>

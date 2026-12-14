@@ -1,3 +1,5 @@
+import { interruptSyncJobs } from './services/sync-jobs.js';
+import { trackActivity, hasActivity } from './services/activity.js';
 import http from 'node:http';
 import https from 'node:https';
 import net from 'node:net';
@@ -71,6 +73,7 @@ process.on('unhandledRejection', (reason) => {
 
 // Initialize SQLite database
 initDatabase();
+if (!MigrationService.isBackgroundPaused()) interruptSyncJobs();
 
 // Ensure initial admin exists (пароль никогда не пишется в лог, кроме сгенерированного один раз)
 AuthService.ensureDefaultAdmin(process.env.PANEL_USER, process.env.PANEL_PASSWORD);
@@ -365,11 +368,11 @@ let shuttingDown = false;
 const backgroundTimeouts = new Set<NodeJS.Timeout>();
 const backgroundIntervals = new Set<NodeJS.Timeout>();
 
-function scheduleTimeout(fn: () => void, delayMs: number): void {
+function scheduleTimeout(fn: () => Promise<void>, delayMs: number): void {
   if (shuttingDown) return;
   const handle = setTimeout(() => {
     backgroundTimeouts.delete(handle);
-    if (!shuttingDown) fn();
+    if (!shuttingDown) void trackActivity(fn).catch((err) => console.error('[BACKGROUND]', err));
   }, delayMs);
   backgroundTimeouts.add(handle);
 }
@@ -385,17 +388,16 @@ async function statsLoop() {
     if (MigrationService.isBackgroundPaused() || shuttingDown) return;
     const servers = db.prepare("SELECT id, name, status FROM servers WHERE status IN ('online', 'offline', 'error', 'uninstalled') AND remote_panel_id IS NULL").all() as { id: number; name: string; status: string }[];
     await mapLimit(servers, 5, async (s) => {
-      if (shuttingDown) return;
+      if (shuttingDown || MigrationService.isBackgroundPaused()) return;
       await ProvisionService.fetchServerStats(s.id);
       LiveService.notify('servers');
     });
-    if (shuttingDown) return;
+    if (shuttingDown || MigrationService.isBackgroundPaused()) return;
     // Мосты: правила из БД применены и на месте
     await BridgeService.checkAll();
+    if (shuttingDown || MigrationService.isBackgroundPaused()) return;
     // Запасные порты нод: правила из БД применены и ведут на нынешний адрес контейнера
     await ExtraPortsService.checkAll();
-    SubscriptionService.refreshSuspension();
-    PartnerService.refreshSuspension();
     LiveService.notify(['servers', 'bridges', 'subscribers']);
   } catch (err) {
     console.error('[STATS] Ошибка фонового опроса:', err);
@@ -404,6 +406,19 @@ async function statsLoop() {
   }
 }
 scheduleTimeout(statsLoop, 5000);
+
+// Медленные SSH-ответы не должны откладывать применение сроков и лимитов.
+async function suspensionLoop() {
+  try {
+    if (shuttingDown || MigrationService.isBackgroundPaused()) return;
+    const subscribersChanged = SubscriptionService.refreshSuspension();
+    const partnersChanged = PartnerService.refreshSuspension();
+    if (subscribersChanged || partnersChanged) LiveService.notify(['subscribers', 'servers']);
+  } finally {
+    scheduleTimeout(suspensionLoop, 30_000);
+  }
+}
+scheduleTimeout(suspensionLoop, 5000);
 
 // Синхронизация нод и клиентов на панелях партнёров
 async function federationLoop() {
@@ -490,6 +505,8 @@ async function providerReminderLoop() {
 scheduleTimeout(providerReminderLoop, 90000);
 
 registerInterval(() => {
+  if (MigrationService.isBackgroundPaused() || shuttingDown) return;
+  db.exec("DELETE FROM node_month_usage WHERE month < strftime('%Y-%m','now')");
   cleanupFederationLimits();
   AuthService.cleanupExpiredSessions();
   EventService.prune();
@@ -503,28 +520,28 @@ registerInterval(() => {
 // Смена публичного IP панели: раз в 10 минут (docs/security.md#panel-ip)
 registerInterval(() => {
   if (MigrationService.isBackgroundPaused() || shuttingDown) return;
-  PanelAddressService.check().catch((err) => console.error('[IP]', err));
+  void trackActivity(() => PanelAddressService.check()).catch((err) => console.error('[IP]', err));
 }, 10 * 60 * 1000);
-scheduleTimeout(() => {
-  if (!MigrationService.isBackgroundPaused() && !shuttingDown) PanelAddressService.check().catch((err) => console.error('[IP]', err));
+scheduleTimeout(async () => {
+  if (!MigrationService.isBackgroundPaused() && !shuttingDown) await PanelAddressService.check().catch((err) => console.error('[IP]', err));
 }, 60 * 1000);
 
-const renew = () => {
+const renew = async () => {
   // Сертификат перенесённой панели продлевает новая
   if (MigrationService.isBackgroundPaused() || shuttingDown) return;
-  SslService.renewIfNeeded().catch((err) => console.error('[SSL]', err));
-  CdnService.renewAll().catch((err) => console.error('[CDN]', err));
+  await SslService.renewIfNeeded().catch((err) => console.error('[SSL]', err));
+  await CdnService.renewAll().catch((err) => console.error('[CDN]', err));
 };
 scheduleTimeout(renew, 60 * 1000);
-registerInterval(renew, 12 * 60 * 60 * 1000);
+registerInterval(() => void trackActivity(renew), 12 * 60 * 60 * 1000);
 
 // Синхронизация официального каталога плагинов из внешнего публичного репозитория
-const syncOfficialPlugins = () => {
+const syncOfficialPlugins = async () => {
   if (MigrationService.isBackgroundPaused() || shuttingDown) return;
-  void PluginService.syncOfficialQuietly();
+  await PluginService.syncOfficialQuietly();
 };
 scheduleTimeout(syncOfficialPlugins, 15 * 1000);
-registerInterval(syncOfficialPlugins, 6 * 60 * 60 * 1000);
+registerInterval(() => void trackActivity(syncOfficialPlugins), 6 * 60 * 60 * 1000);
 
 loadTls();
 
@@ -546,6 +563,8 @@ async function shutdown(signal: string): Promise<void> {
   backgroundIntervals.clear();
 
   LiveService.shutdown();
+  const deadline = Date.now() + 10_000;
+  while (hasActivity() && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 50));
   await PluginRuntime.shutdown();
   PanelIngressService.closeAll();
   wss.close();
@@ -553,7 +572,7 @@ async function shutdown(signal: string): Promise<void> {
   httpServer.close();
   httpsServer?.close();
 
-  await waitForActiveOperations(10_000);
+  await waitForActiveOperations(Math.max(1, deadline - Date.now()));
   try {
     db.close();
   } catch {

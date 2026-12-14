@@ -800,6 +800,7 @@ export interface ProviderItem {
   /** Ближайший платёж, YYYY-MM-DD (UTC) */
   next_due: string | null;
   days_left: number | null;
+  month_usage?: { bytes: number; clients: number };
 }
 export interface ProviderSettings {
   remind_enabled: boolean;
@@ -836,6 +837,7 @@ export interface BackupSettings {
   last_error: string | null;
   last_verified_at?: string | null;
   last_verified_file?: string | null;
+  restore_check_ms?: number | null;
   last_verify_error?: string | null;
 }
 export interface RemoteBackup { id: string; name: string; created_at: string; size: number }
