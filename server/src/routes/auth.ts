@@ -348,7 +348,7 @@ authRouter.get('/sessions', requireAuth, (req: AuthenticatedRequest, res) => {
     user_agent: s.user_agent || 'Неизвестно',
     last_activity: s.last_activity,
     created_at: s.created_at,
-    role: s.role === 'guest' ? 'guest' : 'admin',
+    role: s.role === 'guest' || s.role === 'operator' ? s.role : 'admin',
     current: currentHash ? (db.prepare('SELECT 1 FROM sessions WHERE id = ? AND token = ?').get(s.id, currentHash) !== undefined) : false,
   }));
 

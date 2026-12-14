@@ -2,6 +2,7 @@ import path from 'node:path';
 import { db, transaction } from '../db/index.js';
 import type { ClientRow, ServerRow } from '../db/types.js';
 import { SshService, SshCredentials, HostKeyMismatchError } from './ssh.service.js';
+import { getServerCredentials, type ServerCredentialsInput } from './server-credentials.js';
 import { ServerMetricsService } from './server-metrics.service.js';
 import { isExclusiveBusy, runExclusive, waitForActiveOperations } from './provision-queue.js';
 import {
@@ -167,18 +168,8 @@ function remotePanelOf(serverId: number): number | null {
 }
 
 export class ProvisionService {
-  static getCredentials(server: Pick<ServerRow, 'id' | 'host' | 'ssh_port' | 'ssh_user' | 'ssh_password' | 'ssh_key' | 'host_key'>): SshCredentials {
-    return {
-      host: server.host,
-      port: server.ssh_port,
-      username: server.ssh_user,
-      password: decryptSecret(server.ssh_password),
-      privateKey: decryptSecret(server.ssh_key),
-      hostKey: server.host_key,
-      onNewHostKey: (fingerprint) => {
-        db.prepare('UPDATE servers SET host_key = ? WHERE id = ? AND host_key IS NULL').run(fingerprint, server.id);
-      },
-    };
+  static getCredentials(server: ServerCredentialsInput): SshCredentials {
+    return getServerCredentials(server);
   }
 
   /**

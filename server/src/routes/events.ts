@@ -21,6 +21,6 @@ eventsRouter.get('/', (req: AuthenticatedRequest, res) => {
     level: level ? String(level) as EventLevel : undefined,
     limit: numberQuery(req.query.limit, 50),
     offset: numberQuery(req.query.offset, 0),
-    hideAccount: req.user?.role === 'guest',
+    hideAccount: req.user?.role !== 'admin',
   }));
 });

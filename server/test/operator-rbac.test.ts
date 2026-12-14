@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { initDatabase } from '../src/db/index.js';
+import { db, initDatabase } from '../src/db/index.js';
 import { createAdminApi, type TestEnv } from './helpers/api.js';
 import { startTestServer } from './test-app.js';
 
@@ -46,9 +46,56 @@ describe('Роль доступа «Оператор» (RBAC)', () => {
 
     // Разрешено: чтение серверов, создание/управление подписчиками, выход
     expect((await opApi('/api/auth/me')).status).toBe(200);
-    expect((await opApi('/api/servers')).status).toBe(200);
+    const srvCreate = await admin.api('/api/servers', 'POST', {
+      name: 'OpsCheckNode',
+      host: '203.0.113.55',
+      ssh_user: 'root',
+      ssh_password: 'secret-ssh-password',
+    });
+    expect(srvCreate.status).toBe(201);
+    const serverId = srvCreate.body.id;
+    db.prepare('UPDATE servers SET stub_token = ?, host_key = ? WHERE id = ?').run('super-secret-stub-token', 'SHA256:fakehostkey', serverId);
+
+    // stub_token не должен отдаваться ни администратору, ни оператору
+    const adminServers = await admin.api('/api/servers');
+    expect(adminServers.status).toBe(200);
+    const adminNode = adminServers.body.find((s: any) => s.id === serverId);
+    expect(adminNode.stub_token).toBeUndefined();
+
+    // Оператору скрываются служебные поля SSH/хоста и stub_token на /api/servers
+    const opServersRes = await opApi('/api/servers');
+    expect(opServersRes.status).toBe(200);
+    const opServers = await opServersRes.json();
+    const opNode = opServers.find((s: any) => s.id === serverId);
+    expect(opNode.stub_token).toBeUndefined();
+    expect(opNode.ssh_user).toBeUndefined();
+    expect(opNode.ssh_port).toBeUndefined();
+    expect(opNode.host_key).toBeUndefined();
+
+    // На /api/subscribers оператору по-прежнему доступен token подписки
     const subRes = await opApi('/api/subscribers', 'POST', { name: 'OpsSubscriber' });
     expect(subRes.status).toBe(201);
+    const subBody = await subRes.json();
+    expect(typeof subBody.token).toBe('string');
+    expect(subBody.token.length).toBeGreaterThan(10);
+
+    // Оператор не видит события входа/учётной записи (auth.*)
+    const opEventsRes = await opApi('/api/events');
+    expect(opEventsRes.status).toBe(200);
+    const opEvents = await opEventsRes.json();
+    expect((opEvents.events || []).some((e: any) => String(e.type || '').startsWith('auth.'))).toBe(false);
+
+    // Оператору скрываются URL сторонних репозиториев плагинов
+    db.prepare("INSERT INTO plugin_repos (id, name, url) VALUES ('ext-test', 'Ext', 'https://token@example.com/catalog.json')").run();
+    const opPluginsRes = await opApi('/api/plugins');
+    expect(opPluginsRes.status).toBe(200);
+    const opPlugins = await opPluginsRes.json();
+    expect(opPlugins.repos.every((r: any) => r.url === null)).toBe(true);
+
+    // В списке активных сессий роль оператора отображается как operator, а не admin
+    const sessionsRes = await admin.api('/api/auth/sessions');
+    expect(sessionsRes.status).toBe(200);
+    expect(sessionsRes.body.sessions.some((s: any) => s.role === 'operator')).toBe(true);
 
     // Запрещено: создание/удаление серверов, бэкапы, API-ключи, установка плагинов, настройки оператора
     expect((await opApi('/api/servers', 'POST', { name: 'Bad', host: '1.2.3.4' })).status).toBe(403);

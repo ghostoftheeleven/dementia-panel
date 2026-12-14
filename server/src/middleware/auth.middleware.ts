@@ -117,6 +117,11 @@ export function requireAuth(req: AuthenticatedRequest, res: Response, next: Next
     if (!isOperatorAllowed(req.method, path)) {
       return res.status(403).json({ error: 'Доступ оператора ограничен: раздел доступен только администратору', operator: true });
     }
+    // На маршрутах подписчиков оператору нужен token подписки; на остальных маршрутах скрываем служебные поля и метаданные SSH/партнёров
+    if (!/^\/api\/subscribers(\/|$)/.test(path)) {
+      const json = res.json.bind(res);
+      res.json = (body?: unknown) => json(redactForGuest(body));
+    }
   }
 
   req.user = user;

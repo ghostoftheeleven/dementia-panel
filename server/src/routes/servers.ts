@@ -94,6 +94,7 @@ export function serializeServer(s: ServerRow & { client_count?: number; active_c
     extra_params: _extraParams,
     cdn_key,
     cdn_cert,
+    stub_token: _stubToken,
     applied_baseline: _appliedBaseline,
     ...rest
   } = s;

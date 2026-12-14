@@ -16,7 +16,7 @@ pluginsRouter.get('/', (req: AuthenticatedRequest, res) => {
   const repos = PluginService.listRepos();
   res.json({
     catalog: PluginService.getCatalog(),
-    repos: req.user?.role === 'guest' ? repos.map((r) => ({ ...r, url: null })) : repos,
+    repos: req.user?.role !== 'admin' ? repos.map((r) => ({ ...r, url: null })) : repos,
     installed_ids: PluginService.getInstalledIds(),
   });
 });

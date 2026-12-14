@@ -6,7 +6,7 @@ import { HttpError } from '../utils/http.js';
 import { shellQuote } from '../utils/net.js';
 import { decryptSecret, encryptSecret } from './secrets.service.js';
 import { SshService } from './ssh.service.js';
-import { ProvisionService } from './provision.service.js';
+import { getServerCredentials } from './server-credentials.js';
 
 const ACME_PROD_DIRECTORY_URL = 'https://acme-v02.api.letsencrypt.org/directory';
 const ACME_STAGING_DIRECTORY_URL = 'https://acme-staging-v02.api.letsencrypt.org/directory';
@@ -677,7 +677,7 @@ export class AcmeDnsService {
       'exit $rc',
     ].join('\n');
     const input = `${Buffer.from(`${certPem.trim()}\n`, 'utf8').toString('base64')}\n${Buffer.from(`${keyPem.trim()}\n`, 'utf8').toString('base64')}\n`;
-    const credentials = ProvisionService.getCredentials(server);
+    const credentials = getServerCredentials(server);
     const sudo = SshService.sudo(credentials);
     const result = await SshService.executeCommand(credentials, `${sudo}sh -c ${shellQuote(script)}`, { input, timeoutMs: 30_000 });
     if (result.code !== 0) {

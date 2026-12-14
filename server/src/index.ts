@@ -306,8 +306,8 @@ wss.on('connection', (ws: WebSocket) => {
     if (!user) {
       if (msg?.type === 'auth' && typeof msg.token === 'string') {
         user = AuthService.validateSession(msg.token);
-        // Установка нод меняет панель и ноды: гостю (только просмотр) WebSocket не нужен
-        if (user?.role === 'guest') user = null;
+        // Установка нод меняет панель и ноды: WebSocket доступен только администратору (согласовано с sessionValid)
+        if (user?.role !== 'admin') user = null;
       }
       if (!user) {
         send(ws, { type: 'error', message: 'Необходима авторизация' });
