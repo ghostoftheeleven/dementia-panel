@@ -1,10 +1,11 @@
+import { S3BackupStorage } from './s3-backup-storage.js';
 import { LocalBackupStorage } from './local-backup-storage.js';
 import { checkRestore } from './restore-check.js';
 import crypto from 'node:crypto';
 import { getSetting, setSetting, transaction } from '../db/index.js';
 import { decryptSecret, encryptSecret } from './secrets.service.js';
 import { PanelArchiveService } from './panel-archive.service.js';
-import { BACKUP_FILE_NAME_PATTERN, BackupStorage, GoogleDriveStorage, YandexDiskStorage } from './backup-storage.js';
+import { BACKUP_FILE_NAME_PATTERN, BackupStorage, GoogleDriveStorage, WebDavStorage, YandexDiskStorage } from './backup-storage.js';
 import { MigrationService } from './migration.service.js';
 import { EventService } from './event.service.js';
 import { PluginRuntime } from './plugin-runtime.service.js';
@@ -29,7 +30,7 @@ async function ownedFiles(storage: BackupStorage) {
   return (await storage.list()).filter(file => id && BACKUP_FILE_NAME_PATTERN.exec(file.name)?.[1] === id);
 }
 
-export const backupProviders = { yandex: 'Яндекс Диск', google: 'Google Drive', local: 'Локальный каталог' };
+export const backupProviders = { yandex: 'Яндекс Диск', google: 'Google Drive', local: 'Локальный каталог', webdav: 'WebDAV', s3: 'S3' };
 export type BackupProvider = keyof typeof backupProviders;
 
 export function isBackupProvider(value: unknown): value is BackupProvider {
@@ -148,7 +149,7 @@ export class BackupService {
   }
 
   static settingsWithHistory() {
-    return { ...this.getSettings(), checks: { local: history('local'), google: history('google'), yandex: history('yandex') } };
+    return { ...this.getSettings(), checks: { webdav: history('webdav'), s3: history('s3'), local: history('local'), google: history('google'), yandex: history('yandex') } };
   }
 
   static recoveryKey(): string {
@@ -374,6 +375,8 @@ export class BackupService {
 
   private static getStorage(provider?: BackupProvider): BackupStorage {
     const settings = this.getSettings();
+    if ((provider ?? settings.provider) === 'webdav') return new WebDavStorage();
+    if ((provider ?? settings.provider) === 's3') return new S3BackupStorage();
     if ((provider ?? settings.provider) === 'local') return new LocalBackupStorage();
     if ((provider ?? settings.provider) === 'google') {
       const clientSecret = decryptSecret(getSetting('backup_google_client_secret'));

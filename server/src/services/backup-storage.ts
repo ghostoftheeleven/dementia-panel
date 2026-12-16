@@ -1,3 +1,4 @@
+import { panelEnv } from '../utils/env.js';
 import { readBodyLimited, readJsonLimited, readTextLimited } from '../utils/http.js';
 
 /** Верхний предел скачиваемой из облака копии: ответ хранилища — внешние данные и не должен заполнить память панели */
@@ -39,30 +40,40 @@ async function checked(response: Response, expected: number[]): Promise<Response
 const segment = (value: string) => encodeURIComponent(value);
 
 export interface YandexSettings { username: string; password: string }
-export class YandexDiskStorage implements BackupStorage {
-  constructor(private settings: YandexSettings, private maxDownloadBytes = MAX_BACKUP_DOWNLOAD_BYTES) {}
+class DavStorage implements BackupStorage {
+  constructor(private base: string, private settings: YandexSettings, private maxDownloadBytes = MAX_BACKUP_DOWNLOAD_BYTES) {}
   private request(path: string, method: string, body?: Buffer): Promise<Response> {
-    return fetch(`https://webdav.yandex.ru${path}`, {
+    return fetch(this.base + path, {
+      redirect: 'error',
       method,
-      headers: { Authorization: `Basic ${Buffer.from(`${this.settings.username}:${this.settings.password}`).toString('base64')}` },
+      headers: { ...(method === 'PROPFIND' ? { Depth: '1' } : {}), Authorization: `Basic ${Buffer.from(`${this.settings.username}:${this.settings.password}`).toString('base64')}` },
       body,
       signal: AbortSignal.timeout(TIMEOUT),
     });
   }
   async test(): Promise<void> {
-    await checked(await this.request('/dementia-panel/', 'MKCOL'), [201, 405]);
+    await checked(await this.request('', 'MKCOL'), [201, 405]);
   }
   async upload(name: string, data: Buffer): Promise<void> {
+    this.validateId(name);
     await this.test();
-    await checked(await this.request(`/dementia-panel/${segment(name)}`, 'PUT', data), [201, 202, 204]);
+    await checked(await this.request(segment(name), 'PUT', data), [201, 202, 204]);
   }
   async list(): Promise<RemoteBackup[]> {
-    const response = await checked(await this.request('/dementia-panel/', 'PROPFIND'), [207]);
+    const response = await checked(await this.request('', 'PROPFIND'), [207]);
     const xml = await readTextLimited(response, 4 * 1024 * 1024, 'Список резервных копий WebDAV');
     return [...xml.matchAll(/<(?:\w+:)?response>([\s\S]*?)<\/(?:\w+:)?response>/g)].flatMap((match) => {
       if (/<(?:\w+:)?collection(?:\s[^>]*)?(?:\/>|>)/.test(match[1])) return [];
       const href = /<(?:\w+:)?href>([^<]+)/.exec(match[1])?.[1];
-      const name = href ? decodeURIComponent(href.split('/').filter(Boolean).pop() ?? '') : '';
+      const url = href && URL.parse(href, this.base);
+      if (!url || url.origin !== new URL(this.base).origin || url.search || url.hash) return [];
+      let name: string;
+      try {
+        const path = decodeURIComponent(url.pathname);
+        const dir = decodeURIComponent(new URL(this.base).pathname);
+        if (!path.startsWith(dir)) return [];
+        name = path.slice(dir.length);
+      } catch { return []; }
       if (!BACKUP_FILE_NAME_PATTERN.test(name)) return [];
       const modified = /<(?:\w+:)?getlastmodified>([^<]+)/.exec(match[1])?.[1];
       const size = Number(/<(?:\w+:)?getcontentlength>(\d+)/.exec(match[1])?.[1] ?? 0);
@@ -71,15 +82,33 @@ export class YandexDiskStorage implements BackupStorage {
   }
   async download(id: string): Promise<Buffer> {
     this.validateId(id);
-    const response = await checked(await this.request(`/dementia-panel/${segment(id)}`, 'GET'), [200]);
+    const response = await checked(await this.request(segment(id), 'GET'), [200]);
     return readBackupBody(response, this.maxDownloadBytes);
   }
   async delete(id: string): Promise<void> {
     this.validateId(id);
-    await checked(await this.request(`/dementia-panel/${segment(id)}`, 'DELETE'), [200, 202, 204, 404]);
+    await checked(await this.request(segment(id), 'DELETE'), [200, 202, 204, 404]);
   }
   private validateId(id: string): void {
     if (!BACKUP_FILE_NAME_PATTERN.test(id)) throw new Error('Некорректный идентификатор копии');
+  }
+}
+
+export class YandexDiskStorage extends DavStorage {
+  constructor(settings: YandexSettings, maxDownloadBytes = MAX_BACKUP_DOWNLOAD_BYTES) {
+    super('https://webdav.yandex.ru/dementia-panel/', settings, maxDownloadBytes);
+  }
+}
+
+export class WebDavStorage extends DavStorage {
+  constructor() {
+    const url = URL.parse(panelEnv('WEBDAV_URL') ?? '');
+    const username = panelEnv('WEBDAV_USER');
+    const password = panelEnv('WEBDAV_PASSWORD');
+    if (!url || url.protocol !== 'https:' || url.username || url.password || url.search || url.hash || !username || !password) {
+      throw new Error('Проверьте настройки WebDAV в окружении службы');
+    }
+    super(url.href.replace(/\/*$/, '/') + 'dementia-panel/', { username, password });
   }
 }
 

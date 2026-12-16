@@ -996,7 +996,7 @@ export interface BackupCheck {
   duration_ms: number;
 }
 
-export type BackupProvider = 'yandex' | 'google' | 'local';
+export type BackupProvider = 'yandex' | 'google' | 'local' | 'webdav' | 's3';
 
 export interface BackupSettings extends BackupVerification {
   checks?: Partial<Record<BackupProvider, BackupCheck[]>>;

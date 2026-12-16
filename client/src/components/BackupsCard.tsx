@@ -6,7 +6,7 @@ import { useFeedback } from './ui/feedback-context';
 
 const input = 'w-full bg-paper border border-line rounded-xl px-3 py-2 text-sm text-ink';
 
-const providers = { yandex: 'Яндекс Диск', google: 'Google Drive', local: 'Локальный каталог' };
+const providers = { yandex: 'Яндекс Диск', google: 'Google Drive', local: 'Локальный каталог', webdav: 'WebDAV', s3: 'S3' };
 const destinations = Object.keys(providers) as BackupProvider[];
 
 const checkLabels = {
@@ -57,7 +57,7 @@ export const BackupsCard: React.FC = () => {
     }
   };
   useEffect(() => {
-    api.getBackupSettings().then((settings) => { setSavedTarget(settings); setForm(settings); if (settings.provider === 'local' || settings.yandex_password_saved || settings.google_refresh_token_saved) void loadFiles(); })
+    api.getBackupSettings().then((settings) => { setSavedTarget(settings); setForm(settings); if (!['google', 'yandex'].includes(settings.provider) || settings.yandex_password_saved || settings.google_refresh_token_saved) void loadFiles(); })
       .catch((err) => setMessage({ ok: false, text: err.message }));
   }, []);
   if (!form) return message ? <p role="alert" className="text-bad text-sm">{message.text}</p> : null;
@@ -145,7 +145,9 @@ export const BackupsCard: React.FC = () => {
         <label className="text-xs text-muted">Хранить копий<input type="number" min={1} max={100} value={form.retention} onChange={(e) => setForm({ ...form, retention: Number(e.target.value) })} className={`${input} mt-1`} /></label>
       </div>
       {(form.provider === 'local' || (form.mirror && secondary === 'local')) && <p className="text-xs text-muted">Архивы сохраняются на сервере панели в data/archives или каталоге DEMENTIA_BACKUP_DIR. Для защиты от потери диска используйте второе хранилище.</p>}
-      {form.provider === 'local' ? null : form.provider === 'yandex' ? <div className="grid md:grid-cols-2 gap-3">
+      {(form.provider === 'webdav' || (form.mirror && secondary === 'webdav')) && <p className="text-xs text-muted break-words">В окружении службы укажите DEMENTIA_WEBDAV_URL (HTTPS), DEMENTIA_WEBDAV_USER и DEMENTIA_WEBDAV_PASSWORD. Перезапустите панель.</p>}
+      {(form.provider === 's3' || (form.mirror && secondary === 's3')) && <p className="text-xs text-muted break-words">В окружении службы укажите DEMENTIA_S3_ENDPOINT (HTTPS), DEMENTIA_S3_BUCKET, DEMENTIA_S3_ACCESS_KEY и DEMENTIA_S3_SECRET_KEY. При необходимости задайте DEMENTIA_S3_REGION. Перезапустите панель.</p>}
+      {!['google', 'yandex'].includes(form.provider) ? null : form.provider === 'yandex' ? <div className="grid md:grid-cols-2 gap-3">
         <input aria-label="Логин Яндекс Диска" placeholder="Логин Яндекс Диска" value={form.yandex_username} onChange={(e) => setForm({ ...form, yandex_username: e.target.value })} className={input} />
         <input aria-label="Пароль приложения" type="password" placeholder={form.yandex_password_saved ? 'Пароль приложения сохранён' : 'Пароль приложения'} value={secrets.yandex_password} onChange={(e) => setSecrets({ ...secrets, yandex_password: e.target.value })} className={input} />
       </div> : <div className="grid md:grid-cols-2 gap-3">
