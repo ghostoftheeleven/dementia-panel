@@ -9,11 +9,38 @@ const after = JSON.parse(fs.readFileSync(afterFile, 'utf8'));
 const problems = [];
 let rows = 0;
 
+// Служебные ключи, которые добавляют новые миграции схемы БД (v38: traffic_since)
+const MIGRATION_SETTINGS_KEYS = new Set(['traffic_since']);
+const upgraded = Number(after.__user_version) > Number(before.__user_version);
+
 for (const [table, beforeRows] of Object.entries(before)) {
   if (table === '__user_version' || skip.includes(table)) continue;
   const afterRows = after[table];
   if (!afterRows) {
     problems.push(`таблицы ${table} больше нет`);
+    continue;
+  }
+  if (table === 'settings' && upgraded) {
+    const beforeMap = new Map(beforeRows.map((r) => [r.key, r]));
+    const afterMap = new Map(afterRows.map((r) => [r.key, r]));
+    for (const [key, row] of beforeMap) {
+      rows++;
+      const next = afterMap.get(key);
+      if (!next) {
+        problems.push(`settings[${key}]: ключ пропал после обновления`);
+        continue;
+      }
+      for (const [column, value] of Object.entries(row)) {
+        if (JSON.stringify(next[column]) !== JSON.stringify(value)) {
+          problems.push(`settings[${key}].${column}: «${value}» → «${next[column]}»`);
+        }
+      }
+    }
+    for (const key of afterMap.keys()) {
+      if (!beforeMap.has(key) && !MIGRATION_SETTINGS_KEYS.has(key)) {
+        problems.push(`settings: неожиданный новый ключ «${key}»`);
+      }
+    }
     continue;
   }
   if (afterRows.length !== beforeRows.length) problems.push(`${table}: было ${beforeRows.length} строк, стало ${afterRows.length}`);
