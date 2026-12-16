@@ -2,7 +2,7 @@ import { NodeCosts, ProviderCosts } from './ProviderCosts';
 import React, { useCallback, useEffect, useState } from 'react';
 import { BellRing, CreditCard, ExternalLink, Eye, EyeOff, Loader2, RefreshCw, Save } from 'lucide-react';
 import { api } from '../api';
-import type { ProviderCurrency, ProviderInput, ProviderItem, ProviderSettings, ProvidersData } from '../types';
+import type { ProviderAnalytics, ProviderCurrency, ProviderInput, ProviderItem, ProviderSettings, ProvidersData } from '../types';
 import { useFeedback } from './ui/feedback-context';
 
 const CURRENCIES: { id: ProviderCurrency; label: string }[] = [
@@ -263,16 +263,41 @@ export const RemindersCard: React.FC<RemindersCardProps> = ({ settings, telegram
 
 export const ProvidersView: React.FC = () => {
   const [data, setData] = useState<ProvidersData | null>(null);
+  const [analytics, setAnalytics] = useState<ProviderAnalytics | null>(null);
   const [error, setError] = useState<string | null>(null);
 
+  const loadAnalytics = useCallback(async () => {
+    if (typeof api.getProviderAnalytics !== 'function') return;
+    try {
+      setAnalytics(await api.getProviderAnalytics());
+    } catch {
+      setAnalytics(null);
+    }
+  }, []);
+
   const load = useCallback(async () => {
+    void loadAnalytics();
     try {
       setData(await api.getProviders());
       setError(null);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Ошибка загрузки провайдеров');
     }
+  }, [loadAnalytics]);
+
+  const saveBudgets = useCallback(async (budgets: Partial<Record<ProviderCurrency, number | string | null>>) => {
+    const result = await api.saveProviderBudgets(budgets);
+    setAnalytics(result.analytics);
   }, []);
+
+  const exportCsv = useCallback(async () => {
+    await api.downloadProvidersCsv();
+  }, []);
+
+  const providerSaved = useCallback((items: ProviderItem[]) => {
+    setData((current) => current ? { ...current, items } : current);
+    void loadAnalytics();
+  }, [loadAnalytics]);
 
   useEffect(() => { void Promise.resolve().then(load); }, [load]);
 
@@ -291,12 +316,12 @@ export const ProvidersView: React.FC = () => {
 
       {data && (
         <>
-          <ProviderCosts items={data.items} />
+          <ProviderCosts items={data.items} analytics={analytics} onSaveBudgets={saveBudgets} onExportCsv={exportCsv} />
           <RemindersCard settings={data.settings} telegramReady={data.telegram_ready} onSaved={(settings) => setData({ ...data, settings })} />
           <div className="grid gap-4 xl:grid-cols-2">
             {data.items.map((item) => (
               <ProviderCard key={`${keyOf(item)}:${item.url}:${item.login}:${item.amount}:${item.currency}:${item.pay_day}:${item.pay_month}:${item.password_saved}`}
-                item={item} onSaved={(items) => setData({ ...data, items })} />
+                item={item} onSaved={providerSaved} />
             ))}
           </div>
         </>

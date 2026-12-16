@@ -19,6 +19,9 @@ import type {
   Partner,
   PartnerAuditEntry,
   PartnerClient,
+  ProviderAnalytics,
+  ProviderBudgets,
+  ProviderCurrency,
   ProviderInput,
   ProviderItem,
   ProviderSettings,
@@ -360,6 +363,27 @@ export const adminApi = {
 
   getProviders(): Promise<ProvidersData> {
     return request(`${API_BASE}/providers`, {}, 'Ошибка загрузки провайдеров');
+  },
+
+  getProviderAnalytics(): Promise<ProviderAnalytics> {
+    return request(`${API_BASE}/providers/analytics`, {}, 'Ошибка загрузки финансовой аналитики');
+  },
+
+  saveProviderBudgets(budgets: Partial<Record<ProviderCurrency, number | string | null>>): Promise<{ budgets: ProviderBudgets; analytics: ProviderAnalytics }> {
+    return request(`${API_BASE}/providers/budgets`, { method: 'PUT', ...json(budgets) }, 'Ошибка сохранения бюджетов');
+  },
+
+  async downloadProvidersCsv(): Promise<void> {
+    const res = await fetchWithAuth(`${API_BASE}/providers/export.csv`);
+    if (!res.ok) throw new Error(await errorMessage(res, 'Ошибка выгрузки расходов'));
+    const url = URL.createObjectURL(await res.blob());
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = 'providers-costs.csv';
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
   },
 
   async saveProvider(type: ProviderTargetType, id: number, data: ProviderInput): Promise<ProviderItem[]> {

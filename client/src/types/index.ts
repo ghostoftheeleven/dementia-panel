@@ -884,6 +884,54 @@ export interface ProviderInput {
   pay_day: string;
   pay_month: string;
 }
+
+export type ProviderBudgets = Record<ProviderCurrency, number | null>;
+
+export interface ProviderCurrencySummary {
+  currency: ProviderCurrency;
+  monthly_total: number;
+  annual_forecast: number;
+  budget: number | null;
+  budget_percent: number | null;
+  over_budget: boolean;
+  item_count: number;
+}
+
+export interface ProviderCalendarEvent {
+  date: string; // YYYY-MM-DD
+  days_left: number;
+  target_type: ProviderTargetType;
+  target_id: number;
+  name: string;
+  amount: number | null;
+  charge_amount: number | null;
+  currency: string;
+  is_annual: boolean;
+}
+
+export interface ProviderMonthlyTrendPoint {
+  month: string; // YYYY-MM
+  totals: Record<string, number>;
+}
+
+export interface ProviderPriceHistoryEntry {
+  id: number;
+  target_type: ProviderTargetType;
+  target_id: number;
+  target_name: string;
+  amount: number | null;
+  currency: string;
+  recorded_at: string;
+}
+
+export interface ProviderAnalytics {
+  budgets: ProviderBudgets;
+  currency_summary: ProviderCurrencySummary[];
+  calendar: ProviderCalendarEvent[];
+  monthly_trend: ProviderMonthlyTrendPoint[];
+  price_history: ProviderPriceHistoryEntry[];
+}
+
 export interface BackupSettings {
   mirror?: boolean;
   gfs?: boolean;
