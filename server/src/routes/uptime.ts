@@ -26,6 +26,23 @@ uptimeRouter.post('/', (req, res) => {
   res.status(201).json(created);
 });
 
+uptimeRouter.get('/announcements', (_req, res) => {
+  res.json(UptimeService.listAnnouncements());
+});
+
+uptimeRouter.post('/announcements', (req, res) => {
+  res.status(201).json(UptimeService.createAnnouncement(req.body ?? {}));
+});
+
+uptimeRouter.patch('/announcements/:id', (req, res) => {
+  res.json(UptimeService.updateAnnouncement(parseId(String(req.params.id)), req.body ?? {}));
+});
+
+uptimeRouter.delete('/announcements/:id', (req, res) => {
+  UptimeService.deleteAnnouncement(parseId(String(req.params.id)));
+  res.json({ success: true });
+});
+
 uptimeRouter.get('/revisions', (req: AuthenticatedRequest, res) => {
   if (req.user?.role !== 'admin' || req.apiKey) throw new HttpError(403, 'Только для администратора');
   res.json(UptimeService.revisions(req.query.trash === '1'));

@@ -38,6 +38,7 @@ import { nodeUpdatesRouter } from './routes/node-updates.js';
 import { providersRouter } from './routes/providers.js';
 import { uptimeRouter } from './routes/uptime.js';
 import { UptimeService } from './services/uptime.service.js';
+import { registerPublicStatusRoutes } from './services/status-page.js';
 import { pluginsRouter } from './routes/plugins.js';
 import { PluginService } from './services/plugin.service.js';
 import { PluginRuntime } from './services/plugin-runtime.service.js';
@@ -134,7 +135,9 @@ app.get('/api/health', (_req, res) => {
   });
 });
 
-// Публичная статус-страница встроенного Uptime-мониторинга (доступна только если включена в настройках)
+// Публичная статус-страница встроенного Uptime-мониторинга (доступна только если включена в настройках).
+// HTML и RSS регистрируются до раздачи SPA, чтобы /status не перехватывался fallback.
+registerPublicStatusRoutes(app);
 app.get('/api/uptime/public', (_req, res) => {
   const status = UptimeService.getPublicStatus();
   if (!status) return res.status(404).json({ error: 'Публичная статус-страница отключена' });

@@ -30,6 +30,7 @@ export interface UptimeMonitorRow {
   recheck_due: number;
   id: number;
   name: string;
+  component_group: string | null;
   type: UptimeMonitorType;
   target: string;
   port: number | null;
@@ -68,10 +69,78 @@ export interface UptimeMonitorView extends UptimeMonitorRow {
   recent_checks: Array<{ status: 'up' | 'down'; latency_ms: number | null; checked_at: string }>;
 }
 
+export interface StatusAnnouncement {
+  id: number;
+  kind: 'announcement' | 'maintenance';
+  severity: 'info' | 'warn' | 'bad';
+  title: string;
+  body: string;
+  starts_at: string | null;
+  ends_at: string | null;
+  active: number;
+  created_at: string;
+}
+
+export interface StatusAnnouncementInput {
+  kind?: 'announcement' | 'maintenance';
+  severity?: 'info' | 'warn' | 'bad';
+  title?: string;
+  body?: string;
+  starts_at?: string | null;
+  ends_at?: string | null;
+  active?: boolean | number;
+}
+
+export interface PublicDailyHistoryItem {
+  date: string;
+  uptime_percent: number | null;
+  checks: number;
+  down_checks: number;
+}
+
+export interface PublicMonitorStatus {
+  id: number;
+  name: string;
+  type: UptimeMonitorType;
+  status: UptimeStatus;
+  uptime_24h: number | null;
+  uptime_30d: number | null;
+  last_latency_ms: number | null;
+  last_checked_at: string | null;
+  recent_checks: Array<{ status: 'up' | 'down'; latency_ms: number | null; checked_at: string }>;
+  group: string | null;
+  in_maintenance: boolean;
+  daily_history: PublicDailyHistoryItem[];
+}
+
+export interface PublicStatusGroup {
+  name: string;
+  status: 'operational' | 'degraded' | 'maintenance' | 'pending';
+  monitor_ids: number[];
+}
+
+export interface PublicStatus {
+  title: string;
+  updated_at: string;
+  overall_status: 'operational' | 'degraded' | 'pending';
+  monitors: PublicMonitorStatus[];
+  groups: PublicStatusGroup[];
+  announcements: Array<Pick<StatusAnnouncement, 'id' | 'severity' | 'title' | 'body' | 'created_at'>>;
+  maintenances: Array<{
+    id: number;
+    title: string;
+    body: string;
+    starts_at: string | null;
+    ends_at: string | null;
+    status: 'active' | 'scheduled';
+  }>;
+}
+
 export interface UptimeMonitorInput {
   name: string;
   type: UptimeMonitorType;
   target: string;
+  component_group?: string | null;
   port?: number | null;
   interval_sec?: number;
   timeout_ms?: number;
@@ -94,6 +163,7 @@ const revisionFields = {
   name: 'Название', type: 'Тип', target: 'Цель', port: 'Порт', interval_sec: 'Интервал',
   timeout_ms: 'Таймаут', expected_status: 'Код ответа', keyword: 'Ключевое слово',
   check_ssl: 'Сертификат', server_id: 'Сервер', notify_telegram: 'Telegram', enabled: 'Состояние',
+  component_group: 'Группа компонентов',
 } satisfies Record<keyof UptimeMonitorInput, string>;
 
 function saveRevision(m: UptimeMonitorRow, actor: string, next?: UptimeMonitorRow) {
@@ -191,6 +261,19 @@ function normalizeInput(raw: Partial<UptimeMonitorInput>, existing?: UptimeMonit
   const notifyTelegram = raw.notify_telegram !== undefined ? Boolean(raw.notify_telegram) : Boolean(existing?.notify_telegram ?? 1);
   const enabled = raw.enabled !== undefined ? Boolean(raw.enabled) : Boolean(existing?.enabled ?? 1);
 
+  const groupRaw = raw.component_group !== undefined ? raw.component_group : existing?.component_group;
+  let componentGroup: string | null = null;
+  if (groupRaw !== null && groupRaw !== undefined) {
+    if (typeof groupRaw !== 'string') {
+      throw new HttpError(400, 'Группа компонента должна быть строкой до 64 символов');
+    }
+    componentGroup = groupRaw.trim();
+    if (componentGroup.length > 64) {
+      throw new HttpError(400, 'Группа компонента должна быть не длиннее 64 символов');
+    }
+    componentGroup ||= null;
+  }
+
   return {
     name,
     type,
@@ -204,7 +287,80 @@ function normalizeInput(raw: Partial<UptimeMonitorInput>, existing?: UptimeMonit
     server_id: serverId,
     notify_telegram: notifyTelegram,
     enabled,
+    component_group: componentGroup,
   };
+}
+
+const ISO_DATE_RE = /^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2})(?::(\d{2})(?:\.\d{1,3})?)?(?:Z|[+-]\d{2}:\d{2})?)?$/;
+
+function validCalendarDate(year: number, month: number, day: number): boolean {
+  const date = new Date(0);
+  date.setUTCFullYear(year, month - 1, day);
+  date.setUTCHours(0, 0, 0, 0);
+  return date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day;
+}
+
+function parseOptionalIsoDate(value: unknown, field: string): string | null {
+  if (value === null) return null;
+  if (typeof value !== 'string') {
+    throw new HttpError(400, `${field} должна быть ISO-датой или null`);
+  }
+  const text = value.trim();
+  const match = ISO_DATE_RE.exec(text);
+  if (!match) {
+    throw new HttpError(400, `${field} должна быть ISO-датой или null`);
+  }
+  const [, year, month, day, hour, minute, second] = match;
+  if (
+    !validCalendarDate(Number(year), Number(month), Number(day))
+    || (hour !== undefined && (Number(hour) > 23 || Number(minute) > 59 || Number(second ?? 0) > 59))
+  ) {
+    throw new HttpError(400, `${field} должна быть ISO-датой или null`);
+  }
+  const parsed = Date.parse(text);
+  if (!Number.isFinite(parsed)) {
+    throw new HttpError(400, `${field} должна быть ISO-датой или null`);
+  }
+  return new Date(parsed).toISOString();
+}
+
+function normalizeAnnouncementInput(
+  raw: StatusAnnouncementInput,
+  existing?: StatusAnnouncement,
+): Omit<StatusAnnouncement, 'id' | 'created_at'> {
+  const kind = raw.kind !== undefined ? raw.kind : existing?.kind ?? 'announcement';
+  if (kind !== 'announcement' && kind !== 'maintenance') {
+    throw new HttpError(400, 'Тип записи должен быть announcement или maintenance');
+  }
+  const severity = raw.severity !== undefined ? raw.severity : existing?.severity ?? 'info';
+  if (severity !== 'info' && severity !== 'warn' && severity !== 'bad') {
+    throw new HttpError(400, 'Важность должна быть info, warn или bad');
+  }
+
+  const titleRaw = raw.title !== undefined ? raw.title : existing?.title;
+  const title = typeof titleRaw === 'string' ? titleRaw.trim() : '';
+  if (!title || title.length > 160) {
+    throw new HttpError(400, 'Заголовок должен быть от 1 до 160 символов');
+  }
+
+  const bodyRaw = raw.body !== undefined ? raw.body : existing?.body ?? '';
+  if (typeof bodyRaw !== 'string' || bodyRaw.length > 2000) {
+    throw new HttpError(400, 'Текст должен быть не длиннее 2000 символов');
+  }
+
+  const startsRaw = raw.starts_at !== undefined ? raw.starts_at : existing?.starts_at ?? null;
+  const endsRaw = raw.ends_at !== undefined ? raw.ends_at : existing?.ends_at ?? null;
+  const startsAt = parseOptionalIsoDate(startsRaw, 'Дата начала');
+  const endsAt = parseOptionalIsoDate(endsRaw, 'Дата окончания');
+  if (startsAt && endsAt && Date.parse(endsAt) <= Date.parse(startsAt)) {
+    throw new HttpError(400, 'Дата окончания должна быть позже даты начала');
+  }
+
+  if (raw.active !== undefined && typeof raw.active !== 'boolean' && raw.active !== 0 && raw.active !== 1) {
+    throw new HttpError(400, 'Поле active должно быть булевым');
+  }
+  const active = raw.active !== undefined ? Boolean(raw.active) : existing ? Boolean(existing.active) : true;
+  return { kind, severity, title, body: bodyRaw, starts_at: startsAt, ends_at: endsAt, active: active ? 1 : 0 };
 }
 
 function inspectTlsExpiry(hostname: string, port: number, timeoutMs: number): Promise<string | null> {
@@ -432,6 +588,49 @@ function sameCheckDefinition(before: UptimeMonitorRow, after: UptimeMonitorRow):
     && before.keyword === after.keyword;
 }
 
+function monitorInMaintenance(monitor: UptimeMonitorRow, nowMs: number): boolean {
+  if (!monitor.maintenance_start || !monitor.maintenance_end) return false;
+  const start = Date.parse(monitor.maintenance_start);
+  const end = Date.parse(monitor.maintenance_end);
+  return Number.isFinite(start) && Number.isFinite(end) && start <= nowMs && end > nowMs;
+}
+
+function dailyHistory(monitorId: number, nowMs = Date.now()): PublicDailyHistoryItem[] {
+  const today = new Date(nowMs);
+  today.setUTCHours(0, 0, 0, 0);
+  const firstMs = today.getTime() - 29 * DAY_MS;
+  const firstDate = new Date(firstMs).toISOString().slice(0, 10);
+  const rows = db.prepare(`
+    SELECT substr(checked_at, 1, 10) AS date,
+           COUNT(*) AS checks,
+           SUM(CASE WHEN status = 'down' THEN 1 ELSE 0 END) AS down_checks
+    FROM uptime_checks
+    WHERE monitor_id = ? AND substr(checked_at, 1, 10) >= ?
+    GROUP BY substr(checked_at, 1, 10)
+  `).all(monitorId, firstDate) as Array<{ date: string; checks: number; down_checks: number | null }>;
+  const byDate = new Map(rows.map((row) => [row.date, row]));
+
+  return Array.from({ length: 30 }, (_, index) => {
+    const date = new Date(firstMs + index * DAY_MS).toISOString().slice(0, 10);
+    const row = byDate.get(date);
+    const checks = row?.checks ?? 0;
+    const downChecks = row?.down_checks ?? 0;
+    return {
+      date,
+      uptime_percent: checks ? Math.round(((checks - downChecks) / checks) * 10000) / 100 : null,
+      checks,
+      down_checks: downChecks,
+    };
+  });
+}
+
+function publicGroupStatus(monitors: PublicMonitorStatus[]): PublicStatusGroup['status'] {
+  if (monitors.some((monitor) => monitor.status === 'down' && !monitor.in_maintenance)) return 'degraded';
+  if (monitors.some((monitor) => monitor.in_maintenance)) return 'maintenance';
+  if (monitors.every((monitor) => monitor.status === 'pending')) return 'pending';
+  return 'operational';
+}
+
 export class UptimeService {
   /** Переопределяется в тестах для подмены сетевых проверок */
   static executor: (monitor: UptimeMonitorRow) => Promise<UptimeCheckOutcome> = defaultExecuteCheck;
@@ -466,6 +665,44 @@ export class UptimeService {
     return this.getSettings();
   }
 
+  static listAnnouncements(): StatusAnnouncement[] {
+    return db.prepare('SELECT * FROM status_announcements ORDER BY id DESC').all() as unknown as StatusAnnouncement[];
+  }
+
+  private static getAnnouncementOr404(id: number): StatusAnnouncement {
+    const row = db.prepare('SELECT * FROM status_announcements WHERE id = ?').get(id) as StatusAnnouncement | undefined;
+    if (!row) throw new HttpError(404, 'Объявление статус-страницы не найдено');
+    return row;
+  }
+
+  static createAnnouncement(raw: StatusAnnouncementInput): StatusAnnouncement {
+    const data = normalizeAnnouncementInput(raw);
+    const info = db.prepare(`
+      INSERT INTO status_announcements (kind, severity, title, body, starts_at, ends_at, active)
+      VALUES (?, ?, ?, ?, ?, ?, ?)
+    `).run(data.kind, data.severity, data.title, data.body, data.starts_at, data.ends_at, data.active);
+    LiveService.notify('uptime');
+    return this.getAnnouncementOr404(Number(info.lastInsertRowid));
+  }
+
+  static updateAnnouncement(id: number, raw: StatusAnnouncementInput): StatusAnnouncement {
+    const existing = this.getAnnouncementOr404(id);
+    const data = normalizeAnnouncementInput(raw, existing);
+    db.prepare(`
+      UPDATE status_announcements
+      SET kind = ?, severity = ?, title = ?, body = ?, starts_at = ?, ends_at = ?, active = ?
+      WHERE id = ?
+    `).run(data.kind, data.severity, data.title, data.body, data.starts_at, data.ends_at, data.active, id);
+    LiveService.notify('uptime');
+    return this.getAnnouncementOr404(id);
+  }
+
+  static deleteAnnouncement(id: number): void {
+    this.getAnnouncementOr404(id);
+    db.prepare('DELETE FROM status_announcements WHERE id = ?').run(id);
+    LiveService.notify('uptime');
+  }
+
   static list(): UptimeMonitorView[] {
     const rows = db.prepare('SELECT * FROM uptime_monitors ORDER BY id ASC').all() as unknown as UptimeMonitorRow[];
     return rows.map(enrichMonitor);
@@ -481,8 +718,8 @@ export class UptimeService {
     const data = normalizeInput(raw);
     const info = db
       .prepare(
-        `INSERT INTO uptime_monitors (name, type, target, port, interval_sec, timeout_ms, expected_status, keyword, check_ssl, server_id, notify_telegram, enabled)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO uptime_monitors (name, type, target, port, interval_sec, timeout_ms, expected_status, keyword, check_ssl, server_id, notify_telegram, enabled, component_group)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         data.name,
@@ -497,6 +734,7 @@ export class UptimeService {
         data.server_id ?? null,
         data.notify_telegram ? 1 : 0,
         data.enabled ? 1 : 0,
+        data.component_group ?? null,
       );
     const created = this.getOr404(Number(info.lastInsertRowid));
     LiveService.notify('uptime');
@@ -518,7 +756,7 @@ export class UptimeService {
       db.prepare(
         `UPDATE uptime_monitors
          SET name = ?, type = ?, target = ?, port = ?, interval_sec = ?, timeout_ms = ?,
-             expected_status = ?, keyword = ?, check_ssl = ?, server_id = ?, notify_telegram = ?, enabled = ?, ssl_expires_at = ?
+             expected_status = ?, keyword = ?, check_ssl = ?, server_id = ?, notify_telegram = ?, enabled = ?, ssl_expires_at = ?, component_group = ?
          WHERE id = ?`,
       ).run(
         data.name,
@@ -534,6 +772,7 @@ export class UptimeService {
         data.notify_telegram ? 1 : 0,
         data.enabled ? 1 : 0,
         sslExpiresAt,
+        data.component_group ?? null,
         id,
       );
       const updated = this.getOr404(id);
@@ -727,28 +966,77 @@ export class UptimeService {
     return due.length;
   }
 
-  /** Публичная статус-страница без утечки внутренних URL, IP и текстов ошибок */
-  static getPublicStatus() {
+  /** Публичная статус-страница без утечки внутренних URL, IP, ключевых слов и текстов ошибок */
+  static getPublicStatus(): PublicStatus | null {
     const settings = this.getSettings();
     if (!settings.status_page_enabled) return null;
-    const monitors = this.list().filter((m) => m.enabled === 1);
-    const hasDown = monitors.some((m) => m.status === 'down');
-    const allPending = monitors.length > 0 && monitors.every((m) => m.status === 'pending');
+    const nowMs = Date.now();
+    const rows = this.list().filter((m) => m.enabled === 1);
+    const hasDown = rows.some((m) => m.status === 'down');
+    const allPending = rows.length > 0 && rows.every((m) => m.status === 'pending');
+    const monitors: PublicMonitorStatus[] = rows.map((m) => ({
+      id: m.id,
+      name: m.name,
+      type: m.type,
+      status: m.status,
+      uptime_24h: m.uptime_24h,
+      uptime_30d: m.uptime_30d,
+      last_latency_ms: m.last_latency_ms,
+      last_checked_at: m.last_checked_at,
+      recent_checks: m.recent_checks,
+      group: m.component_group ?? null,
+      in_maintenance: monitorInMaintenance(m, nowMs),
+      daily_history: dailyHistory(m.id, nowMs),
+    }));
+
+    const grouped = new Map<string, PublicMonitorStatus[]>();
+    for (const monitor of monitors) {
+      const name = monitor.group ?? 'Основные сервисы';
+      const list = grouped.get(name) ?? [];
+      list.push(monitor);
+      grouped.set(name, list);
+    }
+    const groups = Array.from(grouped, ([name, items]) => ({
+      name,
+      status: publicGroupStatus(items),
+      monitor_ids: items.map((monitor) => monitor.id),
+    }));
+
+    const activeRows = (db.prepare(`
+      SELECT * FROM status_announcements
+      WHERE active = 1
+      ORDER BY id DESC
+    `).all() as unknown as StatusAnnouncement[]).filter((row) => {
+      if (!row.ends_at) return true;
+      const end = Date.parse(row.ends_at);
+      return !Number.isFinite(end) || end >= nowMs;
+    });
+
     return {
       title: settings.status_page_title,
-      updated_at: new Date().toISOString(),
+      updated_at: new Date(nowMs).toISOString(),
       overall_status: hasDown ? 'degraded' : allPending ? 'pending' : 'operational',
-      monitors: monitors.map((m) => ({
-        id: m.id,
-        name: m.name,
-        type: m.type,
-        status: m.status,
-        uptime_24h: m.uptime_24h,
-        uptime_30d: m.uptime_30d,
-        last_latency_ms: m.last_latency_ms,
-        last_checked_at: m.last_checked_at,
-        recent_checks: m.recent_checks,
-      })),
+      monitors,
+      groups,
+      announcements: activeRows
+        .filter((row) => row.kind === 'announcement')
+        .map((row) => ({
+          id: row.id,
+          severity: row.severity,
+          title: row.title,
+          body: row.body,
+          created_at: row.created_at,
+        })),
+      maintenances: activeRows
+        .filter((row) => row.kind === 'maintenance')
+        .map((row) => ({
+          id: row.id,
+          title: row.title,
+          body: row.body,
+          starts_at: row.starts_at,
+          ends_at: row.ends_at,
+          status: row.starts_at && Date.parse(row.starts_at) > nowMs ? 'scheduled' as const : 'active' as const,
+        })),
     };
   }
 }

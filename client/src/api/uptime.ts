@@ -1,5 +1,7 @@
 import { API_BASE, json, request } from './client';
 import type {
+  StatusAnnouncement,
+  StatusAnnouncementInput,
   UptimeIncidentTimelineEntry,
   UptimeIncidentsPage,
   UptimeMonitor,
@@ -39,4 +41,12 @@ export const uptimeApi = {
   },
   getUptimeIncidentTimeline: (id: number) =>
     request<UptimeIncidentTimelineEntry[]>(`${API_BASE}/uptime/incidents/${id}`, {}, 'Ошибка загрузки хронологии инцидента'),
+  getStatusAnnouncements: () =>
+    request<StatusAnnouncement[]>(`${API_BASE}/uptime/announcements`, {}, 'Ошибка загрузки объявлений'),
+  createStatusAnnouncement: (data: StatusAnnouncementInput) =>
+    request<StatusAnnouncement>(`${API_BASE}/uptime/announcements`, { method: 'POST', ...json(data) }, 'Ошибка создания объявления'),
+  updateStatusAnnouncement: (id: number, data: Partial<StatusAnnouncementInput>) =>
+    request<StatusAnnouncement>(`${API_BASE}/uptime/announcements/${id}`, { method: 'PATCH', ...json(data) }, 'Ошибка обновления объявления'),
+  deleteStatusAnnouncement: (id: number) =>
+    request<{ ok: boolean }>(`${API_BASE}/uptime/announcements/${id}`, { method: 'DELETE' }, 'Ошибка удаления объявления'),
 };

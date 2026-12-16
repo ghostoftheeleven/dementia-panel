@@ -1,10 +1,14 @@
 import { insertServer } from './helpers/db.js';
 import { TelegramService } from '../src/services/telegram.service.js';
 import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach, vi } from 'vitest';
+import express from 'express';
+import http from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { db, initDatabase } from '../src/db/index.js';
 import { startTestServer } from './test-app.js';
 import { createAdminApi } from './helpers/api.js';
 import { UptimeService, type UptimeCheckOutcome, type UptimeMonitorRow } from '../src/services/uptime.service.js';
+import { registerPublicStatusRoutes } from '../src/services/status-page.js';
 
 const DAY_MS = 86_400_000;
 
@@ -18,18 +22,29 @@ describe('Встроенный Uptime-мониторинг', () => {
   let env: Awaited<ReturnType<typeof startTestServer>>;
   let api: ReturnType<typeof createAdminApi>['api'];
   let originalExecutor: (m: UptimeMonitorRow) => Promise<UptimeCheckOutcome>;
+  let statusServer: http.Server;
+  let statusBaseUrl: string;
 
   beforeAll(async () => {
     initDatabase();
     env = await startTestServer();
     ({ api } = createAdminApi(env, 'uptime_admin'));
     originalExecutor = UptimeService.executor;
+
+    const statusApp = express();
+    registerPublicStatusRoutes(statusApp);
+    statusServer = http.createServer(statusApp);
+    await new Promise<void>((resolve) => statusServer.listen(0, '127.0.0.1', resolve));
+    statusBaseUrl = `http://127.0.0.1:${(statusServer.address() as AddressInfo).port}`;
   });
 
   afterAll(async () => {
     UptimeService.executor = originalExecutor;
+    await new Promise<void>((resolve, reject) => statusServer.close((err) => err ? reject(err) : resolve()));
     await env.close();
   });
+
+  const statusRequest = (path: string) => fetch(`${statusBaseUrl}${path}`);
 
   beforeEach(() => {
     UptimeService.executor = originalExecutor;
@@ -131,6 +146,223 @@ describe('Встроенный Uptime-мониторинг', () => {
     expect(pub.monitors[0].last_error).toBeUndefined();
 
     await api(`/api/uptime/${id}`, 'DELETE');
+  });
+
+  it('сохраняет component_group, группирует публичный статус и восстанавливает группу из версии', async () => {
+    UptimeService.saveSettings({ status_page_enabled: true, status_page_title: 'Статус групп' });
+    const first = await api('/api/uptime', 'POST', {
+      name: 'API ядра',
+      type: 'http',
+      target: 'https://core.example/health',
+      component_group: '  Ядро  ',
+    });
+    expect(first.status).toBe(201);
+    expect(first.body.component_group).toBe('Ядро');
+    const second = await api('/api/uptime', 'POST', {
+      name: 'Прочее',
+      type: 'dns',
+      target: 'example.com',
+    });
+    expect(second.status).toBe(201);
+
+    const tooLong = await api(`/api/uptime/${first.body.id}`, 'PUT', { component_group: 'x'.repeat(65) });
+    expect(tooLong.status).toBe(400);
+    const blank = await api(`/api/uptime/${first.body.id}`, 'PUT', { component_group: '   ' });
+    expect(blank.status).toBe(200);
+    expect(blank.body.component_group).toBeNull();
+    const groupedAgain = await api(`/api/uptime/${first.body.id}`, 'PUT', { component_group: 'Ядро' });
+    expect(groupedAgain.body.component_group).toBe('Ядро');
+
+    const pubRes = await env.request('/api/uptime/public');
+    expect(pubRes.status).toBe(200);
+    const pub = await pubRes.json() as any;
+    expect(pub.monitors.find((item: any) => item.id === first.body.id).group).toBe('Ядро');
+    expect(pub.monitors.find((item: any) => item.id === second.body.id).group).toBeNull();
+    expect(pub.groups).toContainEqual(expect.objectContaining({ name: 'Ядро', monitor_ids: [first.body.id] }));
+    expect(pub.groups).toContainEqual(expect.objectContaining({ name: 'Основные сервисы', monitor_ids: [second.body.id] }));
+
+    const revisions = await api('/api/uptime/revisions');
+    expect(revisions.body[0].fields).toContain('Группа компонентов');
+    const restored = await api(`/api/uptime/revisions/${revisions.body[0].id}/restore`, 'POST');
+    expect(restored.status).toBe(200);
+    expect(restored.body.component_group).toBeNull();
+
+    await api(`/api/uptime/${first.body.id}`, 'DELETE');
+    await api(`/api/uptime/${second.body.id}`, 'DELETE');
+  });
+
+  it('отдаёт в публичном статусе daily_history ровно за 30 дней UTC', async () => {
+    UptimeService.saveSettings({ status_page_enabled: true, status_page_title: 'История доступности' });
+    const monitor = UptimeService.create({
+      name: 'История',
+      type: 'tcp',
+      target: '198.51.100.30',
+      port: 443,
+    });
+    const utcDate = (daysAgo: number) => {
+      const date = new Date();
+      date.setUTCHours(0, 0, 0, 0);
+      date.setUTCDate(date.getUTCDate() - daysAgo);
+      return date.toISOString().slice(0, 10);
+    };
+    const today = utcDate(0);
+    const yesterday = utcDate(1);
+    insertUptimeCheck(monitor.id, 'up', `${today}T01:00:00.000Z`, 20);
+    insertUptimeCheck(monitor.id, 'down', `${today}T02:00:00.000Z`, 900);
+    insertUptimeCheck(monitor.id, 'up', `${yesterday} 12:00:00`, 30);
+
+    const pubRes = await env.request('/api/uptime/public');
+    const pub = await pubRes.json() as any;
+    const item = pub.monitors.find((entry: any) => entry.id === monitor.id);
+    expect(item.daily_history).toHaveLength(30);
+    expect(item.daily_history[0].date).toBe(utcDate(29));
+    expect(item.daily_history.at(-1).date).toBe(today);
+    expect(item.daily_history.at(-1)).toMatchObject({ uptime_percent: 50, checks: 2, down_checks: 1 });
+    expect(item.daily_history.at(-2)).toMatchObject({ uptime_percent: 100, checks: 1, down_checks: 0 });
+    expect(item.daily_history[0]).toMatchObject({ uptime_percent: null, checks: 0, down_checks: 0 });
+
+    UptimeService.remove(monitor.id);
+  });
+
+  it('выполняет CRUD объявлений и плановых работ с валидацией и публикует только активные', async () => {
+    db.prepare('DELETE FROM status_announcements').run();
+    UptimeService.saveSettings({ status_page_enabled: true, status_page_title: 'Объявления' });
+    const futureStart = new Date(Date.now() + 2 * 3600_000).toISOString();
+    const futureEnd = new Date(Date.now() + 4 * 3600_000).toISOString();
+
+    try {
+      expect((await api('/api/uptime/announcements', 'POST', { kind: 'incident', title: 'Неверный тип' })).status).toBe(400);
+      expect((await api('/api/uptime/announcements', 'POST', { title: '' })).status).toBe(400);
+      expect((await api('/api/uptime/announcements', 'POST', {
+        title: 'Неверные даты',
+        kind: 'maintenance',
+        starts_at: futureEnd,
+        ends_at: futureStart,
+      })).status).toBe(400);
+      expect((await api('/api/uptime/announcements', 'POST', {
+        title: 'Несуществующая дата',
+        kind: 'maintenance',
+        starts_at: '2026-02-30T10:00:00.000Z',
+        ends_at: '2026-03-01T10:00:00.000Z',
+      })).status).toBe(400);
+
+      const announcement = await api('/api/uptime/announcements', 'POST', {
+        severity: 'warn',
+        title: 'Возможны перебои',
+        body: 'Наблюдаем нестабильность upstream',
+      });
+      expect(announcement.status).toBe(201);
+      expect(announcement.body).toMatchObject({ kind: 'announcement', severity: 'warn', active: 1 });
+
+      const maintenance = await api('/api/uptime/announcements', 'POST', {
+        kind: 'maintenance',
+        title: 'Обновление ядра',
+        body: 'Кратковременная недоступность компонентов',
+        starts_at: futureStart,
+        ends_at: futureEnd,
+      });
+      expect(maintenance.status).toBe(201);
+
+      const expired = await api('/api/uptime/announcements', 'POST', {
+        kind: 'maintenance',
+        title: 'Прошедшие работы',
+        ends_at: new Date(Date.now() - 3600_000).toISOString(),
+      });
+      const inactive = await api('/api/uptime/announcements', 'POST', {
+        title: 'Скрытое объявление',
+        active: false,
+      });
+      expect(expired.status).toBe(201);
+      expect(inactive.status).toBe(201);
+
+      const list = await api('/api/uptime/announcements');
+      expect(list.status).toBe(200);
+      expect(list.body).toHaveLength(4);
+
+      const pub = await (await env.request('/api/uptime/public')).json() as any;
+      expect(pub.announcements.map((item: any) => item.id)).toContain(announcement.body.id);
+      expect(pub.announcements.map((item: any) => item.id)).not.toContain(inactive.body.id);
+      expect(pub.maintenances).toContainEqual(expect.objectContaining({ id: maintenance.body.id, status: 'scheduled' }));
+      expect(pub.maintenances.map((item: any) => item.id)).not.toContain(expired.body.id);
+      expect(pub.maintenances.map((item: any) => item.id)).not.toContain(inactive.body.id);
+
+      const patched = await api(`/api/uptime/announcements/${announcement.body.id}`, 'PATCH', {
+        title: 'Перебои устранены',
+        active: false,
+      });
+      expect(patched.status).toBe(200);
+      expect(patched.body).toMatchObject({ title: 'Перебои устранены', active: 0 });
+      expect((await api(`/api/uptime/announcements/${announcement.body.id}`, 'PATCH', { severity: 'critical' })).status).toBe(400);
+
+      const pubAfterPatch = await (await env.request('/api/uptime/public')).json() as any;
+      expect(pubAfterPatch.announcements.map((item: any) => item.id)).not.toContain(announcement.body.id);
+
+      expect((await api(`/api/uptime/announcements/${announcement.body.id}`, 'DELETE')).status).toBe(200);
+      expect((await api(`/api/uptime/announcements/${announcement.body.id}`, 'DELETE')).status).toBe(404);
+    } finally {
+      db.prepare('DELETE FROM status_announcements').run();
+    }
+  });
+
+  it('отдаёт /status как экранированный HTML и RSS 2.0 без утечки URL, ошибок и ключевых слов', async () => {
+    db.prepare('DELETE FROM status_announcements').run();
+    UptimeService.saveSettings({ status_page_enabled: false, status_page_title: 'Статус выключен' });
+    expect((await statusRequest('/status')).status).toBe(404);
+    expect((await statusRequest('/api/uptime/public.rss')).status).toBe(404);
+
+    const monitor = UptimeService.create({
+      name: '<img src=x onerror=alert(1)>',
+      type: 'http',
+      target: 'http://10.0.0.5:8080/secret-health',
+      keyword: 'secret-keyword',
+    });
+    let announcementId: number | null = null;
+    try {
+      db.prepare("UPDATE uptime_monitors SET status='down', last_error=? WHERE id=?").run(
+        'connect ECONNREFUSED 10.0.0.5:8080',
+        monitor.id,
+      );
+      const announcement = UptimeService.createAnnouncement({
+        severity: 'bad',
+        title: '<script>alert("announcement")</script>',
+        body: 'Публичное описание инцидента',
+      });
+      announcementId = announcement.id;
+      UptimeService.saveSettings({ status_page_enabled: true, status_page_title: '<script>alert("title")</script>' });
+
+      const htmlRes = await statusRequest('/status');
+      expect(htmlRes.status).toBe(200);
+      expect(htmlRes.headers.get('content-type')).toContain('text/html; charset=utf-8');
+      expect(htmlRes.headers.get('cache-control')).toBe('no-cache');
+      const html = await htmlRes.text();
+      expect(html).toContain('&lt;script&gt;');
+      expect(html).toContain('&lt;img src=x onerror=alert(1)&gt;');
+      expect(html).not.toContain('<script>alert');
+      expect(html).not.toContain('10.0.0.5');
+      expect(html).not.toContain('secret-health');
+      expect(html).not.toContain('secret-keyword');
+      expect(html).not.toContain('ECONNREFUSED');
+      expect(html).toContain('/api/uptime/public.rss');
+      expect(html).toContain('30 дней назад');
+
+      const rssRes = await statusRequest('/api/uptime/public.rss');
+      expect(rssRes.status).toBe(200);
+      expect(rssRes.headers.get('content-type')).toContain('application/rss+xml; charset=utf-8');
+      expect(rssRes.headers.get('cache-control')).toBe('no-cache');
+      const rss = await rssRes.text();
+      expect(rss.startsWith('<?xml version="1.0" encoding="UTF-8"?>')).toBe(true);
+      expect(rss).toContain('<rss version="2.0">');
+      expect(rss).toContain('&lt;script&gt;');
+      expect(rss).not.toContain('<script>alert');
+      expect(rss).not.toContain('10.0.0.5');
+      expect(rss).not.toContain('secret-health');
+      expect(rss).not.toContain('secret-keyword');
+      expect(rss).not.toContain('ECONNREFUSED');
+    } finally {
+      if (announcementId) UptimeService.deleteAnnouncement(announcementId);
+      UptimeService.remove(monitor.id);
+      UptimeService.saveSettings({ status_page_enabled: false, status_page_title: 'Статус сервисов' });
+    }
   });
 
   it('отклоняет URL с логином/паролем (userinfo) и блокирует приватные/metadata адреса через outbound-fetch', async () => {

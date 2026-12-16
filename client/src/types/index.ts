@@ -996,6 +996,8 @@ export interface UptimeCheckPoint {
 export interface UptimeMonitor {
   id: number;
   name: string;
+  /** Группа компонентов на публичной статус-странице; null — общий список */
+  component_group?: string | null;
   type: UptimeMonitorType;
   target: string;
   port: number | null;
@@ -1055,6 +1057,8 @@ export interface UptimeSettings {
 
 export interface UptimeMonitorInput {
   name: string;
+  /** Группа компонентов на публичной статус-странице; null/пусто — общий список */
+  component_group?: string | null;
   type: UptimeMonitorType;
   target: string;
   port?: number | null;
@@ -1066,4 +1070,28 @@ export interface UptimeMonitorInput {
   server_id?: number | null;
   notify_telegram?: boolean;
   enabled?: boolean;
+}
+
+
+/** Объявление или плановые работы на публичной статус-странице */
+export interface StatusAnnouncement {
+  id: number;
+  kind: 'announcement' | 'maintenance';
+  severity: 'info' | 'warn' | 'bad';
+  title: string;
+  body: string;
+  starts_at: string | null;
+  ends_at: string | null;
+  active: number;
+  created_at: string;
+}
+
+export interface StatusAnnouncementInput {
+  kind: 'announcement' | 'maintenance';
+  severity: 'info' | 'warn' | 'bad';
+  title: string;
+  body: string;
+  starts_at?: string | null;
+  ends_at?: string | null;
+  active?: boolean;
 }

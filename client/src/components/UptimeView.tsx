@@ -4,12 +4,15 @@ import {
   Activity,
   CalendarClock,
   Copy,
+  ExternalLink,
+  FileJson,
   Globe,
   Pause,
   Pencil,
   Play,
   Plus,
   RefreshCw,
+  Rss,
   Server as ServerIcon,
   ShieldAlert,
   ShieldCheck,
@@ -18,6 +21,7 @@ import {
 } from 'lucide-react';
 import { api } from '../api';
 import type { Server, UptimeMonitor, UptimeMonitorInput, UptimeMonitorType, UptimeSettings } from '../types';
+import { StatusAnnouncementsCard } from './StatusAnnouncementsCard';
 import { UptimeIncidents } from './UptimeIncidents';
 import { UptimeMaintenanceModal } from './UptimeMaintenanceModal';
 import { UptimeMaintenanceStatus } from './UptimeMaintenanceStatus';
@@ -43,6 +47,7 @@ const TYPE_LABEL: Record<UptimeMonitorType, string> = {
 
 const EMPTY_FORM: UptimeMonitorInput = {
   name: '',
+  component_group: null,
   type: 'http',
   target: 'https://',
   port: null,
@@ -113,6 +118,7 @@ export const UptimeView: React.FC<UptimeViewProps> = ({ servers, readOnly = fals
     setEditing(m);
     setForm({
       name: m.name,
+      component_group: m.component_group ?? null,
       type: m.type,
       target: m.target,
       port: m.port,
@@ -136,6 +142,7 @@ export const UptimeView: React.FC<UptimeViewProps> = ({ servers, readOnly = fals
         ...form,
         port: form.type === 'tcp' ? Number(form.port) : null,
         keyword: form.type === 'http' && form.keyword?.trim() ? form.keyword.trim() : null,
+        component_group: form.component_group?.trim() ? form.component_group.trim() : null,
       };
       if (editing) {
         const updated = await api.updateUptimeMonitor(editing.id, payload);
@@ -306,44 +313,83 @@ export const UptimeView: React.FC<UptimeViewProps> = ({ servers, readOnly = fals
       </div>
 
       {/* Публичная статус-страница */}
-      <div className="bg-card border border-line rounded-xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div className="flex items-start gap-2.5">
-          <Globe className="w-4 h-4 text-info mt-0.5 shrink-0" />
-          <div>
-            <div className="text-xs font-medium text-ink">Публичная статус-страница (JSON API)</div>
-            <p className="text-xs text-muted mt-0.5">
-              Отдаёт только названия, статусы и проценты аптайма на <span className="font-mono text-ink">/api/uptime/public</span> без внутренних URL и ошибок.
-            </p>
+      <div className="bg-card border border-line rounded-xl p-4 space-y-3">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-start gap-2.5">
+            <Globe className="w-4 h-4 text-info mt-0.5 shrink-0" />
+            <div>
+              <div className="text-xs font-medium text-ink">Публичная статус-страница</div>
+              <p className="text-xs text-muted mt-0.5">
+                Показывает только названия, группы, статусы и проценты аптайма без внутренних URL и ошибок.
+              </p>
+            </div>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            {settings.status_page_enabled && (
+              <button
+                type="button"
+                data-guest-ok
+                onClick={copyPublicUrl}
+                className="inline-flex items-center gap-1.5 bg-soft hover:bg-soft-2 border border-line text-ink text-xs font-medium px-3 py-1.5 rounded-lg btn-press"
+              >
+                <Copy className="w-3.5 h-3.5" />
+                <span>Копировать URL</span>
+              </button>
+            )}
+            {!readOnly && (
+              <button
+                type="button"
+                disabled={savingSettings}
+                onClick={handleToggleStatusPage}
+                className={`inline-flex items-center gap-1.5 text-xs font-medium px-3 py-1.5 rounded-lg border btn-press ${
+                  settings.status_page_enabled
+                    ? 'bg-ok-soft text-ok border-line'
+                    : 'bg-soft text-muted border-line hover:text-ink'
+                }`}
+              >
+                {settings.status_page_enabled ? 'Включена' : 'Включить'}
+              </button>
+            )}
           </div>
         </div>
-        <div className="flex items-center gap-2 shrink-0">
-          {settings.status_page_enabled && (
-            <button
-              type="button"
-              data-guest-ok
-              onClick={copyPublicUrl}
+
+        {settings.status_page_enabled && (
+          <div className="flex flex-wrap gap-2 border-t border-line pt-3">
+            <a
+              href="/status"
+              target="_blank"
+              rel="noreferrer"
               className="inline-flex items-center gap-1.5 bg-soft hover:bg-soft-2 border border-line text-ink text-xs font-medium px-3 py-1.5 rounded-lg btn-press"
             >
-              <Copy className="w-3.5 h-3.5" />
-              <span>Копировать URL</span>
-            </button>
-          )}
-          {!readOnly && (
-            <button
-              type="button"
-              disabled={savingSettings}
-              onClick={handleToggleStatusPage}
-              className={`inline-flex items-center gap-1.5 text-xs font-medium px-3 py-1.5 rounded-lg border btn-press ${
-                settings.status_page_enabled
-                  ? 'bg-ok-soft text-ok border-line'
-                  : 'bg-soft text-muted border-line hover:text-ink'
-              }`}
+              <ExternalLink className="w-3.5 h-3.5 text-info" />
+              <span>Открыть страницу</span>
+              <span className="font-mono text-muted">/status</span>
+            </a>
+            <a
+              href="/api/uptime/public.rss"
+              target="_blank"
+              rel="noreferrer"
+              className="inline-flex items-center gap-1.5 bg-soft hover:bg-soft-2 border border-line text-ink text-xs font-medium px-3 py-1.5 rounded-lg btn-press"
             >
-              {settings.status_page_enabled ? 'Включена' : 'Включить'}
-            </button>
-          )}
-        </div>
+              <Rss className="w-3.5 h-3.5 text-warn" />
+              <span>RSS</span>
+              <span className="font-mono text-muted">/api/uptime/public.rss</span>
+            </a>
+            <a
+              href="/api/uptime/public"
+              target="_blank"
+              rel="noreferrer"
+              className="inline-flex items-center gap-1.5 bg-soft hover:bg-soft-2 border border-line text-ink text-xs font-medium px-3 py-1.5 rounded-lg btn-press"
+            >
+              <FileJson className="w-3.5 h-3.5 text-ok" />
+              <span>JSON</span>
+              <span className="font-mono text-muted">/api/uptime/public</span>
+            </a>
+          </div>
+        )}
       </div>
+
+      {!readOnly && <StatusAnnouncementsCard />}
 
       {/* Список мониторов */}
       {loading ? (
@@ -401,6 +447,9 @@ export const UptimeView: React.FC<UptimeViewProps> = ({ servers, readOnly = fals
                       <span className="text-xs font-mono px-1.5 py-0.5 rounded bg-soft text-muted border border-line">
                         {TYPE_LABEL[m.type]}
                       </span>
+                      {m.component_group && (
+                        <span className="text-xs px-1.5 py-0.5 rounded bg-info-soft text-info">{m.component_group}</span>
+                      )}
                       <span className="text-sm font-semibold text-ink truncate">{m.name}</span>
                       {!m.enabled && (
                         <span className="text-xs px-1.5 py-0.5 rounded bg-warn-soft text-warn">Пауза</span>
@@ -595,6 +644,19 @@ export const UptimeView: React.FC<UptimeViewProps> = ({ servers, readOnly = fals
                   <option value="dns">DNS-запись</option>
                 </select>
               </div>
+            </div>
+
+            <div>
+              <label htmlFor="uptime-component-group" className="block text-xs text-muted mb-1">Группа на статус-странице</label>
+              <input
+                id="uptime-component-group"
+                type="text"
+                maxLength={64}
+                value={form.component_group ?? ''}
+                onChange={(e) => setForm({ ...form, component_group: e.target.value })}
+                placeholder="Например: VPN-ноды"
+                className="w-full bg-paper border border-line rounded-lg px-3 py-2 text-xs text-ink"
+              />
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">

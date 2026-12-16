@@ -959,6 +959,25 @@ const migrations: Array<() => void> = [
         WHERE amount IS NOT NULL;
     `);
   },
+  // v42: публичная статус-страница с группами компонентов, объявлениями и плановыми работами.
+  () => {
+    addColumn('uptime_monitors', 'component_group TEXT');
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS status_announcements (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        kind TEXT NOT NULL DEFAULT 'announcement',
+        severity TEXT NOT NULL DEFAULT 'info',
+        title TEXT NOT NULL,
+        body TEXT NOT NULL DEFAULT '',
+        starts_at TEXT,
+        ends_at TEXT,
+        active INTEGER NOT NULL DEFAULT 1,
+        created_at TEXT NOT NULL DEFAULT (datetime('now'))
+      );
+      CREATE INDEX IF NOT EXISTS idx_status_announcements_active
+        ON status_announcements(active, created_at);
+    `);
+  },
 ];
 
 /** Версия схемы, которую умеет эта сборка панели (число миграций) */
