@@ -48,6 +48,9 @@ describe('правила запасных портов', () => {
     expect(rules).toContain('iptables -t nat -A DEMENTIA-PORTS -p udp --dport 443 -j DNAT --to-destination "$ip:51820"');
     expect(rules).toContain('iptables -t nat -A DEMENTIA-PORTS -p udp --dport 5353 -j DNAT --to-destination "$ip:51820"');
     expect(rules.trim().endsWith('echo "---PORTS 2 $ip"')).toBe(true);
+    // Адрес контейнера проверяется до очистки цепочки: сбой docker inspect не сносит прежние рабочие правила
+    expect(rules.indexOf('docker inspect')).toBeLessThan(rules.indexOf('iptables -t nat -F DEMENTIA-PORTS'));
+    expect(rules.indexOf('if [ -z "$ip" ]')).toBeLessThan(rules.indexOf('iptables -t nat -F DEMENTIA-PORTS'));
     // Перед заполнением цепочка очищается, а прежний переход удаляется — повторное применение не плодит дубли
     expect(rules.indexOf('iptables -t nat -F DEMENTIA-PORTS')).toBeLessThan(rules.indexOf('-j DNAT'));
     expect(rules).toContain('while iptables -t nat -D PREROUTING -m addrtype --dst-type LOCAL -j DEMENTIA-PORTS 2>/dev/null; do :; done');
@@ -164,7 +167,22 @@ describe('API запасных портов', () => {
     const res = await admin.api(`/api/servers/${id}/extra-ports`, 'PUT', { ports: [443, 8443] });
     expect(res.status).toBe(502);
     expect(res.body.error).toContain('Permission denied');
-    expect(res.body.server).toMatchObject({ extra_ports: [443], extra_ports_active: [443] });
+    expect(res.body.server).toMatchObject({ extra_ports: [443], extra_ports_active: [] });
+    expect(getServer(id).extra_ports_hash).toBeNull();
+  });
+
+  it('нет подтверждения после применения — отметка сбрасывается и порты не выдаются', async () => {
+    const id = insertServer({ host: '198.51.100.31' });
+    stubSsh(nodeResponder());
+    expect((await admin.api(`/api/servers/${id}/extra-ports`, 'PUT', { ports: [443] })).status).toBe(200);
+    vi.restoreAllMocks();
+
+    stubSsh((call) => /DEMENTIA-PORTS|dementia-ports/.test(call.command) ? { stdout: '---PORTS 0 -\n' } : {});
+    const res = await admin.api(`/api/servers/${id}/extra-ports`, 'PUT', { ports: [443, 8443] });
+    expect(res.status).toBe(502);
+    expect(res.body.error).toContain('не подтвердила');
+    expect(res.body.server).toMatchObject({ extra_ports: [443], extra_ports_active: [] });
+    expect(getServer(id).extra_ports_hash).toBeNull();
   });
 
   it('пустой список снимает правила и автозапуск с ноды', async () => {

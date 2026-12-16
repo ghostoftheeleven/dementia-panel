@@ -288,7 +288,7 @@ export function cascadePortCandidates(reserved: Set<number>, random: () => numbe
 }
 
 /**
- * Скрипт на ноде: выбирает первый порт из списка, который никто не слушает (TCP и UDP, `ss`, запасной путь — /proc/net).
+ * Скрипт на ноде: выбирает первый порт из списка, который никто не слушает по TCP (`ss`, запасной путь — /proc/net).
  * Коды выхода: 3 — порт занят (при `candidates` из одного порта), 4 — свободных нет, 5 — список слушающих портов не получен.
  * Последняя строка успешного вывода — `---CASCADE_PORT <порт>`. Числа проверяются здесь, в shell попадают только они.
  */
@@ -300,20 +300,20 @@ export function cascadePortScript(candidates: number[]): string {
   if (!ports.length) throw new Error('Нет портов для проверки');
   return [
     'listening() {',
-    '  if command -v ss >/dev/null 2>&1; then ss -Hlntu 2>/dev/null | awk \'{print $5}\' | sed \'s/.*://\'',
+    '  if command -v ss >/dev/null 2>&1; then ss -Hlnt 2>/dev/null | awk \'{print $5}\' | sed \'s/.*://\'',
     '  else',
-    '    (cd /proc/net && cat tcp tcp6 udp udp6) 2>/dev/null |',
-    '      awk \'$4 == "0A" || $4 == "07" { n = index($2, ":"); print substr($2, n + 1) }\' |',
+    '    (cd /proc/net && cat tcp tcp6) 2>/dev/null |',
+    '      awk \'$4 == "0A" { n = index($2, ":"); print substr($2, n + 1) }\' |',
     '      while read -r h; do printf "%d\\n" "0x$h"; done',
     '  fi',
     '}',
     // Порты, опубликованные Docker без userland-proxy, и чужие DNAT-правила сокета не создают, но перехватывают трафик на порт
     'forwarded() {',
     '  if command -v docker >/dev/null 2>&1; then',
-    '    docker ps --format \'{{.Ports}}\' 2>/dev/null | tr \',\' \'\\n\' | sed -n \'s/.*:\\([0-9][0-9]*\\)->.*/\\1/p\'',
+    '    docker ps --format \'{{.Ports}}\' 2>/dev/null | tr \',\' \'\\n\' | grep \'/tcp\' | sed -n \'s/.*:\\([0-9][0-9]*\\)->.*/\\1/p\'',
     '  fi',
     '  if command -v iptables >/dev/null 2>&1; then',
-    '    iptables -t nat -S 2>/dev/null | grep -- \'-j DNAT\' | sed -n \'s/.*--dport \\([0-9][0-9]*\\) .*/\\1/p\'',
+    '    iptables -t nat -S 2>/dev/null | grep -- \'-p tcp\' | grep -- \'-j DNAT\' | sed -n \'s/.*--dport \\([0-9][0-9]*\\) .*/\\1/p\'',
     '  fi',
     '}',
     'used=$(listening | sort -u)',

@@ -40,19 +40,23 @@ export function buildPortRules(container: string, awgPort: number, ports: number
     '#!/bin/sh',
     '# Сгенерировано Dementia Panel — не редактируйте вручную, правила перезаписываются панелью',
     'set -e',
+  ];
+  const chain = [
     `iptables -t nat -N ${CHAIN} 2>/dev/null || true`,
     `iptables -t nat -F ${CHAIN}`,
     `while iptables -t nat -D PREROUTING -m addrtype --dst-type LOCAL -j ${CHAIN} 2>/dev/null; do :; done`,
   ];
   if (ports.length === 0) {
-    lines.push(`iptables -t nat -X ${CHAIN} 2>/dev/null || true`, 'echo "---PORTS 0 -"');
+    lines.push(...chain, `iptables -t nat -X ${CHAIN} 2>/dev/null || true`, 'echo "---PORTS 0 -"');
     return lines.join('\n') + '\n';
   }
   lines.push(
     // Адрес контейнера в сети Docker: туда же ведёт правило самого Docker для основного порта, поэтому пересылку
-    // разрешают его же правила FORWARD, а AmneziaWG видит настоящий адрес клиента
+    // разрешают его же правила FORWARD, а AmneziaWG видит настоящий адрес клиента. Сначала проверяем, что он есть:
+    // только после этого можно очищать прежние правила, иначе сбой оставил бы ноду совсем без запасных портов
     `ip=$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}} {{end}}' ${shellQuote(container)} 2>/dev/null | awk '{print $1}')`,
     `if [ -z "$ip" ]; then echo "Контейнер ${container} не запущен или работает без сети Docker" >&2; exit 1; fi`,
+    ...chain,
     // Первым в PREROUTING — до правил Docker; только для пакетов на адреса самого сервера
     `iptables -t nat -I PREROUTING 1 -m addrtype --dst-type LOCAL -j ${CHAIN}`,
   );

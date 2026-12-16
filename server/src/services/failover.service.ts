@@ -195,6 +195,11 @@ export class FailoverService {
       // Сертификат панели должен покрывать резервное имя: TLS через мост завершается на панели
       const tls = SslService.snapshot();
       const settings = Object.fromEntries(KEYS.map((key) => [key, getSetting(key)]));
+      const previous = settings.failover_domain;
+      const previousZone = settings.failover_zone;
+      // Снимок именно до любых изменений: при сбое откат удаляет только записи этой попытки,
+      // а прежний резервный путь восстанавливает, даже если сверка успела удалить часть старых адресов
+      const previousRecords = readRecords();
       try {
         if (!SslService.coversDomain(domain)) {
           if (!email) throw new HttpError(400, 'Для выпуска сертификата укажите email Let’s Encrypt');
@@ -213,9 +218,7 @@ export class FailoverService {
         // Смена домена: старые A-записи нельзя удалять заранее. Если выпуск сертификата или сверка нового
         // домена сорвутся, прежний резервный путь должен остаться целым и рабочим; поэтому чистка старого
         // домена выполняется только после успешной сверки нового.
-        const previous = settings.failover_domain;
-        const previousZone = settings.failover_zone;
-        const previousRecords: Record<string, string> = previous && previous !== domain ? readRecords() : {};
+        const previousDomainRecords: Record<string, string> = previous && previous !== domain ? previousRecords : {};
         transaction(() => {
           setSetting('failover_domain', domain);
           setSetting('failover_zone', zone.id);
@@ -230,24 +233,49 @@ export class FailoverService {
         let cleanupWarning: string | null = null;
         if (previous && previous !== domain) {
           if (previousZone && CF_ID_RE.test(previousZone)) {
-            for (const [ip, id] of Object.entries(previousRecords)) {
+            for (const [ip, id] of Object.entries(previousDomainRecords)) {
               try {
                 await this.deleteOwned(token, previousZone, previous, ip, id);
               } catch {
                 cleanupWarning = `Записи прежнего домена ${previous} не удалось удалить — уберите их в Cloudflare вручную.`;
               }
             }
-          } else if (Object.keys(previousRecords).length > 0) {
+          } else if (Object.keys(previousDomainRecords).length > 0) {
             cleanupWarning = `Записи прежнего домена ${previous} не удалось удалить — уберите их в Cloudflare вручную.`;
           }
           setSetting('ssl_alt_names', JSON.stringify(SslService.altNames().filter((n) => n !== previous)));
           if (cleanupWarning) setSetting('failover_error', cleanupWarning);
         }
       } catch (error) {
-        // Откат: наши новые записи удаляются, настройки и сертификат — прежние
-        await this.deleteAll(token).catch(() => {});
+        // Откат: удаляются только записи, созданные этой попыткой. Записи из previousRecords не трогаем:
+        // при повторной настройке того же домена они — действующий резервный путь, а при смене домена удаляются
+        // только после успешной сверки нового.
+        const attemptRecords = readRecords();
+        const previousIds = new Set(Object.values(previousRecords));
+        const missingPrevious = Object.keys(previousRecords).filter((ip) => !(ip in attemptRecords));
+        const activeDomain = getSetting('failover_domain');
+        const activeZone = getSetting('failover_zone');
+        if (activeDomain && activeZone && CF_ID_RE.test(activeZone)) {
+          for (const [ip, id] of Object.entries(attemptRecords)) {
+            if (previousIds.has(id)) continue;
+            await this.deleteOwned(token, activeZone, activeDomain, ip, id).catch(() => {});
+          }
+        }
         SslService.restore(tls);
         transaction(() => { for (const [key, value] of Object.entries(settings)) setSetting(key, value); });
+
+        // При повторной настройке того же домена сверка могла успеть удалить часть прежних адресов (например,
+        // прямой IP панели при временном include_panel = false) и только потом упасть. Восстановленная копия
+        // failover_records ещё содержит их старые ID, поэтому такие адреса сначала забываем: reconcileLocked
+        // создаст для них новые A-записи и вернёт прежний набор DNS.
+        if (previous === domain && missingPrevious.length > 0) {
+          transaction(() => {
+            const restored = readRecords();
+            for (const ip of missingPrevious) delete restored[ip];
+            setSetting('failover_records', JSON.stringify(restored));
+          });
+          await this.reconcileLocked(token, false).catch(() => {});
+        }
         throw error;
       }
     });

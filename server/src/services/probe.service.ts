@@ -7,6 +7,8 @@ import { PANEL_VERSION } from './version.service.js';
 import { ProvisionService } from './provision.service.js';
 import type { StubHit } from './stub.service.js';
 import { globalpingCountries, GlobalpingRateLimitError, startGlobalpingHttp, waitGlobalping, type GlobalpingMeasurement } from './globalping.service.js';
+import { trackActivity } from './activity.js';
+import { MigrationService } from './migration.service.js';
 
 /**
  * Проверка доступности нод из выбранных стран. Сама панель стоит в одной стране, поэтому проверку выполняют узлы публичного
@@ -665,6 +667,9 @@ export class ProbeService {
 
   /** Проверяет все установленные ноды из выбранных стран и сохраняет результаты */
   static async runAll(): Promise<{ checked: number; errors: string[] }> {
+    if (MigrationService.isBackgroundPaused()) {
+      throw new HttpError(423, 'Идёт перенос панели на другой сервер: проверка из стран недоступна. Завершите или отмените перенос.');
+    }
     const settings = this.readSettings();
     if (!settings.enabled || settings.countries.length === 0) throw new HttpError(400, 'Проверка из стран отключена');
     if (this.running) throw new HttpError(409, 'Проверка уже выполняется');
@@ -703,7 +708,10 @@ export class ProbeService {
       // Ноды проверяются параллельно: ожидание результатов check-host.net (до 150 с) не складывается по числу нод
       const queue = [...servers];
       const worker = async () => {
-        for (let server = queue.shift(); server; server = queue.shift()) await checkServer(server);
+        for (let server = queue.shift(); server; server = queue.shift()) {
+          if (MigrationService.isBackgroundPaused()) return;
+          await checkServer(server);
+        }
       };
       const checkServer = async (server: (typeof servers)[number]) => {
         try {
@@ -734,6 +742,7 @@ export class ProbeService {
             );
             return;
           }
+          if (MigrationService.isBackgroundPaused()) return;
           this.saveResults(server.id, outcome);
           checked++;
         } catch (err) {
@@ -745,15 +754,22 @@ export class ProbeService {
       errors.push(errorMessage(err));
     } finally {
       this.running = false;
-      setSetting('probe_last_run', new Date().toISOString());
-      setSetting('probe_error', errors.length ? errors.join('; ').slice(0, 500) : null);
+      if (!MigrationService.isBackgroundPaused()) {
+        setSetting('probe_last_run', new Date().toISOString());
+        setSetting('probe_error', errors.length ? errors.join('; ').slice(0, 500) : null);
+      }
     }
-    if (this.afterRun) await this.afterRun().catch((err) => console.error('[PROBE] Ошибка после проверки:', err));
+    if (!MigrationService.isBackgroundPaused() && this.afterRun) {
+      await this.afterRun().catch((err) => console.error('[PROBE] Ошибка после проверки:', err));
+    }
     return { checked, errors };
   }
 
   /** Ручной запуск: не чаще раза в минуту; выполняется в фоне */
   static startManualRun(): void {
+    if (MigrationService.isBackgroundPaused()) {
+      throw new HttpError(423, 'Идёт перенос панели на другой сервер: проверка из стран недоступна. Завершите или отмените перенос.');
+    }
     const settings = this.readSettings();
     if (!settings.enabled || settings.countries.length === 0) throw new HttpError(400, 'Сначала включите проверку и выберите страны');
     if (this.running) throw new HttpError(409, 'Проверка уже выполняется');
@@ -761,7 +777,7 @@ export class ProbeService {
     if (lastRun && Date.now() - new Date(lastRun).getTime() < MANUAL_COOLDOWN_MS) {
       throw new HttpError(429, 'Проверку можно запускать не чаще раза в минуту');
     }
-    this.runAll().catch((err) => console.error('[PROBE] Ошибка проверки:', err));
+    void trackActivity(() => this.runAll()).catch((err) => console.error('[PROBE] Ошибка проверки:', err));
   }
 
   // ---- Результаты ----

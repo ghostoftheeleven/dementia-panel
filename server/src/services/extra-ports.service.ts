@@ -122,8 +122,8 @@ export class ExtraPortsService {
   static async applyLocked(serverId: number): Promise<{ success: boolean; error?: string }> {
     const server = db.prepare('SELECT * FROM servers WHERE id = ?').get(serverId) as unknown as ServerRow | undefined;
     if (!eligible(server)) return { success: false, error: 'Нода не установлена или не поддерживает запасные порты' };
+    const ports = parseExtraPorts(server.extra_ports);
     try {
-      const ports = parseExtraPorts(server.extra_ports);
       const rules = rulesOf(server);
       const credentials = ProvisionService.getCredentials(server);
       const script = ports.length ? installScript(rules) : extraPortsRemoveScript();
@@ -139,6 +139,7 @@ export class ExtraPortsService {
     } catch (err: unknown) {
       const message = errorMessage(err);
       lastFailure.set(serverId, Date.now());
+      if (ports.length) db.prepare('UPDATE servers SET extra_ports_hash = NULL WHERE id = ?').run(serverId);
       db.prepare('UPDATE servers SET extra_ports_error = ? WHERE id = ?').run(message.slice(0, 500), serverId);
       return { success: false, error: message };
     }

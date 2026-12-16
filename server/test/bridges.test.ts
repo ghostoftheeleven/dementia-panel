@@ -336,22 +336,32 @@ describe('каскад XHTTP', () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cascade-ss-'));
     try {
       const run = (listing: string, ports: number[]) => {
-        fs.writeFileSync(path.join(dir, 'ss'), `#!/bin/sh\ncat <<'EOF'\n${listing}\nEOF\n`, { mode: 0o755 });
+        // ss вызывается с флагом -t: подмена повторяет его и не выдаёт UDP-строки в TCP-режиме
+        fs.writeFileSync(path.join(dir, 'ss'), `#!/bin/sh\ncat <<'EOF' | grep '^tcp '\n${listing}\nEOF\n`, { mode: 0o755 });
         try {
           return { code: 0, out: execFileSync('sh', ['-c', cascadePortScript(ports)], { env: { ...process.env, PATH: `${dir}:${process.env.PATH}` } }).toString() };
         } catch (err: any) {
           return { code: err.status as number, out: '' };
         }
       };
+      expect(cascadePortScript([8443])).toContain('ss -Hlnt');
+      expect(cascadePortScript([8443])).not.toContain('ss -Hlntu');
+      expect(cascadePortScript([8443])).toContain('cat tcp tcp6');
+      expect(cascadePortScript([8443])).not.toContain('udp udp6');
       const listing = 'tcp LISTEN 0 4096 0.0.0.0:8443 0.0.0.0:*\nudp UNCONN 0 0 [::]:2053 [::]:*\ntcp LISTEN 0 128 *:22 *:*';
-      expect(run(listing, [8443, 2053, 2083]).out).toBe('---CASCADE_PORT 2083\n');
+      // UDP-порт AmneziaWG не конфликтует с TCP-портом каскада
+      expect(run(listing, [8443, 2053, 2083]).out).toBe('---CASCADE_PORT 2053\n');
       expect(run(listing, [8443]).code).toBe(3);
-      expect(run(listing, [8443, 2053]).code).toBe(4);
+      expect(run('tcp LISTEN 0 4096 0.0.0.0:8443 0.0.0.0:*\ntcp LISTEN 0 4096 0.0.0.0:2053 0.0.0.0:*', [8443, 2053]).code).toBe(4);
       expect(run('', [8443]).code).toBe(5);
-      // порт опубликован Docker без userland-proxy (сокета нет) или занят чужим DNAT — тоже считается занятым
+      // TCP-порт, опубликованный Docker без userland-proxy (сокета нет) или занятый чужим DNAT, тоже считается занятым
       fs.writeFileSync(path.join(dir, 'docker'), "#!/bin/sh\necho '0.0.0.0:2053->2053/tcp, :::2053->2053/tcp'\n", { mode: 0o755 });
       fs.writeFileSync(path.join(dir, 'iptables'), "#!/bin/sh\necho '-A DOCKER ! -i docker0 -p tcp -m tcp --dport 2083 -j DNAT --to-destination 172.17.0.2:2083'\n", { mode: 0o755 });
       expect(run('tcp LISTEN 0 4096 0.0.0.0:8443 0.0.0.0:*', [8443, 2053, 2083, 2087]).out).toBe('---CASCADE_PORT 2087\n');
+      // UDP-пересылки Docker и чужие UDP DNAT каскаду не мешают
+      fs.writeFileSync(path.join(dir, 'docker'), "#!/bin/sh\necho '0.0.0.0:2053->2053/udp, :::2053->2053/udp'\n", { mode: 0o755 });
+      fs.writeFileSync(path.join(dir, 'iptables'), "#!/bin/sh\necho '-A DOCKER ! -i docker0 -p udp -m udp --dport 2083 -j DNAT --to-destination 172.17.0.2:2083'\n", { mode: 0o755 });
+      expect(run('tcp LISTEN 0 4096 0.0.0.0:8443 0.0.0.0:*', [8443, 2053]).out).toBe('---CASCADE_PORT 2053\n');
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }

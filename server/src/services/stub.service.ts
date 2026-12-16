@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import { shellQuote } from '../utils/net.js';
 
 /**
  * Заглушка для проверки доступности ноды (docs/probes.md). На ноде работает отдельный контейнер dementia-probe: на случайном
@@ -11,6 +12,8 @@ import crypto from 'node:crypto';
 
 export const STUB_CONTAINER = 'dementia-probe';
 export const STUB_DIR = '/opt/dementia-probe';
+export const STUB_LABEL = 'io.dementia-panel.managed';
+export const STUB_LABEL_VALUE = 'probe-stub';
 /** Образ с пакетным менеджером: socat ставится при первом запуске контейнера */
 export const STUB_IMAGE = 'alpine:3.20';
 
@@ -88,19 +91,45 @@ P=$(cat /data/port)
 while true; do socat -T2 UDP4-RECVFROM:"$P",fork EXEC:"/data/handler.sh udp"; sleep 1; done
 `;
 
+function ownershipLines(): string[] {
+  return [
+    'owned() {',
+    `  [ "$(docker inspect -f '{{ index .Config.Labels "${STUB_LABEL}" }}' "$C" 2>/dev/null)" = '${STUB_LABEL_VALUE}' ] && return 0`,
+    `  docker inspect -f '{{range .Mounts}}{{printf "%s %s\\n" .Source .Destination}}{{end}}' "$C" 2>/dev/null | grep -qx "$D /data"`,
+    '}',
+    'dir_ours() {',
+    '  [ -f "$D/page.html" ] && [ -f "$D/handler.sh" ] && [ -f "$D/run.sh" ]',
+    '}',
+  ];
+}
+
 /**
  * Скрипт установки (POSIX sh, выполняется от root). Пересоздаёт контейнер заглушки на первом свободном порту из кандидатов
  * и печатает `---STUB_PORT <порт>`. Кандидаты — числа, страница и метка передаются в base64: подстановки в shell нет.
  */
-export function stubInstallScript(candidates: number[], token: string): string {
+export function stubInstallScript(candidates: number[], token: string, dir = STUB_DIR): string {
   const ports = candidates.filter((p) => Number.isInteger(p) && p >= 1 && p <= 65535).join(' ');
   const b64 = (text: string) => Buffer.from(text).toString('base64');
   return [
     'set -eu',
-    `D=${STUB_DIR}`,
+    `D=${shellQuote(dir)}`,
     `C=${STUB_CONTAINER}`,
     "command -v docker >/dev/null 2>&1 || { echo 'Docker не установлен' >&2; exit 1; }",
-    'docker rm -f "$C" >/dev/null 2>&1 || true',
+    "docker info >/dev/null 2>&1 || { echo 'Docker не запущен' >&2; exit 1; }",
+    ...ownershipLines(),
+    'exists=0',
+    'if docker container inspect "$C" >/dev/null 2>&1; then',
+    '  exists=1',
+    '  if ! owned; then',
+    "    echo 'Контейнер dementia-probe уже существует и не создан панелью — он не будет удалён' >&2",
+    '    exit 1',
+    '  fi',
+    '  docker rm -f "$C" >/dev/null 2>&1 || true',
+    'fi',
+    'if [ "$exists" = 0 ] && [ -d "$D" ] && ! dir_ours; then',
+    "  echo 'Каталог заглушки занят файлами, не созданными панелью — они не будут изменены' >&2",
+    '  exit 1',
+    'fi',
     'mkdir -p "$D"',
     'chmod 755 "$D"',
     `printf '%s' '${b64(stubPage(token))}' | base64 -d > "$D/page.html"`,
@@ -120,7 +149,7 @@ export function stubInstallScript(candidates: number[], token: string): string {
     'done',
     "[ -n \"$port\" ] || { echo 'Нет свободного порта для заглушки' >&2; exit 1; }",
     'echo "$port" > "$D/port"',
-    `docker run -d --name "$C" --restart always --network host -v "$D:/data" ${STUB_IMAGE} sh /data/run.sh >/dev/null`,
+    `docker run -d --name "$C" --restart always --network host --label ${STUB_LABEL}=${STUB_LABEL_VALUE} -v "$D:/data" ${STUB_IMAGE} sh /data/run.sh >/dev/null`,
     'if command -v ufw >/dev/null 2>&1 && ufw status 2>/dev/null | grep -q "Status: active"; then',
     '  ufw allow "$port/tcp" >/dev/null 2>&1 || true',
     '  ufw allow "$port/udp" >/dev/null 2>&1 || true',
@@ -150,8 +179,28 @@ export function stubReadScript(): string {
   ].join('\n');
 }
 
-export function stubRemoveScript(): string {
-  return `docker rm -f ${STUB_CONTAINER} >/dev/null 2>&1 || true; rm -rf ${STUB_DIR}`;
+export function stubRemoveScript(dir = STUB_DIR): string {
+  return [
+    `D=${shellQuote(dir)}`,
+    `C=${STUB_CONTAINER}`,
+    ...ownershipLines(),
+    'if docker info >/dev/null 2>&1; then',
+    '  if docker container inspect "$C" >/dev/null 2>&1; then',
+    '    if ! owned; then',
+    "      echo 'Контейнер dementia-probe существует и не создан панелью — он не будет удалён' >&2",
+    '      exit 1',
+    '    fi',
+    '    docker rm -f "$C" >/dev/null 2>&1 || { echo \'Не удалось удалить контейнер заглушки\' >&2; exit 1; }',
+    '    rm -rf "$D"',
+    '  elif [ -d "$D" ] && dir_ours; then',
+    '    rm -rf "$D"',
+    '  fi',
+    'else',
+    "  echo 'Docker недоступен: невозможно проверить владельца контейнера dementia-probe' >&2",
+    '  exit 1',
+    'fi',
+    'true',
+  ].join('\n');
 }
 
 export function parseStubPort(output: string): number | null {

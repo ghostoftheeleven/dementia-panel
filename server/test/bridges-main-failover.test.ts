@@ -46,10 +46,11 @@ function bridgeRow(overrides: Record<string, unknown> = {}): number {
 }
 
 /** Подмена API Cloudflare: зона example.com, учёт записей и вызовов */
-function cloudflare(options: { failPost?: boolean; existing?: any[] } = {}) {
+function cloudflare(options: { failPost?: boolean; existing?: any[]; failDeleteAfter?: number; deleteFailures?: number } = {}) {
   const calls: { path: string; method: string; body: any }[] = [];
   const records = new Map<string, any>();
   let seq = 0;
+  let successfulDeletes = 0;
   const realFetch = globalThis.fetch;
   vi.stubGlobal('fetch', vi.fn(async (url: any, init?: RequestInit) => {
     if (String(url).startsWith(env.baseUrl)) return realFetch(url, init);
@@ -67,7 +68,15 @@ function cloudflare(options: { failPost?: boolean; existing?: any[] } = {}) {
       result = records.get(id);
     } else {
       const id = path.split('/').pop()!;
-      if (method === 'DELETE') { records.delete(id); result = { id }; } else result = records.get(id) ?? null;
+      if (method === 'DELETE') {
+        if ((options.deleteFailures ?? 0) > 0 && successfulDeletes >= (options.failDeleteAfter ?? 0)) {
+          options.deleteFailures!--;
+          return Response.json({ success: false, errors: [{ message: 'delete failed' }] });
+        }
+        successfulDeletes++;
+        records.delete(id);
+        result = { id };
+      } else result = records.get(id) ?? null;
     }
     return Response.json({ success: true, result });
   }));
@@ -245,6 +254,38 @@ describe('резервный домен подписок', () => {
     expect(JSON.parse(getSetting('ssl_alt_names')!)).toEqual([FAILOVER]);
     for (const id of oldRecords) expect(cf.records.has(id)).toBe(true);
     expect(Object.keys(JSON.parse(getSetting('failover_records')!))).toHaveLength(oldRecords.length);
+  });
+
+  it('частичный сбой повторной настройки того же домена восстанавливает прежние рабочие записи', async () => {
+    setSetting('panel_origin_ip', PANEL_IP);
+    setSetting('cf_token', encryptSecret('cf-token'));
+    setSetting('ssl_email', 'admin@example.com');
+    bridgeRow({ panel_forward: 1 });
+    const second = bridgeRow({ host: '198.51.100.81', panel_forward: 1 });
+    const flags = { failDeleteAfter: 1, deleteFailures: 1 };
+    const cf = cloudflare(flags);
+    vi.spyOn(SslService, 'issueLetsEncryptCloudflare').mockResolvedValue({ success: true });
+
+    const first = await api('/api/bridges/failover', 'POST', { domain: FAILOVER });
+    expect(first.status).toBe(200);
+    expect(first.body.published).toHaveLength(3);
+    const stored = JSON.parse(getSetting('failover_records')!);
+    const ordered = [PANEL_IP, '198.51.100.81', '198.51.100.80'].filter((ip) => stored[ip]);
+    expect(ordered).toHaveLength(3);
+    setSetting('failover_records', JSON.stringify(Object.fromEntries(ordered.map((ip) => [ip, stored[ip]]))));
+
+    // При повторной настройке include_panel выключается, а второй мост уже offline: сверка удаляет прямой IP панели
+    // и падает на следующем удалении. Откат обязан вернуть прежний рабочий адрес панели в DNS.
+    db.prepare("UPDATE bridges SET status = 'offline' WHERE id = ?").run(second);
+    const retry = await api('/api/bridges/failover', 'POST', { domain: FAILOVER, include_panel: false });
+    expect(retry.status).toBe(400);
+    expect(getSetting('failover_domain')).toBe(FAILOVER);
+    expect(getSetting('failover_include_panel')).not.toBe('0');
+
+    const contents = [...cf.records.values()].filter((r) => r.name === FAILOVER).map((r) => r.content).sort();
+    expect(contents).toEqual(['198.51.100.80', PANEL_IP].sort());
+    expect(contents.filter((ip) => ip === PANEL_IP)).toHaveLength(1);
+    expect(Object.keys(JSON.parse(getSetting('failover_records')!)).sort()).toEqual(contents);
   });
 
   it('при ошибке Cloudflare всё откатывается; чужие записи и домен панели не трогаются', async () => {
