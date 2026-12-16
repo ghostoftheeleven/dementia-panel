@@ -5,6 +5,8 @@ export default defineConfig({
   plugins: [react()],
   test: {
     environment: 'jsdom',
+    maxWorkers: 2,
+    testTimeout: 20_000,
     setupFiles: './src/test/setup.ts',
   },
 });

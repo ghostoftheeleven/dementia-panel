@@ -7,7 +7,7 @@ export function readBackupBody(response: Response, maxBytes = MAX_BACKUP_DOWNLOA
   return readBodyLimited(response, maxBytes, 'Архив резервной копии');
 }
 
-export const BACKUP_FILE_NAME_PATTERN = /^dementia-\d{4}-\d{2}-\d{2}T[\d-]+Z\.dpm$/;
+export const BACKUP_FILE_NAME_PATTERN = /^dementia-(?:([a-f0-9]{32})-)?\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}(?:-\d{3})?Z\.dpm$/;
 const GOOGLE_DRIVE_FOLDER_MIME_TYPE = 'application/vnd.google-apps.folder';
 const GOOGLE_DRIVE_SHORTCUT_MIME_TYPE = 'application/vnd.google-apps.shortcut';
 
@@ -16,6 +16,7 @@ function isObject(value: unknown): value is Record<string, unknown> {
 }
 
 export interface RemoteBackup {
+  legacy?: boolean;
   id: string;
   name: string;
   created_at: string;

@@ -49,8 +49,11 @@ describe('Проверка целостности резервных копий 
     const key = Buffer.from(BackupService.recoveryKey(), 'base64');
     const validArchive = PanelArchiveService.create(key);
 
+    setSetting('backup_instance_id', 'a'.repeat(32));
+    const name = `dementia-${'a'.repeat(32)}-2026-12-13T10-00-00Z.dpm`;
     vi.spyOn(YandexDiskStorage.prototype, 'list').mockResolvedValue([
-      { id: '1', name: 'dementia-2026-12-13T10-00-00Z.dpm', size: validArchive.length, created_at: '2026-12-13T10:00:00Z' },
+      { id: '2', name: `dementia-${'b'.repeat(32)}-2026-12-14T10-00-00Z.dpm`, size: 1, created_at: '2026-12-14T10:00:00Z' },
+      { id: '1', name, size: validArchive.length, created_at: '2026-12-13T10:00:00Z' },
     ]);
     vi.spyOn(YandexDiskStorage.prototype, 'download').mockResolvedValue(validArchive);
 
@@ -58,11 +61,11 @@ describe('Проверка целостности резервных копий 
     expect(okRes.status).toBe(200);
     expect(okRes.body).toMatchObject({
       success: true,
-      file: 'dementia-2026-12-13T10-00-00Z.dpm',
+      file: name,
     });
 
     const settingsAfterOk = BackupService.getSettings();
-    expect(settingsAfterOk.last_verified_file).toBe('dementia-2026-12-13T10-00-00Z.dpm');
+    expect(settingsAfterOk.last_verified_file).toBe(name);
     expect(settingsAfterOk.restore_check_ms).toBeGreaterThan(0);
     expect(settingsAfterOk.last_verified_at).toBeTruthy();
     expect(settingsAfterOk.last_verify_error).toBeNull();

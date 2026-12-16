@@ -840,7 +840,7 @@ export interface BackupSettings {
   restore_check_ms?: number | null;
   last_verify_error?: string | null;
 }
-export interface RemoteBackup { id: string; name: string; created_at: string; size: number }
+export interface RemoteBackup { id: string; name: string; created_at: string; size: number; legacy?: boolean }
 
 export interface NotificationSettings {
   webhook_enabled: boolean;

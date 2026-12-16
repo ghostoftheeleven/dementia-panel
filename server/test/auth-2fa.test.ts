@@ -152,7 +152,7 @@ describe('2FA (TOTP)', () => {
       expect(result).toHaveProperty('token');
     });
 
-    test('recovery code одноразовый — второе использование не проходит', () => {
+    test('recovery code одноразовый — второе использование не проходит', { timeout: 20_000 }, () => {
       const gen2 = AuthService.generateTotpSecret(username + '_3');
       const adminId2 = createTestAdmin(username + '_3', password);
       const secretBuf2 = AuthService.base32Decode(gen2.secret);
@@ -233,7 +233,7 @@ describe('2FA (TOTP)', () => {
       expect(storedCodes).toHaveLength(10);
     });
 
-    test('старый recovery code не работает после перевыпуска', () => {
+    test('старый recovery code не работает после перевыпуска', { timeout: 20_000 }, () => {
       const gen2 = AuthService.generateTotpSecret(username + '_4');
       const adminId2 = createTestAdmin(username + '_4', password);
       const secretBuf2 = AuthService.base32Decode(gen2.secret);

@@ -8,6 +8,7 @@ const api = vi.hoisted(() => ({
   getBackupSettings: vi.fn(),
   updateBackupSettings: vi.fn(),
   getBackups: vi.fn(),
+  runBackup: vi.fn(),
   deleteBackup: vi.fn(),
   downloadBackup: vi.fn(),
 }));
@@ -46,6 +47,26 @@ beforeEach(() => {
 });
 
 describe('BackupsCard', () => {
+  it('при ошибке обновления сохраняет список и показывает причину', async () => {
+    setup();
+    await screen.findByText(backupFile.name);
+    api.getBackups.mockRejectedValueOnce(new Error('Нет связи'));
+    fireEvent.click(screen.getByRole('button', { name: 'Обновить' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Нет связи');
+    expect(screen.getByText(backupFile.name)).toBeInTheDocument();
+  });
+
+  it('показывает неполную ротацию и не разрешает удалять старый архив', async () => {
+    api.runBackup.mockResolvedValueOnce({ success: true, error: 'Архив загружен, ротация не выполнена' });
+    api.getBackups.mockResolvedValue({ backups: [{ ...backupFile, legacy: true }] });
+    setup();
+    await screen.findByText(backupFile.name);
+    expect(screen.queryByLabelText(`Удалить копию ${backupFile.name}`)).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Создать сейчас' }));
+    expect(await screen.findByText(/ротация не выполнена/)).toHaveClass('text-warn');
+    await waitFor(() => expect(api.getBackupSettings).toHaveBeenCalledTimes(2));
+  });
+
   it('после сохранения настроек хранилища заново загружает список удалённых копий', async () => {
     const calls: string[] = [];
     api.getBackups.mockImplementation(async () => {

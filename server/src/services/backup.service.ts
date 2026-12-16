@@ -13,7 +13,20 @@ const BACKUP_RETRY_MAX_MS = 6 * 3_600_000;
 const BACKUP_VERIFY_INTERVAL_MS = 7 * 24 * 3_600_000;
 const BACKUP_RETRY_COUNT_KEY = 'backup_retry_count';
 const BACKUP_NEXT_RETRY_KEY = 'backup_next_retry_at';
-const BACKUP_NAME_DATE_PATTERN = /^dementia-(\d{4})-(\d{2})-(\d{2})T(\d{2})-(\d{2})-(\d{2})(?:-(\d{3}))?Z\.dpm$/;
+const BACKUP_NAME_DATE_PATTERN = /^dementia-[a-f0-9]{32}-(\d{4})-(\d{2})-(\d{2})T(\d{2})-(\d{2})-(\d{2})(?:-(\d{3}))?Z\.dpm$/;
+
+function instanceId(): string {
+  const current = getSetting('backup_instance_id');
+  if (current) return current;
+  const id = crypto.randomBytes(16).toString('hex');
+  setSetting('backup_instance_id', id);
+  return id;
+}
+
+async function ownedFiles(storage: BackupStorage) {
+  const id = getSetting('backup_instance_id');
+  return (await storage.list()).filter(file => id && BACKUP_FILE_NAME_PATTERN.exec(file.name)?.[1] === id);
+}
 
 export type BackupProvider = 'yandex' | 'google';
 export interface BackupSettings {
@@ -75,8 +88,10 @@ export class BackupService {
     this.running = true;
     try {
       await PluginRuntime.runBackupHooks();
+      // Снимок должен содержать идентификатор уже при первой загрузке.
+      const owner = instanceId();
       const archive = PanelArchiveService.create(Buffer.from(this.recoveryKey(), 'base64'));
-      const name = `dementia-${new Date().toISOString().replace(/[:.]/g, '-')}.dpm`;
+      const name = `dementia-${owner}-${new Date().toISOString().replace(/[:.]/g, '-')}.dpm`;
       const storage = this.getStorage();
       await storage.upload(name, archive);
       setSetting('backup_last_run', new Date().toISOString());
@@ -124,8 +139,7 @@ export class BackupService {
     this.verifying = true;
     try {
       const storage = this.getStorage();
-      const files = (await storage.list())
-        .filter((file) => BACKUP_FILE_NAME_PATTERN.test(file.name))
+      const files = (await ownedFiles(storage))
         .sort((a, b) => this.backupTime(b) - this.backupTime(a));
       const latest = files[0];
       if (!latest) throw new Error('В хранилище нет автоматических резервных копий для проверки');
@@ -170,9 +184,12 @@ export class BackupService {
   }
 
   static async prune(storage: BackupStorage, retention: number): Promise<void> {
-    const files = (await storage.list()).filter((file) => BACKUP_FILE_NAME_PATTERN.test(file.name));
+    const files = await ownedFiles(storage);
+    const verified = getSetting('backup_last_verified_file');
     const sorted = files.sort((a, b) => this.backupTime(b) - this.backupTime(a));
-    for (const file of sorted.slice(retention)) await storage.delete(file.id);
+    for (const file of sorted.slice(retention)) {
+      if (file.name !== verified) await storage.delete(file.id);
+    }
   }
 
   private static backupTime(file: { name: string; created_at: string }): number {
@@ -227,7 +244,14 @@ export class BackupService {
   }
 
   static async testStorage(): Promise<void> { await this.getStorage().test(); }
-  static async list() { return this.getStorage().list(); }
+  static async list() {
+    const id = getSetting('backup_instance_id');
+    return (await this.getStorage().list()).flatMap(file => {
+      const match = BACKUP_FILE_NAME_PATTERN.exec(file.name);
+      if (!match || (match[1] && match[1] !== id)) return [];
+      return [match[1] ? file : { ...file, legacy: true }];
+    });
+  }
   static async download(id: string) { return this.getStorage().download(id); }
   static async delete(id: string) { await this.getStorage().delete(id); }
 }

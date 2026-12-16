@@ -12,12 +12,26 @@ export const BackupsCard: React.FC = () => {
   const [secrets, setSecrets] = useState({ yandex_password: '', google_client_secret: '', google_refresh_token: '' });
   const [files, setFiles] = useState<RemoteBackup[]>([]);
   const [busy, setBusy] = useState(false);
-  const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
+  const [message, setMessage] = useState<{ ok: boolean; warning?: boolean; text: string } | null>(null);
+  const [listState, setListState] = useState<'idle' | 'loading' | 'ready' | 'error'>('idle');
+  const [listError, setListError] = useState('');
+  const listRequest = React.useRef(0);
   const [password, setPassword] = useState('');
   const [recoveryKey, setRecoveryKey] = useState('');
 
   const loadFiles = async () => {
-    try { setFiles((await api.getBackups()).backups); } catch { setFiles([]); }
+    const request = ++listRequest.current;
+    setListState('loading');
+    try {
+      const result = await api.getBackups();
+      if (request !== listRequest.current) return;
+      setFiles(result.backups);
+      setListState('ready');
+    } catch (err) {
+      if (request !== listRequest.current) return;
+      setListError(err instanceof Error ? err.message : 'Хранилище недоступно');
+      setListState('error');
+    }
   };
   useEffect(() => {
     api.getBackupSettings().then((settings) => { setForm(settings); if (settings.yandex_password_saved || settings.google_refresh_token_saved) void loadFiles(); })
@@ -33,8 +47,20 @@ export const BackupsCard: React.FC = () => {
   const save = () => action(async () => {
     const saved = await api.updateBackupSettings({ ...form, ...Object.fromEntries(Object.entries(secrets).filter(([, value]) => value)) });
     setForm(saved); setSecrets({ yandex_password: '', google_client_secret: '', google_refresh_token: '' });
+    setFiles([]);
     await loadFiles();
     setMessage({ ok: true, text: 'Настройки резервных копий сохранены' });
+  });
+
+  const runBackup = () => action(async () => {
+    const result = await api.runBackup();
+    if (!result.success) throw new Error(result.error || 'Не удалось создать копию');
+    setMessage({ ok: true, warning: !!result.error, text: result.error || 'Копия создана' });
+    await Promise.all([loadFiles(), api.getBackupSettings().then(({ last_run, last_error }) => {
+      setForm(current => current && { ...current, last_run, last_error });
+    }).catch(() => {
+      setMessage({ ok: true, warning: true, text: `${result.error || 'Копия создана'}. Не удалось обновить статус` });
+    })]);
   });
 
   /** Удаление копии необратимо: без архива восстановить панель нечем, поэтому спрашиваем подтверждение */
@@ -53,7 +79,7 @@ export const BackupsCard: React.FC = () => {
   return (
     <section className="bg-card border border-line rounded-2xl p-6 space-y-5">
       <div className="flex items-center gap-2"><DatabaseBackup className="w-5 h-5 text-warn" /><div><h3 className="text-base font-semibold text-ink">Резервные копии</h3><p className="text-xs text-muted">Зашифрованные архивы во внешнем хранилище</p></div></div>
-      {message && <div className={`p-3 rounded-xl border border-line text-xs ${message.ok ? 'bg-ok-soft text-ok' : 'bg-bad-soft text-bad'}`}>{message.text}</div>}
+      {message && <div role="status" className={`p-3 rounded-xl border border-line text-xs ${message.warning ? 'bg-warn-soft text-warn' : message.ok ? 'bg-ok-soft text-ok' : 'bg-bad-soft text-bad'}`}>{message.text}</div>}
       <label className="flex items-center gap-3 text-sm text-ink"><input type="checkbox" checked={form.enabled} onChange={(e) => setForm({ ...form, enabled: e.target.checked })} />Автоматически создавать копии</label>
       <div className="grid md:grid-cols-3 gap-3">
         <select aria-label="Хранилище" value={form.provider} onChange={(e) => setForm({ ...form, provider: e.target.value as 'yandex' | 'google' })} className={input}><option value="yandex">Яндекс Диск</option><option value="google">Google Drive</option></select>
@@ -71,7 +97,7 @@ export const BackupsCard: React.FC = () => {
       </div>}
       {form.last_run && <p className="text-xs text-muted">Последняя загрузка · {new Date(form.last_run).toLocaleString('ru-RU')}</p>}
       <p className="text-xs text-muted">Проверка включает пробное восстановление во временный каталог. Рабочие данные остаются на месте.</p>
-      {form.last_error && <div className="text-xs text-bad">Последняя ошибка: {form.last_error}</div>}
+      {form.last_error && form.last_error !== message?.text && <div className="text-xs text-bad">Последняя ошибка: {form.last_error}</div>}
       {form.last_verify_error && <div className="text-xs text-bad">Проверка копии не пройдена: {form.last_verify_error}</div>}
       {!form.last_verify_error && form.last_verified_at && form.last_verified_file && (
         <div className="flex items-center gap-2 text-xs text-ok">
@@ -84,12 +110,15 @@ export const BackupsCard: React.FC = () => {
       <div className="flex flex-wrap justify-end gap-2">
         <button disabled={busy} onClick={() => action(async () => { const result = await api.testBackups(); setMessage({ ok: result.success, text: result.message }); })} className="px-4 py-2 rounded-lg btn-press bg-paper text-ink text-sm">Проверить подключение</button>
         <button disabled={busy} onClick={() => action(async () => { const result = await api.verifyBackup(); if (!result.success) throw new Error(result.error || 'Проверка не пройдена'); setForm(await api.getBackupSettings()); setMessage({ ok: true, text: `Копия «${result.file}» проверена (схема v${result.db_version})` }); })} className="flex items-center gap-2 px-4 py-2 rounded-lg btn-press bg-paper text-ink text-sm"><ShieldCheck className="w-4 h-4" />Проверить копию</button>
-        <button disabled={busy} onClick={() => action(async () => { const result = await api.runBackup(); if (!result.success) throw new Error(result.error); setMessage({ ok: true, text: 'Копия создана' }); await loadFiles(); })} className="flex items-center gap-2 px-4 py-2 rounded-lg btn-press bg-paper text-ink text-sm"><Play className="w-4 h-4" />Создать сейчас</button>
+        <button disabled={busy} onClick={runBackup} className="flex items-center gap-2 px-4 py-2 rounded-lg btn-press bg-paper text-ink text-sm"><Play className="w-4 h-4" />Создать сейчас</button>
         <button disabled={busy} onClick={save} className="flex items-center gap-2 px-4 py-2 rounded-lg btn-press bg-brand text-on-accent text-sm font-bold">{busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}Сохранить</button>
       </div>
 
       <div className="border-t border-line pt-4 space-y-2">
         <div className="flex items-center justify-between"><h4 className="text-sm font-semibold text-ink">Удалённые копии</h4><button onClick={() => void loadFiles()} className="text-xs text-muted hover:text-ink">Обновить</button></div>
+        {listState === 'loading' && <p role="status" className="text-xs text-muted">Загрузка списка…</p>}
+        {listState === 'error' && <p role="alert" className="text-xs text-bad">Не удалось обновить список: {listError}</p>}
+        {files.some(file => file.legacy) && <p className="text-xs text-muted">Старые архивы без идентификатора панели доступны только для скачивания.</p>}
         {files.map((file) => (
           <div key={file.id} className="flex items-center gap-3 bg-paper rounded-xl px-3 py-2 text-xs">
             <span className="flex-1 truncate text-ink">{file.name}</span>
@@ -97,12 +126,13 @@ export const BackupsCard: React.FC = () => {
             <button title="Скачать" aria-label={`Скачать копию ${file.name}`} onClick={() => action(() => api.downloadBackup(file.id, file.name))} className="p-1.5 rounded-lg text-info hover:bg-soft transition">
               <CloudDownload className="w-4 h-4" />
             </button>
-            <button title="Удалить" aria-label={`Удалить копию ${file.name}`} onClick={() => void removeFile(file)} className="p-1.5 rounded-lg text-bad hover:bg-bad-soft transition">
+            {!file.legacy && <button disabled={busy} title="Удалить" aria-label={`Удалить копию ${file.name}`} onClick={() => void removeFile(file)} className="p-1.5 rounded-lg text-bad hover:bg-bad-soft transition">
               <Trash2 className="w-4 h-4" />
-            </button>
+            </button>}
           </div>
         ))}
-        {files.length === 0 && <p className="text-xs text-faint">Список появится после подключения хранилища.</p>}
+        {listState === 'idle' && <p className="text-xs text-faint">Список появится после подключения хранилища.</p>}
+        {listState === 'ready' && !files.length && <p className="text-xs text-muted">Копий в хранилище нет.</p>}
       </div>
 
       <div className="border-t border-line pt-4 space-y-3">

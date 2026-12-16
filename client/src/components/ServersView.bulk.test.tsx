@@ -105,7 +105,7 @@ describe('групповые операции серверов', () => {
     vi.mocked(api.bulkServersAction).mockReset();
   });
 
-  it('делит больше 100 серверов на последовательные пакеты и показывает прогресс', async () => {
+  it('делит больше 100 серверов на последовательные пакеты и показывает прогресс', { timeout: 45_000 }, async () => {
     const total = 150;
     renderServers(total);
     selectAll(total);

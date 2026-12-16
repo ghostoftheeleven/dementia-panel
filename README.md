@@ -95,7 +95,7 @@ cd /opt/dementia-panel && node server/dist/cli/reset-admin.js
 
 ## Разработка и документация
 
-Локальный запуск для разработки (требуется Node.js 22.13+):
+Локальный запуск для разработки: используйте `nvm install && nvm use` из корня проекта (версия CI указана в `.nvmrc`). Для тестов клиента нужны Node.js `^22.22.2 || ^24.15.0 || >=26.0.0`. Минимум для запуска собранного сервера — 22.13.0.
 
 ```bash
 git clone https://github.com/ghostoftheeleven/dementia-panel.git

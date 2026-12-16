@@ -393,7 +393,7 @@ export const adminApi = {
     return request(`${API_BASE}/backups/verify`, { method: 'POST' }, 'Ошибка проверки копии');
   },
   getBackups(): Promise<{ backups: RemoteBackup[] }> {
-    return request(`${API_BASE}/backups`, {}, 'Ошибка загрузки списка копий');
+    return request(`${API_BASE}/backups`, { signal: AbortSignal.timeout(90_000) }, 'Ошибка загрузки списка копий');
   },
   async downloadBackup(id: string, name: string): Promise<void> {
     const res = await fetchWithAuth(`${API_BASE}/backups/${encodeURIComponent(id)}/download`);

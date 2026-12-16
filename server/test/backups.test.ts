@@ -10,8 +10,13 @@ import { BackupService } from '../src/services/backup.service.js';
 import { GoogleDriveStorage, YandexDiskStorage, readBackupBody } from '../src/services/backup-storage.js';
 import { openArchive, sealArchive } from '../src/utils/migration-archive.js';
 
-beforeAll(() => initDatabase());
+const owner = 'a'.repeat(32);
+beforeAll(() => {
+  initDatabase();
+  setSetting('backup_instance_id', owner);
+});
 afterEach(() => {
+  setSetting('backup_last_verified_file', null);
   vi.useRealTimers();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
@@ -20,7 +25,7 @@ afterEach(() => {
 
 function backupFile(index: number): { id: string; name: string; createdTime: string; size: string; mimeType: string } {
   const createdTime = new Date(Date.UTC(2026, 0, 1) - index * 60000).toISOString();
-  return { id: `file-${index}`, name: `dementia-${createdTime.replace(/[:.]/g, '-')}.dpm`, createdTime, size: '1', mimeType: 'application/octet-stream' };
+  return { id: `file-${index}`, name: `dementia-${owner}-${createdTime.replace(/[:.]/g, '-')}.dpm`, createdTime, size: '1', mimeType: 'application/octet-stream' };
 }
 
 function mockCreatedArchive(storage: unknown): void {
@@ -270,6 +275,21 @@ describe('расписание резервных копий', () => {
     expect(eventCount('backup.failed', 'delete boom')).toBe(0);
   });
 
+  it('не смешивает панели, оставляет старые архивы для скачивания и сохраняет проверенную копию до следующей проверки', async () => {
+    const files = [0, 1, 2].map(backupFile);
+    const legacy = { ...files[2], id: 'legacy', name: files[2].name.replace(`${owner}-`, '') };
+    const other = { ...files[2], id: 'other', name: files[2].name.replace(owner, 'b'.repeat(32)) };
+    const storage = { list: async () => [...files, legacy, other], delete: vi.fn() };
+    mockCreatedArchive(storage);
+    expect(await BackupService.list()).toEqual([...files, { ...legacy, legacy: true }]);
+    setSetting('backup_last_verified_file', files[2].name);
+    await BackupService.prune(storage as never, 1);
+    expect(storage.delete.mock.calls).toEqual([['file-1']]);
+    setSetting('backup_last_verified_file', files[0].name);
+    await BackupService.prune(storage as never, 1);
+    expect(storage.delete).toHaveBeenCalledWith('file-2');
+  });
+
   it('удаляет только архивы панели сверх лимита хранения', async () => {
     const files = [backupFile(0), backupFile(1), backupFile(2)].map((file) => ({ id: file.id, name: file.name, created_at: file.createdTime, size: 1 }));
     const storage = {
@@ -283,7 +303,7 @@ describe('расписание резервных копий', () => {
   it('при неизвестной дате провайдера определяет свежесть архива по времени в его имени', async () => {
     const fileAt = (iso: string, id: string, createdAt: string) => ({
       id,
-      name: `dementia-${iso.replace(/[:.]/g, '-')}.dpm`,
+      name: `dementia-${owner}-${iso.replace(/[:.]/g, '-')}.dpm`,
       created_at: createdAt,
       size: 1,
     });

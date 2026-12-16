@@ -486,6 +486,21 @@ describe('Встроенный Uptime-мониторинг', () => {
     }
   });
 
+  it('после отмены во время запроса выполняет ещё один опрос без ожидания интервала', async () => {
+    const m = UptimeService.create({ name: 'Окно', type: 'dns', target: 'example.com', interval_sec: 3600 });
+    UptimeService.maintenance(m.id, { minutes: 2 });
+    let calls = 0;
+    UptimeService.executor = async monitor => {
+      if (monitor.id === m.id && ++calls === 1) UptimeService.maintenance(m.id, null);
+      return { status: 'up', latency_ms: 1, error: null };
+    };
+    await UptimeService.checkOne(m.id);
+    await UptimeService.runDueChecks();
+    await UptimeService.runDueChecks();
+    expect(calls).toBe(2);
+    UptimeService.remove(m.id);
+  });
+
   it('отменяет будущее окно и сохраняет причину закрытия при удалении', async () => {
     const m = UptimeService.create({ name: 'DNS', type: 'dns', target: 'example.com' });
     UptimeService.maintenance(m.id, { start: new Date(Date.now() + 60000).toISOString(), minutes: 5 });

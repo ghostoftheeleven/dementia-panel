@@ -547,7 +547,7 @@ export class UptimeService {
       start = new Date(Math.max(time, now)).toISOString();
       end = new Date(Math.max(time, now) + minutes * 60000).toISOString();
     }
-    const due = m.recheck_due || (m.maintenance_start && Date.parse(m.maintenance_start) <= now ? 1 : 0);
+    const due = m.recheck_due + (m.maintenance_start && Date.parse(m.maintenance_start) <= now ? 1 : 0);
     db.prepare('UPDATE uptime_monitors SET maintenance_start=?, maintenance_end=?, recheck_due=? WHERE id=?')
       .run(start, end, due, id);
     EventService.log('info', input ? 'uptime.scheduled' : 'uptime.cancelled',
@@ -590,8 +590,10 @@ export class UptimeService {
     const expired = !!fresh.maintenance_end && fresh.maintenance_end <= nowIso;
     // Проверка, начавшаяся до конца окна, не заменяет контрольный запрос после работ.
     const crossed = expired && startedAt < fresh.maintenance_end!;
-    const silent = !!fresh.maintenance_start && fresh.maintenance_start <= nowIso && (!expired || crossed);
-    const followUp = expired || !!fresh.recheck_due;
+    // Отмена во время запроса оставляет результат в истории, но требует нового опроса.
+    const cancelledDuringCheck = fresh.recheck_due !== monitor.recheck_due;
+    const silent = cancelledDuringCheck || (!!fresh.maintenance_start && fresh.maintenance_start <= nowIso && (!expired || crossed));
+    const followUp = expired || (!!fresh.recheck_due && !cancelledDuringCheck);
     const entity = { kind: 'uptime', id };
     const prevStatus = fresh.status;
     const nextFailCount = outcome.status === 'down' ? fresh.fail_count + 1 : 0;
@@ -622,7 +624,7 @@ export class UptimeService {
          WHERE id = ?`,
       ).run(nextStatus, nowIso, outcome.latency_ms, outcome.error, sslExpiresAt ?? null, nextFailCount, id);
       if (expired && !crossed) db.prepare('UPDATE uptime_monitors SET maintenance_start=NULL,maintenance_end=NULL WHERE id=?').run(id);
-      if (fresh.recheck_due) db.prepare('UPDATE uptime_monitors SET recheck_due=0 WHERE id=?').run(id);
+      if (fresh.recheck_due && !cancelledDuringCheck) db.prepare('UPDATE uptime_monitors SET recheck_due=0 WHERE id=?').run(id);
       if (prevStatus !== 'down' && nextStatus === 'down') openIncident(fresh, nowIso, silent);
       if (prevStatus === 'down' && nextStatus === 'up') closeIncident(id, 'recovered', nowIso);
     });

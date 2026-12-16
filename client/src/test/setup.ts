@@ -1,7 +1,9 @@
 import '@testing-library/jest-dom/vitest';
-import { cleanup } from '@testing-library/react';
+import { cleanup, configure } from '@testing-library/react';
 import { afterEach } from 'vitest';
 
+// Ленивый импорт экранов и рендер больших списков в jsdom могут занять больше секунды.
+configure({ asyncUtilTimeout: 5_000 });
 afterEach(cleanup);
 
 // jsdom не реализует эти API, а карта топологии и адаптивные подсказки их используют

@@ -30,7 +30,6 @@ export {
   type XrayStatItem,
 };
 import { AwgService } from './awg.service.js';
-import { decryptSecret } from './secrets.service.js';
 import { shellQuote, parseSubnet } from '../utils/net.js';
 import { parseServerConfig, paramsToColumns, ParsedServerConfig } from '../utils/awg-params.js';
 import { FederationClient } from './federation-client.service.js';
