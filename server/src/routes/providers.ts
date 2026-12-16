@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { requireAuth } from '../middleware/auth.middleware.js';
-import { parseId } from '../utils/http.js';
+import { contentDisposition, parseId } from '../utils/http.js';
 import { ProviderService, parseTargetType } from '../services/provider.service.js';
 import { TelegramService } from '../services/telegram.service.js';
 
@@ -21,6 +21,21 @@ providersRouter.get('/', (_req, res) => {
 
 providersRouter.put('/settings', (req, res) => {
   res.json({ settings: ProviderService.saveSettings(req.body ?? {}) });
+});
+
+providersRouter.get('/analytics', (_req, res) => {
+  res.json(ProviderService.analytics());
+});
+
+providersRouter.put('/budgets', (req, res) => {
+  const budgets = ProviderService.saveBudgets(req.body ?? {});
+  res.json({ budgets, analytics: ProviderService.analytics() });
+});
+
+providersRouter.get('/export.csv', (_req, res) => {
+  res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+  res.setHeader('Content-Disposition', contentDisposition('attachment', 'providers-costs.csv'));
+  res.send(ProviderService.exportCsv());
 });
 
 providersRouter.put('/:type/:id', (req, res) => {

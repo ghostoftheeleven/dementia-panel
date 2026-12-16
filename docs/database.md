@@ -48,6 +48,7 @@ SQLite (`node:sqlite`, Node ≥ 22.13), файл `data/dementia.db`, режим 
 | v38 | `traffic_hours` — почасовой прирост `total_rx`/`total_tx` локальных клиентов с момента `settings.traffic_since`. При записи нового часа удаляются строки старше 31 дня. Сбросы счётчиков не вычитают накопленные байты. |
 | v39 | `uptime_revisions` — предыдущая конфигурация монитора в зашифрованном `snapshot`, имя, автор, изменённые поля, время и признак удаления. Хранение 30 дней, очистка вместе со старыми замерами. |
 | v40 | Долгосрочная история ресурсов: `server_metrics` дополнена `swap_total`, `swap_used`, `swap_free`, `swap_percent`, `uptime_seconds`; таблица `server_metrics_rollups` хранит агрегаты по `(server_id, bucket_sec, bucket_start)` для бакетов 5 минут, 1 часа, 6 часов и суток. При обновлении с v39 существующие сырые метрики разворачиваются во все бакеты. |
+| v41 | `provider_price_history` — история цен провайдеров для финансовой аналитики, с индексом `(target_type, target_id, recorded_at, id)` и переносом актуальных цен из `provider_accounts` по `updated_at`; логины и пароли не копируются |
 
 ## Таблицы
 
@@ -128,8 +129,10 @@ bucket_start)`: `samples`, средние и максимальные проце
 `uptime_max`. Бакеты: 300 секунд (хранятся 8 дней), 3600 (35 дней), 21600 (370 дней) и 86400 (1100 дней). Очистка обеих
 таблиц — `ServerMetricsService.prune()`; строки обеих таблиц удаляются каскадно вместе с сервером.
 
-### `provider_accounts`, `provider_reminders` — провайдеры ([providers.md](providers.md))
-`provider_accounts` — по строке на панель (`target_type='panel'`, `target_id=0`), ноду (`node`) или мост (`bridge`): `url`, `login`, `password` (**зашифрован** `encryptSecret`), `amount`, `currency` (RUB/USD/EUR), `pay_day` (1–31), `pay_month` (NULL — ежемесячно, иначе раз в год). Внешних ключей нет (связь полиморфная), строки удалённых серверов чистит `ProviderService.tick`. `provider_reminders` — уже отправленные напоминания (`due_date`, `days_before`), чтобы каждое уходило один раз.
+### `provider_accounts`, `provider_reminders`, `provider_price_history` — провайдеры ([providers.md](providers.md))
+`provider_accounts` — по строке на панель (`target_type='panel'`, `target_id=0`), ноду (`node`) или мост (`bridge`): `url`, `login`, `password` (**зашифрован** `encryptSecret`), `amount` (стоимость месяца, в т.ч. при ежегодной оплате), `currency` (RUB/USD/EUR), `pay_day` (1–31), `pay_month` (NULL — ежемесячно, иначе раз в год). Внешних ключей нет (связь полиморфная), строки удалённых серверов чистит `ProviderService.tick`. `provider_reminders` — уже отправленные напоминания (`due_date`, `days_before`), чтобы каждое уходило один раз.
+
+`provider_price_history` — изменения цены для финансовой аналитики: `target_type`, `target_id`, `amount` (`NULL` означает снятие/удаление платной записи), `currency`, `recorded_at` в UTC. Таблица не содержит логинов, паролей и ссылок. Месячные бюджеты валют лежат в `settings.providers_budgets` как JSON `{RUB, USD, EUR}`, где `NULL` — без лимита.
 
 ### Прочее
 

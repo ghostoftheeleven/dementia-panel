@@ -939,6 +939,26 @@ const migrations: Array<() => void> = [
       `).run(bucketSec, bucketSec, bucketSec, bucketSec, bucketSec);
     }
   },
+  // v41: история цен провайдеров для финансовой аналитики. Хранит только целевой объект, сумму и валюту —
+  // логины и пароли кабинетов в историю не попадают. Существующие цены переносятся с датой последнего обновления.
+  () => {
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS provider_price_history (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        target_type TEXT NOT NULL,
+        target_id INTEGER NOT NULL,
+        amount REAL,
+        currency TEXT NOT NULL,
+        recorded_at TEXT NOT NULL DEFAULT (datetime('now'))
+      );
+      CREATE INDEX IF NOT EXISTS idx_provider_price_history_target
+        ON provider_price_history(target_type, target_id, recorded_at, id);
+      INSERT INTO provider_price_history (target_type, target_id, amount, currency, recorded_at)
+        SELECT target_type, target_id, amount, currency, COALESCE(updated_at, datetime('now'))
+        FROM provider_accounts
+        WHERE amount IS NOT NULL;
+    `);
+  },
 ];
 
 /** Версия схемы, которую умеет эта сборка панели (число миграций) */

@@ -1,4 +1,4 @@
-import { db, getSetting, setSetting } from '../db/index.js';
+import { db, getSetting, setSetting, transaction } from '../db/index.js';
 import { decryptSecret, encryptSecret } from './secrets.service.js';
 import { TelegramService } from './telegram.service.js';
 import { MigrationService } from './migration.service.js';
@@ -34,6 +34,53 @@ export interface ProviderSettings {
   remind_hour: number;
 }
 
+export type ProviderBudgets = Record<'RUB' | 'USD' | 'EUR', number | null>;
+
+export interface ProviderCurrencySummary {
+  currency: 'RUB' | 'USD' | 'EUR';
+  monthly_total: number;
+  annual_forecast: number;
+  budget: number | null;
+  budget_percent: number | null;
+  over_budget: boolean;
+  item_count: number;
+}
+
+export interface ProviderCalendarEvent {
+  date: string; // YYYY-MM-DD
+  days_left: number;
+  target_type: ProviderTargetType;
+  target_id: number;
+  name: string;
+  amount: number | null; // месячная сумма
+  charge_amount: number | null; // сумма списания (amount * 12 для годовых, amount для месячных)
+  currency: string;
+  is_annual: boolean;
+}
+
+export interface ProviderMonthlyTrendPoint {
+  month: string; // YYYY-MM
+  totals: Record<string, number>; // по валютам, не складывая разные валюты
+}
+
+export interface ProviderPriceHistoryEntry {
+  id: number;
+  target_type: ProviderTargetType;
+  target_id: number;
+  target_name: string;
+  amount: number | null;
+  currency: string;
+  recorded_at: string;
+}
+
+export interface ProviderAnalytics {
+  budgets: ProviderBudgets;
+  currency_summary: ProviderCurrencySummary[];
+  calendar: ProviderCalendarEvent[];
+  monthly_trend: ProviderMonthlyTrendPoint[];
+  price_history: ProviderPriceHistoryEntry[];
+}
+
 interface AccountRow {
   target_type: ProviderTargetType;
   target_id: number;
@@ -44,6 +91,42 @@ interface AccountRow {
   currency: string;
   pay_day: number | null;
   pay_month: number | null;
+}
+
+interface PriceHistoryRow {
+  id: number;
+  target_type: ProviderTargetType;
+  target_id: number;
+  amount: number | null;
+  currency: string;
+  recorded_at: string;
+}
+
+const EMPTY_BUDGETS: ProviderBudgets = { RUB: null, USD: null, EUR: null };
+const BUDGETS_KEY = 'providers_budgets';
+
+function round2(value: number): number {
+  return Math.round((value + Number.EPSILON) * 100) / 100;
+}
+
+function round1(value: number): number {
+  return Math.round((value + Number.EPSILON) * 10) / 10;
+}
+
+function timestampMs(value: string): number {
+  const iso = value.includes('T') ? value : value.replace(' ', 'T');
+  const withZone = /(?:Z|[+-]\d{2}:?\d{2})$/.test(iso) ? iso : `${iso}Z`;
+  return Date.parse(withZone);
+}
+
+function targetKey(type: ProviderTargetType, id: number): string {
+  return `${type}:${id}`;
+}
+
+function csvCell(value: unknown): string {
+  let text = value === null || value === undefined ? '' : String(value);
+  if (/^[=+\-@\t\r]/.test(text)) text = `'${text}`;
+  return /[",\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
 }
 
 export function parseTargetType(value: string): ProviderTargetType {
@@ -76,6 +159,39 @@ export class ProviderService {
       throw new HttpError(400, err instanceof Error ? err.message : 'Некорректные настройки');
     }
     return this.getSettings();
+  }
+
+  static getBudgets(): ProviderBudgets {
+    const budgets: ProviderBudgets = { ...EMPTY_BUDGETS };
+    let raw: Record<string, unknown> | null = null;
+    try {
+      raw = JSON.parse(getSetting(BUDGETS_KEY) ?? 'null') as Record<string, unknown> | null;
+    } catch {
+      raw = null;
+    }
+    if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+      for (const currency of PROVIDER_CURRENCIES) {
+        const value = Number(raw[currency]);
+        if (Number.isFinite(value) && value > 0 && value <= 100_000_000) budgets[currency] = round2(value);
+      }
+    }
+    return budgets;
+  }
+
+  static saveBudgets(input: Record<string, unknown>): ProviderBudgets {
+    if (!input || typeof input !== 'object' || Array.isArray(input)) throw new HttpError(400, 'Некорректные бюджеты');
+    const budgets: ProviderBudgets = { ...EMPTY_BUDGETS };
+    for (const currency of PROVIDER_CURRENCIES) {
+      const value = input[currency];
+      if (value === undefined || value === null || value === '') continue;
+      const amount = typeof value === 'number' ? value : typeof value === 'string' ? Number(value.replace(',', '.')) : NaN;
+      if (!Number.isFinite(amount) || amount <= 0 || amount > 100_000_000) {
+        throw new HttpError(400, `Бюджет ${currency}: число больше 0 и не больше 100 000 000`);
+      }
+      budgets[currency] = round2(amount);
+    }
+    setSetting(BUDGETS_KEY, JSON.stringify(budgets));
+    return budgets;
   }
 
   /** Панель, мосты и ноды (без нод партнёров) — всё, за что администратор платит провайдеру */
@@ -154,24 +270,39 @@ export class ProviderService {
     } catch (err) {
       throw new HttpError(400, err instanceof Error ? err.message : 'Некорректные данные');
     }
-    const existing = db.prepare('SELECT password FROM provider_accounts WHERE target_type = ? AND target_id = ?').get(type, id) as { password: string | null } | undefined;
+    const existing = db.prepare('SELECT password, amount, currency FROM provider_accounts WHERE target_type = ? AND target_id = ?')
+      .get(type, id) as { password: string | null; amount: number | null; currency: string } | undefined;
     const storedPassword = password === undefined ? (existing?.password ?? null) : encryptSecret(password);
     if (!url && !login && !storedPassword && amount === null && !payDay) {
       this.remove(type, id);
       return;
     }
-    db.prepare(`INSERT INTO provider_accounts (target_type, target_id, url, login, password, amount, currency, pay_day, pay_month, updated_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))
-      ON CONFLICT(target_type, target_id) DO UPDATE SET url = excluded.url, login = excluded.login, password = excluded.password,
-        amount = excluded.amount, currency = excluded.currency, pay_day = excluded.pay_day, pay_month = excluded.pay_month, updated_at = excluded.updated_at`)
-      .run(type, id, url, login, storedPassword, amount, currency, payDay, payMonth);
-    // Дата изменилась — старые отметки «напоминание отправлено» больше не нужны
-    db.prepare('DELETE FROM provider_reminders WHERE target_type = ? AND target_id = ?').run(type, id);
+    transaction(() => {
+      db.prepare(`INSERT INTO provider_accounts (target_type, target_id, url, login, password, amount, currency, pay_day, pay_month, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))
+        ON CONFLICT(target_type, target_id) DO UPDATE SET url = excluded.url, login = excluded.login, password = excluded.password,
+          amount = excluded.amount, currency = excluded.currency, pay_day = excluded.pay_day, pay_month = excluded.pay_month, updated_at = excluded.updated_at`)
+        .run(type, id, url, login, storedPassword, amount, currency, payDay, payMonth);
+      if (amount !== (existing?.amount ?? null) || (amount !== null && currency !== (existing?.currency ?? 'RUB'))) {
+        db.prepare('INSERT INTO provider_price_history (target_type, target_id, amount, currency) VALUES (?, ?, ?, ?)')
+          .run(type, id, amount, currency);
+      }
+      // Дата изменилась — старые отметки «напоминание отправлено» больше не нужны
+      db.prepare('DELETE FROM provider_reminders WHERE target_type = ? AND target_id = ?').run(type, id);
+    });
   }
 
   static remove(type: ProviderTargetType, id: number): void {
-    db.prepare('DELETE FROM provider_accounts WHERE target_type = ? AND target_id = ?').run(type, id);
-    db.prepare('DELETE FROM provider_reminders WHERE target_type = ? AND target_id = ?').run(type, id);
+    transaction(() => {
+      const existing = db.prepare('SELECT amount, currency FROM provider_accounts WHERE target_type = ? AND target_id = ?')
+        .get(type, id) as { amount: number | null; currency: string } | undefined;
+      db.prepare('DELETE FROM provider_accounts WHERE target_type = ? AND target_id = ?').run(type, id);
+      if (existing && existing.amount !== null) {
+        db.prepare('INSERT INTO provider_price_history (target_type, target_id, amount, currency) VALUES (?, ?, NULL, ?)')
+          .run(type, id, existing.currency);
+      }
+      db.prepare('DELETE FROM provider_reminders WHERE target_type = ? AND target_id = ?').run(type, id);
+    });
   }
 
   static revealPassword(type: ProviderTargetType, id: number): string {
@@ -179,6 +310,162 @@ export class ProviderService {
     const password = decryptSecret(row?.password ?? null);
     if (!password) throw new HttpError(404, 'Пароль не сохранён');
     return password;
+  }
+
+  private static calendar(items: ProviderItem[], now: Date): ProviderCalendarEvent[] {
+    const events: ProviderCalendarEvent[] = [];
+    const today = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
+    for (const item of items) {
+      if (!item.pay_day) continue;
+      for (let daysLeft = 0; daysLeft <= 90; daysLeft++) {
+        const date = new Date(today + daysLeft * 86400000);
+        const due = nextDueDate(date, item.pay_day, item.pay_month);
+        if (isoDate(due) !== isoDate(date)) continue;
+        const isAnnual = item.pay_month !== null;
+        events.push({
+          date: isoDate(date),
+          days_left: daysLeft,
+          target_type: item.target_type,
+          target_id: item.target_id,
+          name: item.name,
+          amount: item.amount,
+          charge_amount: item.amount === null ? null : isAnnual ? round2(item.amount * 12) : item.amount,
+          currency: item.currency,
+          is_annual: isAnnual,
+        });
+      }
+    }
+    return events.sort((a, b) => a.date.localeCompare(b.date) || a.name.localeCompare(b.name, 'ru'));
+  }
+
+  private static monthlyTrend(now: Date): ProviderMonthlyTrendPoint[] {
+    const rows = db.prepare('SELECT id, target_type, target_id, amount, currency, recorded_at FROM provider_price_history ORDER BY id')
+      .all() as unknown as PriceHistoryRow[];
+    const grouped = new Map<string, Array<PriceHistoryRow & { time: number }>>();
+    const currentMonth = `${now.getUTCFullYear()}-${String(now.getUTCMonth() + 1).padStart(2, '0')}`;
+    const currentMonthStart = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1);
+    const currentMonthEnd = Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1) - 1;
+    const keysWithCurrentHistory = new Set<string>();
+
+    for (const row of rows) {
+      const time = timestampMs(row.recorded_at);
+      if (!Number.isFinite(time)) continue;
+      const key = targetKey(row.target_type, row.target_id);
+      if (time >= currentMonthStart && time <= currentMonthEnd) keysWithCurrentHistory.add(key);
+      const list = grouped.get(key) ?? [];
+      list.push({ ...row, time });
+      grouped.set(key, list);
+    }
+    for (const list of grouped.values()) list.sort((a, b) => (a.time - b.time) || (a.id - b.id));
+
+    const points: ProviderMonthlyTrendPoint[] = [];
+    for (let offset = 11; offset >= 0; offset--) {
+      const start = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - offset, 1));
+      const year = start.getUTCFullYear();
+      const month = start.getUTCMonth();
+      const monthEnd = Date.UTC(year, month + 1, 1) - 1;
+      const monthKey = `${year}-${String(month + 1).padStart(2, '0')}`;
+      const states = new Map<string, { amount: number | null; currency: string }>();
+
+      for (const [key, list] of grouped) {
+        let latest: (PriceHistoryRow & { time: number }) | null = null;
+        for (const row of list) {
+          if (row.time > monthEnd) break;
+          latest = row;
+        }
+        if (latest) states.set(key, { amount: latest.amount, currency: latest.currency });
+      }
+
+      if (monthKey === currentMonth) {
+        const accounts = db.prepare('SELECT target_type, target_id, amount, currency FROM provider_accounts')
+          .all() as Array<{ target_type: ProviderTargetType; target_id: number; amount: number | null; currency: string }>;
+        for (const account of accounts) {
+          const key = targetKey(account.target_type, account.target_id);
+          if (!keysWithCurrentHistory.has(key)) states.set(key, { amount: account.amount, currency: account.currency });
+        }
+      }
+
+      const totals: Record<string, number> = {};
+      for (const state of states.values()) {
+        if (state.amount === null) continue;
+        totals[state.currency] = round2((totals[state.currency] ?? 0) + state.amount);
+      }
+      points.push({ month: monthKey, totals });
+    }
+    return points;
+  }
+
+  private static priceHistory(): ProviderPriceHistoryEntry[] {
+    const rows = db.prepare(`
+      SELECT id, target_type, target_id, amount, currency, recorded_at
+      FROM provider_price_history
+      ORDER BY recorded_at DESC, id DESC
+      LIMIT 100
+    `).all() as unknown as PriceHistoryRow[];
+    const names = new Map(this.targets().map((target) => [targetKey(target.type, target.id), target.name]));
+    return rows.map((row) => ({
+      id: row.id,
+      target_type: row.target_type,
+      target_id: row.target_id,
+      target_name: names.get(targetKey(row.target_type, row.target_id)) ?? 'Удалённый объект',
+      amount: row.amount,
+      currency: row.currency,
+      recorded_at: row.recorded_at,
+    }));
+  }
+
+  static analytics(now = new Date()): ProviderAnalytics {
+    const items = this.list(now);
+    const budgets = this.getBudgets();
+    const currencySummary = PROVIDER_CURRENCIES.map((currency): ProviderCurrencySummary => {
+      const paid = items.filter((item) => item.currency === currency && item.amount !== null);
+      const monthlyTotal = round2(paid.reduce((sum, item) => sum + (item.amount ?? 0), 0));
+      const budget = budgets[currency];
+      return {
+        currency,
+        monthly_total: monthlyTotal,
+        annual_forecast: round2(monthlyTotal * 12),
+        budget,
+        budget_percent: budget ? round1((monthlyTotal / budget) * 100) : null,
+        over_budget: budget !== null && monthlyTotal > budget,
+        item_count: paid.length,
+      };
+    }).filter((summary) => summary.item_count > 0 || summary.budget !== null);
+
+    return {
+      budgets,
+      currency_summary: currencySummary,
+      calendar: this.calendar(items, now),
+      monthly_trend: this.monthlyTrend(now),
+      price_history: this.priceHistory(),
+    };
+  }
+
+  static exportCsv(now = new Date()): string {
+    const typeNames: Record<ProviderTargetType, string> = { panel: 'Панель', node: 'Нода', bridge: 'Мост' };
+    const rows = this.list(now).map((item) => {
+      let cabinet = '';
+      if (item.url) {
+        try { cabinet = new URL(item.url).hostname; } catch { cabinet = ''; }
+      }
+      return [
+        typeNames[item.target_type],
+        item.name,
+        item.host,
+        item.country,
+        cabinet,
+        item.amount,
+        item.amount === null ? '' : item.currency,
+        item.pay_day === null ? '' : item.pay_month === null ? 'Ежемесячно' : 'Ежегодно',
+        item.pay_day,
+        item.pay_month,
+        item.next_due,
+        item.target_type === 'node' ? item.month_usage?.clients ?? 0 : '',
+        item.target_type === 'node' ? item.month_usage?.bytes ?? 0 : '',
+      ];
+    });
+    const header = ['Тип', 'Название', 'Хост', 'Страна', 'Кабинет', 'Месячная сумма', 'Валюта', 'Периодичность', 'День оплаты', 'Месяц оплаты', 'Ближайший платёж', 'Клиентов за месяц', 'Трафик за месяц (байт)'];
+    return `\uFEFF${[header, ...rows].map((row) => row.map(csvCell).join(',')).join('\r\n')}\r\n`;
   }
 
   /**

@@ -61,9 +61,35 @@ describe('новая БД', () => {
     expect(hasTable(db, 'plugin_repos')).toBe(true);
     expect(hasTable(db, 'installed_plugins')).toBe(true);
     expect(hasTable(db, 'server_plugin_instances')).toBe(true);
+    expect(hasTable(db, 'provider_price_history')).toBe(true);
+    expect(hasIndex(db, 'idx_provider_price_history_target')).toBe(true);
     expect(columns(db, 'servers')).toContain('rustdesk_public_key');
     expect(db.prepare('PRAGMA foreign_keys').get()).toEqual({ foreign_keys: 1 });
     expect(db.prepare('PRAGMA journal_mode').get()).toEqual({ journal_mode: 'wal' });
+  });
+});
+
+describe('миграция v41: история цен провайдеров', () => {
+  it('создаёт таблицу и переносит актуальные цены с датой последнего изменения', async () => {
+    const { db, initDatabase, SCHEMA_VERSION } = await openFresh();
+    initDatabase(40);
+    expect(hasTable(db, 'provider_price_history')).toBe(false);
+    db.prepare(`
+      INSERT INTO provider_accounts (target_type, target_id, url, login, amount, currency, pay_day, updated_at)
+      VALUES ('node', 77, 'https://cabinet.example/', 'legacy-login', 299.95, 'EUR', 15, '2026-08-01 12:30:00'),
+             ('panel', 0, NULL, NULL, NULL, 'RUB', NULL, '2026-08-02 12:30:00')
+    `).run();
+
+    initDatabase(41);
+
+    expect(version(db)).toBe(41);
+    expect(SCHEMA_VERSION).toBeGreaterThanOrEqual(41);
+    expect(hasTable(db, 'provider_price_history')).toBe(true);
+    expect(hasIndex(db, 'idx_provider_price_history_target')).toBe(true);
+    expect(db.prepare('SELECT target_type, target_id, amount, currency, recorded_at FROM provider_price_history').all()).toEqual([
+      { target_type: 'node', target_id: 77, amount: 299.95, currency: 'EUR', recorded_at: '2026-08-01 12:30:00' },
+    ]);
+    expect(JSON.stringify(db.prepare('SELECT * FROM provider_price_history').all())).not.toContain('legacy-login');
   });
 });
 
