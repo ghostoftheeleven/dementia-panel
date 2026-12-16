@@ -1,3 +1,4 @@
+import { SettingsHistory } from './SettingsHistory';
 import { useMemo, useState } from 'react';
 import { Download, Loader2 } from 'lucide-react';
 import type { ProviderAnalytics, ProviderCalendarEvent, ProviderCurrency, ProviderItem, ProviderMonthlyTrendPoint } from '../types';
@@ -198,6 +199,9 @@ export function ProviderCosts({ items, analytics = null, onSaveBudgets, onExport
 
     {budgetsOpen && (
       <div className="rounded-xl border border-line bg-paper p-3 space-y-3">
+        <SettingsHistory scope="budgets" current={budgetDraft} onDraft={values => {
+          setBudgetDraft({ RUB: String(values.RUB ?? ''), USD: String(values.USD ?? ''), EUR: String(values.EUR ?? '') });
+        }} />
         <div className="grid sm:grid-cols-3 gap-3">
           {CURRENCIES.map((currency) => (
             <div key={currency}>

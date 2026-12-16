@@ -1,3 +1,4 @@
+import { SettingsHistory } from './SettingsHistory';
 import React, { useEffect, useState } from 'react';
 import { Settings2, Save, Loader2 } from 'lucide-react';
 import type { PanelSettings } from '../types';
@@ -58,6 +59,10 @@ export const PanelSettingsCard: React.FC<{ onSaved?: (settings: PanelSettings) =
         <h3 className="text-base font-semibold text-ink">Настройки панели</h3>
       </div>
 
+      <SettingsHistory key={JSON.stringify(snapshot)} scope="panel" current={form} onDraft={values => {
+        setForm({ ...form, ...values });
+        setMessage(null);
+      }} />
       {message && (
         <div
           className={`p-3 rounded-xl border text-xs ${

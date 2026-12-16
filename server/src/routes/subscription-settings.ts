@@ -1,6 +1,7 @@
+import { recordSettings } from '../services/settings-history.js';
 import { Router } from 'express';
 import { db, transaction } from '../db/index.js';
-import { requireAuth } from '../middleware/auth.middleware.js';
+import { requireAuth, type AuthenticatedRequest } from '../middleware/auth.middleware.js';
 import { asyncHandler, HttpError } from '../utils/http.js';
 import {
   countryStatuses, readDirectRouting, refreshCountries, updateDirectRouting,
@@ -39,7 +40,7 @@ subscriptionSettingsRouter.post('/direct/refresh', asyncHandler(async (req, res)
 }));
 
 // PUT /api/subscription-settings — { settings?: {...}, servers?: [{ id, sub_name, sub_order }] }
-subscriptionSettingsRouter.put('/', asyncHandler(async (req, res) => {
+subscriptionSettingsRouter.put('/', asyncHandler(async (req: AuthenticatedRequest, res) => {
   const body = req.body ?? {};
   const servers = body.servers;
   if (servers !== undefined && !Array.isArray(servers)) throw new HttpError(400, 'servers должен быть массивом');
@@ -61,10 +62,12 @@ subscriptionSettingsRouter.put('/', asyncHandler(async (req, res) => {
 
   let missing: string[] = [];
   const settings = transaction(() => {
+    const before = readSubscriptionSettings();
     const result = body.settings !== undefined ? updateSubscriptionSettings(body.settings ?? {}) : readSubscriptionSettings();
     const stmt = db.prepare('UPDATE servers SET sub_name = ?, sub_order = ? WHERE id = ?');
     for (const u of updates) stmt.run(u.name, u.order, u.id);
     if (directBody !== undefined) missing = updateDirectRouting(directBody).missing;
+    recordSettings('appearance', req.user!.username, before, result);
     return result;
   });
 

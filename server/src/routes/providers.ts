@@ -1,5 +1,7 @@
+import { transaction } from '../db/index.js';
+import { recordSettings } from '../services/settings-history.js';
 import { Router } from 'express';
-import { requireAuth } from '../middleware/auth.middleware.js';
+import { requireAuth, type AuthenticatedRequest } from '../middleware/auth.middleware.js';
 import { contentDisposition, parseId } from '../utils/http.js';
 import { ProviderService, parseTargetType } from '../services/provider.service.js';
 import { TelegramService } from '../services/telegram.service.js';
@@ -27,8 +29,13 @@ providersRouter.get('/analytics', (_req, res) => {
   res.json(ProviderService.analytics());
 });
 
-providersRouter.put('/budgets', (req, res) => {
-  const budgets = ProviderService.saveBudgets(req.body ?? {});
+providersRouter.put('/budgets', (req: AuthenticatedRequest, res) => {
+  const budgets = transaction(() => {
+    const before = ProviderService.getBudgets();
+    const saved = ProviderService.saveBudgets(req.body ?? {});
+    recordSettings('budgets', req.user!.username, before, saved);
+    return saved;
+  });
   res.json({ budgets, analytics: ProviderService.analytics() });
 });
 

@@ -200,3 +200,7 @@ UUID не входит в списки и обычные ответы API. Пр�
 - GET `/api/settings/openapi.json` — спецификация OpenAPI 3.1.0 (`X-API-Version: 1`).
 - GET `/api/settings/diagnostics` — диагностический отчёт панели без секретов (только администратор).
 - GET `/api/settings/db/stats`, POST `/api/settings/db/maintenance` — статистика размера SQLite/WAL и безопасная оптимизация БД (`wal_checkpoint(TRUNCATE)` + `PRAGMA optimize`, только администратор, 423 при переносе).
+
+### История настроек
+
+Для сессии администратора доступны `GET /api/settings/history/:scope` (список без значений), `GET /api/settings/history/:scope/:id` (состояние перед изменением) и `PUT /api/settings/history/:scope/:id/comment` с полем `comment` до 300 символов. Разделы — `panel`, `appearance`, `budgets`. Просмотр не меняет настройки. Для применения используется обычное сохранение соответствующего раздела с валидацией.

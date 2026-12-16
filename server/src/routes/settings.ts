@@ -1,3 +1,5 @@
+import { parseId } from '../utils/http.js';
+import { recordSettings, listSettingsHistory, previewSettings, commentSettings, parseScope } from '../services/settings-history.js';
 import { Router } from 'express';
 import net from 'node:net';
 import { getSetting, setSetting, transaction } from '../db/index.js';
@@ -54,7 +56,22 @@ settingsRouter.get('/', (_req, res) => {
   res.json(readSettings());
 });
 
-settingsRouter.put('/', (req, res) => {
+settingsRouter.use('/history', (req: AuthenticatedRequest, _res, next) => {
+  if (req.user?.role !== 'admin' || req.apiKey) throw new HttpError(403, 'История доступна только администратору');
+  next();
+});
+settingsRouter.get('/history/:scope', (req, res) => {
+  res.json(listSettingsHistory(parseScope(req.params.scope)));
+});
+settingsRouter.get('/history/:scope/:id', (req, res) => {
+  res.json(previewSettings(parseScope(req.params.scope), parseId(req.params.id)));
+});
+settingsRouter.put('/history/:scope/:id/comment', (req, res) => {
+  commentSettings(parseScope(req.params.scope), parseId(req.params.id), req.body?.comment);
+  res.json({ success: true });
+});
+
+settingsRouter.put('/', (req: AuthenticatedRequest, res) => {
   const body = req.body ?? {};
   // Сначала проверяются все поля, затем записываются вместе: отклонённый запрос ничего не меняет
   const updates: [string, string | null][] = [];
@@ -88,7 +105,9 @@ settingsRouter.put('/', (req, res) => {
   }
 
   transaction(() => {
+    const before = readSettings();
     for (const [key, value] of updates) setSetting(key, value);
+    recordSettings('panel', req.user!.username, before, readSettings());
   });
   res.json(readSettings());
 });

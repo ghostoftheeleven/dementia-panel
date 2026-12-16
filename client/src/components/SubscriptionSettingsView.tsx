@@ -1,3 +1,4 @@
+import { SettingsHistory } from './SettingsHistory';
 import React, { useEffect, useMemo, useState } from 'react';
 import { Palette, Save, Loader2, ArrowUp, ArrowDown, Smartphone, Eye, Link2, Server as ServerIcon } from 'lucide-react';
 import type { DirectRouting, Subscriber, SubscriptionServer, SubscriptionSettings } from '../types';
@@ -140,6 +141,10 @@ export const SubscriptionSettingsView: React.FC<{ subscribers: Subscriber[]; pub
         </button>
       </div>
 
+      <SettingsHistory key={String(saving)} scope="appearance" current={settings} onDraft={values => {
+        setSettings({ ...settings, ...values });
+        setMessage(null);
+      }} />
       {message && (
         <div
           className={`p-4 rounded-2xl border text-xs ${

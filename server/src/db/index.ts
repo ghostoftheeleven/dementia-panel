@@ -1039,6 +1039,19 @@ const migrations: Array<() => void> = [
     CREATE INDEX IF NOT EXISTS idx_plugin_version_history_plugin
       ON plugin_version_history(plugin_id, id DESC);
   `),
+  // v45: история пользовательских настроек, без данных доступа.
+  () => db.exec(`
+    CREATE TABLE settings_history (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      scope TEXT NOT NULL,
+      actor TEXT NOT NULL,
+      fields TEXT NOT NULL,
+      snapshot TEXT NOT NULL,
+      comment TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+    CREATE INDEX idx_settings_history_scope ON settings_history(scope, id DESC);
+  `),
 ];
 
 /** Версия схемы, которую умеет эта сборка панели (число миграций) */
