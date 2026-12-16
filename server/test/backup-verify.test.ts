@@ -105,8 +105,23 @@ describe('Проверка целостности резервных копий 
     download.mockResolvedValue(Buffer.from('broken'));
     expect((await verify()).status).toBe(400);
     expect(BackupService.getSettings().mirror_status.last_verify_error).toBeTruthy();
+    const { checks } = (await admin.api('/api/backups/settings')).body.settings;
+    expect(checks.google.slice(0, 2)).toMatchObject([{ file: name, result: 'integrity' }, { file: name, result: 'success' }]);
+    expect(checks.yandex[0]).toMatchObject({ file: null, result: 'list' });
     expect((await put({ provider: 'google' })).body.settings).toMatchObject({
       last_verified_file: name, mirror_retention: 3,
     });
+  });
+
+  it('хранит только 20 последних попыток без текста исключения и переживает повреждённую историю', async () => {
+    setSetting('backup_provider', 'google');
+    setSetting('backup_google_checks', 'broken');
+    const storage = { list: async () => { throw new Error('test-private-detail'); } };
+    vi.spyOn(BackupService as any, 'getStorage').mockReturnValue(storage);
+    for (let i = 0; i < 21; i++) await BackupService.verifyLatest();
+    const { checks } = (await admin.api('/api/backups/settings')).body.settings;
+    expect(checks.google).toHaveLength(20);
+    expect(JSON.stringify(checks)).not.toContain('test-private-detail');
+    expect(checks.google[0]).toEqual({ at: expect.any(String), result: 'list', file: null, duration_ms: expect.any(Number) });
   });
 });

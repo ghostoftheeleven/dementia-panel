@@ -989,7 +989,15 @@ export interface BackupVerification {
   last_verify_error?: string | null;
 }
 
+export interface BackupCheck {
+  at: string;
+  file: string | null;
+  result: 'list' | 'download' | 'integrity' | 'restore' | 'success';
+  duration_ms: number;
+}
+
 export interface BackupSettings extends BackupVerification {
+  checks?: Record<'yandex' | 'google', BackupCheck[]>;
   mirror_status?: BackupVerification;
   mirror_retention?: number;
   mirror_verify?: boolean;

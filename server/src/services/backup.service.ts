@@ -51,6 +51,31 @@ function other(provider: BackupProvider): BackupProvider {
   return provider === 'google' ? 'yandex' : 'google';
 }
 
+type CheckResult = 'list' | 'download' | 'integrity' | 'restore' | 'success';
+interface BackupCheck {
+  at: string;
+  file: string | null;
+  result: CheckResult;
+  duration_ms: number;
+}
+
+// В историю не попадают ответы провайдеров, исключения и параметры подключения.
+function history(provider: BackupProvider): BackupCheck[] {
+  try {
+    const rows = JSON.parse(getSetting(`backup_${provider}_checks`) ?? '[]');
+    if (!Array.isArray(rows)) return [];
+    return rows.slice(0, 20).flatMap(row => {
+      if (!row || typeof row.at !== 'string' || !Number.isFinite(Date.parse(row.at))
+        || !['list', 'download', 'integrity', 'restore', 'success'].includes(row.result)
+        || !Number.isSafeInteger(row.duration_ms) || row.duration_ms < 0
+        || (row.file !== null && (typeof row.file !== 'string' || !BACKUP_FILE_NAME_PATTERN.test(row.file)))) return [];
+      return [{ at: new Date(row.at).toISOString(), file: row.file, result: row.result, duration_ms: row.duration_ms }];
+    });
+  } catch {
+    return [];
+  }
+}
+
 function verification(provider: BackupProvider) {
   const prefix = `backup_${provider}_`;
   return {
@@ -109,6 +134,10 @@ export class BackupService {
       last_run: getSetting('backup_last_run'),
       last_error: getSetting('backup_last_error'),
     };
+  }
+
+  static settingsWithHistory() {
+    return { ...this.getSettings(), checks: { google: history('google'), yandex: history('yandex') } };
   }
 
   static recoveryKey(): string {
@@ -213,6 +242,15 @@ export class BackupService {
     const provider = mirror ? other(settings.provider) : settings.provider;
     const prefix = `backup_${provider}_`;
     const label = provider === 'google' ? 'Google Drive' : 'Яндекс Диск';
+    const started = Date.now();
+    let stage: CheckResult = 'list';
+    let file: string | null = null;
+    const record = (result: CheckResult) => {
+      const row: BackupCheck = {
+        at: new Date().toISOString(), result, file, duration_ms: Math.max(0, Date.now() - started),
+      };
+      setSetting(prefix + 'checks', JSON.stringify([row, ...history(provider).slice(0, 19)]));
+    };
     this.verifying = true;
     try {
       const storage = this.getStorage(provider);
@@ -220,12 +258,17 @@ export class BackupService {
         .sort((a, b) => this.backupTime(b) - this.backupTime(a));
       const latest = files[0];
       if (!latest) throw new Error('В хранилище нет автоматических резервных копий для проверки');
+      file = latest.name;
+      stage = 'download';
       const archive = await storage.download(latest.id);
+      stage = 'integrity';
       const key = Buffer.from(this.recoveryKey(), 'base64');
       const result = PanelArchiveService.verify(archive, key);
+      stage = 'restore';
       const start = Date.now();
       await checkRestore(archive, key);
       transaction(() => {
+        record('success');
         setSetting(prefix + 'restore_check_ms', String(Math.max(1, Date.now() - start)));
         setSetting(prefix + 'last_verified_at', new Date().toISOString());
         setSetting(prefix + 'last_verified_file', latest.name);
@@ -236,7 +279,10 @@ export class BackupService {
       return { success: true, file: latest.name, db_version: result.dbVersion };
     } catch (err) {
       const message = err instanceof Error ? err.message.slice(0, 500) : 'Неизвестная ошибка';
-      setSetting(prefix + 'last_verify_error', message);
+      transaction(() => {
+        record(stage);
+        setSetting(prefix + 'last_verify_error', message);
+      });
       EventService.log('error', 'backup.verify_failed', `${label} · Проверка целостности резервной копии не пройдена: ${message}`);
       return { success: false, error: message };
     } finally {

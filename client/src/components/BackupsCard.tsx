@@ -6,6 +6,14 @@ import { useFeedback } from './ui/feedback-context';
 
 const input = 'w-full bg-paper border border-line rounded-xl px-3 py-2 text-sm text-ink';
 
+const checkLabels = {
+  list: 'Не удалось получить архив для проверки',
+  download: 'Ошибка скачивания',
+  integrity: 'Ошибка проверки целостности',
+  restore: 'Ошибка пробного восстановления',
+  success: 'Пробное восстановление прошло успешно',
+};
+
 function Verification({ status }: { status: BackupVerification }) {
   if (status.last_verify_error) return <p className="text-xs text-bad break-words">Проверка копии не пройдена: {status.last_verify_error}</p>;
   if (!status.last_verified_at || !status.last_verified_file) return <p className="text-xs text-muted">Успешных проверок пока нет</p>;
@@ -57,7 +65,9 @@ export const BackupsCard: React.FC = () => {
     finally { setBusy(false); }
   };
   const save = () => action(async () => {
-    const saved = await api.updateBackupSettings({ ...form, ...Object.fromEntries(Object.entries(secrets).filter(([, value]) => value)) });
+    const payload = { ...form };
+    delete payload.checks;
+    const saved = await api.updateBackupSettings({ ...payload, ...Object.fromEntries(Object.entries(secrets).filter(([, value]) => value)) });
     setSavedTarget(saved); setForm(saved); setSecrets({ yandex_password: '', google_client_secret: '', google_refresh_token: '' });
     setFiles([]);
     await loadFiles();
@@ -72,8 +82,8 @@ export const BackupsCard: React.FC = () => {
       if (!result.success) throw new Error(result.error || 'Проверка не пройдена');
       setMessage({ ok: true, text: `Копия проверена (схема v${result.db_version})` });
     } finally {
-      const { last_verified_at, last_verified_file, last_verify_error, restore_check_ms, mirror_status } = await api.getBackupSettings();
-      setForm(current => current && { ...current, last_verified_at, last_verified_file, last_verify_error, restore_check_ms, mirror_status });
+      const { last_verified_at, last_verified_file, last_verify_error, restore_check_ms, mirror_status, checks } = await api.getBackupSettings();
+      setForm(current => current && { ...current, last_verified_at, last_verified_file, last_verify_error, restore_check_ms, mirror_status, checks });
     }
   });
 
@@ -146,6 +156,27 @@ export const BackupsCard: React.FC = () => {
         <button disabled={busy || targetChanged} onClick={runBackup} className="flex items-center gap-2 px-4 py-2 rounded-lg btn-press bg-paper text-ink text-sm"><Play className="w-4 h-4" />Создать сейчас</button>
         <button disabled={busy} onClick={save} className="flex items-center gap-2 px-4 py-2 rounded-lg btn-press bg-brand text-on-accent text-sm font-bold">{busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}Сохранить</button>
       </div>
+
+      {form.checks && <details className="border-t border-line pt-3">
+        <summary className="cursor-pointer py-2 text-sm text-ink">История проверок и пробных восстановлений</summary>
+        {(['yandex', 'google'] as const).map(provider => {
+          const rows = form.checks?.[provider] ?? [];
+          if (!rows.length) return null;
+          return <div key={provider} className="mt-3">
+            <h4 className="text-sm font-medium">{provider === 'google' ? 'Google Drive' : 'Яндекс Диск'}</h4>
+            <ol className="divide-y divide-line">
+              {rows.map((row, i) => <li key={`${row.at}-${i}`} className="py-2 space-y-1 text-xs">
+                <div className="flex flex-wrap justify-between gap-1">
+                  <span className={row.result === 'success' ? 'text-ok' : 'text-bad'}>{checkLabels[row.result]}</span>
+                  <span className="font-mono text-muted">{new Date(row.at).toLocaleString('ru-RU')} · {(row.duration_ms / 1000).toFixed(2)} с</span>
+                </div>
+                {row.file && <p className="font-mono text-muted break-all">{row.file}</p>}
+              </li>)}
+            </ol>
+          </div>;
+        })}
+        {!form.checks.google.length && !form.checks.yandex.length && <p className="text-xs text-muted">Проверок пока нет</p>}
+      </details>}
 
       <div className="border-t border-line pt-4 space-y-2">
         <div className="flex items-center justify-between"><h4 className="text-sm font-semibold text-ink">Удалённые копии</h4><button onClick={() => void loadFiles()} className="text-xs text-muted hover:text-ink">Обновить</button></div>

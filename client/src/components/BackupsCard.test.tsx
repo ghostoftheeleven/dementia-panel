@@ -67,6 +67,20 @@ describe('BackupsCard', () => {
     expect(screen.getByLabelText('Период, часов')).toHaveValue(8);
   });
 
+  it('показывает историю по облакам и не отправляет её при сохранении', async () => {
+    const row = { at: '2026-12-16T10:00:00Z', duration_ms: 1250, file: 'check.dpm' };
+    api.getBackupSettings.mockResolvedValueOnce({ ...settings, checks: {
+      google: [{ ...row, result: 'integrity' }], yandex: [{ ...row, result: 'success' }],
+    } });
+    setup();
+    fireEvent.click(await screen.findByText('История проверок и пробных восстановлений'));
+    expect(screen.getByText('Пробное восстановление прошло успешно')).toBeVisible();
+    expect(screen.getByText('Ошибка проверки целостности')).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: 'Сохранить' }));
+    await screen.findByText('Настройки резервных копий сохранены');
+    expect(api.updateBackupSettings.mock.calls[0][0]).not.toHaveProperty('checks');
+  });
+
   it('при ошибке обновления сохраняет список и показывает причину', async () => {
     setup();
     await screen.findByText(backupFile.name);

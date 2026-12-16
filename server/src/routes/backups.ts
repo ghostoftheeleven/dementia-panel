@@ -10,7 +10,7 @@ import { asyncHandler, contentDisposition, HttpError } from '../utils/http.js';
 export const backupsRouter = Router();
 backupsRouter.use(requireAuth);
 
-backupsRouter.get('/settings', (_req, res) => res.json({ settings: BackupService.getSettings() }));
+backupsRouter.get('/settings', (_req, res) => res.json({ settings: BackupService.settingsWithHistory() }));
 backupsRouter.put('/settings', (req, res) => {
   if (BackupService.busy) throw new HttpError(409, 'Дождитесь окончания копирования или проверки');
   const body = req.body ?? {};
@@ -50,7 +50,7 @@ backupsRouter.put('/settings', (req, res) => {
     setSetting('backup_retention', String(retention));
     for (const [key, value] of updates) setSetting(key, value);
   });
-  res.json({ settings: BackupService.getSettings() });
+  res.json({ settings: BackupService.settingsWithHistory() });
 });
 
 backupsRouter.post('/test', asyncHandler(async (_req, res) => {
