@@ -57,7 +57,20 @@ printf '%s\n' 'Acquire::Retries "3";' 'Acquire::http::No-Cache "true";' > /etc/a
 apt-get update -qq --error-on=any || exit 1
 apt-get install -y -qq iproute2 netcat-openbsd ca-certificates >/dev/null || exit 1
 sed -i 's|http://archive.ubuntu.com/ubuntu|https://archive.ubuntu.com/ubuntu|g' /etc/apt/sources.list.d/ubuntu.sources || exit 1
-apt-get update -qq --error-on=any || exit 1
+# Python нужен драйверу псевдотерминала и пакету NodeSource. При рассинхронизации
+# реплики повторяем только подготовку, а не проверяемую установку панели.
+prepare_python() {
+  local attempt
+  for attempt in 1 2 3 4; do
+    if apt-get update -qq --error-on=any && apt-get install -y -qq python3 >/dev/null; then
+      return 0
+    fi
+    echo "Попытка $attempt: не удалось подготовить Python в Ubuntu" >&2
+    [ "$attempt" = 4 ] || sleep $((attempt * 5))
+  done
+  return 1
+}
+prepare_python || exit 1
 
 # grep -q с pipefail ненадёжен: найдя строку, grep выходит сразу, и пишущая сторона конвейера (echo большого вывода, sed)
 # получает SIGPIPE — проверка «проваливается», хотя строка есть. grep_q дочитывает ввод до конца.
