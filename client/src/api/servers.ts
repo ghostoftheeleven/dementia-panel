@@ -15,6 +15,15 @@ import type {
 } from '../types';
 import { API_BASE, errorMessage, fetchWithAuth, json, request } from './client';
 
+export interface PanelOperation {
+  kind: 'backup' | 'verify' | 'mirror' | 'update';
+  started_at: string | null;
+  finished_at: string | null;
+  state: 'running' | 'review' | 'failed' | 'warning' | 'success' | 'rolled_back';
+  phase?: 'preparing' | 'upload' | 'rotation' | 'download' | 'restore' | null;
+  to?: string | null;
+}
+
 export interface SyncJob {
   id: number;
   actor: string;
@@ -25,6 +34,9 @@ export interface SyncJob {
 
 export const serversApi = {
   cancelSync: (id: number) => request<{cancelled: number}>(`${API_BASE}/servers/operations/${id}/cancel`, { method: 'POST' }, 'Не удалось отменить очередь'),
+  getPanelOperations(): Promise<PanelOperation[]> {
+    return request(`${API_BASE}/overview/operations`, {}, 'Ошибка загрузки операций панели');
+  },
   getSyncJobs(): Promise<SyncJob[]> {
     return request(`${API_BASE}/servers/operations`, {}, 'Ошибка загрузки операций');
   },

@@ -1,5 +1,6 @@
 import { S3BackupStorage } from './s3-backup-storage.js';
 import { LocalBackupStorage } from './local-backup-storage.js';
+import { beginBackupOperation } from './backup-operations.js';
 import { checkRestore } from './restore-check.js';
 import crypto from 'node:crypto';
 import { getSetting, setSetting, transaction } from '../db/index.js';
@@ -164,6 +165,8 @@ export class BackupService {
     if (this.verifying) return { success: false, error: 'Идёт проверка резервной копии' };
     if (this.running) return { success: false, error: 'Резервное копирование уже выполняется' };
     if (MigrationService.isBackgroundPaused()) return { success: false, error: 'Копирование недоступно во время переноса панели' };
+    const operation = beginBackupOperation('backup');
+    let outcome: 'failed' | 'warning' | 'success' = 'failed';
     this.running = true;
     try {
       await PluginRuntime.runBackupHooks();
@@ -177,6 +180,7 @@ export class BackupService {
         await storage.upload(name, archive);
         return storage;
       };
+      operation.phase('upload');
       const [primary, mirror] = await Promise.allSettled([
         upload(settings.provider),
         settings.mirror ? upload(settings.mirror_provider) : Promise.resolve(null),
@@ -191,6 +195,7 @@ export class BackupService {
         }
         throw primary.reason;
       }
+      operation.phase('rotation');
       const warnings: string[] = [];
       if (mirror.status === 'rejected') warnings.push('Загрузка в дополнительное хранилище не удалась');
       setSetting('backup_last_run', new Date().toISOString());
@@ -219,8 +224,10 @@ export class BackupService {
         const message = warnings.join('. ');
         setSetting('backup_last_error', message);
         if (mirror.status === 'rejected') EventService.log('warning', 'backup.mirror_failed', warnings[0]);
+        outcome = 'warning';
         return { success: true, error: message };
       }
+      outcome = 'success';
       return { success: true };
     } catch (err) {
       const message = err instanceof Error ? err.message.slice(0, 500) : 'Неизвестная ошибка';
@@ -230,6 +237,7 @@ export class BackupService {
       return { success: false, error: message };
     } finally {
       this.running = false;
+      operation.finish(outcome);
     }
   }
 
@@ -263,6 +271,8 @@ export class BackupService {
       };
       setSetting(prefix + 'checks', JSON.stringify([row, ...history(provider).slice(0, 19)]));
     };
+    const operation = beginBackupOperation(mirror ? 'mirror' : 'verify');
+    let verified = false;
     this.verifying = true;
     try {
       const storage = this.getStorage(provider);
@@ -271,11 +281,13 @@ export class BackupService {
       const latest = files[0];
       if (!latest) throw new Error('В хранилище нет автоматических резервных копий для проверки');
       file = latest.name;
+      operation.phase('download');
       stage = 'download';
       const archive = await storage.download(latest.id);
       stage = 'integrity';
       const key = Buffer.from(this.recoveryKey(), 'base64');
       const result = PanelArchiveService.verify(archive, key);
+      operation.phase('restore');
       stage = 'restore';
       const start = Date.now();
       await checkRestore(archive, key);
@@ -288,6 +300,7 @@ export class BackupService {
         setSetting(prefix + 'verify_retry_at', null);
       });
       EventService.log('info', 'backup.verified', `${label} · Проверка резервной копии «${latest.name}» пройдена (схема v${result.dbVersion})`);
+      verified = true;
       return { success: true, file: latest.name, db_version: result.dbVersion };
     } catch (err) {
       const message = err instanceof Error ? err.message.slice(0, 500) : 'Неизвестная ошибка';
@@ -299,6 +312,7 @@ export class BackupService {
       return { success: false, error: message };
     } finally {
       this.verifying = false;
+      operation.finish(verified ? 'success' : 'failed');
     }
   }
 

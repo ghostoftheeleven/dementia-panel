@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, expect, it } from 'vitest';
-import { db, initDatabase } from '../src/db/index.js';
+import { db, initDatabase, setSetting } from '../src/db/index.js';
 import { createAdminApi } from './helpers/api.js';
 import { insertClient, insertServer } from './helpers/db.js';
 import { startTestServer, type TestEnv } from './test-app.js';
@@ -29,4 +29,16 @@ it('после обновления считает только прирост, 
   expect(db.prepare('SELECT hour FROM traffic_hours WHERE hour=0').get()).toBeUndefined();
   expect(result.body.services[0].plugin_id).toBe('sample');
   expect(JSON.stringify(result.body)).not.toContain('not-public');
+});
+
+it('показывает прерванные операции без повторной отправки и без произвольных полей', async () => {
+  const { api } = createAdminApi(env, 'operationsadmin');
+  setSetting('backup_operation_pending', JSON.stringify([{
+    kind: 'backup', started_at: new Date().toISOString(), state: 'running', secret: 'private-detail',
+  }]));
+  const result = await api('/api/overview/operations');
+  expect(result.status).toBe(200);
+  expect(result.body).toMatchObject([{ kind: 'backup', state: 'review' }]);
+  expect(JSON.stringify(result.body)).not.toContain('private-detail');
+  setSetting('backup_operation_pending', null);
 });

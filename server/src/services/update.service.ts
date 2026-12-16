@@ -172,6 +172,11 @@ export class UpdateService {
     return null;
   }
 
+  static operation() {
+    const { state, started_at, finished_at, to } = readStoredStatus();
+    return state === 'idle' ? null : { kind: 'update', state, started_at, finished_at, to };
+  }
+
   static getStatus(): UpdateStatus {
     const reason = this.environmentProblem();
     return { available: !reason, reason, current: PANEL_VERSION, ...readStoredStatus(), log: readLogTail() };

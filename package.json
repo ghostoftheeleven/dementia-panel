@@ -1,6 +1,6 @@
 {
   "name": "dementia-panel",
-  "version": "0.3.25",
+  "version": "0.3.26",
   "description": "Agentless self-hosted Linux server, VPN (AmneziaWG/VLESS), SIEM and plugin management panel",
   "private": true,
   "scripts": {

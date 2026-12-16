@@ -5,7 +5,7 @@ import type { Server } from '../types';
 import OperationsView from './OperationsView';
 import { FeedbackContext } from './ui/feedback-context';
 
-vi.mock('../api', () => ({ api: { getSyncJobs: vi.fn(), enqueueSync: vi.fn() } }));
+vi.mock('../api', () => ({ api: { getPanelOperations: vi.fn().mockResolvedValue([]), verifyBackup: vi.fn(), getSyncJobs: vi.fn(), enqueueSync: vi.fn() } }));
 
 it('перед повтором показывает объём изменений и отправляет только неудачные ноды', async () => {
   const confirm = vi.fn().mockResolvedValue(true);
@@ -20,4 +20,22 @@ it('перед повтором показывает объём изменени
   fireEvent.click(await screen.findByText(/Повторить неудачные/));
   await waitFor(() => expect(api.enqueueSync).toHaveBeenCalledWith([2]));
   expect(confirm.mock.calls[0][0].message).toContain('записей — 5');
+});
+
+it('повторяет только проверку после подтверждения, не переотправляет прерванную загрузку', async () => {
+  const confirm = vi.fn().mockResolvedValue(true);
+  vi.mocked(api.getSyncJobs).mockResolvedValue([]);
+  vi.mocked(api.getPanelOperations).mockResolvedValue([
+    { kind: 'backup', started_at: null, finished_at: null, state: 'review' },
+    { kind: 'mirror', started_at: null, finished_at: null, state: 'failed' },
+  ]);
+  vi.mocked(api.verifyBackup).mockResolvedValue({ success: true });
+  render(<FeedbackContext.Provider value={{ confirm, toast: vi.fn(), alert: vi.fn() }}>
+    <OperationsView servers={[]} />
+  </FeedbackContext.Provider>);
+  expect(await screen.findByText('Требуется проверка')).toBeVisible();
+  expect(api.verifyBackup).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByText('Повторить проверку'));
+  await waitFor(() => expect(api.verifyBackup).toHaveBeenCalledWith(true));
+  expect(confirm).toHaveBeenCalledTimes(1);
 });

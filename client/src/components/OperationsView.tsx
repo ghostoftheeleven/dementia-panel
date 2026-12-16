@@ -1,3 +1,4 @@
+import { PanelOperations } from './PanelOperations';
 import { useEffect, useState } from 'react';
 import { api } from '../api';
 import type { SyncJob } from '../api/servers';
@@ -75,6 +76,7 @@ export default function OperationsView({ servers }: { servers: Server[] }) {
     }
   };
   return <section className="space-y-4 text-sm text-ink">
+    <PanelOperations />
     <div className="rounded-xl border border-line bg-card p-4 space-y-3">
       <h2 className="font-semibold">Фоновая синхронизация</h2>
       <p className="text-muted">Можно закрыть вкладку. Одновременно обрабатываются до трёх нод.</p>

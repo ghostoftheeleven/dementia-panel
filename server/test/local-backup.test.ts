@@ -18,6 +18,9 @@ it('проверяет архив с диска и запрещает совпа
   expect((await api('/api/backups/settings', 'PUT', { ...settings, mirror_provider: 'google' })).status).toBe(200);
   expect((await api('/api/backups/run', 'POST')).status).toBe(200);
   expect((await api('/api/backups/verify', 'POST')).status).toBe(200);
+  expect((await api('/api/overview/operations')).body).toMatchObject([
+    { kind: 'verify', state: 'success' }, { kind: 'backup', state: 'success' },
+  ]);
   const files = (await api('/api/backups')).body.backups;
   expect(files).toHaveLength(1);
   const store = new LocalBackupStorage();

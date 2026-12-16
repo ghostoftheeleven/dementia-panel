@@ -1,6 +1,8 @@
 import { Router } from 'express';
 import { db, getSetting } from '../db/index.js';
 import type { AuthenticatedRequest } from '../middleware/auth.middleware.js';
+import { listBackupOperations } from '../services/backup-operations.js';
+import { UpdateService } from '../services/update.service.js';
 import { BackupService } from '../services/backup.service.js';
 import { ProviderService } from '../services/provider.service.js';
 import { PluginRuntime } from '../services/plugin-runtime.service.js';
@@ -43,4 +45,12 @@ overviewRouter.get('/', (req: AuthenticatedRequest, res) => {
       })),
     ],
   });
+});
+
+overviewRouter.get('/operations', (req: AuthenticatedRequest, res) => {
+  if (req.user?.role !== 'admin' || req.apiKey) throw new HttpError(403, 'Операции доступны администратору');
+  const update = UpdateService.operation();
+  const items = [...listBackupOperations(), ...(update ? [update] : [])];
+  res.json(items.sort((a, b) => Number(b.state === 'running') - Number(a.state === 'running')
+    || (Date.parse(b.started_at ?? '') || 0) - (Date.parse(a.started_at ?? '') || 0)));
 });
