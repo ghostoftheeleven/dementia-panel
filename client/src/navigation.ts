@@ -25,10 +25,19 @@ export const CORE_TABS: { id: CoreTabId; label: string; group: CoreNavGroup; ico
   { id: 'docs', label: 'Документация', group: 'Система', icon: BookOpen },
 ];
 
-/** Разделы ядра, доступные гостю (безопасность и кабинеты провайдеров скрыты) */
-export const GUEST_CORE_TABS: CoreTabId[] = ['servers', 'uptime', 'plugins', 'events', 'docs'];
+/** Разделы ядра, доступные гостю (мониторинг, безопасность и кабинеты провайдеров скрыты — сервер отвечает на них 403) */
+export const GUEST_CORE_TABS: CoreTabId[] = ['servers', 'plugins', 'events', 'docs'];
+
+/** Разделы ядра, доступные оператору: чтение нод, мониторинга, каталога плагинов, событий и документации */
+export const OPERATOR_CORE_TABS: CoreTabId[] = ['servers', 'uptime', 'plugins', 'events', 'docs'];
 
 /** Deep link не должен открывать гостю раздел ядра, которого нет в его меню; сервер всё равно ограничивает API отдельно. */
 export function guestCanOpenTab(tab: AppTab): boolean {
   return tab === 'plugin' || GUEST_CORE_TABS.includes(tab as CoreTabId);
+}
+
+/** Оператору закрыты админские разделы; рабочая область доступна только плагину «sirena», разрешённому на сервере. */
+export function operatorCanOpenTab(tab: AppTab, pluginId: string | null = null): boolean {
+  if (tab === 'plugin') return pluginId === 'sirena';
+  return OPERATOR_CORE_TABS.includes(tab as CoreTabId);
 }

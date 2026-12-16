@@ -9,15 +9,17 @@ import { PanelArchiveService } from '../src/services/panel-archive.service.js';
 import { insertServer } from './helpers/db.js';
 import { cleanupDataDirs, newDataDir, readDb } from './helpers/migration-cli.js';
 
-function restore(args: string[], dataDir: string): Promise<{ status: number | null; stdout: string; stderr: string }> {
+function restore(args: string[], dataDir: string, options: { input?: string; env?: Record<string, string> } = {}): Promise<{ status: number | null; stdout: string; stderr: string }> {
   return new Promise((resolve) => {
+    const env = { ...process.env, DEMENTIA_DATA_DIR: dataDir, DEMENTIA_SECRET_KEY: '', ...options.env };
     const child = spawn(process.execPath, ['--import', 'tsx', 'src/cli/restore-backup.ts', ...args], {
       cwd: path.resolve(__dirname, '..'),
-      env: { ...process.env, DEMENTIA_DATA_DIR: dataDir, DEMENTIA_SECRET_KEY: '' },
+      env,
     });
     let stdout = ''; let stderr = '';
     child.stdout.on('data', (d) => { stdout += d; });
     child.stderr.on('data', (d) => { stderr += d; });
+    if (options.input !== undefined) child.stdin.end(options.input);
     child.on('close', (status) => resolve({ status, stdout, stderr }));
   });
 }
@@ -45,6 +47,49 @@ describe('восстановление резервной копии CLI', () =>
     const second = await restore([file, recoveryKey], dir);
     expect(second.status, second.stderr).toBe(0);
     expect(fs.readdirSync(path.join(dir, 'backups')).some((name) => name.startsWith('pre-backup-'))).toBe(true);
+  }, 120000);
+
+
+  it('принимает ключ восстановления из stdin и предупреждает о небезопасном argv', async () => {
+    const dir = newDataDir();
+    const file = path.join(dir, 'copy.dpm');
+    fs.writeFileSync(file, archive);
+    const stdinResult = await restore([file, '-'], dir, { input: `${recoveryKey}\n` });
+    expect(stdinResult.status, stdinResult.stderr).toBe(0);
+    expect(readDb<{ name: string }>(dir, 'SELECT name FROM servers')).toEqual([{ name: 'Backup node' }]);
+
+    const argvResult = await restore([file, recoveryKey], newDataDir());
+    expect(argvResult.stderr).toContain('истории shell');
+  }, 120000);
+
+  it('принимает ключ из DEMENTIA_RECOVERY_KEY', async () => {
+    const dir = newDataDir();
+    const file = path.join(dir, 'copy.dpm');
+    fs.writeFileSync(file, archive);
+    const result = await restore([file], dir, { env: { DEMENTIA_RECOVERY_KEY: recoveryKey } });
+    expect(result.status, result.stderr).toBe(0);
+    expect(readDb<{ name: string }>(dir, 'SELECT name FROM servers')).toEqual([{ name: 'Backup node' }]);
+  }, 120000);
+
+  it('загружает server/.env для проверки DEMENTIA_SECRET_KEY и не перезаписывает уже заданные переменные', async () => {
+    const dir = newDataDir();
+    const file = path.join(dir, 'copy.dpm');
+    fs.writeFileSync(file, archive);
+    const envFile = path.resolve(__dirname, '../.env');
+    const previous = fs.existsSync(envFile) ? fs.readFileSync(envFile) : null;
+    try {
+      const wrongPanelKey = crypto.randomBytes(32).toString('base64');
+      fs.writeFileSync(envFile, `DEMENTIA_SECRET_KEY=${wrongPanelKey}\n`);
+      const loaded = await restore([file], dir, {
+        input: `${recoveryKey}\n`,
+        env: { DEMENTIA_SECRET_KEY: undefined as unknown as string },
+      });
+      expect(loaded.status).toBe(1);
+      expect(loaded.stderr).toContain('DEMENTIA_SECRET_KEY');
+    } finally {
+      if (previous) fs.writeFileSync(envFile, previous);
+      else fs.rmSync(envFile, { force: true });
+    }
   }, 120000);
 
   it('не меняет данные при неверном ключе', async () => {

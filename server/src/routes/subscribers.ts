@@ -8,7 +8,7 @@ import { XrayService } from '../services/xray.service.js';
 import { nodeProtocol } from '../utils/vless-params.js';
 import { ProvisionService } from '../services/provision.service.js';
 import { SubscriptionService } from '../services/subscription.service.js';
-import { requireAuth } from '../middleware/auth.middleware.js';
+import { requireAuth, type AuthenticatedRequest } from '../middleware/auth.middleware.js';
 import { asyncHandler, HttpError, parseId } from '../utils/http.js';
 import { pendingIp } from '../services/federation-client.service.js';
 import { subscriberPeerName } from '../utils/names.js';
@@ -98,6 +98,17 @@ function serializeSubscriber(sub: SubscriberRow, usage = SubscriptionService.get
   };
 }
 
+function canReadSubscriberToken(req: AuthenticatedRequest): boolean {
+  if (!req.apiKey) return true;
+  return req.apiKey.scopes.includes('subscribers:write') || req.apiKey.scopes.includes('subscribers:token');
+}
+
+function subscriberForResponse<T extends { token: string }>(req: AuthenticatedRequest, subscriber: T): Omit<T, 'token'> | T {
+  if (canReadSubscriberToken(req)) return subscriber;
+  const { token: _token, ...rest } = subscriber;
+  return rest;
+}
+
 function addPeer(subscriberId: number, subscriberName: string, enabled: number, server: ServerRow): void {
   const vless = nodeProtocol(server) === 'vless';
   const keyPair = vless ? { publicKey: '', privateKey: '' } : AwgService.generateKeyPair();
@@ -139,7 +150,7 @@ function loadServers(ids: number[]): ServerRow[] {
 }
 
 // GET /api/subscribers
-subscribersRouter.get('/', (_req, res) => {
+subscribersRouter.get('/', (req: AuthenticatedRequest, res) => {
   const subscribers = db.prepare('SELECT * FROM subscribers ORDER BY id DESC').all() as unknown as SubscriberRow[];
   const usageRows = db.prepare(`
     SELECT subscriber_id, COALESCE(SUM(total_rx), 0) AS rx, COALESCE(SUM(total_tx), 0) AS tx
@@ -157,11 +168,19 @@ subscribersRouter.get('/', (_req, res) => {
     list.push(peer);
     peersBySubscriber.set(peer.subscriber_id, list);
   }
-  res.json(subscribers.map((sub) => serializeSubscriber(
+  res.json(subscribers.map((sub) => subscriberForResponse(req, serializeSubscriber(
     sub,
     usage.get(sub.id) ?? { upload: 0, download: 0, used: 0 },
     peersBySubscriber.get(sub.id) ?? [],
-  )));
+  ))));
+});
+
+// GET /api/subscribers/:id
+subscribersRouter.get('/:id', (req: AuthenticatedRequest, res) => {
+  const id = parseId(req.params.id);
+  const sub = db.prepare('SELECT * FROM subscribers WHERE id = ?').get(id) as SubscriberRow | undefined;
+  if (!sub) throw new HttpError(404, 'Пользователь не найден');
+  res.json(subscriberForResponse(req, serializeSubscriber(sub)));
 });
 
 // Отдельная проекция без ключей, адресов, токена и текста удалённых ошибок.

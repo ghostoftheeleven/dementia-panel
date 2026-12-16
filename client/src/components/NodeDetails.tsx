@@ -7,6 +7,9 @@ import {
   AlertTriangle,
   Copy,
   RotateCw,
+  RefreshCw,
+  Tag,
+  X,
 } from 'lucide-react';
 import type { Server } from '../types';
 import { api } from '../api';
@@ -20,6 +23,14 @@ interface NodeDetailsProps {
   server: Server;
   /** Показывать блок ресурсов внутри карточки (false — когда NodeResources вынесен в отдельный блок) */
   showResources?: boolean;
+  /** Локальные админ-действия над сервером (настройки, SSH-тест, удаление, перезагрузка) */
+  canManageServer?: boolean;
+  /** Перезагрузка ОС доступна только администратору; оператору сервер отвечает 403 */
+  canReboot?: boolean;
+  /** POST /api/servers/:id/sync — разрешённая оператору синхронизация отдельной ноды */
+  canSyncServer?: boolean;
+  /** PUT /api/servers/:id/tags — разрешённое оператору редактирование тегов отдельной ноды */
+  canEditTags?: boolean;
   onInstallServer?: (server: Server) => void;
   onEditParams?: (server: Server) => void;
   onServerDeleted: (id: number) => void;
@@ -37,6 +48,10 @@ const actionButton =
 export const NodeDetails: React.FC<NodeDetailsProps> = ({
   server,
   showResources = true,
+  canManageServer = true,
+  canReboot = true,
+  canSyncServer = false,
+  canEditTags = false,
   onServerDeleted,
   onEditServer,
   onServerChanged,
@@ -44,6 +59,12 @@ export const NodeDetails: React.FC<NodeDetailsProps> = ({
   const { toast, confirm } = useFeedback();
   const [busySsh, setBusySsh] = useState(false);
   const [busyReboot, setBusyReboot] = useState(false);
+  const [busySync, setBusySync] = useState(false);
+  const [tagsOpen, setTagsOpen] = useState(false);
+  const [tagInput, setTagInput] = useState('');
+  const [tagDraft, setTagDraft] = useState<string[]>(server.tags ?? []);
+  const [busyTags, setBusyTags] = useState(false);
+
 
   const handleTestSsh = async () => {
     setBusySsh(true);
@@ -54,6 +75,23 @@ export const NodeDetails: React.FC<NodeDetailsProps> = ({
       toast(err.message, 'error');
     } finally {
       setBusySsh(false);
+    }
+  };
+
+  const handleSync = async () => {
+    setBusySync(true);
+    try {
+      const result = await api.syncServer(server.id);
+      if (!result.success) {
+        toast(result.error ?? 'Не удалось синхронизировать ноду', 'error');
+        return;
+      }
+      toast('Нода синхронизирована', 'success');
+      onServerChanged();
+    } catch (err: any) {
+      toast(err.message, 'error');
+    } finally {
+      setBusySync(false);
     }
   };
 
@@ -73,6 +111,48 @@ export const NodeDetails: React.FC<NodeDetailsProps> = ({
       toast(err.message, 'error');
     } finally {
       setBusyReboot(false);
+    }
+  };
+
+  const openTagEditor = () => {
+    if (!tagsOpen) {
+      setTagDraft(server.tags ?? []);
+      setTagInput('');
+    }
+    setTagsOpen((open) => !open);
+  };
+
+  const addDraftTags = () => {
+    const parts = tagInput.split(',').map((tag) => tag.trim()).filter(Boolean);
+    if (parts.length === 0) return;
+    const next = [...tagDraft];
+    for (const tag of parts) {
+      if (tag.length > 32) {
+        toast('Длина тега не должна превышать 32 символа', 'error');
+        return;
+      }
+      if (next.some((existing) => existing.toLowerCase() === tag.toLowerCase())) continue;
+      if (next.length >= 16) {
+        toast('Не более 16 тегов на сервер', 'error');
+        return;
+      }
+      next.push(tag);
+    }
+    setTagDraft(next);
+    setTagInput('');
+  };
+
+  const saveTags = async () => {
+    setBusyTags(true);
+    try {
+      await api.updateServerTags(server.id, tagDraft);
+      toast('Теги ноды сохранены', 'success');
+      setTagsOpen(false);
+      onServerChanged();
+    } catch (err: any) {
+      toast(err.message, 'error');
+    } finally {
+      setBusyTags(false);
     }
   };
 
@@ -123,6 +203,10 @@ export const NodeDetails: React.FC<NodeDetailsProps> = ({
   const partner = server.remote_panel_id !== null;
   const badges = server.plugin_badges ?? [];
   const indicator = serverIndicator(server);
+  const initialTags = server.tags ?? [];
+  const tagsDirty = tagDraft.length !== initialTags.length || tagDraft.some((tag, index) => tag !== initialTags[index]);
+  const showSync = !partner && canSyncServer && server.status !== 'uninstalled' && server.status !== 'installing';
+  const showTags = !partner && canEditTags;
 
   return (
     <div className="space-y-4">
@@ -157,9 +241,10 @@ export const NodeDetails: React.FC<NodeDetailsProps> = ({
         </div>
       </div>
 
-      {/* Основные действия ядра */}
+      {/* Основные действия ядра и отдельные операции, разрешённые оператору серверной RBAC-моделью */}
+      {(canManageServer || showSync || showTags) && (
       <div className="flex flex-wrap items-center gap-2">
-        {partner ? (
+        {canManageServer && (partner ? (
           <span className="text-xs text-warn bg-warn-soft border border-line px-3 py-1.5 rounded-lg">Нода партнёра · {server.remote_panel_name}</span>
         ) : (
           <>
@@ -171,15 +256,17 @@ export const NodeDetails: React.FC<NodeDetailsProps> = ({
               <KeyRound className="w-3.5 h-3.5 text-muted" />
               <span>{busySsh ? 'Проверка SSH...' : 'Тест SSH'}</span>
             </button>
-            <button
-              type="button"
-              disabled={busyReboot || server.status === 'installing'}
-              onClick={handleReboot}
-              className="flex items-center gap-1.5 bg-soft hover:bg-warn-soft text-warn text-xs font-medium px-3 py-2 rounded-lg border border-line transition disabled:opacity-50"
-            >
-              <RotateCw className={`w-3.5 h-3.5 ${busyReboot ? 'animate-spin' : ''}`} />
-              <span>{busyReboot ? 'Перезагрузка...' : 'Перезагрузить'}</span>
-            </button>
+            {canReboot && (
+              <button
+                type="button"
+                disabled={busyReboot || server.status === 'installing'}
+                onClick={handleReboot}
+                className="flex items-center gap-1.5 bg-soft hover:bg-warn-soft text-warn text-xs font-medium px-3 py-2 rounded-lg border border-line transition disabled:opacity-50"
+              >
+                <RotateCw className={`w-3.5 h-3.5 ${busyReboot ? 'animate-spin' : ''}`} />
+                <span>{busyReboot ? 'Перезагрузка...' : 'Перезагрузить'}</span>
+              </button>
+            )}
             <button
               type="button"
               onClick={handleDelete}
@@ -189,15 +276,98 @@ export const NodeDetails: React.FC<NodeDetailsProps> = ({
               <span>Удалить сервер</span>
             </button>
           </>
+        ))}
+        {showSync && (
+          <button type="button" disabled={busySync} onClick={handleSync} className={actionButton}>
+            <RefreshCw className={`w-3.5 h-3.5 text-muted ${busySync ? 'animate-spin' : ''}`} />
+            <span>{busySync ? 'Синхронизация...' : 'Синхронизировать'}</span>
+          </button>
+        )}
+        {showTags && (
+          <button type="button" aria-expanded={tagsOpen} onClick={openTagEditor} className={actionButton}>
+            <Tag className="w-3.5 h-3.5 text-muted" />
+            <span>Теги{initialTags.length > 0 ? ` (${initialTags.length})` : ''}</span>
+          </button>
         )}
       </div>
+      )}
+
+      {showTags && tagsOpen && (
+        <div className="bg-paper border border-line rounded-xl p-3 space-y-3">
+          <div className="flex flex-wrap items-center gap-1.5" aria-label="Теги ноды">
+            {tagDraft.length === 0 ? (
+              <span className="text-xs text-faint">Тегов нет</span>
+            ) : tagDraft.map((tag, index) => (
+              <span key={`${tag}-${index}`} className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-soft border border-line text-xs text-ink">
+                {tag}
+                <button
+                  type="button"
+                  aria-label={`Убрать тег ${tag}`}
+                  onClick={() => setTagDraft((draft) => draft.filter((_, itemIndex) => itemIndex !== index))}
+                  className="text-muted hover:text-ink transition"
+                >
+                  <X className="w-3 h-3" />
+                </button>
+              </span>
+            ))}
+          </div>
+          <div className="flex flex-col sm:flex-row gap-2">
+            <input
+              value={tagInput}
+              onChange={(event) => setTagInput(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === 'Enter') {
+                  event.preventDefault();
+                  addDraftTags();
+                }
+              }}
+              maxLength={32}
+              aria-label="Новый тег"
+              placeholder="Новый тег (можно несколько через запятую)"
+              className="flex-1 min-w-0 bg-card border border-line rounded-lg px-2.5 py-2 text-xs text-ink placeholder-faint focus:outline-none focus:border-brand"
+            />
+            <button
+              type="button"
+              onClick={addDraftTags}
+              disabled={!tagInput.trim()}
+              className="px-3 py-2 rounded-lg bg-soft hover:bg-soft-2 border border-line text-xs font-medium text-ink transition disabled:opacity-40"
+            >
+              Добавить тег
+            </button>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              disabled={busyTags || !tagsDirty}
+              onClick={saveTags}
+              className="px-3 py-2 rounded-lg bg-brand text-on-accent text-xs font-semibold btn-press disabled:opacity-40"
+            >
+              {busyTags ? 'Сохранение...' : 'Сохранить теги'}
+            </button>
+            <button
+              type="button"
+              disabled={busyTags}
+              onClick={() => {
+                setTagDraft(server.tags ?? []);
+                setTagInput('');
+                setTagsOpen(false);
+              }}
+              className="px-3 py-2 rounded-lg bg-soft hover:bg-soft-2 border border-line text-xs font-medium text-muted hover:text-ink transition disabled:opacity-40"
+            >
+              Отмена
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Базовые реквизиты сервера */}
       <dl className="grid grid-cols-2 gap-2 text-xs">
-        <div className="bg-paper border border-line rounded-lg px-3 py-2">
-          <dt className="text-faint">SSH-порт</dt>
-          <dd className="font-mono text-ink mt-0.5">{server.ssh_port}</dd>
-        </div>
+        {server.ssh_port != null && (
+          <div className="bg-paper border border-line rounded-lg px-3 py-2">
+            <dt className="text-faint">SSH-порт</dt>
+            <dd className="font-mono text-ink mt-0.5">{server.ssh_port}</dd>
+          </div>
+        )}
         <div className="bg-paper border border-line rounded-lg px-3 py-2">
           <dt className="text-faint">Установленные сервисы</dt>
           <dd className="text-ink mt-0.5">
@@ -237,8 +407,6 @@ export const NodeDetails: React.FC<NodeDetailsProps> = ({
         </div>
       )}
 
-      {/* Удерживаем ссылку на onServerChanged для совместимости пропсов */}
-      {void onServerChanged}
     </div>
   );
 };

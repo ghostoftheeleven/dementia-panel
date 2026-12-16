@@ -14,6 +14,8 @@ vi.mock('../utils', async (importOriginal) => ({
 const apiMock = vi.hoisted(() => ({
   testSsh: vi.fn(),
   rebootServer: vi.fn(),
+  syncServer: vi.fn(),
+  updateServerTags: vi.fn(),
 }));
 vi.mock('../api', () => ({
   api: apiMock,
@@ -65,18 +67,26 @@ const server = (patch: Partial<Server> = {}): Server => ({
   ...patch,
 } as Server);
 
-function renderDetails(value: Server) {
+function renderDetails(
+  value: Server,
+  extra: Partial<{ canManageServer: boolean; canSyncServer: boolean; canEditTags: boolean }> = {},
+) {
+  const onServerChanged = vi.fn();
   render(
     <FeedbackProvider>
       <NodeDetails
         server={value}
         showResources={false}
+        canManageServer={extra.canManageServer}
+        canSyncServer={extra.canSyncServer}
+        canEditTags={extra.canEditTags}
         onServerDeleted={vi.fn()}
         onEditServer={vi.fn()}
-        onServerChanged={vi.fn()}
+        onServerChanged={onServerChanged}
       />
     </FeedbackProvider>,
   );
+  return { onServerChanged };
 }
 
 describe('NodeDetails', () => {
@@ -84,6 +94,8 @@ describe('NodeDetails', () => {
     utilsMock.copyToClipboard.mockReset().mockResolvedValue(true);
     apiMock.testSsh.mockReset();
     apiMock.rebootServer.mockReset().mockResolvedValue({ success: true, message: 'Команда перезагрузки отправлена на ноду' });
+    apiMock.syncServer.mockReset().mockResolvedValue({ success: true });
+    apiMock.updateServerTags.mockReset().mockResolvedValue(server());
   });
 
   it('копирует SSH-команду локального сервера без пароля и ключа', async () => {
@@ -117,6 +129,40 @@ describe('NodeDetails', () => {
 
     renderDetails(server({ ssh_user: undefined as unknown as string, ssh_port: undefined as unknown as number }));
     expect(screen.queryByRole('button', { name: 'Скопировать команду SSH' })).toBeNull();
+  });
+
+
+  it('показывает оператору только разрешённую синхронизацию ноды без админских SSH-действий', async () => {
+    const { onServerChanged } = renderDetails(server(), { canManageServer: false, canSyncServer: true });
+
+    expect(screen.queryByRole('button', { name: 'Настройки сервера' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Тест SSH' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Перезагрузить' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Синхронизировать' }));
+
+    await waitFor(() => expect(apiMock.syncServer).toHaveBeenCalledWith(1));
+    expect(onServerChanged).toHaveBeenCalledTimes(1);
+  });
+
+  it('оператор редактирует теги отдельной ноды через PUT /servers/:id/tags', async () => {
+    const { onServerChanged } = renderDetails(server({ tags: ['eu'] }), { canManageServer: false, canEditTags: true });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Теги (1)' }));
+    fireEvent.change(screen.getByLabelText('Новый тег'), { target: { value: 'edge, EU' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Добавить тег' }));
+    expect(screen.getByText('edge')).toBeInTheDocument();
+    expect(screen.getAllByText('eu')).toHaveLength(1);
+    fireEvent.click(screen.getByRole('button', { name: 'Сохранить теги' }));
+
+    await waitFor(() => expect(apiMock.updateServerTags).toHaveBeenCalledWith(1, ['eu', 'edge']));
+    expect(onServerChanged).toHaveBeenCalledTimes(1);
+    expect(await screen.findByText('Теги ноды сохранены')).toBeInTheDocument();
+  });
+
+  it('администратору операторские кнопки не добавляются, если их явно не включили', () => {
+    renderDetails(server());
+    expect(screen.queryByRole('button', { name: 'Синхронизировать' })).toBeNull();
+    expect(screen.queryByRole('button', { name: /^Теги/ })).toBeNull();
   });
 
   it('перезагружает локальную ноду после подтверждения и скрывает кнопку у партнёра', async () => {

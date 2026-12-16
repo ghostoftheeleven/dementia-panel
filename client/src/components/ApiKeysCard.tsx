@@ -9,12 +9,13 @@ const inputClass =
 
 const SCOPE_LABELS: Record<ApiKeyScope, string> = {
   'subscribers:read': 'Чтение подписчиков',
+  'subscribers:token': 'Токены подписок',
   'subscribers:write': 'Управление подписчиками',
   'servers:read': 'Чтение серверов',
   'uptime:read': 'Чтение Uptime',
 };
 
-const ALL_SCOPES: ApiKeyScope[] = ['subscribers:read', 'subscribers:write', 'servers:read', 'uptime:read'];
+const ALL_SCOPES: ApiKeyScope[] = ['subscribers:read', 'subscribers:token', 'subscribers:write', 'servers:read', 'uptime:read'];
 
 export const ApiKeysCard: React.FC = () => {
   const { toast, confirm } = useFeedback();

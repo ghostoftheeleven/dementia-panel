@@ -16,6 +16,14 @@ export const accountKeyPath = path.join(sslDir, 'acme-account.key');
 
 const RENEW_BEFORE_DAYS = 30;
 
+function configuredPanelPort(): number {
+  for (const raw of [process.env.PANEL_PORT, process.env.PORT]) {
+    const port = Number(raw);
+    if (Number.isInteger(port) && port >= 1 && port <= 65535) return port;
+  }
+  return 3001;
+}
+
 // In-memory challenge store for HTTP-01
 export const http01Challenges = new Map<string, string>();
 
@@ -435,7 +443,7 @@ export class SslService {
    * на время выпуска поднимается вспомогательный HTTP-сервер на 80.
    */
   private static async withPort80<T>(fn: () => Promise<T>): Promise<T> {
-    if (Number(process.env.PORT) === 80) return fn();
+    if (configuredPanelPort() === 80) return fn();
 
     const helper = http.createServer((req, res) => {
       const match = /^\/\.well-known\/acme-challenge\/([\w-]+)$/.exec(req.url || '');

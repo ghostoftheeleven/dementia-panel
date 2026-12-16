@@ -112,6 +112,11 @@ describe('UptimeView', () => {
     render(<UptimeView servers={[]} readOnly />);
     expect(await screen.findByText('Главный сайт')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Добавить проверку/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Включить' })).not.toBeInTheDocument();
+    expect(screen.queryByTitle('Проверить сейчас')).not.toBeInTheDocument();
+    expect(screen.queryByTitle('Поставить на паузу')).not.toBeInTheDocument();
+    expect(screen.queryByTitle('Запланировать обслуживание')).not.toBeInTheDocument();
+    expect(screen.queryByTitle('Редактировать')).not.toBeInTheDocument();
     expect(screen.queryByTitle('Удалить')).not.toBeInTheDocument();
   });
 });

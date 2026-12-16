@@ -78,6 +78,8 @@ function compareServers(a: Server, b: Server, sort: ServerSort): number {
 
 interface ServersViewProps {
   readOnly?: boolean;
+  /** Оператор: чтение нод, без bulk-операций и перезагрузки ОС (POST /api/servers/bulk и /reboot закрыты на сервере) */
+  operator?: boolean;
   /** Активные плагины панели; если не передано — показываются все встроенные блоки */
   installedPlugins?: string[];
   /** Установленные элементы каталога с метаданными клиентских бандлов */
@@ -416,6 +418,10 @@ export const ServersView: React.FC<ServersViewProps> = (props) => {
                 key={activeServer.id}
                 server={activeServer}
                 showResources={false}
+                canManageServer={!props.operator}
+                canReboot={!props.readOnly && !props.operator}
+                canSyncServer={props.operator}
+                canEditTags={props.operator}
                 onServerDeleted={(id) => {
                   onSelectServer(null);
                   props.onServerDeleted(id);
@@ -436,7 +442,7 @@ export const ServersView: React.FC<ServersViewProps> = (props) => {
           <div className="xl:col-span-4 space-y-4">
             <div className="bg-card border border-line rounded-2xl p-4 sm:p-5 space-y-3">
               <h3 className="text-xs font-medium text-muted">Расположение и сервисы</h3>
-              <NodeCountry key={`country-${activeServer.id}`} server={activeServer} readOnly={props.readOnly} onChanged={props.onServerChanged} />
+              <NodeCountry key={`country-${activeServer.id}`} server={activeServer} readOnly={props.readOnly || props.operator} onChanged={props.onServerChanged} />
               <div className="pt-2 border-t border-line/70 space-y-2 text-xs">
                 <div className="text-muted">Установленные сервисы</div>
                 {activeBadges.length > 0 ? (
@@ -555,7 +561,7 @@ export const ServersView: React.FC<ServersViewProps> = (props) => {
 
         <div className="flex items-center justify-between gap-3 flex-wrap">
           {toggle}
-          {!props.readOnly && servers.length > 0 && (
+          {!props.readOnly && !props.operator && servers.length > 0 && (
             <button
               type="button"
               disabled={bulkBusy}
@@ -570,7 +576,7 @@ export const ServersView: React.FC<ServersViewProps> = (props) => {
           )}
         </div>
 
-        {bulkMode && !props.readOnly && (
+        {bulkMode && !props.readOnly && !props.operator && (
           <div className="bg-card border border-line rounded-2xl p-3.5 flex flex-wrap items-center gap-2.5">
             <span className="text-xs text-muted font-medium">Выбрано: <span className="font-mono text-ink">{selectedIds.length}</span></span>
             <button
@@ -806,7 +812,7 @@ export const ServersView: React.FC<ServersViewProps> = (props) => {
           </div>
         </div>
 
-        {!props.readOnly && <PluginWidgetsRow />}
+        {!props.readOnly && !props.operator && <PluginWidgetsRow />}
 
         {/* Карточки серверов */}
         {visibleServers.length > 0 ? (
@@ -814,7 +820,7 @@ export const ServersView: React.FC<ServersViewProps> = (props) => {
           {visibleServers.map((s) => {
             const isSelected = bulkMode && selectedIds.includes(s.id);
             const isRebooting = Boolean(rebootingIds[s.id]);
-            const canReboot = !props.readOnly && !bulkMode && s.remote_panel_id === null && s.status !== 'installing';
+            const canReboot = !props.readOnly && !props.operator && !bulkMode && s.remote_panel_id === null && s.status !== 'installing';
             return (
             <div
               key={s.id}
@@ -884,7 +890,7 @@ export const ServersView: React.FC<ServersViewProps> = (props) => {
                   {s.probes && s.probes.length > 0 ? (
                     <ProbeBadges probes={s.probes} showRtt />
                   ) : (
-                    <span className="text-faint font-mono">SSH :{s.ssh_port}</span>
+                    s.ssh_port != null && <span className="text-faint font-mono">SSH :{s.ssh_port}</span>
                   )}
                 </div>
                 <div className="flex items-center gap-1.5 shrink-0">
@@ -930,7 +936,7 @@ export const ServersView: React.FC<ServersViewProps> = (props) => {
           </div>
         ) : null}
 
-        <ProbesCard onChanged={props.onServerChanged} />
+        <ProbesCard readOnly={props.readOnly || props.operator} onChanged={props.onServerChanged} />
       </div>
     );
   }
@@ -998,6 +1004,10 @@ export const ServersView: React.FC<ServersViewProps> = (props) => {
               <NodeDetails
                 key={mapSelectedServer.id}
                 server={mapSelectedServer}
+                canManageServer={!props.operator}
+                canReboot={!props.readOnly && !props.operator}
+                canSyncServer={props.operator}
+                canEditTags={props.operator}
                 onInstallServer={props.onInstallServer}
                 onEditParams={props.onEditParams}
                 onServerDeleted={(id) => {
@@ -1015,7 +1025,7 @@ export const ServersView: React.FC<ServersViewProps> = (props) => {
           ) : (
             <>
               <NetworkOverview servers={servers} bridges={bridges} onSelect={selectOnMap} />
-              <ProbesCard onChanged={props.onServerChanged} />
+              <ProbesCard readOnly={props.readOnly || props.operator} onChanged={props.onServerChanged} />
             </>
           )}
           {valid && valid.kind !== 'server' && (

@@ -91,7 +91,7 @@ async function shell(request) {
   const cache = await caches.open(SHELL_CACHE);
   try {
     const response = await withTimeout(fetch(request), NAVIGATION_TIMEOUT_MS);
-    if (cacheable(response, { allowHtml: true })) await cachePut(cache, '/', response.clone());
+    if (cacheable(response, { allowHtml: true }) && isHtml(response)) await cachePut(cache, '/', response.clone());
     return response;
   } catch {
     const cached = await cache.match('/');
@@ -129,7 +129,8 @@ self.addEventListener('fetch', (event) => {
   if (request.method !== 'GET') return;
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
-  if (NEVER.some((pattern) => pattern.test(url.pathname))) return;
+  const pathname = url.pathname.toLowerCase();
+  if (NEVER.some((pattern) => pattern.test(pathname))) return;
   // Запрос с токеном — это данные панели, а не файл интерфейса
   if (request.headers.has('authorization')) return;
 

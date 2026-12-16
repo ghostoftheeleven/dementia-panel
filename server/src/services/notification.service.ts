@@ -3,7 +3,7 @@ import { getSetting, setSetting } from '../db/index.js';
 import { decryptSecret, encryptSecret } from './secrets.service.js';
 import { MigrationService } from './migration.service.js';
 import { TelegramService } from './telegram.service.js';
-import { assertSafeOutboundUrl } from '../utils/outbound-fetch.js';
+import { outboundFetch } from '../utils/outbound-fetch.js';
 
 function isLoopbackHost(hostname: string): boolean {
   const host = hostname.replace(/^\[|\]$/g, '').toLowerCase();
@@ -121,8 +121,6 @@ export class NotificationService {
     try {
       const parsed = new URL(url);
       const allowLoopback = isLoopbackHost(parsed.hostname) || process.env.VITEST === 'true' || process.env.NODE_ENV === 'test';
-      await assertSafeOutboundUrl(url, { allowHttp: allowLoopback, allowLoopback, allowPrivate: false });
-
       const body = JSON.stringify(payload);
       const headers: Record<string, string> = {
         'content-type': 'application/json',
@@ -133,13 +131,13 @@ export class NotificationService {
         headers['x-dementia-signature'] = `sha256=${sig}`;
       }
 
-      const response = await fetch(url, {
+      const response = await outboundFetch(url, {
         method: 'POST',
         headers,
         body,
         redirect: 'error',
         signal: AbortSignal.timeout(WEBHOOK_TIMEOUT_MS),
-      });
+      }, { allowHttp: allowLoopback, allowLoopback, allowPrivate: false });
       if (!response.ok) {
         return { success: false, message: `Webhook ответил HTTP ${response.status}` };
       }

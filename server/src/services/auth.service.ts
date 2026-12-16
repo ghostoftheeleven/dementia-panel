@@ -177,7 +177,7 @@ export class AuthService {
       if (admin) {
         db.prepare('UPDATE admins SET username = ?, password_hash = ?, salt = ? WHERE id = ?').run(username, hash, salt, admin.id);
         if (options.resetTotp) {
-          db.prepare('UPDATE admins SET totp_secret = NULL, totp_enabled = 0, recovery_codes = NULL WHERE id = ?').run(admin.id);
+          db.prepare('UPDATE admins SET totp_secret = NULL, totp_enabled = 0, recovery_codes = NULL, totp_last_step = -1 WHERE id = ?').run(admin.id);
         }
       } else {
         db.prepare('INSERT INTO admins (username, password_hash, salt) VALUES (?, ?, ?)').run(username, hash, salt);
@@ -464,7 +464,7 @@ export class AuthService {
     const hashes = recoveryCodes.map(hashRecoveryCode);
 
     return transaction(() => {
-      db.prepare('UPDATE admins SET totp_secret = ?, totp_enabled = 1, recovery_codes = ? WHERE id = ?').run(
+      db.prepare('UPDATE admins SET totp_secret = ?, totp_enabled = 1, recovery_codes = ?, totp_last_step = -1 WHERE id = ?').run(
         encryptSecret(totpSecret),
         JSON.stringify(hashes),
         adminId
@@ -489,7 +489,7 @@ export class AuthService {
    */
   static disableTotp(adminId: number): void {
     transaction(() => {
-      db.prepare('UPDATE admins SET totp_secret = NULL, totp_enabled = 0, recovery_codes = NULL WHERE id = ?').run(adminId);
+      db.prepare('UPDATE admins SET totp_secret = NULL, totp_enabled = 0, recovery_codes = NULL, totp_last_step = -1 WHERE id = ?').run(adminId);
       EventService.log('warning', 'admin_2fa_disabled', 'Двухфакторная аутентификация отключена', { kind: 'admin', id: adminId });
       // Сессии не сбрасываем: администратор мог отключить 2FA специально, чтобы не потерять доступ
     });
@@ -506,13 +506,10 @@ export class AuthService {
     const secret = decryptSecret(admin.totp_secret);
     if (!secret) return false;
     const step = this.matchTotp(this.base32Decode(secret), code);
-    if (step === null || step <= (this.lastTotpStep.get(adminId) ?? -1)) return false;
-    this.lastTotpStep.set(adminId, step);
-    return true;
+    if (step === null) return false;
+    const claimed = db.prepare('UPDATE admins SET totp_last_step = ? WHERE id = ? AND totp_last_step < ?').run(step, adminId, step);
+    return claimed.changes === 1;
   }
-
-  /** Последний принятый при входе шаг TOTP по администраторам (после перезапуска панели начинается заново) */
-  private static lastTotpStep = new Map<number, number>();
 
   /**
    * Использует recovery code (одноразовый): проверяет scrypt-хэш (и устаревший SHA-256) без раннего выхода по позиции кода

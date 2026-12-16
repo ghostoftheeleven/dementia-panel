@@ -42,6 +42,7 @@ function setup(
   servers = [server(1), server(2, { status: 'offline', last_error: 'timeout' })],
   selectedServerId: number | null = null,
   readOnly = false,
+  operator = false,
 ) {
   const onSelectServer = vi.fn();
   const onEditParams = vi.fn();
@@ -49,6 +50,7 @@ function setup(
     <FeedbackProvider>
       <ServersView
         readOnly={readOnly}
+        operator={operator}
         servers={servers}
         bridges={[bridge]}
         subscribers={subscribers}
@@ -89,6 +91,43 @@ describe('ServersView', () => {
 
     fireEvent.click(within(list).getByText('node-2'));
     expect(onSelectServer).toHaveBeenCalledWith(2);
+  });
+
+
+  it('оператору скрыты bulk-операции и перезагрузка ОС, а открытие ноды остаётся доступным', () => {
+    window.localStorage.clear();
+    const { onSelectServer } = setup([server(1)], null, false, true);
+    const list = screen.getByRole('list', { name: 'Список серверов' });
+
+    expect(screen.queryByRole('button', { name: 'Выбрать' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Перезагрузить ноду node-1' })).toBeNull();
+    fireEvent.click(within(list).getByText('node-1'));
+    expect(onSelectServer).toHaveBeenCalledWith(1);
+  });
+
+  it('администратору bulk-операции и перезагрузка ОС по-прежнему видны', () => {
+    window.localStorage.clear();
+    setup([server(1)]);
+    expect(screen.getByRole('button', { name: 'Выбрать' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Перезагрузить ноду node-1' })).toBeInTheDocument();
+  });
+
+  it('без SSH-полей в ответе сервера не рисует артефакт «SSH :»', () => {
+    window.localStorage.clear();
+    setup([server(1, { ssh_port: undefined, ssh_user: undefined })]);
+    expect(screen.queryByText(/^SSH :/)).toBeNull();
+  });
+
+  it('на странице ноды оператору не показываются админские SSH-действия', () => {
+    window.localStorage.clear();
+    setup([server(1)], 1, false, true);
+    expect(screen.queryByRole('button', { name: 'Перезагрузить' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Настройки сервера' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Тест SSH' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Удалить сервер' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Синхронизировать' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Теги' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Изменить' })).toBeNull();
   });
 
   it('ищет серверы по имени, хосту и стране и фильтрует по статусу', () => {

@@ -10,6 +10,7 @@ export interface AdminRow {
   totp_secret: string | null;
   totp_enabled: number;
   recovery_codes: string | null;
+  totp_last_step: number;
   created_at: string;
 }
 

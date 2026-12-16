@@ -44,6 +44,7 @@ SQLite (`node:sqlite`, Node ≥ 22.13), файл `data/dementia.db`, режим 
 | v27 | Постоянная ссылка на публичный репозиторий официального каталога плагинов (`plugin_repos.url` для `official`) |
 | v28 | Таблица `plugin_bundles` — проверенные по SHA-256 runtime-бандлы плагинов (`server.mjs`/`client.mjs`) в БД: переживают перенос панели и потерю `data/plugins`, см. [plugins.md](plugins.md) |
 | v29 | Базовый мониторинг хоста независимо от VPN/плагинов: `servers.monitor_status`, `monitor_fail_count`, `monitor_error`; существующие ноды наследуют прежнее состояние опроса, чистые серверы с уже собранными метриками считаются доступными |
+| v37 | `admins.totp_last_step` — последний принятый шаг TOTP; постоянная защита от повторного использования кода после перезапуска панели |
 
 ## Таблицы
 
@@ -124,7 +125,7 @@ SQLite (`node:sqlite`, Node ≥ 22.13), файл `data/dementia.db`, режим 
 Настройки домена панели: `cf_panel_enabled`, `cf_panel_domain`, `cf_panel_zone`, `cf_panel_record`, `cf_panel_ip`, `cf_panel_port`,
 `cf_panel_error`. Это метаданные отдельной DNS-записи и HTTPS-входа; секретный API токен остаётся в зашифрованном `cf_token`.
 Схема БД не меняется. `public_url` обновляется после успешной настройки домена. При отключении сохраняются домен, HTTPS-порт и URL.
-- `admins` — администратор (scrypt), зашифрованный `totp_secret`, `totp_enabled`, SHA-256 кодов восстановления; `sessions` — SHA-256 токенов с `expires_at`, ролью (`admin`/`guest`), IP, User-Agent и активностью, `trusted_login_ips` — IP успешных входов
+- `admins` — администратор (scrypt), зашифрованный `totp_secret`, `totp_enabled`, хэши кодов восстановления, `totp_last_step` для защиты от повтора TOTP; `sessions` — SHA-256 токенов с `expires_at`, ролью (`admin`/`guest`), IP, User-Agent и активностью, `trusted_login_ips` — IP успешных входов
   администратора (исключение из блокировки по логину, см. [security.md](security.md)).
 - `settings` — ключ/значение: `ssl_*`, `cf_token` (**зашифрован**), `public_url`, `client_dns`, `client_mtu`, `direct_*` и `geo_v4_*` (маршрутизация «напрямую», [direct-routing.md](direct-routing.md)),
   `sub_*` (оформление подписки), `probe_*` (проверка из стран), `migration_*` (состояние переноса панели: `migration_state`,

@@ -195,11 +195,11 @@ export interface Server {
   id: number;
   name: string;
   host: string;
-  ssh_port: number;
-  ssh_user: string;
+  ssh_port?: number;
+  ssh_user?: string;
   has_ssh_password: boolean;
   has_ssh_key: boolean;
-  host_key: string | null;
+  host_key?: string | null;
   /** Протокол ноды: AmneziaWG или VLESS + Reality (Xray). Для VLESS awg_port — TCP-порт Xray */
   protocol: NodeProtocol;
   awg_port: number;
@@ -666,9 +666,9 @@ export interface Bridge {
   id: number;
   name: string;
   host: string;
-  ssh_port: number;
-  ssh_user: string;
-  host_key: string | null;
+  ssh_port?: number;
+  ssh_user?: string;
+  host_key?: string | null;
   has_ssh_password: boolean;
   has_ssh_key: boolean;
   country: string;
@@ -851,7 +851,7 @@ export interface NotificationSettings {
   quiet_end_hour: number;
 }
 
-export type ApiKeyScope = 'subscribers:read' | 'subscribers:write' | 'servers:read' | 'uptime:read';
+export type ApiKeyScope = 'subscribers:read' | 'subscribers:token' | 'subscribers:write' | 'servers:read' | 'uptime:read';
 
 export interface ApiKeyInfo {
   id: number;

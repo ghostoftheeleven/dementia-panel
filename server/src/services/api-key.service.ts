@@ -2,10 +2,11 @@ import crypto from 'node:crypto';
 import { db } from '../db/index.js';
 import { HttpError } from '../utils/http.js';
 
-export type ApiKeyScope = 'subscribers:read' | 'subscribers:write' | 'servers:read' | 'uptime:read';
+export type ApiKeyScope = 'subscribers:read' | 'subscribers:token' | 'subscribers:write' | 'servers:read' | 'uptime:read';
 
 export const API_KEY_SCOPES: readonly ApiKeyScope[] = [
   'subscribers:read',
+  'subscribers:token',
   'subscribers:write',
   'servers:read',
   'uptime:read',
@@ -71,12 +72,16 @@ const SCOPE_RULES: Record<ApiKeyScope, { methods: Set<string>; patterns: RegExp[
     methods: new Set(['GET', 'HEAD']),
     patterns: [/^\/api\/subscribers$/, /^\/api\/subscribers\/\d+$/],
   },
+  'subscribers:token': {
+    methods: new Set(['GET', 'HEAD']),
+    patterns: [/^\/api\/subscribers$/, /^\/api\/subscribers\/\d+$/],
+  },
   'subscribers:write': {
     methods: new Set(['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE']),
     patterns: [
       /^\/api\/subscribers$/,
       /^\/api\/subscribers\/\d+$/,
-      /^\/api\/subscribers\/\d+\/(servers|rotate|reset-traffic)$/,
+      /^\/api\/subscribers\/\d+\/(servers|reset-token|reset-traffic)$/,
     ],
   },
   'servers:read': {
@@ -85,7 +90,7 @@ const SCOPE_RULES: Record<ApiKeyScope, { methods: Set<string>; patterns: RegExp[
   },
   'uptime:read': {
     methods: new Set(['GET', 'HEAD']),
-    patterns: [/^\/api\/uptime$/, /^\/api\/uptime\/\d+\/history$/],
+    patterns: [/^\/api\/uptime$/, /^\/api\/uptime\/\d+\/checks$/],
   },
 };
 

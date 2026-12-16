@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Puzzle, Search, X } from 'lucide-react';
 import type { CatalogPluginItem, Server } from '../types';
-import { CORE_TABS, GUEST_CORE_TABS, type CoreTabId } from '../navigation';
+import { CORE_TABS, GUEST_CORE_TABS, OPERATOR_CORE_TABS, type CoreTabId } from '../navigation';
 import { SERVER_INDICATOR_DOT, SERVER_INDICATOR_LABEL, serverIndicator } from '../serverHealth';
 import { getPluginIcon } from '../plugins/menu';
 import { countryName } from '../utils';
@@ -103,7 +103,9 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
         server,
       }));
 
-    const coreTabs = CORE_TABS.filter(({ id }) => (id !== 'operations' || !operator) && (!readOnly || GUEST_CORE_TABS.includes(id)));
+    const coreTabs = CORE_TABS.filter(({ id }) =>
+      readOnly ? GUEST_CORE_TABS.includes(id) : !operator || OPERATOR_CORE_TABS.includes(id)
+    );
     const tabItems: PaletteItem[] = coreTabs
       .filter((tab) => matches(q, [tab.label]))
       .map((tab) => ({
@@ -115,6 +117,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
       }));
 
     const pluginItems: PaletteItem[] = installedCatalogPlugins
+      .filter((plugin) => !operator || plugin.id === 'sirena')
       .filter((plugin) => matches(q, [plugin.name, plugin.id, plugin.short_description]))
       .slice(0, 8)
       .map((plugin) => ({

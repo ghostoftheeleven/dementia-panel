@@ -366,7 +366,7 @@ export const BridgesView: React.FC<{ servers: Server[]; onSubscriptionUrlChange?
                       <span className={`text-xs font-semibold rounded-full px-2.5 py-0.5 ${status.className}`}>{b.installing ? STATUS.installing.label : status.label}</span>
                     </div>
                     <div className="text-xs font-mono text-faint">
-                      {b.ssh_user}@{b.host}:{b.ssh_port} · {countryName(b.country)}
+                      {b.ssh_user && b.ssh_port != null ? `${b.ssh_user}@${b.host}:${b.ssh_port}` : b.host} · {countryName(b.country)}
                     </div>
                     {b.last_error && (
                       <div className="text-xs text-bad flex items-start gap-1.5">

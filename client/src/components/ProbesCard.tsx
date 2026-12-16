@@ -18,7 +18,7 @@ function intervalLabel(minutes: number): string {
  * Проверка доступности нод из стран, выбранных администратором (docs/probes.md): включение, выбор стран, способ проверки
  * каждой ноды и результаты. Саму проверку выполняют узлы check-host.net.
  */
-export const ProbesCard: React.FC<{ onChanged?: () => void }> = ({ onChanged }) => {
+export const ProbesCard: React.FC<{ onChanged?: () => void; readOnly?: boolean }> = ({ onChanged, readOnly = false }) => {
   const [overview, setOverview] = useState<ProbesOverview | null>(null);
   const [open, setOpen] = useState(false);
   const [settings, setSettings] = useState<ProbeSettings | null>(null);
@@ -61,12 +61,12 @@ export const ProbesCard: React.FC<{ onChanged?: () => void }> = ({ onChanged }) 
   }, [load, overview?.status.running]);
 
   useEffect(() => {
-    if (!open || countries) return;
+    if (!open || countries || readOnly) return;
     api
       .getProbeCountries()
       .then(setCountries)
       .catch((err) => setCountriesError(err.message));
-  }, [open, countries]);
+  }, [open, countries, readOnly]);
 
   const filtered = useMemo(() => {
     const query = search.trim().toLowerCase();
@@ -151,15 +151,19 @@ export const ProbesCard: React.FC<{ onChanged?: () => void }> = ({ onChanged }) 
       )}
       <div className="flex items-center gap-2">
         <span className="text-faint">{s.remote_panel_id ? 'TCP-порт' : 'запасной TCP-порт'}</span>
-        <input
-          type="number"
-          min={1}
-          max={65535}
-          placeholder="—"
-          value={ports[s.id] ?? ''}
-          onChange={(e) => setPorts({ ...ports, [s.id]: e.target.value })}
-          className={`${inputClass} w-20`}
-        />
+        {readOnly ? (
+          <span className="font-mono text-ink">{s.probe_port ?? '—'}</span>
+        ) : (
+          <input
+            type="number"
+            min={1}
+            max={65535}
+            placeholder="—"
+            value={ports[s.id] ?? ''}
+            onChange={(e) => setPorts({ ...ports, [s.id]: e.target.value })}
+            className={`${inputClass} w-20`}
+          />
+        )}
       </div>
     </>
   );
@@ -215,6 +219,8 @@ export const ProbesCard: React.FC<{ onChanged?: () => void }> = ({ onChanged }) 
             </div>
           )}
 
+          {!readOnly && (
+          <>
           <label className="flex items-center gap-2 text-sm text-ink cursor-pointer">
             <input type="checkbox" checked={settings.enabled} onChange={(e) => update('enabled', e.target.checked)} />
             <span>Проверять доступность нод</span>
@@ -332,6 +338,8 @@ export const ProbesCard: React.FC<{ onChanged?: () => void }> = ({ onChanged }) 
             Пометки меняются вместе с результатами — в приложениях на ядре mihomo выбранный вручную сервер при смене пометки придётся выбрать заново
             (отключите «в названии», если это мешает: пояснение в описании останется).
           </p>
+          </>
+          )}
 
           <div className="space-y-2">
             <h4 className="text-xs font-semibold text-ink">Ноды и результаты</h4>
@@ -397,25 +405,27 @@ export const ProbesCard: React.FC<{ onChanged?: () => void }> = ({ onChanged }) 
               {overview.status.last_run && <div>Последняя проверка: {new Date(overview.status.last_run).toLocaleString()}</div>}
               {overview.status.error && <div className="text-bad">Ошибка: {overview.status.error}</div>}
             </div>
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={handleRun}
-                disabled={!overview.settings.enabled || overview.status.running}
-                className="flex items-center gap-2 bg-soft hover:bg-soft-2 disabled:opacity-40 text-ink font-medium text-xs px-4 py-2 rounded-xl transition border border-line"
-              >
-                <RefreshCw className={`w-3.5 h-3.5 text-info ${overview.status.running ? 'animate-spin' : ''}`} />
-                <span>Проверить сейчас</span>
-              </button>
-              <button
-                type="submit"
-                disabled={saving}
-                className="flex items-center gap-2 bg-brand hover:bg-brand disabled:opacity-50 text-on-accent font-bold text-xs px-5 py-2 rounded-lg transition btn-press hover:text-on-accent"
-              >
-                {saving ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Save className="w-3.5 h-3.5" />}
-                <span>Сохранить</span>
-              </button>
-            </div>
+            {!readOnly && (
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={handleRun}
+                  disabled={!overview.settings.enabled || overview.status.running}
+                  className="flex items-center gap-2 bg-soft hover:bg-soft-2 disabled:opacity-40 text-ink font-medium text-xs px-4 py-2 rounded-xl transition border border-line"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 text-info ${overview.status.running ? 'animate-spin' : ''}`} />
+                  <span>Проверить сейчас</span>
+                </button>
+                <button
+                  type="submit"
+                  disabled={saving}
+                  className="flex items-center gap-2 bg-brand hover:bg-brand disabled:opacity-50 text-on-accent font-bold text-xs px-5 py-2 rounded-lg transition btn-press hover:text-on-accent"
+                >
+                  {saving ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Save className="w-3.5 h-3.5" />}
+                  <span>Сохранить</span>
+                </button>
+              </div>
+            )}
           </div>
         </form>
       )}

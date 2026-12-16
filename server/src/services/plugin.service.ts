@@ -17,7 +17,7 @@ import {
 import { validateCatalog, VERSION_RE, ENV_KEY_RE, compareVersions, isLoopbackHost, validateRepoUrl } from './plugin-manifest.js';
 export { validateCatalog, validateManifest } from './plugin-manifest.js';
 import { HttpError, readBodyLimited } from '../utils/http.js';
-import { assertSafeOutboundUrl } from '../utils/outbound-fetch.js';
+import { outboundFetch } from '../utils/outbound-fetch.js';
 import { shellQuote } from '../utils/net.js';
 import { SshService } from './ssh.service.js';
 import { ProvisionService, runExclusive } from './provision.service.js';
@@ -344,14 +344,13 @@ export class PluginService {
   static async fetchRemoteCatalog(url: string, allowBuiltin = false): Promise<PluginCatalogDocument> {
     const parsedUrl = new URL(url);
     const allowLoopback = isLoopbackHost(parsedUrl.hostname) || process.env.VITEST === 'true' || process.env.NODE_ENV === 'test';
-    await assertSafeOutboundUrl(url, { allowHttp: allowLoopback, allowLoopback, allowPrivate: false });
     let response: Response;
     try {
-      response = await fetch(url, {
+      response = await outboundFetch(url, {
         headers: { accept: 'application/json' },
         redirect: 'error',
         signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
-      });
+      }, { allowHttp: allowLoopback, allowLoopback, allowPrivate: false });
     } catch (err) {
       throw new HttpError(502, `Не удалось загрузить каталог: ${err instanceof Error ? err.message : 'сетевая ошибка'}`);
     }
@@ -733,7 +732,11 @@ export class PluginService {
     const catalogItem = this.getCatalog().find((item) => item.id === pluginId);
     if (catalogItem) {
       const { id, name, short_description, description, author, category, version, kind, provides, docker, runtime, sdk_version, permissions, min_panel_version, changelog } = catalogItem;
-      return { id, name, short_description, description, author, category, version, kind, provides, docker, runtime, sdk_version, permissions, min_panel_version, changelog };
+      const manifest = { id, name, short_description, description, author, category, version, kind, provides, docker, runtime, sdk_version, permissions, min_panel_version, changelog };
+      if (row && row.manifest_json.trim() === '{}') {
+        db.prepare('UPDATE installed_plugins SET manifest_json = ? WHERE id = ?').run(JSON.stringify(manifest), pluginId);
+      }
+      return manifest;
     }
     return parsed && parsed.id ? (parsed as PluginManifest) : null;
   }
@@ -846,7 +849,16 @@ export class PluginService {
 
     // Источник скрипта: скачанный по script_url допускается только с закреплённым SHA-256;
     // подмена содержимого — жёсткая ошибка без отката на встроенную копию, сбой сети — откат, если копия есть
-    const readBundledScript = () => fs.readFileSync(path.resolve(__dirname, '../scripts', bundled!.scriptFile), 'utf8');
+    const readBundledScript = () => {
+      const content = fs.readFileSync(path.resolve(__dirname, '../scripts', bundled!.scriptFile));
+      if (spec.script_sha256) {
+        const actualSha = crypto.createHash('sha256').update(content).digest('hex');
+        if (actualSha !== spec.script_sha256.toLowerCase()) {
+          throw new HttpError(502, `Контрольная сумма SHA-256 встроенного скрипта «${plugin.name}» не совпала — установка запрещена`);
+        }
+      }
+      return content.toString('utf8');
+    };
     let scriptContent: string | null = null;
     if (spec.script_url && spec.script_sha256) {
       const repoRow = db.prepare('SELECT url FROM plugin_repos WHERE id = ?').get(plugin.repo_id) as { url: string | null } | undefined;
@@ -859,18 +871,18 @@ export class PluginService {
         }
       }
       const allowScriptLoopback = repoIsLoopback || (process.env.VITEST === 'true' && isOfficialPlugin);
-      await assertSafeOutboundUrl(spec.script_url, {
-        allowHttp: allowScriptLoopback,
-        allowLoopback: allowScriptLoopback,
-        allowPrivate: false,
-      });
       let buf: Buffer | null = null;
       let networkError: string | null = null;
       try {
-        const resp = await fetch(spec.script_url, { redirect: 'error', signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) });
+        const resp = await outboundFetch(spec.script_url, { redirect: 'error', signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) }, {
+          allowHttp: allowScriptLoopback,
+          allowLoopback: allowScriptLoopback,
+          allowPrivate: false,
+        });
         if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
         buf = await readBodyLimited(resp, MAX_SCRIPT_BYTES, 'Скрипт плагина');
       } catch (err) {
+        if (err instanceof HttpError && err.status === 400) throw err;
         networkError = err instanceof Error ? err.message : 'ошибка сети';
       }
       if (buf) {

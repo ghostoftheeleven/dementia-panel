@@ -41,6 +41,9 @@ describe('2FA: перебор и повтор кода, IP сессий', () => 
     const step = Math.floor(Date.now() / 1000 / 30);
     const code = AuthService.generateTotp(secretBuf, step);
     expect(AuthService.loginWithTotp(USER, PASSWORD, code)).toHaveProperty('token');
+    expect((db.prepare('SELECT totp_last_step FROM admins WHERE id = ?').get(adminId) as { totp_last_step: number }).totp_last_step).toBe(step);
+    // Даже если гипотетическое in-memory состояние старой реализации сброшено, запись в БД не позволяет повторить код
+    (AuthService as unknown as { lastTotpStep?: { clear?: () => void } }).lastTotpStep?.clear?.();
     expect(AuthService.loginWithTotp(USER, PASSWORD, code)).toBe('invalid_code');
     // предыдущий шаг тоже уже «в прошлом» относительно принятого
     expect(AuthService.loginWithTotp(USER, PASSWORD, AuthService.generateTotp(secretBuf, step - 1))).toBe('invalid_code');

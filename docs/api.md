@@ -153,6 +153,9 @@ UUID не входит в списки и обычные ответы API. Пр�
 - POST возвращает `202 {started: true}`; пакет выполняется по одной ноде, прогресс читается GET. Пересечение пакетов — 409. Итоги отдельной ноды — `result`/`error` и журнал событий.
 - `GET /api/servers` и `/api/servers/:id` включают `node_update` с результатом проверки/обновления (null, если проверки не было или это партнёрская нода).
 
+## API-ключи
+`GET /api/api-keys`, `POST /api/api-keys`, `DELETE /api/api-keys/:id` доступны администратору. Ключ показывается только при создании и передаётся как `Bearer dpk_…`. Области: `subscribers:read` (чтение подписчиков без поля `token`), `subscribers:token` (чтение с `token`), `subscribers:write` (включая реальный `POST /api/subscribers/:id/reset-token`), `servers:read`, `uptime:read` (включая реальный `GET /api/uptime/:id/checks`).
+
 ## Мониторинг (Uptime)
 - `GET /api/uptime` — список мониторов с аптаймом за 24ч/7д/30д, последними проверками и настройками статус-страницы (администратор и оператор, гостю закрыто по умолчанию).
 - `POST /api/uptime` — создать проверку (`http` / `tcp` / `dns`; URL с userinfo отклоняется; исходящие проверки фильтруют приватные/loopback/metadata адреса).
@@ -169,4 +172,5 @@ UUID не входит в списки и обычные ответы API. Пр�
 - POST /api/servers/operations с JSON `{"server_ids":[1,2]}` создаёт фоновое задание синхронизации (202, id). От 1 до 1000 ID, дубли исключаются. Одно активное задание, при конфликте 409. Запросы идут через ProvisionService.requestSync.
 - GET /api/servers/operations — 30 последних заданий с инициатором, датами и результатами нод (queued, running, done, failed). Журнал сохраняется при закрытии вкладки. Незавершённые операции при перезапуске помечаются ошибкой без повторной отправки.
 - GET /api/plugins/compatibility?target=v0.3.8 — требования установленных версий. meets_minimum равно null при ошибке чтения манифеста.
+- GET /api/subscribers/:id — карточка подписчика; при чтении API-ключом поле `token` возвращается только при `subscribers:write` или `subscribers:token`.
 - GET /api/subscribers/:id/diagnostics — причины ограничений, остаток и диагностика назначенных нод. Гостям недоступен.

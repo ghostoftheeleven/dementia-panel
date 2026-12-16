@@ -90,24 +90,26 @@ export async function errorMessage(res: Response, fallback: string): Promise<str
   return `${fallback} (HTTP ${res.status})`;
 }
 
+/** Долгие или потоковые чтения (архивы и выгрузки) не ограничиваем коротким таймаутом интерфейса */
+function isLongReadEndpoint(url: string): boolean {
+  const segments = url.split('?', 1)[0].toLowerCase().split('/');
+  return segments.some((segment) => segment === 'download' || segment === 'export' || segment === 'archive');
+}
+
 export async function request<T>(url: string, options: RequestInit, fallback: string): Promise<T> {
-  // Таймаут включает чтение JSON. Файлы и потенциально долгие команды SSH идут отдельно.
-  const bounded = isReadRequest(options) && /^\/api\/(?:servers(?:\/\d+\/clients|\/operations)?|subscribers|bridges|settings|plugins|migration\/status|security\/panel-ip|uptime)(?:\?|$)/.test(url);
-  const controller = new AbortController();
-  const abort = () => controller.abort(options.signal?.reason);
-  if (options.signal?.aborted) abort();
-  else options.signal?.addEventListener('abort', abort, { once: true });
-  const timer = bounded ? setTimeout(() => controller.abort(), READ_TIMEOUT_MS) : null;
+  // Таймаут включает чтение JSON. Внешний AbortSignal означает, что вызывающий код сам управляет сроком запроса.
+  const bounded = isReadRequest(options) && !options.signal && !isLongReadEndpoint(url);
+  const controller = bounded ? new AbortController() : null;
+  const timer = controller ? setTimeout(() => controller.abort(), READ_TIMEOUT_MS) : null;
   try {
-    const res = await fetchWithAuth(url, bounded ? { ...options, signal: controller.signal } : options);
+    const res = await fetchWithAuth(url, controller ? { ...options, signal: controller.signal } : options);
     if (!res.ok) throw new Error(await errorMessage(res, fallback));
     return await res.json();
   } catch (error) {
-    if (controller.signal.aborted && !options.signal?.aborted) throw new ReadTimeoutError();
+    if (controller?.signal.aborted) throw new ReadTimeoutError();
     throw error;
   } finally {
     if (timer !== null) clearTimeout(timer);
-    options.signal?.removeEventListener('abort', abort);
   }
 }
 

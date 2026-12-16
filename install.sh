@@ -382,6 +382,11 @@ fi
 # Прежняя работающая сборка и production-зависимости сервера сохраняются до того, как npm ci/сборка
 # начнут заменять их. Снимок атомарно помечается файлом complete: обрыв копирования не выглядит годным снимком.
 RUNTIME_BACKUP_DIR="$INSTALL_DIR/data/update-runtime"
+# Снимок БД именно этого запуска обновления. Отметка появляется только после полного набора манифестов:
+# до этого момента БД ещё не могла быть изменена новой версией, и откат данных не нужен.
+DB_BACKUP_DIR=""
+DB_BACKUP_STAMP=""
+DB_BACKUP_NAMES=()
 runtime_backup_complete() {
   [ -f "$RUNTIME_BACKUP_DIR/complete" ] &&
     [ -f "$RUNTIME_BACKUP_DIR/server-dist/index.js" ] &&
@@ -454,19 +459,172 @@ write_db_backup_manifest() { # write_db_backup_manifest КАТАЛОГ БАЗА 
   mv -f "$tmp" "$manifest"
 }
 
+verify_db_backup_manifest() { # verify_db_backup_manifest КАТАЛОГ БАЗА ОТМЕТКА — файлы, размеры и SHA-256 из манифеста
+  local backup_dir="$1" db_name="$2" stamp="$3" manifest first file size hash extra actual_size actual_hash seen_main=false count=0
+  manifest="$backup_dir/$db_name.$stamp.complete"
+  [ -f "$manifest" ] || return 1
+  IFS= read -r first < "$manifest" || return 1
+  [ "$first" = "dementia-db-backup-v1" ] || return 1
+  while read -r file size hash extra; do
+    [ -n "${file:-}" ] || continue
+    [ -z "${extra:-}" ] || return 1
+    case "$file" in
+      "$db_name.$stamp"|"$db_name-wal.$stamp"|"$db_name-shm.$stamp") ;;
+      *) return 1 ;;
+    esac
+    [ -f "$backup_dir/$file" ] || return 1
+    [[ "$size" =~ ^[0-9]+$ ]] || return 1
+    [[ "$hash" =~ ^[0-9a-f]{64}$ ]] || return 1
+    actual_size="$(stat -c '%s' "$backup_dir/$file" 2>/dev/null || true)"
+    actual_hash="$(sha256sum "$backup_dir/$file" 2>/dev/null | awk '{print $1}')"
+    [ "$actual_size" = "$size" ] || return 1
+    [ "$actual_hash" = "$hash" ] || return 1
+    if [ "$file" = "$db_name.$stamp" ]; then
+      seen_main=true
+      [ "$size" -gt 0 ] || return 1
+    fi
+    count=$((count + 1))
+  done < <(tail -n +2 "$manifest")
+  [ "$seen_main" = true ] && [ "$count" -ge 1 ]
+}
+
+move_quarantined_db_back() { # лучшее усилие после ошибки: оригиналы всё ещё лежат в карантине
+  local data_dir="$1" live="$2" q base
+  for q in "$live"/*; do
+    [ -e "$q" ] || continue
+    base="${q##*/}"
+    mv -f "$q" "$data_dir/$base" 2>/dev/null || true
+  done
+}
+
+restore_quarantined_db_after_partial_write() { # после начала замены сначала убираем новые части, затем возвращаем оригиналы
+  local data_dir="$1" live="$2" backup_name suffix
+  shift 2
+  for backup_name in "$@"; do
+    for suffix in "" "-wal" "-shm"; do
+      rm -f "$data_dir/$backup_name$suffix"
+    done
+  done
+  move_quarantined_db_back "$data_dir" "$live"
+}
+
+restore_db_backups() { # restore_db_backups ОТМЕТКА БАЗА... — проверенные копии одного запуска без удаления живой БД заранее
+  local stamp="$1" backup_dir="${DB_BACKUP_DIR:-$INSTALL_DIR/data/backups}" data_dir="$INSTALL_DIR/data" manifest stage live
+  local db_name file size hash extra suffix target i actual_size actual_hash name
+  local files=() sizes=() hashes=() targets=() db_names=()
+  shift
+  db_names=("$@")
+  [ "${#db_names[@]}" -gt 0 ] || return 1
+  stage="$data_dir/.db-restore-new.$$"
+  live="$data_dir/.db-restore-live.$$"
+  rm -rf "$stage" "$live"
+  mkdir -p "$stage" "$live" || return 1
+
+  # Сначала строго проверяются манифесты и SHA-256 всех частей всех БД, которые были сохранены
+  # в этом запуске обновления. Неполный или повреждённый набор не считается снимком.
+  for db_name in "${db_names[@]}"; do
+    manifest="$backup_dir/$db_name.$stamp.complete"
+    if ! verify_db_backup_manifest "$backup_dir" "$db_name" "$stamp"; then
+      rm -rf "$stage" "$live"
+      return 1
+    fi
+    while read -r file size hash extra; do
+      [ -n "${file:-}" ] || continue
+      files+=("$file")
+      sizes+=("$size")
+      hashes+=("$hash")
+      suffix=""
+      if [ "$file" = "$db_name-wal.$stamp" ]; then suffix="-wal"; fi
+      if [ "$file" = "$db_name-shm.$stamp" ]; then suffix="-shm"; fi
+      targets+=("$data_dir/$db_name$suffix")
+    done < <(tail -n +2 "$manifest")
+  done
+  if [ "${#files[@]}" -eq 0 ]; then
+    rm -rf "$stage" "$live"
+    return 1
+  fi
+
+  # Все части копируются во временный каталог, сверяются с размером/SHA-256 из манифеста и побайтово
+  # с резервной копией до того, как будет тронута хотя бы одна живая часть БД.
+  for i in "${!files[@]}"; do
+    file="${files[$i]}"
+    if ! cp -a "$backup_dir/$file" "$stage/$file" || ! cmp -s "$backup_dir/$file" "$stage/$file"; then
+      rm -rf "$stage" "$live"
+      return 1
+    fi
+    actual_size="$(stat -c '%s' "$stage/$file" 2>/dev/null || true)"
+    actual_hash="$(sha256sum "$stage/$file" 2>/dev/null | awk '{print $1}')"
+    if [ "$actual_size" != "${sizes[$i]}" ] || [ "$actual_hash" != "${hashes[$i]}" ]; then
+      rm -rf "$stage" "$live"
+      return 1
+    fi
+  done
+
+  # Живые файлы не удаляются, а перемещаются в карантин: даже сбой на середине замены не оставляет нас без БД.
+  for name in dementia.db demension.db; do
+    for suffix in "" "-wal" "-shm"; do
+      if [ -e "$data_dir/$name$suffix" ] || [ -L "$data_dir/$name$suffix" ]; then
+        if ! mv "$data_dir/$name$suffix" "$live/$name$suffix"; then
+          move_quarantined_db_back "$data_dir" "$live"
+          rm -rf "$stage" "$live"
+          return 1
+        fi
+      fi
+    done
+  done
+
+  for i in "${!files[@]}"; do
+    file="${files[$i]}"
+    target="${targets[$i]}"
+    if ! mv "$stage/$file" "$target" || ! cmp -s "$backup_dir/$file" "$target"; then
+      restore_quarantined_db_after_partial_write "$data_dir" "$live" "${db_names[@]}"
+      rm -rf "$stage" "$live"
+      return 1
+    fi
+    actual_size="$(stat -c '%s' "$target" 2>/dev/null || true)"
+    actual_hash="$(sha256sum "$target" 2>/dev/null | awk '{print $1}')"
+    if [ "$actual_size" != "${sizes[$i]}" ] || [ "$actual_hash" != "${hashes[$i]}" ]; then
+      restore_quarantined_db_after_partial_write "$data_dir" "$live" "${db_names[@]}"
+      rm -rf "$stage" "$live"
+      return 1
+    fi
+  done
+
+  rm -rf "$stage" "$live"
+  return 0
+}
+
 restore_stopped_service() {
   # Срабатывает при выходе до успешной проверки: версия кода может не собраться (обрыв сети, память) —
   # лучше запущенная прежняя панель, чем простой VPN-управления до ручного вмешательства.
   # Сначала возвращаются прежние dist/node_modules: один только restart запускал бы уже разрушенную сборку.
+  # Если снимок БД этого запуска уже создан, новая версия могла успеть выполнить миграции схемы даже за один
+  # короткий запуск. Поэтому перед возвратом прежней службы БД восстанавливается из проверенного снимка.
   if [ "${SERVICE_STOPPED:-false}" = true ] && [ "${PANEL_UP:-false}" != true ]; then
+    local db_restore_ok=true
     echo -e "${YELLOW}Установка прервана — восстанавливаю прежнюю сборку панели...${NC}"
     systemctl stop "$RESTORE_SERVICE" 2>/dev/null || true
     if runtime_backup_complete; then
       restore_runtime_backup || echo -e "${YELLOW}Не удалось полностью восстановить прежнюю сборку из снимка.${NC}"
     fi
+    # Управляемое обновление откатывает update-panel.sh сам после возврата ненулевого кода — здесь БД не трогаем.
+    if [ "${DEMENTIA_UPDATE_MANAGED:-}" != "1" ] && [ -n "${DB_BACKUP_STAMP:-}" ]; then
+      db_restore_ok=false
+      if [ "${#DB_BACKUP_NAMES[@]}" -gt 0 ] && restore_db_backups "$DB_BACKUP_STAMP" "${DB_BACKUP_NAMES[@]}"; then
+        db_restore_ok=true
+        echo -e "${GREEN}✓ БД восстановлена из проверенного снимка этого обновления.${NC}"
+      else
+        echo -e "${YELLOW}Не удалось проверить или восстановить снимок БД этого обновления в ${DB_BACKUP_DIR:-$INSTALL_DIR/data/backups}.${NC}"
+      fi
+    fi
     if [ "${DEMENTIA_UPDATE_MANAGED:-}" != "1" ]; then
-      echo -e "${YELLOW}Поднимаю остановленную службу панели обратно...${NC}"
-      systemctl start "$RESTORE_SERVICE" 2>/dev/null || true
+      if [ "$db_restore_ok" = true ]; then
+        echo -e "${YELLOW}Поднимаю остановленную службу панели обратно...${NC}"
+        systemctl start "$RESTORE_SERVICE" 2>/dev/null || true
+      else
+        echo -e "${YELLOW}Прежняя служба не запущена автоматически: новая версия могла изменить схему БД, а целый проверенный снимок недоступен.${NC}"
+        echo -e "${YELLOW}Восстановите файлы вручную из ${DB_BACKUP_DIR:-$INSTALL_DIR/data/backups} и запустите службу: systemctl start $RESTORE_SERVICE${NC}"
+      fi
     fi
   fi
 }
@@ -490,6 +648,8 @@ if [ "$UPDATE" = true ]; then
       sleep 1
       STAMP=$(date +%Y%m%d-%H%M%S)
     done
+    DB_BACKUP_DIR="$BACKUP_DIR"
+    DB_BACKUP_NAMES=()
     for db_name in dementia.db demension.db; do
       [ -f "$INSTALL_DIR/data/$db_name" ] || continue
       for suffix in "" "-wal" "-shm"; do
@@ -500,7 +660,10 @@ if [ "$UPDATE" = true ]; then
       # Манифест появляется только после успешного копирования всех частей: оборванный набор
       # (например, основной файл без WAL) не должен быть выбран откатом.
       write_db_backup_manifest "$BACKUP_DIR" "$db_name" "$STAMP"
+      DB_BACKUP_NAMES+=("$db_name")
     done
+    # Только теперь снимок считается снимком этого запуска: все существовавшие файлы БД имеют полный манифест.
+    if [ "${#DB_BACKUP_NAMES[@]}" -gt 0 ]; then DB_BACKUP_STAMP="$STAMP"; fi
     chmod -R go-rwx "$BACKUP_DIR"
     # Считаем только основные файлы копий обоих имён БД, WAL и SHM удаляем вместе с ними.
     # Каталоги резервных копий переноса и файлы других форматов остаются нетронутыми.

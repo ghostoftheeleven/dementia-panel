@@ -19,7 +19,7 @@ import type { Server, Client, Subscriber, QrCodeData, AdminUser } from './types'
 import { api, getToken } from './api';
 import { usePanelData } from './hooks/usePanelData';
 import { useHashRoute } from './hooks/useHashRoute';
-import { guestCanOpenTab } from './navigation';
+import { guestCanOpenTab, operatorCanOpenTab } from './navigation';
 import { parseHashRoute } from './routing';
 import { ShieldCheck, Plus, Terminal, Zap, Sparkles, AlertTriangle, Eye, WifiOff } from 'lucide-react';
 import { ConnectionLost } from './components/ConnectionLost';
@@ -77,6 +77,7 @@ export const App: React.FC = () => {
   const [isAccountOpen, setIsAccountOpen] = useState(false);
   // Гость видит панель, но не меняет её: кнопки и поля внутри <main> блокируются (сервер всё равно отклонит запись)
   const isGuest = user?.role === 'guest';
+  const isOperator = user?.role === 'operator';
   const {
     servers,
     setServers,
@@ -120,8 +121,8 @@ export const App: React.FC = () => {
 
   // Deep link не обходит гостевое меню: закрытые разделы ядра заменяются общим обзором серверов.
   useEffect(() => {
-    if ((isGuest && !guestCanOpenTab(activeTab)) || (user?.role === 'operator' && activeTab === 'operations')) setActiveTab('servers');
-  }, [isGuest, activeTab, user?.role]);
+    if ((isGuest && !guestCanOpenTab(activeTab)) || (isOperator && !operatorCanOpenTab(activeTab, activePluginId))) setActiveTab('servers');
+  }, [isGuest, isOperator, activeTab, activePluginId]);
 
   // Выход, 401 или смена пользователя/роли: закрываем все модальные окна и стираем выбор прежней сессии
   // (QR-коды, открытые карточки клиентов и серверов не должны показаться следующему пользователю вкладки).
@@ -197,9 +198,12 @@ export const App: React.FC = () => {
   const selectedServer = servers.find((s) => s.id === selectedServerId) || null;
   const subscriptionModalSub = subscribers.find((s) => s.id === subscriptionModalSubId) || null;
   const installedCatalogPlugins = catalogPlugins.filter((p) => installedPlugins.includes(p.id));
-  const activePlugin = activePluginId ? installedCatalogPlugins.find((p) => p.id === activePluginId) ?? null : null;
+  const activePlugin = activePluginId && (!isOperator || activePluginId === 'sirena')
+    ? installedCatalogPlugins.find((p) => p.id === activePluginId) ?? null
+    : null;
 
   const openPlugin = (pluginId: string, section?: PluginSectionId | null) => {
+    if (isOperator && pluginId !== 'sirena') return;
     const target = installedCatalogPlugins.find((p) => p.id === pluginId);
     setActivePluginId(pluginId);
     setActivePluginSection(section ?? (target ? defaultPluginSection(target, isGuest) : null));
@@ -367,7 +371,7 @@ export const App: React.FC = () => {
         ) : activeTab === 'plugins' ? (
           <PluginsView
             key={catalogFocusPluginId ?? 'catalog'}
-            readOnly={isGuest}
+            readOnly={isGuest || isOperator}
             initialPluginId={catalogFocusPluginId}
             onOpenPlugin={(pluginId) => openPlugin(pluginId)}
             onChanged={() => loadData()}
@@ -431,11 +435,11 @@ export const App: React.FC = () => {
             </div>
           )
         ) : activeTab === 'operations' ? (
-          isGuest || user.role === 'operator' ? null : <OperationsView servers={servers} />
+          isGuest || isOperator ? null : <OperationsView servers={servers} />
         ) : activeTab === 'events' ? (
           <EventsView />
         ) : activeTab === 'uptime' ? (
-          <UptimeView servers={servers} readOnly={isGuest} />
+          <UptimeView servers={servers} readOnly={isGuest || isOperator} />
         ) : activeTab === 'security' ? (
           /* Security: HTTPS & Fail2ban Tab */
           <SecurityView
@@ -483,6 +487,7 @@ export const App: React.FC = () => {
             </div>
 
             <div className="pt-4">
+              {!isOperator && (
               <button
                 onClick={() => setIsAddServerOpen(true)}
                 className="inline-flex items-center gap-2 bg-brand text-on-accent font-bold text-sm px-6 py-3 rounded-2xl transition border border-line btn-press"
@@ -490,12 +495,14 @@ export const App: React.FC = () => {
                 <Plus className="w-4 h-4" />
                 <span>Добавить первый сервер</span>
               </button>
+              )}
             </div>
           </div>
         ) : (
           /* Карта сети с инспектором (или список) */
           <ServersView
             readOnly={isGuest}
+            operator={isOperator}
             installedPlugins={installedPlugins}
             catalogPlugins={installedCatalogPlugins}
             servers={servers}

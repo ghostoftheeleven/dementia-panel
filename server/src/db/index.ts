@@ -840,6 +840,8 @@ const migrations: Array<() => void> = [
         FROM uptime_monitors WHERE status='down';
     `);
   },
+  // v37: постоянная защита от повторного использования TOTP-кода (переживает перезапуск панели).
+  () => addColumn('admins', 'totp_last_step INTEGER NOT NULL DEFAULT -1'),
 ];
 
 /** Версия схемы, которую умеет эта сборка панели (число миграций) */

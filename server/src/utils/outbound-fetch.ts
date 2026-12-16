@@ -1,5 +1,8 @@
 import dns from 'node:dns/promises';
+import http from 'node:http';
+import https from 'node:https';
 import net from 'node:net';
+import { Readable } from 'node:stream';
 import { HttpError } from './http.js';
 
 export interface OutboundHostCheckOptions {
@@ -163,10 +166,15 @@ export async function assertSafeOutboundHost(hostname: string, options: Outbound
   return ips;
 }
 
-export async function assertSafeOutboundUrl(
+
+export interface OutboundFetchOptions extends OutboundHostCheckOptions {
+  allowHttp?: boolean;
+}
+
+function validateOutboundUrl(
   rawUrl: string,
-  options: OutboundHostCheckOptions & { allowHttp?: boolean } = {},
-): Promise<URL> {
+  options: OutboundFetchOptions,
+): URL {
   let parsed: URL;
   try {
     parsed = new URL(rawUrl);
@@ -179,6 +187,172 @@ export async function assertSafeOutboundUrl(
   if (parsed.protocol !== 'https:' && !(parsed.protocol === 'http:' && options.allowHttp)) {
     throw new HttpError(400, 'Разрешён только HTTPS URL внешнего запроса');
   }
+  return parsed;
+}
+
+function headersInitToNode(input: RequestInit['headers']): Record<string, string> {
+  const result: Record<string, string> = {};
+  if (!input) return result;
+  const add = (key: string, value: string) => {
+    const existingKey = Object.keys(result).find((k) => k.toLowerCase() === key.toLowerCase());
+    if (existingKey) result[existingKey] = `${result[existingKey]}, ${value}`;
+    else result[key] = value;
+  };
+  if (input instanceof Headers) {
+    input.forEach((value, key) => add(key, value));
+  } else if (Array.isArray(input)) {
+    for (const [key, value] of input) add(key, value);
+  } else {
+    for (const [key, value] of Object.entries(input)) {
+      if (Array.isArray(value)) for (const item of value) add(key, String(item));
+      else if (value !== undefined) add(key, String(value));
+    }
+  }
+  return result;
+}
+
+async function bodyToBuffer(body: RequestInit['body']): Promise<Buffer | undefined> {
+  if (body === undefined || body === null) return undefined;
+  if (typeof body === 'string') return Buffer.from(body, 'utf8');
+  if (Buffer.isBuffer(body)) return body;
+  if (body instanceof ArrayBuffer) return Buffer.from(body);
+  if (ArrayBuffer.isView(body)) return Buffer.from(body.buffer, body.byteOffset, body.byteLength);
+  if (body instanceof URLSearchParams) return Buffer.from(body.toString(), 'utf8');
+  if (typeof Blob !== 'undefined' && body instanceof Blob) return Buffer.from(await body.arrayBuffer());
+  if (typeof body === 'object' && typeof (body as ReadableStream).getReader === 'function') {
+    const reader = (body as ReadableStream<Uint8Array>).getReader();
+    const chunks: Buffer[] = [];
+    try {
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (value) chunks.push(Buffer.from(value));
+      }
+    } finally {
+      reader.releaseLock();
+    }
+    return Buffer.concat(chunks);
+  }
+  throw new TypeError('Неподдерживаемый тип тела внешнего запроса');
+}
+
+function abortError(): Error {
+  const err = new Error('The operation was aborted');
+  err.name = 'AbortError';
+  return err;
+}
+
+function pinnedLookupFor(ips: string[]) {
+  return (hostname: string, options: { family?: number; all?: boolean }, callback: (err: NodeJS.ErrnoException | null, address?: string | Array<{ address: string; family: number }>, family?: number) => void) => {
+    const entries = ips
+      .map((address) => ({ address, family: net.isIPv6(address) ? 6 : 4 }))
+      .filter((entry) => !options.family || options.family === 0 || entry.family === options.family);
+    if (entries.length === 0) {
+      const err = new Error(`No pinned address for ${hostname}`) as NodeJS.ErrnoException;
+      err.code = 'ENOTFOUND';
+      callback(err);
+      return;
+    }
+    if (options.all) {
+      callback(null, entries);
+      return;
+    }
+    callback(null, entries[0].address, entries[0].family);
+  };
+}
+
+async function requestPinned(
+  parsed: URL,
+  ips: string[],
+  init: RequestInit,
+  body: Buffer | undefined,
+): Promise<Response> {
+  const isHttps = parsed.protocol === 'https:';
+  const connectHost = parsed.hostname.replace(/^\[|\]$/g, '');
+  const headers = headersInitToNode(init.headers);
+  if (!Object.keys(headers).some((key) => key.toLowerCase() === 'host')) headers.host = parsed.host;
+  if (body && !Object.keys(headers).some((key) => key.toLowerCase() === 'content-length')) {
+    headers['content-length'] = String(body.byteLength);
+  }
+
+  const requestOptions: https.RequestOptions = {
+    protocol: parsed.protocol,
+    hostname: connectHost,
+    port: parsed.port ? Number(parsed.port) : isHttps ? 443 : 80,
+    path: `${parsed.pathname}${parsed.search}`,
+    method: init.method ?? 'GET',
+    headers,
+    lookup: pinnedLookupFor(ips) as unknown as https.RequestOptions['lookup'],
+    servername: isHttps && !net.isIP(connectHost) ? connectHost : undefined,
+  };
+
+  return await new Promise<Response>((resolve, reject) => {
+    let settled = false;
+    const fail = (err: Error) => {
+      if (settled) return;
+      settled = true;
+      init.signal?.removeEventListener('abort', onAbort);
+      reject(err);
+    };
+    const onAbort = () => req.destroy(abortError());
+    const transport = isHttps ? https : http;
+    const req = transport.request(requestOptions, (res) => {
+      const responseHeaders = new Headers();
+      for (const [key, value] of Object.entries(res.headers)) {
+        if (Array.isArray(value)) for (const item of value) responseHeaders.append(key, item);
+        else if (value !== undefined) responseHeaders.append(key, String(value));
+      }
+      res.once('close', () => init.signal?.removeEventListener('abort', onAbort));
+      const status = res.statusCode ?? 0;
+      const webBody = Readable.toWeb(res) as unknown as ReadableStream<Uint8Array>;
+      let response: Response;
+      try {
+        const bodiless = status === 204 || status === 304;
+        response = new Response(bodiless ? null : webBody as unknown as NonNullable<RequestInit['body']>, {
+          status,
+          statusText: res.statusMessage ?? '',
+          headers: responseHeaders,
+        });
+      } catch (err) {
+        res.destroy();
+        fail(err instanceof Error ? err : new Error('Некорректный статус внешнего ответа'));
+        return;
+      }
+      if (init.redirect === 'error' && status >= 300 && status < 400) {
+        res.destroy();
+        fail(new Error('Redirect encountered while redirects are not allowed'));
+        return;
+      }
+      settled = true;
+      resolve(response);
+    });
+    req.once('error', (err) => fail(err));
+    if (init.signal) {
+      if (init.signal.aborted) {
+        req.destroy(abortError());
+        return;
+      }
+      init.signal.addEventListener('abort', onAbort, { once: true });
+    }
+    req.end(body);
+  });
+}
+
+export async function outboundFetch(
+  rawUrl: string,
+  init: RequestInit = {},
+  options: OutboundFetchOptions = {},
+): Promise<Response> {
+  const parsed = validateOutboundUrl(rawUrl, options);
+  const ips = await assertSafeOutboundHost(parsed.hostname, options);
+  return await requestPinned(parsed, ips, init, await bodyToBuffer(init.body));
+}
+
+export async function assertSafeOutboundUrl(
+  rawUrl: string,
+  options: OutboundFetchOptions = {},
+): Promise<URL> {
+  const parsed = validateOutboundUrl(rawUrl, options);
   await assertSafeOutboundHost(parsed.hostname, options);
   return parsed;
 }

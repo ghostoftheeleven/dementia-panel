@@ -66,6 +66,8 @@ backupsRouter.get('/:id/download', asyncHandler(async (req, res) => {
   res.send(data);
 }));
 backupsRouter.delete('/:id', asyncHandler(async (req, res) => {
+  const files = await BackupService.list();
+  if (!files.some((item) => item.id === req.params.id)) throw new HttpError(404, 'Резервная копия не найдена');
   await BackupService.delete(String(req.params.id));
   res.json({ success: true });
 }));

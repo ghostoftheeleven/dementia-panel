@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { guestCanOpenTab } from './navigation';
+import { guestCanOpenTab, operatorCanOpenTab } from './navigation';
 import { DEFAULT_ROUTE, hashForRoute, parseHashRoute } from './routing';
 
 describe('hash routing', () => {
@@ -63,8 +63,23 @@ describe('hash routing', () => {
   it('гостю доступны только разделы его меню', () => {
     expect(guestCanOpenTab('servers')).toBe(true);
     expect(guestCanOpenTab('plugin')).toBe(true);
+    expect(guestCanOpenTab('uptime')).toBe(false);
     expect(guestCanOpenTab('security')).toBe(false);
     expect(guestCanOpenTab('providers')).toBe(false);
+  });
+
+  it('оператору доступны чтение мониторинга и Сирена, но не админские разделы и чужие плагины', () => {
+    expect(operatorCanOpenTab('servers')).toBe(true);
+    expect(operatorCanOpenTab('uptime')).toBe(true);
+    expect(operatorCanOpenTab('plugins')).toBe(true);
+    expect(operatorCanOpenTab('events')).toBe(true);
+    expect(operatorCanOpenTab('docs')).toBe(true);
+    expect(operatorCanOpenTab('plugin', 'sirena')).toBe(true);
+    expect(operatorCanOpenTab('plugin', 'amneziawg')).toBe(false);
+    expect(operatorCanOpenTab('plugin', null)).toBe(false);
+    expect(operatorCanOpenTab('providers')).toBe(false);
+    expect(operatorCanOpenTab('security')).toBe(false);
+    expect(operatorCanOpenTab('operations')).toBe(false);
   });
 
   it('собирает канонические hash-адреса', () => {

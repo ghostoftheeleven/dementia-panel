@@ -37,6 +37,19 @@ describe('API резервных копий', () => {
     expect(isEncrypted(getSetting('backup_recovery_key'))).toBe(true);
   });
 
+
+  it('перед удалением проверяет принадлежность id удалённой копии', async () => {
+    vi.spyOn(BackupService, 'list').mockResolvedValue([{ id: 'owned', name: 'owned.dpm', created_at: '2026-01-01T00:00:00Z', size: 10 }]);
+    const remove = vi.spyOn(BackupService, 'delete').mockResolvedValue(undefined);
+
+    const missing = await admin.api('/api/backups/not-owned', 'DELETE');
+    expect(missing.status).toBe(404);
+    expect(remove).not.toHaveBeenCalled();
+
+    expect((await admin.api('/api/backups/owned', 'DELETE')).status).toBe(200);
+    expect(remove).toHaveBeenCalledWith('owned');
+  });
+
   it('возвращает список удалённых копий и запускает создание', async () => {
     vi.spyOn(BackupService, 'list').mockResolvedValue([{ id: 'one', name: 'one.dpm', created_at: '2026-01-01T00:00:00Z', size: 10 }]);
     const list = await admin.api('/api/backups');

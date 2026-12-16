@@ -52,7 +52,7 @@ vi.mock('./components/LoginView', () => ({
 vi.mock('./components/ServersView', () => ({ ServersView: () => <div>servers-view</div> }));
 vi.mock('./components/SecurityView', () => ({ SecurityView: () => <div>security-view</div> }));
 vi.mock('./components/ProvidersView', () => ({ ProvidersView: () => <div /> }));
-vi.mock('./components/UptimeView', () => ({ UptimeView: () => <div /> }));
+vi.mock('./components/UptimeView', () => ({ UptimeView: ({ readOnly }: any) => <div data-testid="uptime-view" data-readonly={String(readOnly)} /> }));
 vi.mock('./components/EventsView', () => ({ EventsView: () => <div /> }));
 vi.mock('./components/PluginsView', () => ({ PluginsView: () => <div /> }));
 vi.mock('./components/PluginWorkspaceView', () => ({ PluginWorkspaceView: () => <div>plugin-view</div> }));
@@ -69,6 +69,7 @@ vi.mock('./components/QrCodeModal', () => ({ QrCodeModal: () => null }));
 
 const admin: AdminUser = { id: 1, username: 'admin', role: 'admin' };
 const guest: AdminUser = { id: 3, username: 'guest', role: 'guest' };
+const operator: AdminUser = { id: 0, username: 'operator', role: 'operator' };
 
 function renderApp() {
   return render(
@@ -127,6 +128,51 @@ describe('App: deep link при первой проверке сессии', () 
       expect(screen.getByTestId('navbar-route')).toHaveTextContent('#/servers');
       expect(window.location.hash).toBe('#/servers');
     });
+  });
+
+
+  it('гостевой deep link в мониторинг закрыт, потому что сервер не отдаёт /api/uptime гостю', async () => {
+    window.history.replaceState(null, '', '/#/uptime');
+    api.me.mockResolvedValue({ user: guest });
+    renderApp();
+
+    await waitFor(() => {
+      expect(screen.getByTestId('navbar-route')).toHaveTextContent('#/servers');
+      expect(window.location.hash).toBe('#/servers');
+    });
+  });
+
+  it.each(['security', 'providers', 'operations'])('операторский deep link в /%s заменяется серверами', async (tab) => {
+    window.history.replaceState(null, '', `/#/${tab}`);
+    api.me.mockResolvedValue({ user: operator });
+    renderApp();
+
+    await waitFor(() => {
+      expect(screen.getByTestId('navbar-route')).toHaveTextContent('#/servers');
+      expect(window.location.hash).toBe('#/servers');
+    });
+  });
+
+  it('операторский deep link в чужой плагин заменяется серверами, а Сирена остаётся доступной', async () => {
+    api.me.mockResolvedValue({ user: operator });
+    window.history.replaceState(null, '', '/#/plugins/amneziawg/subscribers');
+    const { unmount } = renderApp();
+    await waitFor(() => expect(screen.getByTestId('navbar-route')).toHaveTextContent('#/servers'));
+    unmount();
+
+    window.history.replaceState(null, '', '/#/plugins/sirena/incidents');
+    renderApp();
+    await waitFor(() => expect(screen.getByTestId('navbar-route')).toHaveTextContent('#/plugins/sirena/incidents'));
+  });
+
+  it('оператор видит мониторинг в режиме только чтения', async () => {
+    window.history.replaceState(null, '', '/#/uptime');
+    api.me.mockResolvedValue({ user: operator });
+    renderApp();
+
+    const view = await screen.findByTestId('uptime-view');
+    expect(view).toHaveAttribute('data-readonly', 'true');
+    expect(screen.getByTestId('navbar-route')).toHaveTextContent('#/uptime');
   });
 
   it('выход и вход другого пользователя по-прежнему сбрасывают маршрут прежней сессии', async () => {

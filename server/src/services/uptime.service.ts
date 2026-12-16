@@ -4,7 +4,7 @@ import net from 'node:net';
 import tls from 'node:tls';
 import { db, getSetting, setSetting, transaction } from '../db/index.js';
 import { HttpError } from '../utils/http.js';
-import { assertSafeOutboundHost, assertSafeOutboundUrl } from '../utils/outbound-fetch.js';
+import { assertSafeOutboundHost, outboundFetch } from '../utils/outbound-fetch.js';
 import { EventService } from './event.service.js';
 import { TelegramService } from './telegram.service.js';
 import { LiveService } from './live.service.js';
@@ -269,13 +269,12 @@ async function defaultExecuteCheck(monitor: UptimeMonitorRow): Promise<UptimeChe
       let res: Response | null = null;
       const maxRedirects = 5;
       for (let hop = 0; hop <= maxRedirects; hop++) {
-        await assertSafeOutboundUrl(currentUrl, { allowHttp: true, allowLoopback: allowPrivate, allowPrivate });
-        const attempt = await fetch(currentUrl, {
+        const attempt = await outboundFetch(currentUrl, {
           method: 'GET',
           redirect: 'manual',
           signal: AbortSignal.timeout(monitor.timeout_ms),
           headers: { 'User-Agent': 'DementiaPanel-Uptime/1.0' },
-        });
+        }, { allowHttp: true, allowLoopback: allowPrivate, allowPrivate });
         if (attempt.status >= 300 && attempt.status < 400) {
           const location = attempt.headers.get('location');
           attempt.body?.cancel().catch(() => {});
@@ -328,10 +327,10 @@ async function defaultExecuteCheck(monitor: UptimeMonitorRow): Promise<UptimeChe
     }
 
     if (monitor.type === 'tcp') {
-      await assertSafeOutboundHost(monitor.target, { allowLoopback: allowPrivate, allowPrivate });
+      const ips = await assertSafeOutboundHost(monitor.target, { allowLoopback: allowPrivate, allowPrivate });
       const port = monitor.port ?? 80;
       await new Promise<void>((resolve, reject) => {
-        const socket = net.createConnection({ host: monitor.target, port });
+        const socket = net.createConnection({ host: ips[0], port });
         socket.setTimeout(monitor.timeout_ms, () => {
           socket.destroy();
           reject(new Error(`Таймаут подключения (${monitor.timeout_ms} мс)`));

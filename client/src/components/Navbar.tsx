@@ -9,7 +9,7 @@ import {
   X,
 } from 'lucide-react';
 import type { Server, Bridge, Subscriber, AdminUser, CatalogPluginItem } from '../types';
-import { CORE_TABS, GUEST_CORE_TABS, type AppTab, type CoreNavGroup, type CoreTabId } from '../navigation';
+import { CORE_TABS, GUEST_CORE_TABS, OPERATOR_CORE_TABS, type AppTab, type CoreNavGroup, type CoreTabId } from '../navigation';
 import { defaultPluginSection, getPluginIcon, getPluginMenu, type PluginSectionId } from '../plugins/menu';
 import { PanelVersion } from './PanelVersion';
 import { BrandMark } from './BrandMark';
@@ -74,17 +74,22 @@ export const Navbar: React.FC<NavbarProps> = ({
   onLogout,
   children,
 }) => {
+  const isOperator = user?.role === 'operator';
+  // Оператору доступна только рабочая область Сирены: остальные runtime-плагины сервер закрывает (auth.middleware.ts).
+  const visibleCatalogPlugins = installedCatalogPlugins.filter((plugin) => !isOperator || plugin.id === 'sirena');
   const onlineCount = servers.filter(serverReachable).length;
   const vlessCount = servers.filter((s) => s.protocol === 'vless').length;
-  const pluginUpdatesCount = installedCatalogPlugins.filter((p) => p.installed && p.update_available).length;
+  const pluginUpdatesCount = visibleCatalogPlugins.filter((p) => p.installed && p.update_available).length;
 
-  const coreTabs = CORE_TABS.filter(({ id }) => (id !== 'operations' || user?.role !== 'operator') && (!readOnly || GUEST_CORE_TABS.includes(id)));
-  const currentCore = CORE_TABS.find((t) => t.id === activeTab) ?? CORE_TABS[0];
+  const coreTabs = CORE_TABS.filter(({ id }) =>
+    readOnly ? GUEST_CORE_TABS.includes(id) : !isOperator || OPERATOR_CORE_TABS.includes(id)
+  );
+  const currentCore = coreTabs.find((t) => t.id === activeTab) ?? coreTabs[0] ?? CORE_TABS[0];
   const selectedServer = activeTab === 'servers' && selectedServerId !== null
     ? servers.find((s) => s.id === selectedServerId) ?? null
     : null;
   const activePlugin = activeTab === 'plugin' && activePluginId
-    ? installedCatalogPlugins.find((p) => p.id === activePluginId) ?? null
+    ? visibleCatalogPlugins.find((p) => p.id === activePluginId) ?? null
     : null;
   const activePluginMenu = activePlugin ? getPluginMenu(activePlugin, readOnly) : [];
   const currentPluginSectionItem = activePlugin
@@ -93,7 +98,7 @@ export const Navbar: React.FC<NavbarProps> = ({
 
   const [menuOpen, setMenuOpen] = useState(false);
 
-  const addAction = !readOnly && activeTab === 'servers'
+  const addAction = !readOnly && !isOperator && activeTab === 'servers'
     ? { label: 'Нода', onClick: onAddServer }
     : !readOnly && activeTab === 'plugin' && currentPluginSectionItem?.id === 'subscribers'
       ? { label: 'Пользователь', onClick: onAddSubscriber }
@@ -217,7 +222,7 @@ export const Navbar: React.FC<NavbarProps> = ({
         </div>
         {user && (
           <div className="pl-9 min-w-0">
-            <PanelVersion canUpdate={!readOnly} />
+            <PanelVersion canUpdate={!readOnly && !isOperator} />
           </div>
         )}
       </div>
@@ -243,13 +248,13 @@ export const Navbar: React.FC<NavbarProps> = ({
       <nav aria-label="Разделы панели" className="flex-1 overflow-y-auto px-3 py-2 space-y-5">
         {renderCoreGroup('Сеть')}
 
-        {installedCatalogPlugins.length > 0 && (
+        {visibleCatalogPlugins.length > 0 && (
           <div aria-label="Установленные плагины">
             <div className="px-2.5 mb-1.5 text-xs font-medium text-faint">
               Плагины
             </div>
             <div className="space-y-0.5">
-              {installedCatalogPlugins.map((plugin) => {
+              {visibleCatalogPlugins.map((plugin) => {
                 const Icon = getPluginIcon(plugin);
                 const isPluginActive = activeTab === 'plugin' && activePluginId === plugin.id;
                 const pluginMenu = getPluginMenu(plugin, readOnly);
@@ -319,7 +324,7 @@ export const Navbar: React.FC<NavbarProps> = ({
         <div className="grid grid-cols-2 gap-1.5" aria-label="Сводка панели">
           {([
             ['Серверы', `${onlineCount}/${servers.length}`],
-            ['Плагины', String(installedCatalogPlugins.length)],
+            ['Плагины', String(visibleCatalogPlugins.length)],
           ] as const).map(([label, value]) => (
             <div key={label} className="bg-card/70 border border-line/70 rounded-lg px-2.5 py-1.5 min-w-0">
               <div className="text-xs text-faint truncate">{label}</div>
@@ -332,7 +337,7 @@ export const Navbar: React.FC<NavbarProps> = ({
           <div className="space-y-1.5">
             <InstallAppButton wide />
             <div className="flex items-center gap-1.5">
-              {!readOnly && (
+              {!readOnly && !isOperator && (
                 <button
                   onClick={onOpenAccount}
                   title={`Учётная запись «${user.username}»: сменить логин или пароль`}
@@ -471,7 +476,7 @@ export const Navbar: React.FC<NavbarProps> = ({
             <div className="font-display font-semibold text-sm text-ink leading-none">
               Dementia
             </div>
-            <PanelVersion canUpdate={!readOnly} />
+            <PanelVersion canUpdate={!readOnly && !isOperator} />
           </div>
           <button onClick={() => setMenuOpen(false)} aria-label="Закрыть меню" data-guest-ok className="p-2 rounded-lg text-muted hover:text-ink hover:bg-soft border border-line">
             <X className="w-5 h-5" />
@@ -500,7 +505,7 @@ export const Navbar: React.FC<NavbarProps> = ({
           <div className="grid grid-cols-2 gap-1.5" aria-label="Сводка панели">
             {([
               ['Серверы', `${onlineCount}/${servers.length}`, 'Серверы в сети'],
-              ['Плагины', String(installedCatalogPlugins.length), 'Установленные плагины'],
+              ['Плагины', String(visibleCatalogPlugins.length), 'Установленные плагины'],
             ] as const).map(([label, value, title]) => (
               <div key={label} title={title} className="bg-card border border-line rounded-lg px-2.5 py-1.5 min-w-0">
                 <div className="text-xs font-mono text-faint truncate">{label}</div>
@@ -533,10 +538,10 @@ export const Navbar: React.FC<NavbarProps> = ({
             })}
           </nav>
 
-          {installedCatalogPlugins.length > 0 && (
+          {visibleCatalogPlugins.length > 0 && (
             <div className="pt-2 border-t border-line space-y-1" aria-label="Плагины (меню)">
               <div className="px-3 text-xs font-medium text-faint">Плагины</div>
-              {installedCatalogPlugins.map((plugin) => {
+              {visibleCatalogPlugins.map((plugin) => {
                 const Icon = getPluginIcon(plugin);
                 const isPluginActive = activeTab === 'plugin' && activePluginId === plugin.id;
                 return (
@@ -596,7 +601,7 @@ export const Navbar: React.FC<NavbarProps> = ({
 
         <div className="border-t border-line p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] space-y-2">
           <InstallAppButton wide />
-          {!readOnly && (
+          {!readOnly && !isOperator && (
             <button
               onClick={() => {
                 setMenuOpen(false);

@@ -99,6 +99,15 @@ describe('данные панели воркер не трогает и не к�
     }
   );
 
+  it.each(['/API/health', '/SUB/secret-token', '/WS', '/.WELL-KNOWN/acme-challenge/x'])(
+    '%s — регистр пути не обходит запрет перехвата',
+    async (path) => {
+      expect(await dispatch(req(path, { mode: 'navigate' }))).toBeNull();
+      expect(network).not.toHaveBeenCalled();
+      expect(allCached()).toEqual([]);
+    }
+  );
+
   it('запрос с токеном (Authorization) не обрабатывается даже за пределами /api', async () => {
     expect(await dispatch(req('/assets/app.js', { headers: { Authorization: 'Bearer secret' } }))).toBeNull();
     expect(allCached()).toEqual([]);
@@ -160,6 +169,14 @@ describe('оболочка (навигация): сеть, затем запас
   it('ошибочный ответ сервера (502 прокси) в кеш оболочки не попадает', async () => {
     network.mockResolvedValue(new Response('bad gateway', { status: 502, headers: { 'Content-Type': 'text/html' } }));
     await dispatch(req('/', { mode: 'navigate' }));
+    expect(allCached()).toEqual([]);
+  });
+
+  it('non-HTML ответ навигации не перезаписывает сохранённую HTML-оболочку', async () => {
+    network.mockResolvedValueOnce(new Response('{"error":"json"}', { status: 200, headers: { 'Content-Type': 'application/json' } }));
+    const response = await dispatch(req('/', { mode: 'navigate' }));
+    expect(response!.status).toBe(200);
+    expect(await response!.text()).toBe('{"error":"json"}');
     expect(allCached()).toEqual([]);
   });
 });

@@ -75,6 +75,9 @@ $script:CredsPending = $false
 $script:PanelUp = $false
 $script:ServiceStopped = $false
 $script:GeneratedPasswordValue = ''
+$script:DbBackupDir = ''
+$script:DbBackupStamp = ''
+$script:DbBackupNames = @()
 
 function Test-RuntimeBackupComplete {
   if (-not (Test-Path (Join-Path $RuntimeBackupDir 'complete') -PathType Leaf)) { return $false }
@@ -149,6 +152,158 @@ function Save-RuntimeBackup {
   Remove-Item -LiteralPath $previous -Recurse -Force -ErrorAction SilentlyContinue
 }
 
+function Get-DbBackupEntries($name, $stamp) { # строгий разбор манифеста; возвращает массив одним объектом или $null
+  $backupDir = if ($script:DbBackupDir) { $script:DbBackupDir } else { Join-Path $InstallDir 'data\backups' }
+  $manifest = Join-Path $backupDir "$name.$stamp.complete"
+  if (-not (Test-Path -LiteralPath $manifest -PathType Leaf)) { return $null }
+  try {
+    $lines = [IO.File]::ReadAllLines($manifest)
+    if ($lines.Count -lt 2 -or $lines[0] -ne 'dementia-db-backup-v1') { return $null }
+    $entries = @()
+    $seenMain = $false
+    for ($i = 1; $i -lt $lines.Count; $i++) {
+      $line = $lines[$i]
+      if ([string]::IsNullOrWhiteSpace($line)) { continue }
+      $parts = $line -split '\s+'
+      if ($parts.Count -ne 3) { return $null }
+      $file = $parts[0]
+      $suffix = ''
+      if ($file -eq "$name-wal.$stamp") { $suffix = '-wal' }
+      elseif ($file -eq "$name-shm.$stamp") { $suffix = '-shm' }
+      elseif ($file -ne "$name.$stamp") { return $null }
+      if ($parts[2] -notmatch '^[0-9a-f]{64}$') { return $null }
+      $size = [int64]$parts[1]
+      if ($file -eq "$name.$stamp") {
+        if ($size -le 0) { return $null }
+        $seenMain = $true
+      }
+      $entries += [pscustomobject]@{
+        File = $file
+        Size = $size
+        Hash = $parts[2]
+        BackupPath = Join-Path $backupDir $file
+        Suffix = $suffix
+      }
+    }
+    if (-not $seenMain) { return $null }
+    Write-Output -NoEnumerate $entries
+  } catch {
+    return $null
+  }
+}
+
+function Test-DbBackup($name, $stamp) { # файлы, размеры и SHA-256 из манифеста
+  try {
+    $entries = Get-DbBackupEntries $name $stamp
+    if ($null -eq $entries) { return $false }
+    foreach ($entry in $entries) {
+      if (-not (Test-Path -LiteralPath $entry.BackupPath -PathType Leaf)) { return $false }
+      $item = Get-Item -LiteralPath $entry.BackupPath -ErrorAction Stop
+      if ($item.Length -ne $entry.Size) { return $false }
+      $actualHash = (Get-FileHash -LiteralPath $entry.BackupPath -Algorithm SHA256 -ErrorAction Stop).Hash.ToLower()
+      if ($actualHash -ne $entry.Hash) { return $false }
+    }
+    return $true
+  } catch {
+    return $false
+  }
+}
+
+function Move-QuarantinedDbBack($dataDir, $quarantined) { # лучшее усилие после ошибки: оригиналы всё ещё лежат в карантине
+  foreach ($item in $quarantined) {
+    try {
+      $target = Join-Path $dataDir $item.Name
+      if (Test-Path -LiteralPath $target) { Remove-Item -LiteralPath $target -Force -ErrorAction Stop }
+      [IO.File]::Move($item.QuarantinePath, $target)
+    } catch {}
+  }
+}
+
+function Restore-DbBackups($stamp, $names) { # проверенные копии одного запуска без удаления живой БД заранее
+  $allEntries = @()
+  foreach ($name in $names) {
+    if (-not (Test-DbBackup $name $stamp)) { return $false }
+    $entries = Get-DbBackupEntries $name $stamp
+    if ($null -eq $entries) { return $false }
+    foreach ($entry in $entries) {
+      $allEntries += [pscustomobject]@{
+        Name = $name
+        File = $entry.File
+        Size = $entry.Size
+        Hash = $entry.Hash
+        BackupPath = $entry.BackupPath
+        Suffix = $entry.Suffix
+      }
+    }
+  }
+  if ($allEntries.Count -eq 0) { return $false }
+
+  $dataDir = Join-Path $InstallDir 'data'
+  $stage = Join-Path $dataDir ".db-restore-new-$PID"
+  $live = Join-Path $dataDir ".db-restore-live-$PID"
+  $quarantined = @()
+
+  try {
+    Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $live -Recurse -Force -ErrorAction SilentlyContinue
+    New-Item -ItemType Directory -Path $stage -Force -ErrorAction Stop | Out-Null
+    New-Item -ItemType Directory -Path $live -Force -ErrorAction Stop | Out-Null
+
+    # Все части копируются во временный каталог и проверяются по SHA-256 до того,
+    # как будет тронута хотя бы одна живая часть БД.
+    foreach ($entry in $allEntries) {
+      $staged = Join-Path $stage $entry.File
+      [IO.File]::Copy($entry.BackupPath, $staged, $true)
+      $stagedItem = Get-Item -LiteralPath $staged -ErrorAction Stop
+      $stagedHash = (Get-FileHash -LiteralPath $staged -Algorithm SHA256).Hash.ToLower()
+      if ($stagedItem.Length -ne $entry.Size -or $stagedHash -ne $entry.Hash) { throw "Проверка копии $($entry.File) не прошла" }
+    }
+
+    # Живые файлы не удаляются, а перемещаются в карантин: даже сбой на середине замены не оставляет нас без БД.
+    foreach ($dbFile in @('dementia.db', 'demension.db')) {
+      foreach ($suffix in @('', '-wal', '-shm')) {
+        $fileName = "$dbFile$suffix"
+        $source = Join-Path $dataDir $fileName
+        if (Test-Path -LiteralPath $source) {
+          $quarantinePath = Join-Path $live $fileName
+          [IO.File]::Move($source, $quarantinePath)
+          $quarantined += [pscustomobject]@{ Name = $fileName; QuarantinePath = $quarantinePath }
+        }
+      }
+    }
+  } catch {
+    Move-QuarantinedDbBack $dataDir $quarantined
+    Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $live -Recurse -Force -ErrorAction SilentlyContinue
+    return $false
+  }
+
+  try {
+    foreach ($entry in $allEntries) {
+      $target = Join-Path $dataDir "$($entry.Name)$($entry.Suffix)"
+      [IO.File]::Move((Join-Path $stage $entry.File), $target)
+      $targetItem = Get-Item -LiteralPath $target -ErrorAction Stop
+      $targetHash = (Get-FileHash -LiteralPath $target -Algorithm SHA256).Hash.ToLower()
+      if ($targetItem.Length -ne $entry.Size -or $targetHash -ne $entry.Hash) { throw "Проверка установленной копии $($entry.File) не прошла" }
+    }
+  } catch {
+    # После начала замены сначала убираем новые части восстанавливаемых БД, затем возвращаем оригиналы из карантина.
+    foreach ($name in $names) {
+      foreach ($suffix in @('', '-wal', '-shm')) {
+        Remove-Item -LiteralPath (Join-Path $dataDir "$name$suffix") -Force -ErrorAction SilentlyContinue
+      }
+    }
+    Move-QuarantinedDbBack $dataDir $quarantined
+    Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $live -Recurse -Force -ErrorAction SilentlyContinue
+    return $false
+  }
+
+  Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction SilentlyContinue
+  Remove-Item -LiteralPath $live -Recurse -Force -ErrorAction SilentlyContinue
+  return $true
+}
+
 function Print-PendingCredentials {
   if ($script:CredsPending) {
     Write-Warn2 "`nУстановка прервана. Учётные данные, переданные для настройки администратора:"
@@ -161,14 +316,32 @@ function Print-PendingCredentials {
 function Restore-StoppedService {
   # Панель не должна остаться остановленной при обрыве установки до успешной проверки здоровья.
   # Сначала возвращаются прежние dist/node_modules: один только запуск службы поднимал бы уже разрушенную сборку.
+  # Если снимок БД этого запуска уже создан, новая версия могла успеть выполнить миграции схемы даже за один
+  # короткий запуск. Поэтому перед возвратом прежней службы БД восстанавливается из проверенного снимка.
   if ($script:ServiceStopped -and -not $script:PanelUp) {
+    $dbRestoreOk = $true
     Write-Warn2 'Установка прервана — восстанавливаю прежнюю сборку панели...'
     if (Test-RuntimeBackupComplete) {
       if (-not (Restore-RuntimeBackup)) { Write-Warn2 'Не удалось полностью восстановить прежнюю сборку из снимка.' }
     }
+    # Управляемое обновление откатывает update-panel.ps1 сам после возврата ненулевого кода — здесь БД не трогаем.
+    if ($env:DEMENTIA_UPDATE_MANAGED -ne '1' -and $script:DbBackupStamp) {
+      $dbRestoreOk = $false
+      if (Restore-DbBackups $script:DbBackupStamp $script:DbBackupNames) {
+        $dbRestoreOk = $true
+        Write-Ok '✓ БД восстановлена из проверенного снимка этого обновления.'
+      } else {
+        Write-Warn2 "Не удалось проверить или восстановить снимок БД этого обновления в $($script:DbBackupDir). Живая БД сохранена без замены или возвращена из карантина."
+      }
+    }
     if ($env:DEMENTIA_UPDATE_MANAGED -ne '1') {
-      Write-Warn2 'Поднимаю остановленную службу панели обратно...'
-      try { Start-Service $ServiceId -ErrorAction Stop } catch {}
+      if ($dbRestoreOk) {
+        Write-Warn2 'Поднимаю остановленную службу панели обратно...'
+        try { Start-Service $ServiceId -ErrorAction Stop } catch {}
+      } else {
+        Write-Warn2 'Прежняя служба не запущена автоматически: новая версия могла изменить схему БД, а целый проверенный снимок недоступен.'
+        Write-Warn2 "Восстановите файлы вручную из $($script:DbBackupDir) и запустите службу: Start-Service $ServiceId"
+      }
     }
   }
 }
@@ -523,50 +696,64 @@ if (Test-Path (Join-Path $InstallDir '.git')) {
 
 if ($Update) {
   try {
-  Stop-PanelService
-  $script:ServiceStopped = $true
-  # Резервная копия БД перед обновлением (как в install.sh): data\backups\dementia.db[-wal|-shm].stamp, не более 5 наборов
-  foreach ($dbName in @('dementia.db', 'demension.db')) {
-    $dbPath = Join-Path $InstallDir "data\$dbName"
-    if (-not (Test-Path $dbPath)) { continue }
-    $backupDir = Join-Path $InstallDir 'data\backups'
-    New-Item -ItemType Directory -Path $backupDir -Force | Out-Null
-    $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
-    while (Get-ChildItem $backupDir -Filter "*.$stamp" -ErrorAction SilentlyContinue) { Start-Sleep 1; $stamp = Get-Date -Format 'yyyyMMdd-HHmmss' }
-    $copiedBackupFiles = @()
-    foreach ($suffix in @('', '-wal', '-shm')) {
-      $src = Join-Path $InstallDir "data\$dbName$suffix"
-      $backupFile = "$dbName$suffix.$stamp"
-      if (Test-Path $src) {
-        Copy-Item $src (Join-Path $backupDir $backupFile) -Force
-        $copiedBackupFiles += $backupFile
+    Stop-PanelService
+    $script:ServiceStopped = $true
+    # Резервная копия БД перед обновлением (как в install.sh): data\backups\dementia.db[-wal|-shm].stamp, не более 5 наборов.
+    # Если рядом есть и dementia.db, и прежний demension.db, сохраняются все существующие наборы с одной отметкой времени.
+    $hasDb = $false
+    foreach ($dbName in @('dementia.db', 'demension.db')) {
+      if (Test-Path (Join-Path $InstallDir "data\$dbName") -PathType Leaf) { $hasDb = $true }
+    }
+    if ($hasDb) {
+      $backupDir = Join-Path $InstallDir 'data\backups'
+      New-Item -ItemType Directory -Path $backupDir -Force | Out-Null
+      $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
+      while (Get-ChildItem $backupDir -Filter "*.$stamp" -ErrorAction SilentlyContinue) { Start-Sleep 1; $stamp = Get-Date -Format 'yyyyMMdd-HHmmss' }
+      $backupNames = @()
+      foreach ($dbName in @('dementia.db', 'demension.db')) {
+        $dbPath = Join-Path $InstallDir "data\$dbName"
+        if (-not (Test-Path $dbPath -PathType Leaf)) { continue }
+        $copiedBackupFiles = @()
+        foreach ($suffix in @('', '-wal', '-shm')) {
+          $src = Join-Path $InstallDir "data\$dbName$suffix"
+          $backupFile = "$dbName$suffix.$stamp"
+          if (Test-Path $src -PathType Leaf) {
+            Copy-Item $src (Join-Path $backupDir $backupFile) -Force
+            $copiedBackupFiles += $backupFile
+          }
+        }
+        # Манифест появляется только после успешного копирования всех частей: оборванный набор
+        # (например, основной файл без WAL) не должен быть выбран откатом.
+        $manifest = Join-Path $backupDir "$dbName.$stamp.complete"
+        $manifestTmp = "$manifest.tmp"
+        $manifestLines = @('dementia-db-backup-v1')
+        foreach ($backupFile in $copiedBackupFiles) {
+          $backupPath = Join-Path $backupDir $backupFile
+          $manifestLines += "$backupFile $((Get-Item -LiteralPath $backupPath).Length) $((Get-FileHash -LiteralPath $backupPath -Algorithm SHA256).Hash.ToLower())"
+        }
+        [IO.File]::WriteAllText($manifestTmp, ($manifestLines -join "`n") + "`n", (New-Object Text.UTF8Encoding $false))
+        Move-Item -LiteralPath $manifestTmp -Destination $manifest -Force
+        $backupNames += $dbName
       }
+      # Только теперь снимок считается снимком этого запуска: все существовавшие файлы БД имеют полный манифест.
+      if ($backupNames.Count -gt 0) {
+        $script:DbBackupDir = $backupDir
+        $script:DbBackupStamp = $stamp
+        $script:DbBackupNames = $backupNames
+      }
+      # Храним только 5 новейших наборов (WAL/SHM и манифест удаляются вместе с основным файлом)
+      $sets = Get-ChildItem $backupDir -Filter '*.db.????????-??????' -ErrorAction SilentlyContinue |
+        Where-Object { $_.Name -match '^(dementia|demension)\.db\.(\d{8}-\d{6})$' } |
+        Sort-Object { $_.Name.Substring($_.Name.Length - 15) } -Descending
+      $sets | Select-Object -Skip 5 | ForEach-Object {
+        $m = [regex]::Match($_.Name, '^(dementia|demension)\.db\.(\d{8}-\d{6})$')
+        Remove-Item (Join-Path $backupDir "$($m.Groups[1].Value).db.$($m.Groups[2].Value)") -Force -ErrorAction SilentlyContinue
+        Remove-Item (Join-Path $backupDir "$($m.Groups[1].Value).db-wal.$($m.Groups[2].Value)") -Force -ErrorAction SilentlyContinue
+        Remove-Item (Join-Path $backupDir "$($m.Groups[1].Value).db-shm.$($m.Groups[2].Value)") -Force -ErrorAction SilentlyContinue
+        Remove-Item (Join-Path $backupDir "$($m.Groups[1].Value).db.$($m.Groups[2].Value).complete") -Force -ErrorAction SilentlyContinue
+      }
+      Write-Ok "✓ Резервная копия БД: $backupDir (отметка $stamp)"
     }
-    # Манифест появляется только после успешного копирования всех частей: оборванный набор
-    # (например, основной файл без WAL) не должен быть выбран откатом.
-    $manifest = Join-Path $backupDir "$dbName.$stamp.complete"
-    $manifestTmp = "$manifest.tmp"
-    $manifestLines = @('dementia-db-backup-v1')
-    foreach ($backupFile in $copiedBackupFiles) {
-      $backupPath = Join-Path $backupDir $backupFile
-      $manifestLines += "$backupFile $((Get-Item -LiteralPath $backupPath).Length) $((Get-FileHash -LiteralPath $backupPath -Algorithm SHA256).Hash.ToLower())"
-    }
-    [IO.File]::WriteAllText($manifestTmp, ($manifestLines -join "`n") + "`n", (New-Object Text.UTF8Encoding $false))
-    Move-Item -LiteralPath $manifestTmp -Destination $manifest -Force
-    # Храним только 5 новейших наборов (WAL/SHM и манифест удаляются вместе с основным файлом)
-    $sets = Get-ChildItem $backupDir -Filter '*.db.????????-??????' -ErrorAction SilentlyContinue |
-      Where-Object { $_.Name -match '^(dementia|demension)\.db\.(\d{8}-\d{6})$' } |
-      Sort-Object { $_.Name.Substring($_.Name.Length - 15) } -Descending
-    $sets | Select-Object -Skip 5 | ForEach-Object {
-      $m = [regex]::Match($_.Name, '^(dementia|demension)\.db\.(\d{8}-\d{6})$')
-      Remove-Item (Join-Path $backupDir "$($m.Groups[1].Value).db.$($m.Groups[2].Value)") -Force -ErrorAction SilentlyContinue
-      Remove-Item (Join-Path $backupDir "$($m.Groups[1].Value).db-wal.$($m.Groups[2].Value)") -Force -ErrorAction SilentlyContinue
-      Remove-Item (Join-Path $backupDir "$($m.Groups[1].Value).db-shm.$($m.Groups[2].Value)") -Force -ErrorAction SilentlyContinue
-      Remove-Item (Join-Path $backupDir "$($m.Groups[1].Value).db.$($m.Groups[2].Value).complete") -Force -ErrorAction SilentlyContinue
-    }
-    Write-Ok "✓ Резервная копия БД: $backupDir\dementia.db.$stamp"
-    break
-  }
   } catch {
     Restore-StoppedService
     Print-PendingCredentials

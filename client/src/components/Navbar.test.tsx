@@ -13,6 +13,7 @@ vi.mock('../api', () => ({
 }));
 
 const admin = { id: 1, username: 'demo', role: 'admin' } as AdminUser;
+const operator = { id: 0, username: 'ops', role: 'operator' } as AdminUser;
 
 const awgPlugin: CatalogPluginItem = {
   id: 'amneziawg',
@@ -33,13 +34,13 @@ const awgPlugin: CatalogPluginItem = {
   update_available: false,
 };
 
-function setup(readOnly = false, installedCatalogPlugins: CatalogPluginItem[] = []) {
+function setup(readOnly = false, installedCatalogPlugins: CatalogPluginItem[] = [], user: AdminUser = admin) {
   const props = {
     servers: [],
     bridges: [],
     subscribers: [],
     live: 'ws' as const,
-    user: admin,
+    user,
     activeTab: 'servers' as const,
     readOnly,
     installedCatalogPlugins,
@@ -120,8 +121,31 @@ describe('Navbar: разделение ядра панели и меню пла�
     const drawer = screen.getByRole('dialog');
     expect(within(drawer).queryByRole('button', { name: 'Безопасность' })).toBeNull();
     expect(within(drawer).queryByRole('button', { name: 'Провайдеры' })).toBeNull();
+    expect(within(drawer).queryByRole('button', { name: 'Мониторинг' })).toBeNull();
     expect(within(drawer).queryByRole('button', { name: /Учётная запись/ })).toBeNull();
     expect(within(drawer).getByRole('button', { name: 'Документация' })).toBeEnabled();
+  });
+
+
+  it('оператору видны только разрешённые разделы и Сирена, без добавления ноды и учётной записи', () => {
+    const sirena = { ...awgPlugin, id: 'sirena', name: 'Сирена', kind: 'runtime' as const };
+    setup(false, [awgPlugin, sirena], operator);
+    fireEvent.click(screen.getByRole('button', { name: 'Меню разделов' }));
+    const drawer = screen.getByRole('dialog', { name: 'Меню разделов' });
+    const nav = within(drawer).getByRole('navigation', { name: 'Разделы панели (меню)' });
+
+    expect(within(nav).getAllByRole('button').map((b) => b.textContent)).toEqual([
+      'Серверы', 'Мониторинг', 'Каталог плагинов', 'События', 'Документация',
+    ]);
+    expect(within(nav).queryByRole('button', { name: 'Провайдеры' })).toBeNull();
+    expect(within(nav).queryByRole('button', { name: 'Безопасность' })).toBeNull();
+    expect(within(nav).queryByRole('button', { name: 'Операции' })).toBeNull();
+
+    const pluginsBox = within(drawer).getByLabelText('Плагины (меню)');
+    expect(within(pluginsBox).getByRole('button', { name: 'Сирена' })).toBeInTheDocument();
+    expect(within(pluginsBox).queryByRole('button', { name: 'AmneziaWG' })).toBeNull();
+    expect(within(drawer).queryByRole('button', { name: /Учётная запись/ })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Добавить: Нода' })).toBeNull();
   });
 
   it('главное действие раздела в шапке подписано для скринридера', () => {

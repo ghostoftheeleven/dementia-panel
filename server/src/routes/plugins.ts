@@ -6,6 +6,26 @@ import type { AuthenticatedRequest } from '../middleware/auth.middleware.js';
 
 export const pluginsRouter = Router();
 
+function sanitizePluginForNonAdmin<T extends {
+  docker?: { script_url?: string };
+  runtime?: { server_url?: string; client_url?: string };
+}>(plugin: T): T {
+  const copy = { ...plugin };
+  if (copy.docker) {
+    const { script_url: _scriptUrl, ...docker } = copy.docker;
+    copy.docker = docker as typeof copy.docker;
+  }
+  if (copy.runtime) {
+    const { server_url: _serverUrl, client_url: _clientUrl, ...runtime } = copy.runtime;
+    copy.runtime = runtime as typeof copy.runtime;
+  }
+  return copy;
+}
+
+function visiblePlugin<T extends Parameters<typeof sanitizePluginForNonAdmin>[0]>(req: AuthenticatedRequest, plugin: T): T {
+  return req.user?.role === 'admin' ? plugin : sanitizePluginForNonAdmin(plugin);
+}
+
 pluginsRouter.get('/compatibility', (req, res) => {
   res.json(PluginService.checkRequirements(String(req.query.target ?? '')));
 });
@@ -15,7 +35,7 @@ pluginsRouter.get('/compatibility', (req, res) => {
 pluginsRouter.get('/', (req: AuthenticatedRequest, res) => {
   const repos = PluginService.listRepos();
   res.json({
-    catalog: PluginService.getCatalog(),
+    catalog: PluginService.getCatalog().map((plugin) => visiblePlugin(req, plugin)),
     repos: req.user?.role !== 'admin' ? repos.map((r) => ({ ...r, url: null })) : repos,
     installed_ids: PluginService.getInstalledIds(),
   });
@@ -29,8 +49,8 @@ pluginsRouter.get('/widgets', asyncHandler(async (req: AuthenticatedRequest, res
 }));
 
 // Страничка одного плагина с полной историей версий
-pluginsRouter.get('/:id', (req, res) => {
-  res.json(PluginService.getPlugin(String(req.params.id)));
+pluginsRouter.get('/:id', (req: AuthenticatedRequest, res) => {
+  res.json(visiblePlugin(req, PluginService.getPlugin(String(req.params.id))));
 });
 
 // Установить или обновить плагин из каталога

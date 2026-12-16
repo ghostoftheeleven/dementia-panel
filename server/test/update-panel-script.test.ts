@@ -98,6 +98,60 @@ echo "curl $*" >> "$STUB_DIR/calls.log"
 const git = (cwd: string, ...args: string[]) =>
   execFileSync('git', ['-c', 'user.email=test@example.com', '-c', 'user.name=test', '-c', 'core.autocrlf=false', ...args], { cwd, encoding: 'utf-8' }).trim();
 
+describe.skipIf(!BASH)('проверенный снимок БД в install.sh', () => {
+  it('восстанавливает все файлы БД одного запуска и отклоняет повреждённый снимок', () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'dementia-install-db-rollback-'));
+    try {
+      const installSh = fs.readFileSync(path.resolve(__dirname, '../../install.sh'), 'utf-8');
+      const functionsStart = installSh.indexOf('write_db_backup_manifest()');
+      const functionsEnd = installSh.indexOf('restore_stopped_service()', functionsStart);
+      expect(functionsStart).toBeGreaterThanOrEqual(0);
+      expect(functionsEnd).toBeGreaterThan(functionsStart);
+      fs.writeFileSync(path.join(tmp, 'dbfuncs.sh'), installSh.slice(functionsStart, functionsEnd));
+      const harness = path.join(tmp, 'harness.sh');
+      fs.writeFileSync(harness, `#!/usr/bin/env bash
+set -euo pipefail
+TMP_ROOT="$1"
+INSTALL_DIR="$TMP_ROOT/panel"
+mkdir -p "$INSTALL_DIR/data/backups"
+printf 'main-original' > "$INSTALL_DIR/data/dementia.db"
+printf 'wal-original' > "$INSTALL_DIR/data/dementia.db-wal"
+printf 'legacy-original' > "$INSTALL_DIR/data/demension.db"
+. "$TMP_ROOT/dbfuncs.sh"
+STAMP=20261216-010203
+for db in dementia.db demension.db; do
+  for suffix in "" "-wal" "-shm"; do
+    [ -f "$INSTALL_DIR/data/$db$suffix" ] || continue
+    cp -a "$INSTALL_DIR/data/$db$suffix" "$INSTALL_DIR/data/backups/$db$suffix.$STAMP"
+  done
+  write_db_backup_manifest "$INSTALL_DIR/data/backups" "$db" "$STAMP"
+done
+printf 'main-migrated' > "$INSTALL_DIR/data/dementia.db"
+printf 'wal-migrated' > "$INSTALL_DIR/data/dementia.db-wal"
+printf 'shm-migrated' > "$INSTALL_DIR/data/dementia.db-shm"
+printf 'legacy-migrated' > "$INSTALL_DIR/data/demension.db"
+restore_db_backups "$STAMP" dementia.db demension.db
+[ "$(cat "$INSTALL_DIR/data/dementia.db")" = main-original ]
+[ "$(cat "$INSTALL_DIR/data/dementia.db-wal")" = wal-original ]
+[ ! -e "$INSTALL_DIR/data/dementia.db-shm" ]
+[ "$(cat "$INSTALL_DIR/data/demension.db")" = legacy-original ]
+printf 'corrupt' >> "$INSTALL_DIR/data/backups/dementia.db.$STAMP"
+printf 'live-after-corrupt' > "$INSTALL_DIR/data/dementia.db"
+if restore_db_backups "$STAMP" dementia.db demension.db; then
+  echo 'повреждённый снимок принят' >&2
+  exit 1
+fi
+[ "$(cat "$INSTALL_DIR/data/dementia.db")" = live-after-corrupt ]
+`);
+      const r = spawnSync(BASH, [harness, slash(tmp)], { encoding: 'utf-8' });
+      expect(r.stderr + r.stdout).toBe('');
+      expect(r.status).toBe(0);
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+});
+
 describe.skipIf(!BASH)('скрипт обновления панели (update-panel.sh)', () => {
   let root: string;
   let origin: string;
@@ -331,6 +385,7 @@ describe.skipIf(!BASH)('скрипт обновления панели (update-p
 
 describe('зеркальный Windows-контракт install.ps1/update-panel.ps1', () => {
   const root = path.resolve(__dirname, '../..');
+  const installSh = fs.readFileSync(path.join(root, 'install.sh'), 'utf8');
   const installPs1 = fs.readFileSync(path.join(root, 'install.ps1'), 'utf8');
   const updatePs1 = fs.readFileSync(path.join(root, 'server/src/scripts/update-panel.ps1'), 'utf8');
 
@@ -355,5 +410,27 @@ describe('зеркальный Windows-контракт install.ps1/update-panel
     }
     expect(installPs1).toContain('Save-RuntimeBackup');
     expect(updatePs1).toContain('production-зависимости восстановлены из снимка без обращения в сеть');
+  });
+
+  it('ручной откат install.sh/install.ps1 восстанавливает БД из проверенного снимка текущего запуска', () => {
+    expect(installSh).toContain('DB_BACKUP_NAMES+=("$db_name")');
+    expect(installSh).toContain('restore_db_backups "$DB_BACKUP_STAMP" "${DB_BACKUP_NAMES[@]}"');
+    expect(installSh).toContain('Управляемое обновление откатывает update-panel.sh сам');
+    expect(installSh).toContain('Прежняя служба не запущена автоматически');
+    expect(installPs1).toContain('$script:DbBackupNames = $backupNames');
+    expect(installPs1).toContain('Restore-DbBackups $script:DbBackupStamp $script:DbBackupNames');
+    expect(installPs1).toContain('Управляемое обновление откатывает update-panel.ps1 сам');
+    expect(installPs1).toContain('Прежняя служба не запущена автоматически');
+  });
+
+  it('install.ps1 сохраняет dementia.db и demension.db одним набором, без выхода после первой БД', () => {
+    const start = installPs1.indexOf('$backupNames = @()');
+    const end = installPs1.indexOf('# Только теперь снимок считается снимком этого запуска', start);
+    expect(start).toBeGreaterThanOrEqual(0);
+    expect(end).toBeGreaterThan(start);
+    const backupLoop = installPs1.slice(start, end);
+    expect(backupLoop).toContain("foreach ($dbName in @('dementia.db', 'demension.db'))");
+    expect(backupLoop).toContain('$backupNames += $dbName');
+    expect(backupLoop).not.toMatch(/^\s*break\s*$/m);
   });
 });

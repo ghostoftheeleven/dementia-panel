@@ -40,6 +40,8 @@ const plugin: CatalogPluginItem = {
 function Harness({
   enabled = true,
   modalOpen = false,
+  operator = false,
+  readOnly = false,
   onSelectServer = vi.fn(),
   onSelectTab = vi.fn(),
   onSelectPlugin = vi.fn(),
@@ -49,6 +51,8 @@ function Harness({
   onSelectServer?: (id: number) => void;
   onSelectTab?: (tab: string) => void;
   onSelectPlugin?: (pluginId: string) => void;
+  operator?: boolean;
+  readOnly?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   useCommandPaletteShortcut(enabled, () => setOpen(true));
@@ -59,7 +63,9 @@ function Harness({
       {open && (
         <CommandPalette
           servers={[server(1, { name: 'de-fra-01', country: 'de' }), server(2, { name: 'ru-msk-01', country: 'ru', monitor_status: 'offline' })]}
-          installedCatalogPlugins={[plugin]}
+          installedCatalogPlugins={[{ ...plugin, id: 'sirena', name: 'Сирена' }, plugin]}
+          operator={operator}
+          readOnly={readOnly}
           onClose={() => setOpen(false)}
           onSelectServer={onSelectServer}
           onSelectTab={onSelectTab}
@@ -103,6 +109,30 @@ describe('CommandPalette', () => {
     fireEvent.keyDown(input, { key: 'Enter' });
 
     expect(onSelectPlugin).toHaveBeenCalledWith('amneziawg');
+  });
+
+
+  it('для оператора скрывает админские разделы и плагины, кроме Сирены', () => {
+    render(<Harness operator />);
+    fireEvent.keyDown(document, { key: 'k', ctrlKey: true });
+    const dialog = screen.getByRole('dialog', { name: 'Быстрый переход' });
+
+    expect(within(dialog).getByRole('option', { name: /^Мониторинг/ })).toBeInTheDocument();
+    expect(within(dialog).queryByRole('option', { name: /^Провайдеры/ })).toBeNull();
+    expect(within(dialog).queryByRole('option', { name: /^Безопасность/ })).toBeNull();
+    expect(within(dialog).queryByRole('option', { name: /^Операции/ })).toBeNull();
+    expect(within(dialog).getByRole('option', { name: /Сирена/ })).toBeInTheDocument();
+    expect(within(dialog).queryByRole('option', { name: /AmneziaWG/ })).toBeNull();
+  });
+
+  it('для гостя скрывает мониторинг вместе с админскими разделами', () => {
+    render(<Harness readOnly />);
+    fireEvent.keyDown(document, { key: 'k', ctrlKey: true });
+    const dialog = screen.getByRole('dialog', { name: 'Быстрый переход' });
+
+    expect(within(dialog).getByRole('option', { name: /^Серверы/ })).toBeInTheDocument();
+    expect(within(dialog).queryByRole('option', { name: /^Мониторинг/ })).toBeNull();
+    expect(within(dialog).queryByRole('option', { name: /^Провайдеры/ })).toBeNull();
   });
 
   it('не открывается поверх другого модального окна и при выключенном обработчике', () => {
