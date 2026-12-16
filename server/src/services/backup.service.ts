@@ -1,6 +1,6 @@
 import { checkRestore } from './restore-check.js';
 import crypto from 'node:crypto';
-import { getSetting, setSetting } from '../db/index.js';
+import { getSetting, setSetting, transaction } from '../db/index.js';
 import { decryptSecret, encryptSecret } from './secrets.service.js';
 import { PanelArchiveService } from './panel-archive.service.js';
 import { BACKUP_FILE_NAME_PATTERN, BackupStorage, GoogleDriveStorage, YandexDiskStorage } from './backup-storage.js';
@@ -47,7 +47,24 @@ export function gfsKeep(times: number[]) {
   return keep;
 }
 
-export interface BackupSettings {
+function other(provider: BackupProvider): BackupProvider {
+  return provider === 'google' ? 'yandex' : 'google';
+}
+
+function verification(provider: BackupProvider) {
+  const prefix = `backup_${provider}_`;
+  return {
+    last_verified_at: getSetting(prefix + 'last_verified_at'),
+    last_verified_file: getSetting(prefix + 'last_verified_file'),
+    last_verify_error: getSetting(prefix + 'last_verify_error'),
+    restore_check_ms: Number(getSetting(prefix + 'restore_check_ms')) || null,
+  };
+}
+
+export interface BackupSettings extends ReturnType<typeof verification> {
+  mirror_retention: number;
+  mirror_verify: boolean;
+  mirror_status: ReturnType<typeof verification>;
   mirror: boolean;
   gfs: boolean;
   enabled: boolean;
@@ -62,22 +79,25 @@ export interface BackupSettings {
   google_folder_id: string;
   last_run: string | null;
   last_error: string | null;
-  last_verified_at: string | null;
-  last_verified_file: string | null;
-  last_verify_error: string | null;
-  restore_check_ms: number | null;
 }
 
 export class BackupService {
   private static running = false;
   private static verifying = false;
 
+  static get busy(): boolean { return this.running || this.verifying; }
+
   static getSettings(): BackupSettings {
+    const provider = getSetting('backup_provider') === 'google' ? 'google' : 'yandex';
     return {
+      provider,
+      ...verification(provider),
+      mirror_status: verification(other(provider)),
+      mirror_retention: Number(getSetting('backup_mirror_retention')) || 0,
+      mirror_verify: getSetting('backup_mirror_verify') === '1',
       mirror: getSetting('backup_mirror') === '1',
       gfs: getSetting('backup_gfs') === '1',
       enabled: getSetting('backup_enabled') === '1',
-      provider: getSetting('backup_provider') === 'google' ? 'google' : 'yandex',
       interval_hours: Number(getSetting('backup_interval_hours')) || 24,
       retention: Number(getSetting('backup_retention')) || 10,
       yandex_username: getSetting('backup_yandex_username') ?? '',
@@ -88,10 +108,6 @@ export class BackupService {
       google_folder_id: getSetting('backup_google_folder_id') ?? '',
       last_run: getSetting('backup_last_run'),
       last_error: getSetting('backup_last_error'),
-      last_verified_at: getSetting('backup_last_verified_at'),
-      last_verified_file: getSetting('backup_last_verified_file'),
-      restore_check_ms: Number(getSetting('backup_restore_check_ms')) || null,
-      last_verify_error: getSetting('backup_last_verify_error'),
     };
   }
 
@@ -122,8 +138,12 @@ export class BackupService {
       };
       const [primary, mirror] = await Promise.allSettled([
         upload(settings.provider),
-        settings.mirror ? upload(settings.provider === 'google' ? 'yandex' : 'google') : Promise.resolve(null),
+        settings.mirror ? upload(other(settings.provider)) : Promise.resolve(null),
       ]);
+      const secondary = other(settings.provider);
+      if (mirror.status === 'fulfilled' && mirror.value) {
+        setSetting(`backup_${secondary}_verify_retry_at`, null);
+      }
       if (primary.status === 'rejected') {
         if (settings.mirror && mirror.status === 'fulfilled') {
           throw new Error('Загружено только в дополнительное хранилище. Проверьте основное хранилище.');
@@ -135,15 +155,24 @@ export class BackupService {
       setSetting('backup_last_run', new Date().toISOString());
       setSetting('backup_last_error', null);
       this.clearRetryBackoff();
-      setSetting('backup_verify_retry_at', null);
+      setSetting(`backup_${settings.provider}_verify_retry_at`, null);
       EventService.log('info', 'backup.created', `Резервная копия «${name}» загружена во внешнее хранилище`);
       try {
-        await this.prune(primary.value, settings.retention, settings.gfs);
+        await this.prune(primary.value, settings.retention, settings.gfs, settings.provider);
       } catch (err) {
         const detail = err instanceof Error ? err.message.slice(0, 500) : 'Неизвестная ошибка';
         const message = `Резервная копия загружена, но ротация не выполнена: ${detail}`;
         warnings.push(message);
         EventService.log('error', 'backup.prune_failed', message);
+      }
+      if (mirror.status === 'fulfilled' && mirror.value && settings.mirror_retention > 0) {
+        try {
+          await this.prune(mirror.value, settings.mirror_retention, settings.gfs, secondary);
+        } catch {
+          const message = 'Архив загружен, но ротация на зеркале не выполнена';
+          warnings.push(message);
+          EventService.log('warning', 'backup.mirror_prune_failed', message);
+        }
       }
       if (warnings.length) {
         const message = warnings.join('. ');
@@ -165,7 +194,7 @@ export class BackupService {
 
   static async runIfDue(): Promise<boolean> {
     const settings = this.getSettings();
-    if (!settings.enabled || MigrationService.isBackgroundPaused() || this.running || this.verifying) return false;
+    if (!settings.enabled || MigrationService.isBackgroundPaused() || this.busy) return false;
     const now = Date.now();
     const last = settings.last_run ? Date.parse(settings.last_run) : 0;
     if (now - last < settings.interval_hours * 3600000) return false;
@@ -176,12 +205,17 @@ export class BackupService {
   }
 
   /** Скачивает последний автоматический архив из хранилища, расшифровывает его и проверяет целостность SQLite */
-  static async verifyLatest(): Promise<{ success: boolean; file?: string; db_version?: number; error?: string }> {
-    if (this.verifying || this.running) return { success: false, error: 'Операция с резервными копиями уже выполняется' };
+  static async verifyLatest(mirror = false): Promise<{ success: boolean; file?: string; db_version?: number; error?: string }> {
+    if (this.busy) return { success: false, error: 'Операция с резервными копиями уже выполняется' };
     if (MigrationService.isBackgroundPaused()) return { success: false, error: 'Проверка недоступна во время переноса панели' };
+    const settings = this.getSettings();
+    if (mirror && !settings.mirror) return { success: false, error: 'Дублирование архивов выключено' };
+    const provider = mirror ? other(settings.provider) : settings.provider;
+    const prefix = `backup_${provider}_`;
+    const label = provider === 'google' ? 'Google Drive' : 'Яндекс Диск';
     this.verifying = true;
     try {
-      const storage = this.getStorage();
+      const storage = this.getStorage(provider);
       const files = (await ownedFiles(storage))
         .sort((a, b) => this.backupTime(b) - this.backupTime(a));
       const latest = files[0];
@@ -191,18 +225,19 @@ export class BackupService {
       const result = PanelArchiveService.verify(archive, key);
       const start = Date.now();
       await checkRestore(archive, key);
-      setSetting('backup_restore_check_ms', String(Math.max(1, Date.now() - start)));
-      const now = new Date().toISOString();
-      setSetting('backup_last_verified_at', now);
-      setSetting('backup_last_verified_file', latest.name);
-      setSetting('backup_last_verify_error', null);
-      setSetting('backup_verify_retry_at', null);
-      EventService.log('info', 'backup.verified', `Проверка резервной копии «${latest.name}» пройдена (схема v${result.dbVersion})`);
+      transaction(() => {
+        setSetting(prefix + 'restore_check_ms', String(Math.max(1, Date.now() - start)));
+        setSetting(prefix + 'last_verified_at', new Date().toISOString());
+        setSetting(prefix + 'last_verified_file', latest.name);
+        setSetting(prefix + 'last_verify_error', null);
+        setSetting(prefix + 'verify_retry_at', null);
+      });
+      EventService.log('info', 'backup.verified', `${label} · Проверка резервной копии «${latest.name}» пройдена (схема v${result.dbVersion})`);
       return { success: true, file: latest.name, db_version: result.dbVersion };
     } catch (err) {
       const message = err instanceof Error ? err.message.slice(0, 500) : 'Неизвестная ошибка';
-      setSetting('backup_last_verify_error', message);
-      EventService.log('error', 'backup.verify_failed', `Проверка целостности резервной копии не пройдена: ${message}`);
+      setSetting(prefix + 'last_verify_error', message);
+      EventService.log('error', 'backup.verify_failed', `${label} · Проверка целостности резервной копии не пройдена: ${message}`);
       return { success: false, error: message };
     } finally {
       this.verifying = false;
@@ -211,24 +246,30 @@ export class BackupService {
 
   static async verifyIfDue(): Promise<boolean> {
     const settings = this.getSettings();
-    if (!settings.enabled || !settings.last_run || MigrationService.isBackgroundPaused() || this.running || this.verifying) {
+    if (!settings.enabled || !settings.last_run || MigrationService.isBackgroundPaused() || this.busy) {
       return false;
     }
-    const now = Date.now();
-    const lastVerified = settings.last_verified_at ? Date.parse(settings.last_verified_at) : 0;
-    if (Number.isFinite(lastVerified) && now - lastVerified < BACKUP_VERIFY_INTERVAL_MS) return false;
-    const retryAt = Date.parse(getSetting('backup_verify_retry_at') ?? '');
-    if (now < retryAt) return false;
-    const result = await this.verifyLatest();
-    if (!result.success) {
-      setSetting('backup_verify_retry_at', new Date(Date.now() + 3_600_000).toISOString());
+    let attempted = false;
+    for (const mirror of [false, true]) {
+      if (mirror && !(settings.mirror && settings.mirror_verify)) continue;
+      if (MigrationService.isBackgroundPaused()) break;
+      const provider = mirror ? other(settings.provider) : settings.provider;
+      const status = mirror ? settings.mirror_status : settings;
+      const retryKey = `backup_${provider}_verify_retry_at`;
+      const now = Date.now();
+      if (now - Date.parse(status.last_verified_at ?? '') < BACKUP_VERIFY_INTERVAL_MS) continue;
+      if (now < Date.parse(getSetting(retryKey) ?? '')) continue;
+      attempted = true;
+      const result = await this.verifyLatest(mirror);
+      if (!result.success) setSetting(retryKey, new Date(Date.now() + 3_600_000).toISOString());
     }
-    return true;
+    return attempted;
   }
 
-  static async prune(storage: BackupStorage, retention: number, gfs = false): Promise<void> {
+  static async prune(storage: BackupStorage, retention: number, gfs = false, provider = this.getSettings().provider): Promise<void> {
     const files = await ownedFiles(storage);
-    const verified = getSetting('backup_last_verified_file');
+    // До разделения статусов провайдер не записывался. Защищаем старое имя в обоих облаках.
+    const verified = verification(provider).last_verified_file ?? getSetting('backup_last_verified_file');
     const sorted = files.sort((a, b) => this.backupTime(b) - this.backupTime(a));
     const keep = gfs ? gfsKeep(sorted.map(file => this.backupTime(file))) : new Set<number>();
     for (const file of sorted.slice(retention)) {

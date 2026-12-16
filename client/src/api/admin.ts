@@ -436,8 +436,8 @@ export const adminApi = {
   runBackup(): Promise<{ success: boolean; error?: string }> {
     return request(`${API_BASE}/backups/run`, { method: 'POST' }, 'Ошибка создания копии');
   },
-  verifyBackup(): Promise<{ success: boolean; file?: string; db_version?: number; error?: string }> {
-    return request(`${API_BASE}/backups/verify`, { method: 'POST' }, 'Ошибка проверки копии');
+  verifyBackup(mirror = false): Promise<{ success: boolean; file?: string; db_version?: number; error?: string }> {
+    return request(`${API_BASE}/backups/verify`, { method: 'POST', ...json({ mirror }) }, 'Ошибка проверки копии');
   },
   getBackups(): Promise<{ backups: RemoteBackup[] }> {
     return request(`${API_BASE}/backups`, { signal: AbortSignal.timeout(90_000) }, 'Ошибка загрузки списка копий');

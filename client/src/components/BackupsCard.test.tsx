@@ -9,6 +9,7 @@ const api = vi.hoisted(() => ({
   updateBackupSettings: vi.fn(),
   getBackups: vi.fn(),
   runBackup: vi.fn(),
+  verifyBackup: vi.fn(),
   deleteBackup: vi.fn(),
   downloadBackup: vi.fn(),
 }));
@@ -47,6 +48,25 @@ beforeEach(() => {
 });
 
 describe('BackupsCard', () => {
+  it('сохраняет отдельный лимит и проверяет зеркало без потери правок формы', async () => {
+    api.updateBackupSettings.mockImplementationOnce(async data => data);
+    setup();
+    fireEvent.click(await screen.findByLabelText('Дублировать архивы в Google Drive'));
+    expect(screen.getByText(/без ограничения/)).toBeInTheDocument();
+    fireEvent.click(screen.getByLabelText(/Проверять зеркало/));
+    fireEvent.change(screen.getByLabelText('Хранить копий на зеркале'), { target: { value: '4' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Сохранить' }));
+    await screen.findByText('Настройки резервных копий сохранены');
+    expect(api.updateBackupSettings).toHaveBeenCalledWith(expect.objectContaining({ mirror: true, mirror_verify: true, mirror_retention: 4 }));
+    fireEvent.change(screen.getByLabelText('Период, часов'), { target: { value: '8' } });
+    api.verifyBackup.mockRejectedValueOnce(new Error('Ошибка проверки'));
+    api.getBackupSettings.mockResolvedValueOnce({ ...settings, mirror: true, mirror_status: { last_verify_error: 'Сбой зеркала' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Проверить копию на зеркале' }));
+    expect(await screen.findByText(/Сбой зеркала/)).toBeInTheDocument();
+    expect(api.verifyBackup).toHaveBeenCalledWith(true);
+    expect(screen.getByLabelText('Период, часов')).toHaveValue(8);
+  });
+
   it('при ошибке обновления сохраняет список и показывает причину', async () => {
     setup();
     await screen.findByText(backupFile.name);

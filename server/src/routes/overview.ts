@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { db, getSetting } from '../db/index.js';
 import type { AuthenticatedRequest } from '../middleware/auth.middleware.js';
+import { BackupService } from '../services/backup.service.js';
 import { ProviderService } from '../services/provider.service.js';
 import { PluginRuntime } from '../services/plugin-runtime.service.js';
 import { HttpError } from '../utils/http.js';
@@ -9,6 +10,7 @@ export const overviewRouter = Router();
 
 overviewRouter.get('/', (req: AuthenticatedRequest, res) => {
   if (req.user?.role !== 'admin' || req.apiKey) throw new HttpError(403, 'Обзор доступен администратору');
+  const backup = BackupService.getSettings();
   const hour = Math.floor(Date.now() / 3600000);
   const payments = ProviderService.list()
     .filter(item => item.next_due)
@@ -26,9 +28,9 @@ overviewRouter.get('/', (req: AuthenticatedRequest, res) => {
     backups: {
       enabled: getSetting('backup_enabled') === '1',
       last: getSetting('backup_last_run'),
-      verified: getSetting('backup_last_verified_at'),
+      verified: backup.last_verified_at,
       failed: !!getSetting('backup_last_error'),
-      verificationFailed: !!getSetting('backup_last_verify_error'),
+      verificationFailed: !!backup.last_verify_error || (backup.mirror && !!backup.mirror_status.last_verify_error),
     },
     services: [
       ...db.prepare(`

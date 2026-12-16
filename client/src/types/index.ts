@@ -982,7 +982,17 @@ export interface ProviderAnalytics {
   price_history: ProviderPriceHistoryEntry[];
 }
 
-export interface BackupSettings {
+export interface BackupVerification {
+  last_verified_at?: string | null;
+  last_verified_file?: string | null;
+  restore_check_ms?: number | null;
+  last_verify_error?: string | null;
+}
+
+export interface BackupSettings extends BackupVerification {
+  mirror_status?: BackupVerification;
+  mirror_retention?: number;
+  mirror_verify?: boolean;
   mirror?: boolean;
   gfs?: boolean;
   enabled: boolean;
@@ -997,10 +1007,6 @@ export interface BackupSettings {
   google_folder_id: string;
   last_run: string | null;
   last_error: string | null;
-  last_verified_at?: string | null;
-  last_verified_file?: string | null;
-  restore_check_ms?: number | null;
-  last_verify_error?: string | null;
 }
 export interface RemoteBackup { id: string; name: string; created_at: string; size: number; legacy?: boolean }
 

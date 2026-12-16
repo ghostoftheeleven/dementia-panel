@@ -17,7 +17,7 @@ beforeAll(() => {
 });
 afterEach(() => {
   setSetting('backup_last_verified_file', null);
-  setSetting('backup_mirror', null);
+  for (const key of ['backup_mirror', 'backup_mirror_retention', 'backup_google_last_verified_file', 'backup_yandex_last_verified_file']) setSetting(key, null);
   vi.useRealTimers();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
@@ -68,6 +68,29 @@ describe('облачные хранилища', () => {
     expect(keep.has(Date.UTC(2026, 11, 13, 23, 30))).toBe(true);
     expect(keep.has(Date.UTC(2026, 0, 31, 23, 30))).toBe(true);
     expect(keep.has(Date.UTC(2025, 11, 31, 23, 30))).toBe(false);
+  });
+
+  it('ротирует зеркало только по явному лимиту и защищает проверенный файл каждого провайдера', async () => {
+    const files = [0, 1, 2, 3].map(backupFile);
+    const primary = { upload: vi.fn(), list: vi.fn().mockResolvedValue(files), delete: vi.fn() };
+    const mirror = { upload: vi.fn(), list: vi.fn().mockResolvedValue(files), delete: vi.fn() };
+    vi.spyOn(PanelArchiveService, 'create').mockReturnValue(Buffer.from('archive'));
+    vi.spyOn(BackupService as any, 'getStorage').mockImplementation(provider => provider === 'google' ? mirror : primary);
+    setSetting('backup_mirror', '1');
+    setSetting('backup_retention', '1');
+    setSetting('backup_google_last_verified_file', files[2].name);
+    setSetting('backup_yandex_last_verified_file', files[3].name);
+    await BackupService.runNow();
+    expect(mirror.list).not.toHaveBeenCalled();
+    expect(primary.delete.mock.calls).toEqual([['file-1'], ['file-2']]);
+    setSetting('backup_mirror_retention', '2');
+    expect(await BackupService.runNow()).toEqual({ success: true });
+    expect(mirror.delete.mock.calls).toEqual([['file-3']]);
+    mirror.list.mockRejectedValue(new Error('offline'));
+    expect(await BackupService.runNow()).toMatchObject({ success: true, error: expect.stringContaining('зеркал') });
+    primary.upload.mockRejectedValue(new Error('offline'));
+    expect((await BackupService.runNow()).success).toBe(false);
+    expect(mirror.list).toHaveBeenCalledTimes(2);
   });
 
   it('ошибка второго хранилища не отменяет успешную отправку в основное', async () => {

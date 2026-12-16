@@ -19,7 +19,7 @@ afterEach(() => {
   for (const key of [
     'backup_last_run', 'backup_retention', 'backup_interval_hours',
     'backup_enabled', 'backup_provider', 'backup_last_error',
-    'backup_verify_retry_at', 'backup_retry_count', 'backup_next_retry_at',
+    'backup_yandex_verify_retry_at', 'backup_retry_count', 'backup_next_retry_at',
   ]) setSetting(key, null);
 });
 
@@ -47,4 +47,20 @@ it('проверка исключает создание новой копии',
   await BackupService.runNow();
   await verification;
   expect(start).not.toHaveBeenCalled();
+});
+
+it('не меняет основное облако во время пробного восстановления', async () => {
+  const pending = Promise.withResolvers<never[]>();
+  vi.spyOn(BackupService as any, 'getStorage').mockReturnValue({ list: () => pending.promise });
+  const verification = BackupService.verifyLatest();
+  try {
+    const res = await admin.api('/api/backups/settings', 'PUT', {
+      enabled: true, provider: 'google', interval_hours: 24, retention: 1,
+    });
+    expect(res.status).toBe(409);
+    expect(BackupService.getSettings().provider).toBe('yandex');
+  } finally {
+    pending.resolve([]);
+    await verification;
+  }
 });

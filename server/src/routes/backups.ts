@@ -12,6 +12,7 @@ backupsRouter.use(requireAuth);
 
 backupsRouter.get('/settings', (_req, res) => res.json({ settings: BackupService.getSettings() }));
 backupsRouter.put('/settings', (req, res) => {
+  if (BackupService.busy) throw new HttpError(409, 'Дождитесь окончания копирования или проверки');
   const body = req.body ?? {};
   if (typeof body.enabled !== 'boolean' || !['yandex', 'google'].includes(body.provider)) throw new HttpError(400, 'Некорректные настройки копирования');
   const interval = Number(body.interval_hours);
@@ -20,7 +21,12 @@ backupsRouter.put('/settings', (req, res) => {
     throw new HttpError(400, 'Период — 1–168 часов, хранить — 1–100 копий');
   }
   const updates: [string, string | null][] = [];
-  for (const option of ['mirror', 'gfs']) {
+  if (body.mirror_retention !== undefined) {
+    const limit = body.mirror_retention;
+    if (!Number.isInteger(limit) || limit < 0 || limit > 100) throw new HttpError(400, 'Лимит зеркала — от 0 до 100 копий');
+    updates.push(['backup_mirror_retention', String(limit)]);
+  }
+  for (const option of ['mirror', 'mirror_verify', 'gfs']) {
     if (body[option] === undefined) continue;
     if (typeof body[option] !== 'boolean') throw new HttpError(400, 'Некорректная политика хранения');
     updates.push([`backup_${option}`, body[option] ? '1' : '0']);
@@ -55,8 +61,10 @@ backupsRouter.post('/run', asyncHandler(async (_req, res) => {
   const result = await BackupService.runNow();
   res.status(result.success ? 200 : 409).json(result);
 }));
-backupsRouter.post('/verify', asyncHandler(async (_req, res) => {
-  const result = await BackupService.verifyLatest();
+backupsRouter.post('/verify', asyncHandler(async (req, res) => {
+  const mirror = req.body?.mirror;
+  if (mirror !== undefined && typeof mirror !== 'boolean') throw new HttpError(400, 'Некорректное хранилище');
+  const result = await BackupService.verifyLatest(mirror);
   res.status(result.success ? 200 : 400).json(result);
 }));
 backupsRouter.get('/', asyncHandler(async (_req, res) => res.json({ backups: await BackupService.list() })));

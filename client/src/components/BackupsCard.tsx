@@ -1,13 +1,25 @@
 import React, { useEffect, useState } from 'react';
 import { CheckCircle2, CloudDownload, DatabaseBackup, KeyRound, Loader2, Play, Save, ShieldCheck, Trash2 } from 'lucide-react';
 import { api } from '../api';
-import type { BackupSettings, RemoteBackup } from '../types';
+import type { BackupVerification, BackupSettings, RemoteBackup } from '../types';
 import { useFeedback } from './ui/feedback-context';
 
 const input = 'w-full bg-paper border border-line rounded-xl px-3 py-2 text-sm text-ink';
 
+function Verification({ status }: { status: BackupVerification }) {
+  if (status.last_verify_error) return <p className="text-xs text-bad break-words">Проверка копии не пройдена: {status.last_verify_error}</p>;
+  if (!status.last_verified_at || !status.last_verified_file) return <p className="text-xs text-muted">Успешных проверок пока нет</p>;
+  return <div className="flex items-center gap-2 text-xs text-ok">
+    <CheckCircle2 className="w-4 h-4 shrink-0" />
+    <span className="min-w-0">Последняя проверка пройдена: <span className="font-mono break-all">{status.last_verified_file}</span> ({new Date(status.last_verified_at).toLocaleString('ru-RU')})
+      {status.restore_check_ms && <> · пробное восстановление за {(status.restore_check_ms / 1000).toFixed(2)} с</>}
+    </span>
+  </div>;
+}
+
 export const BackupsCard: React.FC = () => {
   const { confirm } = useFeedback();
+  const [savedTarget, setSavedTarget] = useState<BackupSettings | null>(null);
   const [form, setForm] = useState<BackupSettings | null>(null);
   const [secrets, setSecrets] = useState({ yandex_password: '', google_client_secret: '', google_refresh_token: '' });
   const [files, setFiles] = useState<RemoteBackup[]>([]);
@@ -34,7 +46,7 @@ export const BackupsCard: React.FC = () => {
     }
   };
   useEffect(() => {
-    api.getBackupSettings().then((settings) => { setForm(settings); if (settings.yandex_password_saved || settings.google_refresh_token_saved) void loadFiles(); })
+    api.getBackupSettings().then((settings) => { setSavedTarget(settings); setForm(settings); if (settings.yandex_password_saved || settings.google_refresh_token_saved) void loadFiles(); })
       .catch((err) => setMessage({ ok: false, text: err.message }));
   }, []);
   if (!form) return message ? <p role="alert" className="text-bad text-sm">{message.text}</p> : null;
@@ -46,10 +58,23 @@ export const BackupsCard: React.FC = () => {
   };
   const save = () => action(async () => {
     const saved = await api.updateBackupSettings({ ...form, ...Object.fromEntries(Object.entries(secrets).filter(([, value]) => value)) });
-    setForm(saved); setSecrets({ yandex_password: '', google_client_secret: '', google_refresh_token: '' });
+    setSavedTarget(saved); setForm(saved); setSecrets({ yandex_password: '', google_client_secret: '', google_refresh_token: '' });
     setFiles([]);
     await loadFiles();
     setMessage({ ok: true, text: 'Настройки резервных копий сохранены' });
+  });
+
+  const targetChanged = form.provider !== savedTarget?.provider || !!form.mirror !== !!savedTarget?.mirror;
+  const mirrorName = form.provider === 'google' ? 'Яндекс Диск' : 'Google Drive';
+  const verify = (mirror: boolean) => action(async () => {
+    try {
+      const result = await api.verifyBackup(mirror);
+      if (!result.success) throw new Error(result.error || 'Проверка не пройдена');
+      setMessage({ ok: true, text: `Копия проверена (схема v${result.db_version})` });
+    } finally {
+      const { last_verified_at, last_verified_file, last_verify_error, restore_check_ms, mirror_status } = await api.getBackupSettings();
+      setForm(current => current && { ...current, last_verified_at, last_verified_file, last_verify_error, restore_check_ms, mirror_status });
+    }
   });
 
   const runBackup = () => action(async () => {
@@ -82,8 +107,16 @@ export const BackupsCard: React.FC = () => {
       {message && <div role="status" className={`p-3 rounded-xl border border-line text-xs ${message.warning ? 'bg-warn-soft text-warn' : message.ok ? 'bg-ok-soft text-ok' : 'bg-bad-soft text-bad'}`}>{message.text}</div>}
       <label className="flex items-center gap-3 text-sm text-ink"><input type="checkbox" checked={form.enabled} onChange={(e) => setForm({ ...form, enabled: e.target.checked })} />Автоматически создавать копии</label>
       <label className="flex items-center gap-3 text-sm"><input type="checkbox" checked={!!form.gfs} onChange={e => setForm({ ...form, gfs: e.target.checked })} />Дополнительно хранить по одной копии за 24 часа, 7 дней, 4 недели и 12 месяцев (GFS)</label>
-      <label className="flex items-center gap-3 text-sm"><input type="checkbox" checked={!!form.mirror} onChange={e => setForm({ ...form, mirror: e.target.checked })} />Дублировать архивы в {form.provider === 'google' ? 'Яндекс Диск' : 'Google Drive'}</label>
-      {form.mirror && <p className="text-xs text-warn">Сначала настройте оба хранилища. Автоматическая проверка и ротация действуют только в основном. В дополнительном архивы накапливаются без ограничения.</p>}
+      <label className="flex items-center gap-3 text-sm"><input type="checkbox" checked={!!form.mirror} onChange={e => setForm({ ...form, mirror: e.target.checked })} />Дублировать архивы в {mirrorName}</label>
+      {form.mirror && <div className="border-l border-line pl-3 space-y-3">
+        <p className="text-xs text-muted">Сначала настройте оба хранилища. Список файлов показывает основное облако.</p>
+        <label className="flex items-center gap-3 text-sm"><input type="checkbox" checked={!!form.mirror_verify} onChange={e => setForm({ ...form, mirror_verify: e.target.checked })} />Проверять зеркало раз в неделю при автоматическом копировании</label>
+        <label className="block text-xs text-muted">Хранить копий на зеркале
+          <input type="number" min={0} max={100} value={form.mirror_retention ?? 0} onChange={e => setForm({ ...form, mirror_retention: Number(e.target.value) })} className={`${input} mt-1`} />
+        </label>
+        <p className="text-xs text-warn">{form.mirror_retention ? 'После загрузки в оба облака панель удалит лишние копии на зеркале. Последняя проверенная копия сохранится. Если включён GFS, его правила действуют и на зеркале.' : '0 — без ограничения. Введите от 1 до 100 для автоматической очистки.'}</p>
+      </div>}
+      {targetChanged && <p className="text-xs text-warn">Сохраните выбор хранилищ перед проверкой и созданием копии.</p>}
       <div className="grid md:grid-cols-3 gap-3">
         <select aria-label="Хранилище" value={form.provider} onChange={(e) => setForm({ ...form, provider: e.target.value as 'yandex' | 'google' })} className={input}><option value="yandex">Яндекс Диск</option><option value="google">Google Drive</option></select>
         <label className="text-xs text-muted">Период, часов<input type="number" min={1} max={168} value={form.interval_hours} onChange={(e) => setForm({ ...form, interval_hours: Number(e.target.value) })} className={`${input} mt-1`} /></label>
@@ -101,19 +134,16 @@ export const BackupsCard: React.FC = () => {
       {form.last_run && <p className="text-xs text-muted">Последняя загрузка · {new Date(form.last_run).toLocaleString('ru-RU')}</p>}
       <p className="text-xs text-muted">Проверка включает пробное восстановление во временный каталог. Рабочие данные остаются на месте.</p>
       {form.last_error && form.last_error !== message?.text && <div className="text-xs text-bad">Последняя ошибка: {form.last_error}</div>}
-      {form.last_verify_error && <div className="text-xs text-bad">Проверка копии не пройдена: {form.last_verify_error}</div>}
-      {!form.last_verify_error && form.last_verified_at && form.last_verified_file && (
-        <div className="flex items-center gap-2 text-xs text-ok">
-          <CheckCircle2 className="w-4 h-4 shrink-0" />
-          <span>Последняя проверка пройдена: <span className="font-mono">{form.last_verified_file}</span> ({new Date(form.last_verified_at).toLocaleString('ru-RU')})
-            {form.restore_check_ms && <> · схема совместима, пробное восстановление за {(form.restore_check_ms / 1000).toFixed(2)} с</>}
-          </span>
-        </div>
-      )}
+      {!targetChanged && <Verification status={form} />}
+      {form.mirror && !targetChanged && <div className="border-l border-line pl-3 space-y-2">
+        <p className="text-sm text-ink">Зеркало · {mirrorName}</p>
+        <Verification status={form.mirror_status ?? {}} />
+        <button disabled={busy} onClick={() => verify(true)} className="min-h-10 px-4 rounded-lg btn-press bg-paper text-ink text-sm">Проверить копию на зеркале</button>
+      </div>}
       <div className="flex flex-wrap justify-end gap-2">
-        <button disabled={busy} onClick={() => action(async () => { const result = await api.testBackups(); setMessage({ ok: result.success, text: result.message }); })} className="px-4 py-2 rounded-lg btn-press bg-paper text-ink text-sm">Проверить подключение</button>
-        <button disabled={busy} onClick={() => action(async () => { const result = await api.verifyBackup(); if (!result.success) throw new Error(result.error || 'Проверка не пройдена'); setForm(await api.getBackupSettings()); setMessage({ ok: true, text: `Копия «${result.file}» проверена (схема v${result.db_version})` }); })} className="flex items-center gap-2 px-4 py-2 rounded-lg btn-press bg-paper text-ink text-sm"><ShieldCheck className="w-4 h-4" />Проверить копию</button>
-        <button disabled={busy} onClick={runBackup} className="flex items-center gap-2 px-4 py-2 rounded-lg btn-press bg-paper text-ink text-sm"><Play className="w-4 h-4" />Создать сейчас</button>
+        <button disabled={busy || targetChanged} onClick={() => action(async () => { const result = await api.testBackups(); setMessage({ ok: result.success, text: result.message }); })} className="px-4 py-2 rounded-lg btn-press bg-paper text-ink text-sm">Проверить подключение</button>
+        <button disabled={busy || targetChanged} onClick={() => verify(false)} className="flex items-center gap-2 px-4 py-2 rounded-lg btn-press bg-paper text-ink text-sm"><ShieldCheck className="w-4 h-4" />Проверить копию</button>
+        <button disabled={busy || targetChanged} onClick={runBackup} className="flex items-center gap-2 px-4 py-2 rounded-lg btn-press bg-paper text-ink text-sm"><Play className="w-4 h-4" />Создать сейчас</button>
         <button disabled={busy} onClick={save} className="flex items-center gap-2 px-4 py-2 rounded-lg btn-press bg-brand text-on-accent text-sm font-bold">{busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}Сохранить</button>
       </div>
 

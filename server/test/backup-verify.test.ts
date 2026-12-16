@@ -79,4 +79,34 @@ describe('Проверка целостности резервных копий 
     expect(failRes.body.success).toBe(false);
     expect(BackupService.getSettings().last_verify_error).toBeTruthy();
   });
+
+  it('разделяет проверку зеркала и основного облака при сбое и смене провайдера', async () => {
+    const settings = { enabled: true, provider: 'yandex', interval_hours: 24, retention: 5 };
+    const put = (changes: object) => admin.api('/api/backups/settings', 'PUT', { ...settings, ...changes });
+    expect((await put({ mirror_retention: -1 })).status).toBe(400);
+    expect((await put({ mirror: false })).status).toBe(200);
+    const verify = () => admin.api('/api/backups/verify', 'POST', { mirror: true });
+    expect((await verify()).status).toBe(400);
+    expect((await put({ mirror: true, mirror_retention: 3, mirror_verify: true })).status).toBe(200);
+    const owner = 'a'.repeat(32);
+    setSetting('backup_instance_id', owner);
+    setSetting('backup_last_run', new Date().toISOString());
+    const name = `dementia-${owner}-2026-12-15T10-00-00Z.dpm`;
+    const archive = PanelArchiveService.create(Buffer.from(BackupService.recoveryKey(), 'base64'));
+    const download = vi.fn().mockResolvedValue(archive);
+    const mirror = { list: async () => [{ id: 'm', name }], download };
+    const primary = { list: async () => [] };
+    vi.spyOn(BackupService as any, 'getStorage').mockImplementation(provider => provider === 'google' ? mirror : primary);
+    setSetting('backup_yandex_last_verified_at', null);
+    expect(await BackupService.verifyIfDue()).toBe(true);
+    expect(BackupService.getSettings().last_verify_error).toBeTruthy();
+    expect(BackupService.getSettings().mirror_status.last_verified_file).toBe(name);
+    expect(await BackupService.verifyIfDue()).toBe(false);
+    download.mockResolvedValue(Buffer.from('broken'));
+    expect((await verify()).status).toBe(400);
+    expect(BackupService.getSettings().mirror_status.last_verify_error).toBeTruthy();
+    expect((await put({ provider: 'google' })).body.settings).toMatchObject({
+      last_verified_file: name, mirror_retention: 3,
+    });
+  });
 });
