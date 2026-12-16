@@ -194,3 +194,4 @@ UUID не входит в списки и обычные ответы API. Пр�
 - GET `/api/plugins/:id/health`, GET `/api/plugins/:id/history`, POST `/api/plugins/:id/rollback` — здоровье, история версий и откат плагина (SDK v6).
 - GET `/api/settings/openapi.json` — спецификация OpenAPI 3.1.0 (`X-API-Version: 1`).
 - GET `/api/settings/diagnostics` — диагностический отчёт панели без секретов (только администратор).
+- GET `/api/settings/db/stats`, POST `/api/settings/db/maintenance` — статистика размера SQLite/WAL и безопасная оптимизация БД (`wal_checkpoint(TRUNCATE)` + `PRAGMA optimize`, только администратор, 423 при переносе).

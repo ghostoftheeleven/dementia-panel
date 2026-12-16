@@ -2,9 +2,9 @@ import { Router } from 'express';
 import net from 'node:net';
 import { getSetting, setSetting, transaction } from '../db/index.js';
 import { requireAuth, type AuthenticatedRequest } from '../middleware/auth.middleware.js';
-import { HttpError } from '../utils/http.js';
+import { asyncHandler, HttpError } from '../utils/http.js';
 import { FailoverService } from '../services/failover.service.js';
-import { buildDiagnosticsReport } from '../services/diagnostics.service.js';
+import { buildDiagnosticsReport, getDatabaseStats, runDatabaseMaintenance } from '../services/diagnostics.service.js';
 import { buildOpenApiSpec } from '../services/openapi.service.js';
 import { PANEL_VERSION } from '../services/version.service.js';
 
@@ -39,6 +39,16 @@ settingsRouter.get('/diagnostics', (req: AuthenticatedRequest, res) => {
   res.setHeader('X-API-Version', '1');
   res.json(buildDiagnosticsReport());
 });
+
+settingsRouter.get('/db/stats', (req: AuthenticatedRequest, res) => {
+  if (req.user?.role !== 'admin') throw new HttpError(403, 'Статистика БД доступна только администратору');
+  res.json(getDatabaseStats());
+});
+
+settingsRouter.post('/db/maintenance', asyncHandler(async (req: AuthenticatedRequest, res) => {
+  if (req.user?.role !== 'admin') throw new HttpError(403, 'Обслуживание БД доступно только администратору');
+  res.json(await runDatabaseMaintenance());
+}));
 
 settingsRouter.get('/', (_req, res) => {
   res.json(readSettings());

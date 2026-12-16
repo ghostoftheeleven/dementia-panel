@@ -186,4 +186,22 @@ describe('OpenAPI и диагностический экспорт', () => {
     expect((await requestAs('/api/settings/diagnostics', guestToken)).status).toBe(403);
     expect((await requestAs('/api/settings/diagnostics', operatorToken)).status).toBe(403);
   });
+
+  it('возвращает статистику БД и выполняет обслуживание только для администратора', async () => {
+    const statsRes = await admin.api('/api/settings/db/stats');
+    expect(statsRes.status).toBe(200);
+    expect(statsRes.body).toMatchObject({
+      schema_version: expect.any(Number),
+      page_count: expect.any(Number),
+      freelist_count: expect.any(Number),
+    });
+
+    const maintRes = await admin.api('/api/settings/db/maintenance', 'POST');
+    expect(maintRes.status).toBe(200);
+    expect(maintRes.body.ok).toBe(true);
+    expect(maintRes.body.stats.schema_version).toBe(statsRes.body.schema_version);
+
+    expect((await requestAs('/api/settings/db/stats', guestToken)).status).toBe(403);
+    expect((await requestAs('/api/settings/db/stats', operatorToken)).status).toBe(403);
+  });
 });

@@ -1,9 +1,26 @@
 import fs from 'node:fs';
 import { dbFile } from '../config.js';
 import { db, getSetting } from '../db/index.js';
+import { HttpError } from '../utils/http.js';
+import { trackActivity } from './activity.js';
 import { MigrationService } from './migration.service.js';
 import { SslService } from './ssl.service.js';
 import { PANEL_VERSION } from './version.service.js';
+
+export interface DatabaseStats {
+  db_size_bytes: number | null;
+  wal_size_bytes: number | null;
+  page_count: number;
+  freelist_count: number;
+  schema_version: number;
+}
+
+export interface DatabaseMaintenanceResult {
+  ok: true;
+  db_size_before: number | null;
+  db_size_after: number | null;
+  stats: DatabaseStats;
+}
 
 export interface DiagnosticsReport {
   generated_at: string;
@@ -53,13 +70,43 @@ function count(sql: string): number {
   return Number(row?.count ?? 0);
 }
 
-function databaseSize(): number | null {
+function databaseSize(filePath = dbFile): number | null {
   try {
-    if (!fs.existsSync(dbFile)) return null;
-    return fs.statSync(dbFile).size;
+    if (!fs.existsSync(filePath)) return null;
+    return fs.statSync(filePath).size;
   } catch {
     return null;
   }
+}
+
+export function getDatabaseStats(): DatabaseStats {
+  const schema = db.prepare('PRAGMA user_version').get() as { user_version: number } | undefined;
+  const pageCount = db.prepare('PRAGMA page_count').get() as { page_count: number } | undefined;
+  const freelist = db.prepare('PRAGMA freelist_count').get() as { freelist_count: number } | undefined;
+  return {
+    db_size_bytes: databaseSize(dbFile),
+    wal_size_bytes: databaseSize(`${dbFile}-wal`),
+    page_count: Number(pageCount?.page_count ?? 0),
+    freelist_count: Number(freelist?.freelist_count ?? 0),
+    schema_version: Number(schema?.user_version ?? 0),
+  };
+}
+
+export async function runDatabaseMaintenance(): Promise<DatabaseMaintenanceResult> {
+  if (MigrationService.isBackgroundPaused()) {
+    throw new HttpError(423, 'Перенос панели активен — обслуживание БД недоступно');
+  }
+  return trackActivity(async () => {
+    const before = getDatabaseStats().db_size_bytes;
+    db.exec('PRAGMA wal_checkpoint(TRUNCATE); PRAGMA optimize;');
+    const stats = getDatabaseStats();
+    return {
+      ok: true as const,
+      db_size_before: before,
+      db_size_after: stats.db_size_bytes,
+      stats,
+    };
+  });
 }
 
 export function sanitizeDiagnosticMessage(message: string): string {

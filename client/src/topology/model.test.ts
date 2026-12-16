@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import type { Bridge, ProbeResult, Server, Subscriber } from '../types';
-import { buildTopology, circularMean, linkInUse, neighbours, spreadAngles, UNKNOWN_COUNTRY } from './model';
+import { buildTopology, circularMean, linkInUse, neighbours, nodeMetricOverlay, spreadAngles, UNKNOWN_COUNTRY } from './model';
 
 const server = (id: number, patch: Partial<Server> = {}): Server =>
   ({
@@ -191,5 +191,16 @@ describe('linkInUse: привязка моста выдаётся пользов
     expect(linkInUse({ mode: 'auto', active: false })).toBe(false);
     expect(linkInUse({ mode: 'auto', active: true })).toBe(true);
     expect(linkInUse({ mode: 'off', active: true })).toBe(false);
+  });
+});
+
+describe('nodeMetricOverlay: слои метрик на карте топологии', () => {
+  it('вычисляет цвет и подпись для ЦП, ОЗУ и диска с порогами 80/90', () => {
+    const metrics = { cpu_percent: 42.4, ram_percent: 84.6, disk_percent: 93.1 };
+    expect(nodeMetricOverlay(metrics, 'default')).toEqual({ percent: null, tone: 'idle', label: '' });
+    expect(nodeMetricOverlay(metrics, 'cpu')).toEqual({ percent: 42, tone: 'ok', label: '42%' });
+    expect(nodeMetricOverlay(metrics, 'ram')).toEqual({ percent: 85, tone: 'warn', label: '85%' });
+    expect(nodeMetricOverlay(metrics, 'disk')).toEqual({ percent: 93, tone: 'fail', label: '93%' });
+    expect(nodeMetricOverlay(null, 'cpu')).toEqual({ percent: null, tone: 'idle', label: '—' });
   });
 });

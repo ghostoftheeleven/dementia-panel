@@ -460,4 +460,10 @@ export const adminApi = {
   getBackupRecoveryKey(password: string): Promise<{ recovery_key: string }> {
     return request(`${API_BASE}/backups/recovery-key`, { method: 'POST', ...json({ password }) }, 'Ошибка получения ключа');
   },
+  getDbStats(): Promise<{ db_size_bytes: number | null; wal_size_bytes: number | null; page_count: number; freelist_count: number; schema_version: number }> {
+    return request(`${API_BASE}/settings/db/stats`, {}, 'Ошибка загрузки статистики БД');
+  },
+  runDbMaintenance(): Promise<{ ok: true; db_size_before: number | null; db_size_after: number | null; stats: { db_size_bytes: number | null; wal_size_bytes: number | null; page_count: number; freelist_count: number; schema_version: number } }> {
+    return request(`${API_BASE}/settings/db/maintenance`, { method: 'POST' }, 'Ошибка обслуживания базы данных');
+  },
 };

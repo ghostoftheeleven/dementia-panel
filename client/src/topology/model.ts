@@ -344,3 +344,31 @@ export function neighbours(edges: TopoEdge[], key: string): { nodes: Set<string>
   }
   return { nodes, edges: edgeKeys };
 }
+
+export type TopologyMetricLayer = 'default' | 'cpu' | 'ram' | 'disk';
+
+export interface NodeMetricOverlay {
+  percent: number | null;
+  tone: Health;
+  label: string;
+}
+
+/**
+ * Вычисляет наложение системных метрик (ЦП, ОЗУ, диск) на узел карты топологии (инвариант 43).
+ */
+export function nodeMetricOverlay(
+  metrics: { cpu_percent?: number | null; ram_percent?: number | null; disk_percent?: number | null } | null | undefined,
+  layer: TopologyMetricLayer,
+): NodeMetricOverlay {
+  if (layer === 'default') return { percent: null, tone: 'idle', label: '' };
+  const raw =
+    layer === 'cpu' ? metrics?.cpu_percent :
+    layer === 'ram' ? metrics?.ram_percent :
+    metrics?.disk_percent;
+  if (raw === null || raw === undefined || !Number.isFinite(raw)) {
+    return { percent: null, tone: 'idle', label: '—' };
+  }
+  const percent = Math.round(Math.min(100, Math.max(0, raw)));
+  const tone: Health = percent >= 90 ? 'fail' : percent >= 80 ? 'warn' : 'ok';
+  return { percent, tone, label: `${percent}%` };
+}

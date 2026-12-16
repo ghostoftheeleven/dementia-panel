@@ -7,10 +7,12 @@ import {
   computeBounds,
   neighbours,
   nodeKey,
+  nodeMetricOverlay,
   UNKNOWN_COUNTRY,
   type Orientation,
   type Selection,
   type TopoNode,
+  type TopologyMetricLayer,
 } from '../topology/model';
 import {
   draggedNodePosition,
@@ -69,6 +71,7 @@ export const TopologyMap: React.FC<TopologyMapProps> = ({ servers, bridges, subs
   const reducedMotion = usePrefersReducedMotion();
 
   const [layers, setLayers] = useState<TopologyLayers>(() => readStorage(LAYERS_KEY, { bridges: true, countries: true }));
+  const [metricLayer, setMetricLayer] = useState<TopologyMetricLayer>('default');
   const [overrides, setOverrides] = useState<NodePositionOverrides>(() => readStorage<NodePositionOverrides>(LAYOUT_KEY, {}));
   const [hover, setHover] = useState<{ key: string; x: number; y: number } | null>(null);
   const [size, setSize] = useState({ w: 1000, h: 640 });
@@ -86,6 +89,7 @@ export const TopologyMap: React.FC<TopologyMapProps> = ({ servers, bridges, subs
   }, [view]);
 
   const topology = useMemo(() => buildTopology(servers, bridges, subscribers, orientation), [servers, bridges, subscribers, orientation]);
+  const serverById = useMemo(() => new Map(servers.map((s) => [s.id, s])), [servers]);
 
   // Узлы с учётом перетащенных вручную позиций и скрытых слоёв
   const nodes = useMemo(() => {
@@ -387,7 +391,11 @@ export const TopologyMap: React.FC<TopologyMapProps> = ({ servers, bridges, subs
           {nodes.map((node) => {
             const isSelected = node.key === selectedKey;
             const dimmed = related && !related.nodes.has(node.key);
-            const color = nodeColor(node);
+            const serverObj = node.kind === 'server' ? serverById.get(Number(node.id)) : undefined;
+            const metricOverlay = node.kind === 'server' && metricLayer !== 'default'
+              ? nodeMetricOverlay(serverObj?.metrics, metricLayer)
+              : null;
+            const color = metricOverlay ? HEALTH_COLOR[metricOverlay.tone] : nodeColor(node);
             const label = nodeAriaLabel(node);
             return (
               <g
@@ -450,10 +458,10 @@ export const TopologyMap: React.FC<TopologyMapProps> = ({ servers, bridges, subs
                 {node.kind === 'server' && (
                   <>
                     <text y={-1} textAnchor="middle" fill="var(--color-ink)" fontSize={17} fontWeight={700}>
-                      {node.sub.split('/')[0]}
+                      {metricOverlay ? metricOverlay.label : node.sub.split('/')[0]}
                     </text>
                     <text y={14} textAnchor="middle" fill={color} fontSize={12} fontFamily="var(--font-mono)">
-                      /{node.sub.split('/')[1]}
+                      {metricOverlay ? metricLayer.toUpperCase() : `/${node.sub.split('/')[1]}`}
                     </text>
                   </>
                 )}
@@ -543,6 +551,24 @@ export const TopologyMap: React.FC<TopologyMapProps> = ({ servers, bridges, subs
           <input type="checkbox" checked={layers.countries} onChange={() => toggleLayer('countries')} />
           страны
         </label>
+        <div className="inline-flex items-center rounded bg-card border border-line p-0.5" role="group" aria-label="Слой метрик карты">
+          {([
+            { id: 'default', label: 'Статус' },
+            { id: 'cpu', label: 'ЦП' },
+            { id: 'ram', label: 'ОЗУ' },
+            { id: 'disk', label: 'Диск' },
+          ] as const).map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              onClick={() => setMetricLayer(item.id)}
+              aria-pressed={metricLayer === item.id}
+              className={`px-2 py-0.5 rounded text-xs transition ${metricLayer === item.id ? 'bg-soft-2 text-ink font-medium' : 'text-faint hover:text-ink'}`}
+            >
+              {item.label}
+            </button>
+          ))}
+        </div>
         <span className="hidden sm:flex items-center gap-3">
           <span className="flex items-center gap-1.5"><i className="w-2 h-2 rounded-full bg-ok" />в сети</span>
           <span className="flex items-center gap-1.5"><i className="w-2 h-2 rounded-full bg-pink" />нет связи</span>

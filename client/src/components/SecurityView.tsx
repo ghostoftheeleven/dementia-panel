@@ -13,6 +13,7 @@ import { ApiKeysCard } from './ApiKeysCard';
 import { HttpsCard } from './security/HttpsCard';
 import { Fail2banCard } from './security/Fail2banCard';
 import { PanelIpCard } from './security/PanelIpCard';
+import { DatabaseMaintenanceCard } from './security/DatabaseMaintenanceCard';
 
 export const SecurityView: React.FC<{
   publicUrl: string | null;
@@ -101,6 +102,8 @@ export const SecurityView: React.FC<{
       {statusesLoaded && (
         <Fail2banCard f2bStatus={f2bStatus} onReload={loadSecurityData} />
       )}
+
+      <DatabaseMaintenanceCard />
 
       {/* Перенос панели на другой сервер */}
       <MigrationCard publicUrl={publicUrl} onStateChange={onMigrationChange} />
