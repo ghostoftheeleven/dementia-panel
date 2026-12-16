@@ -29,7 +29,27 @@ async function ownedFiles(storage: BackupStorage) {
 }
 
 export type BackupProvider = 'yandex' | 'google';
+// На входе архивы от новых к старым. Неделя по UTC начинается в понедельник.
+export function gfsKeep(times: number[]) {
+  const limits = [24, 7, 4, 12];
+  const seen = limits.map(() => new Set<number>());
+  const keep = new Set<number>();
+  for (const time of times) {
+    const date = new Date(time);
+    const day = Math.floor(time / 86400000);
+    const buckets = [Math.floor(time / 3600000), day, Math.floor((day + 3) / 7), date.getUTCFullYear() * 12 + date.getUTCMonth()];
+    buckets.forEach((bucket, i) => {
+      if (seen[i].size >= limits[i] || seen[i].has(bucket)) return;
+      seen[i].add(bucket);
+      keep.add(time);
+    });
+  }
+  return keep;
+}
+
 export interface BackupSettings {
+  mirror: boolean;
+  gfs: boolean;
   enabled: boolean;
   provider: BackupProvider;
   interval_hours: number;
@@ -54,6 +74,8 @@ export class BackupService {
 
   static getSettings(): BackupSettings {
     return {
+      mirror: getSetting('backup_mirror') === '1',
+      gfs: getSetting('backup_gfs') === '1',
       enabled: getSetting('backup_enabled') === '1',
       provider: getSetting('backup_provider') === 'google' ? 'google' : 'yandex',
       interval_hours: Number(getSetting('backup_interval_hours')) || 24,
@@ -92,20 +114,41 @@ export class BackupService {
       const owner = instanceId();
       const archive = PanelArchiveService.create(Buffer.from(this.recoveryKey(), 'base64'));
       const name = `dementia-${owner}-${new Date().toISOString().replace(/[:.]/g, '-')}.dpm`;
-      const storage = this.getStorage();
-      await storage.upload(name, archive);
+      const settings = this.getSettings();
+      const upload = async (provider: BackupProvider) => {
+        const storage = this.getStorage(provider);
+        await storage.upload(name, archive);
+        return storage;
+      };
+      const [primary, mirror] = await Promise.allSettled([
+        upload(settings.provider),
+        settings.mirror ? upload(settings.provider === 'google' ? 'yandex' : 'google') : Promise.resolve(null),
+      ]);
+      if (primary.status === 'rejected') {
+        if (settings.mirror && mirror.status === 'fulfilled') {
+          throw new Error('Загружено только в дополнительное хранилище. Проверьте основное хранилище.');
+        }
+        throw primary.reason;
+      }
+      const warnings: string[] = [];
+      if (mirror.status === 'rejected') warnings.push('Загрузка в дополнительное хранилище не удалась');
       setSetting('backup_last_run', new Date().toISOString());
       setSetting('backup_last_error', null);
       this.clearRetryBackoff();
       setSetting('backup_verify_retry_at', null);
       EventService.log('info', 'backup.created', `Резервная копия «${name}» загружена во внешнее хранилище`);
       try {
-        await this.prune(storage, this.getSettings().retention);
+        await this.prune(primary.value, settings.retention, settings.gfs);
       } catch (err) {
         const detail = err instanceof Error ? err.message.slice(0, 500) : 'Неизвестная ошибка';
         const message = `Резервная копия загружена, но ротация не выполнена: ${detail}`;
-        setSetting('backup_last_error', message);
+        warnings.push(message);
         EventService.log('error', 'backup.prune_failed', message);
+      }
+      if (warnings.length) {
+        const message = warnings.join('. ');
+        setSetting('backup_last_error', message);
+        if (mirror.status === 'rejected') EventService.log('warning', 'backup.mirror_failed', warnings[0]);
         return { success: true, error: message };
       }
       return { success: true };
@@ -183,12 +226,13 @@ export class BackupService {
     return true;
   }
 
-  static async prune(storage: BackupStorage, retention: number): Promise<void> {
+  static async prune(storage: BackupStorage, retention: number, gfs = false): Promise<void> {
     const files = await ownedFiles(storage);
     const verified = getSetting('backup_last_verified_file');
     const sorted = files.sort((a, b) => this.backupTime(b) - this.backupTime(a));
+    const keep = gfs ? gfsKeep(sorted.map(file => this.backupTime(file))) : new Set<number>();
     for (const file of sorted.slice(retention)) {
-      if (file.name !== verified) await storage.delete(file.id);
+      if (file.name !== verified && !keep.has(this.backupTime(file))) await storage.delete(file.id);
     }
   }
 
@@ -230,9 +274,9 @@ export class BackupService {
     setSetting(BACKUP_NEXT_RETRY_KEY, null);
   }
 
-  private static getStorage(): BackupStorage {
+  private static getStorage(provider?: BackupProvider): BackupStorage {
     const settings = this.getSettings();
-    if (settings.provider === 'google') {
+    if ((provider ?? settings.provider) === 'google') {
       const clientSecret = decryptSecret(getSetting('backup_google_client_secret'));
       const refreshToken = decryptSecret(getSetting('backup_google_refresh_token'));
       if (!settings.google_client_id || !clientSecret || !refreshToken) throw new Error('Заполните настройки Google OAuth');

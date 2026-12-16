@@ -19,10 +19,11 @@ export interface SyncJob {
   actor: string;
   created_at: string;
   finished_at: string | null;
-  items: { server_id: number; state: 'queued' | 'running' | 'failed' | 'done'; error: string | null }[];
+  items: { server_id: number; state: 'queued' | 'running' | 'failed' | 'done' | 'cancelled'; error: string | null }[];
 }
 
 export const serversApi = {
+  cancelSync: (id: number) => request<{cancelled: number}>(`${API_BASE}/servers/operations/${id}/cancel`, { method: 'POST' }, 'Не удалось отменить очередь'),
   getSyncJobs(): Promise<SyncJob[]> {
     return request(`${API_BASE}/servers/operations`, {}, 'Ошибка загрузки операций');
   },

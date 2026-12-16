@@ -1,7 +1,8 @@
 import { incidents, timeline } from '../services/incident.service.js';
 import { Router } from 'express';
 import { UptimeService } from '../services/uptime.service.js';
-import { asyncHandler, parseId } from '../utils/http.js';
+import { asyncHandler, HttpError, parseId } from '../utils/http.js';
+import type { AuthenticatedRequest } from '../middleware/auth.middleware.js';
 
 export const uptimeRouter = Router();
 
@@ -25,15 +26,25 @@ uptimeRouter.post('/', (req, res) => {
   res.status(201).json(created);
 });
 
-uptimeRouter.put('/:id', (req, res) => {
-  const id = parseId(req.params.id);
-  const updated = UptimeService.update(id, req.body ?? {});
+uptimeRouter.get('/revisions', (req: AuthenticatedRequest, res) => {
+  if (req.user?.role !== 'admin' || req.apiKey) throw new HttpError(403, 'Только для администратора');
+  res.json(UptimeService.revisions(req.query.trash === '1'));
+});
+
+uptimeRouter.post('/revisions/:id/restore', (req: AuthenticatedRequest, res) => {
+  if (req.user?.role !== 'admin' || req.apiKey) throw new HttpError(403, 'Только для администратора');
+  res.json(UptimeService.restoreRevision(parseId(String(req.params.id)), req.user.username));
+});
+
+uptimeRouter.put('/:id', (req: AuthenticatedRequest, res) => {
+  const id = parseId(String(req.params.id));
+  const updated = UptimeService.update(id, req.body ?? {}, req.user?.username);
   res.json(updated);
 });
 
-uptimeRouter.delete('/:id', (req, res) => {
-  const id = parseId(req.params.id);
-  UptimeService.remove(id);
+uptimeRouter.delete('/:id', (req: AuthenticatedRequest, res) => {
+  const id = parseId(String(req.params.id));
+  UptimeService.remove(id, req.user?.username);
   res.json({ success: true });
 });
 

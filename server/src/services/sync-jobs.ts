@@ -21,6 +21,13 @@ export function listSyncJobs() {
   return jobs.map(job => ({ ...job, items: items.all(job.id) }));
 }
 
+export function cancelQueuedSync(job: number) {
+  const count = db.prepare("UPDATE sync_items SET state='cancelled' WHERE job_id=? AND state='queued'").run(job).changes;
+  if (!count) throw new HttpError(409, 'Нет ожидающих нод');
+  EventService.log('info', 'sync.cancelled', `Синхронизация №${job}: снято с очереди — ${count}`, { kind: 'sync', id: job });
+  return { cancelled: Number(count) };
+}
+
 export function enqueueSync(ids: number[], actor: string) {
   const id = transaction(() => {
     if (db.prepare('SELECT 1 FROM sync_jobs WHERE finished_at IS NULL').get()) {
@@ -44,16 +51,17 @@ async function execute(job: number, ids: number[]) {
   let cursor = 0;
   const update = db.prepare('UPDATE sync_items SET state=?,error=? WHERE job_id=? AND server_id=?');
   const select = db.prepare('SELECT status FROM servers WHERE id=?');
+  const claim = db.prepare("UPDATE sync_items SET state='running' WHERE job_id=? AND server_id=? AND state='queued'");
   async function worker() {
     while (cursor < ids.length) {
       const id = ids[cursor++];
+      if (!claim.run(job, id).changes) continue;
       const server = select.get(id);
       let error: string | null = null;
       if (MigrationService.isBackgroundPaused()) error = 'Начат перенос панели';
       else if (!server) error = 'Сервер не найден';
       else if (server.status === 'uninstalled') error = 'VPN не установлен';
       else {
-        update.run('running', null, job, id);
         try {
           const result = await ProvisionService.requestSync(id);
           if (!result.success) error = 'Нода не приняла конфигурацию. Проверьте журнал ноды';
@@ -68,6 +76,7 @@ async function execute(job: number, ids: number[]) {
   if (workers.some(w => w.status === 'rejected')) throw new Error('Ошибка записи результата');
   db.prepare('UPDATE sync_jobs SET finished_at=? WHERE id=?').run(new Date().toISOString(), job);
   const failed = Number(db.prepare("SELECT COUNT(*) AS count FROM sync_items WHERE job_id=? AND state='failed'").get(job)?.count);
-  EventService.log(failed ? 'warning' : 'info', 'sync.completed', `Синхронизация №${job}. Нод — ${ids.length}, ошибок — ${failed}`, {kind:'sync', id:job});
+  const cancelled = Number(db.prepare("SELECT COUNT(*) AS count FROM sync_items WHERE job_id=? AND state='cancelled'").get(job)?.count);
+  EventService.log(failed ? 'warning' : 'info', 'sync.completed', `Синхронизация №${job}. Нод — ${ids.length}, ошибок — ${failed}, отменено — ${cancelled}`, {kind:'sync', id:job});
   LiveService.notify('servers');
 }

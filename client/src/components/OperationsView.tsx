@@ -4,7 +4,7 @@ import type { SyncJob } from '../api/servers';
 import type { Server } from '../types';
 import { useFeedback } from './ui/feedback-context';
 
-const labels = { queued: 'В очереди', running: 'Выполняется', done: 'Готово', failed: 'Ошибка' };
+const labels = { queued: 'В очереди', running: 'Выполняется', done: 'Готово', failed: 'Ошибка', cancelled: 'Отменено' };
 
 export default function OperationsView({ servers }: { servers: Server[] }) {
   const [jobs, setJobs] = useState<SyncJob[]>([]);
@@ -61,6 +61,19 @@ export default function OperationsView({ servers }: { servers: Server[] }) {
     }
   };
   const targets = selected.filter(id => byId.has(id));
+  const cancel = async (id: number) => {
+    if (!await confirm({ title: 'Остановить очередь?', message: 'Уже запущенные операции завершатся. Остальные ноды не будут синхронизированы.', confirmLabel: 'Остановить очередь' })) return;
+    setBusy(true);
+    try {
+      const result = await api.cancelSync(id);
+      toast(`Снято с очереди: ${result.cancelled}`, 'success');
+    } catch (err) {
+      toast(err instanceof Error ? err.message : 'Не удалось остановить очередь', 'error');
+    } finally {
+      setBusy(false);
+      refresh(n => n + 1);
+    }
+  };
   return <section className="space-y-4 text-sm text-ink">
     <div className="rounded-xl border border-line bg-card p-4 space-y-3">
       <h2 className="font-semibold">Фоновая синхронизация</h2>
@@ -83,8 +96,14 @@ export default function OperationsView({ servers }: { servers: Server[] }) {
       const failed = job.items.filter(i => i.state === 'failed');
       const retry = failed.map(i => i.server_id).filter(id => byId.has(id));
       const done = job.items.filter(i => i.state === 'done').length;
+      const cancelled = job.items.filter(i => i.state === 'cancelled').length;
+      const processed = done + failed.length + cancelled;
       return <details key={job.id} className="rounded-xl border border-line bg-card p-4">
-        <summary className="cursor-pointer break-words">№{job.id} · {new Date(job.created_at).toLocaleString('ru-RU')} · {job.actor} · {job.finished_at ? 'Завершено' : 'В работе'} · успешно {done}/{job.items.length} · ошибок {failed.length}</summary>
+        <summary className="cursor-pointer break-words">№{job.id} · {new Date(job.created_at).toLocaleString('ru-RU')} · {job.actor} · {job.finished_at ? 'Завершено' : 'В работе'} · успешно {done}/{job.items.length} · ошибок {failed.length} · отменено {cancelled}
+          <progress aria-label={`Ход задания №${job.id}`} className="mt-2 block h-1.5 w-full accent-ok" value={processed} max={job.items.length} />
+        </summary>
+        {job.finished_at && <p className="text-xs text-muted py-2">Завершено: {new Date(job.finished_at).toLocaleString('ru-RU')}</p>}
+        {job.items.some(i => i.state === 'queued') && <button className="rounded-lg border border-line text-warn px-3 py-2 mt-3" disabled={busy} onClick={() => void cancel(job.id)}>Остановить очередь</button>}
         {job.items.map(i => <div key={i.server_id} className="flex flex-wrap gap-2 justify-between border-t border-line py-2 mt-2">
           <span>{byId.get(i.server_id)?.name ?? `Нода №${i.server_id}`}</span>
           <span className={i.error ? 'text-bad' : 'text-muted'}>{i.error ?? labels[i.state]}</span>

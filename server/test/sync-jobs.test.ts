@@ -4,6 +4,7 @@ import { createAdminApi } from './helpers/api.js';
 import { startTestServer, type TestEnv } from './test-app.js';
 import { interruptSyncJobs, listSyncJobs } from '../src/services/sync-jobs.js';
 import { ProvisionService } from '../src/services/provision.service.js';
+import { insertServer } from './helpers/db.js';
 
 let env: TestEnv;
 beforeAll(async () => {
@@ -39,6 +40,26 @@ it('группирует дубли, хранит частичный резул�
     await vi.waitFor(() => expect(listSyncJobs()[0].items[0].state).toBe('failed'));
   } finally {
     release?.();
+    sync.mockRestore();
+  }
+});
+
+it('снимает только ожидающие элементы и не отправляет их после завершения активных', async () => {
+  const { api } = createAdminApi(env, 'canceladmin');
+  const ids = Array.from({ length: 5 }, () => insertServer({ status: 'online' }));
+  const pending = Promise.withResolvers<{ success: boolean }>();
+  const sync = vi.spyOn(ProvisionService, 'requestSync').mockReturnValue(pending.promise);
+  try {
+    const job = await api('/api/servers/operations', 'POST', { server_ids: ids });
+    const url = `/api/servers/operations/${job.body.id}/cancel`;
+    expect((await api(url, 'POST')).body).toEqual({ cancelled: 2 });
+    expect((await api(url, 'POST')).status).toBe(409);
+    pending.resolve({ success: true });
+    await vi.waitFor(() => expect(listSyncJobs()[0].finished_at).toBeTruthy());
+    expect(sync).toHaveBeenCalledTimes(3);
+    expect(listSyncJobs()[0].items.map(item => item.state)).toEqual(['done', 'done', 'done', 'cancelled', 'cancelled']);
+  } finally {
+    pending.resolve({ success: true });
     sync.mockRestore();
   }
 });

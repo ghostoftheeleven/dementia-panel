@@ -7,7 +7,11 @@ import type {
   UptimeSettings,
 } from '../types';
 
+export type MonitorRevision = { id: number; monitor_id: number; name: string; actor: string; removed: number; fields: string; created_at: string };
+
 export const uptimeApi = {
+  getMonitorRevisions: (trash: boolean) => request<MonitorRevision[]>(`${API_BASE}/uptime/revisions?trash=${trash ? 1 : 0}`, {}, 'Не удалось загрузить версии'),
+  restoreMonitor: (id: number) => request<UptimeMonitor>(`${API_BASE}/uptime/revisions/${id}/restore`, { method: 'POST' }, 'Не удалось восстановить проверку'),
   getUptime: () =>
     request<{ monitors: UptimeMonitor[]; settings: UptimeSettings }>(
       `${API_BASE}/uptime`,

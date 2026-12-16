@@ -8,6 +8,7 @@ import { assertSafeOutboundHost, outboundFetch } from '../utils/outbound-fetch.j
 import { EventService } from './event.service.js';
 import { TelegramService } from './telegram.service.js';
 import { LiveService } from './live.service.js';
+import { encryptSecret, decryptSecret } from './secrets.service.js';
 
 async function mapLimit<T>(items: T[], limit: number, fn: (item: T) => Promise<void>): Promise<void> {
   let idx = 0;
@@ -87,6 +88,22 @@ export interface UptimeCheckOutcome {
   latency_ms: number;
   error: string | null;
   ssl_expires_at?: string | null;
+}
+
+const revisionFields = {
+  name: 'Название', type: 'Тип', target: 'Цель', port: 'Порт', interval_sec: 'Интервал',
+  timeout_ms: 'Таймаут', expected_status: 'Код ответа', keyword: 'Ключевое слово',
+  check_ssl: 'Сертификат', server_id: 'Сервер', notify_telegram: 'Telegram', enabled: 'Состояние',
+} satisfies Record<keyof UptimeMonitorInput, string>;
+
+function saveRevision(m: UptimeMonitorRow, actor: string, next?: UptimeMonitorRow) {
+  const keys = Object.keys(revisionFields) as (keyof UptimeMonitorInput)[];
+  const changed = keys.filter(key => !next || next[key] !== m[key]);
+  if (!changed.length) return;
+  const settings = Object.fromEntries(keys.map(key => [key, m[key]]));
+  db.prepare(`INSERT INTO uptime_revisions(monitor_id,name,actor,removed,fields,snapshot)
+    VALUES (?,?,?,?,?,?)`).run(m.id, m.name, actor, next ? 0 : 1,
+      changed.map(key => revisionFields[key]).join(', '), encryptSecret(JSON.stringify(settings)));
 }
 
 const HOST_RE = /^[a-zA-Z0-9._:-]{1,253}$/;
@@ -486,7 +503,7 @@ export class UptimeService {
     return enrichMonitor(created);
   }
 
-  static update(id: number, raw: Partial<UptimeMonitorInput>): UptimeMonitorView {
+  static update(id: number, raw: Partial<UptimeMonitorInput>, actor = 'Система'): UptimeMonitorView {
     const existing = this.getOr404(id);
     const data = normalizeInput(raw, existing);
     const keepSslExpiry = data.type === 'http'
@@ -519,7 +536,9 @@ export class UptimeService {
         sslExpiresAt,
         id,
       );
-      if (!sameCheckDefinition(existing, this.getOr404(id))) {
+      const updated = this.getOr404(id);
+      saveRevision(existing, actor, updated);
+      if (!sameCheckDefinition(existing, updated)) {
         closeIncident(id, 'changed');
         db.prepare(`UPDATE uptime_monitors SET status='pending',last_checked_at=NULL,last_error=NULL,
           last_latency_ms=NULL,fail_count=0,maintenance_start=NULL,maintenance_end=NULL,recheck_due=0 WHERE id=?`).run(id);
@@ -556,9 +575,33 @@ export class UptimeService {
     return enrichMonitor(this.getOr404(id));
   }
 
-  static remove(id: number): void {
-    this.getOr404(id);
+  static revisions(removed: boolean) {
+    return db.prepare(`SELECT id,monitor_id,name,actor,removed,fields,created_at FROM uptime_revisions
+      WHERE removed=? AND created_at >= datetime('now','-30 days')
+        AND (removed=1 OR EXISTS (SELECT 1 FROM uptime_monitors WHERE id=uptime_revisions.monitor_id))
+      ORDER BY id DESC LIMIT 100`).all(removed ? 1 : 0);
+  }
+
+  static restoreRevision(revisionId: number, actor: string) {
+    return transaction(() => {
+      const entry = db.prepare(`SELECT monitor_id,removed,snapshot FROM uptime_revisions
+        WHERE id=? AND created_at >= datetime('now','-30 days')`).get(revisionId) as
+        { monitor_id: number; removed: number; snapshot: string } | undefined;
+      if (!entry) throw new HttpError(404, 'Версия недоступна или срок хранения истёк');
+      const input = JSON.parse(decryptSecret(entry.snapshot)!) as UptimeMonitorInput;
+      if (input.server_id && !db.prepare('SELECT 1 FROM servers WHERE id=?').get(input.server_id)) input.server_id = null;
+      if (!entry.removed) return this.update(entry.monitor_id, input, actor);
+      const restored = this.create({ ...input, enabled: false });
+      db.prepare('DELETE FROM uptime_revisions WHERE id=?').run(revisionId);
+      EventService.log('info', 'uptime.restored', 'Проверка восстановлена на паузе', { kind: 'uptime', id: restored.id }, { silent: true });
+      return restored;
+    });
+  }
+
+  static remove(id: number, actor = 'Система'): void {
+    const monitor = this.getOr404(id);
     transaction(() => {
+      saveRevision(monitor, actor);
       closeIncident(id, 'deleted');
       db.prepare('DELETE FROM uptime_monitors WHERE id = ?').run(id);
     });
@@ -648,6 +691,7 @@ export class UptimeService {
   }
 
   static pruneOldChecks(nowMs = Date.now()): void {
+    db.prepare("DELETE FROM uptime_revisions WHERE created_at < datetime('now','-30 days')").run();
     const cutoffIso = new Date(nowMs - RETENTION_DAYS * DAY_MS).toISOString();
     db.prepare(
       'DELETE FROM uptime_checks WHERE monitor_id IN (SELECT id FROM uptime_monitors) AND checked_at < ?',

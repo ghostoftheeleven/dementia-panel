@@ -6,7 +6,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { db, getSetting, initDatabase, setSetting } from '../src/db/index.js';
 import { PanelArchiveService } from '../src/services/panel-archive.service.js';
-import { BackupService } from '../src/services/backup.service.js';
+import { BackupService, gfsKeep } from '../src/services/backup.service.js';
 import { GoogleDriveStorage, YandexDiskStorage, readBackupBody } from '../src/services/backup-storage.js';
 import { openArchive, sealArchive } from '../src/utils/migration-archive.js';
 
@@ -17,6 +17,7 @@ beforeAll(() => {
 });
 afterEach(() => {
   setSetting('backup_last_verified_file', null);
+  setSetting('backup_mirror', null);
   vi.useRealTimers();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
@@ -58,6 +59,29 @@ describe('архив резервной копии', () => {
 });
 
 describe('облачные хранилища', () => {
+  it('защищает последний снимок каждого периода UTC сверх обычной ротации', () => {
+    const end = Date.UTC(2026, 11, 16, 15, 30);
+    const times = Array.from({ length: 400 * 48 }, (_, i) => end - i * 1800000);
+    const keep = gfsKeep(times);
+    expect(keep.has(end)).toBe(true);
+    expect(keep.has(times[1])).toBe(false);
+    expect(keep.has(Date.UTC(2026, 11, 13, 23, 30))).toBe(true);
+    expect(keep.has(Date.UTC(2026, 0, 31, 23, 30))).toBe(true);
+    expect(keep.has(Date.UTC(2025, 11, 31, 23, 30))).toBe(false);
+  });
+
+  it('ошибка второго хранилища не отменяет успешную отправку в основное', async () => {
+    const primary = { upload: vi.fn(), list: vi.fn().mockResolvedValue([]) };
+    const secondary = { upload: vi.fn().mockRejectedValue(new Error('unavailable')) };
+    setSetting('backup_mirror', '1');
+    vi.spyOn(PanelArchiveService, 'create').mockReturnValue(Buffer.from('archive'));
+    vi.spyOn(BackupService as any, 'getStorage').mockReturnValueOnce(primary).mockReturnValueOnce(secondary);
+    const result = await BackupService.runNow();
+    expect(result.success).toBe(true);
+    expect(result.error).toContain('дополнительное');
+    expect(primary.upload.mock.calls[0]).toEqual(secondary.upload.mock.calls[0]);
+    expect(getSetting('backup_last_run')).toBeTruthy();
+  });
   it('ограничивает размер скачиваемой копии по Content-Length и по фактическому потоку', async () => {
     await expect(readBackupBody(new Response('ok', { headers: { 'content-length': '101' } }), 100)).rejects.toThrow(/слишком большой/);
 

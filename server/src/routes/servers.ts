@@ -1,5 +1,5 @@
 import type { AuthenticatedRequest } from '../middleware/auth.middleware.js';
-import { listSyncJobs, enqueueSync } from '../services/sync-jobs.js';
+import { cancelQueuedSync, listSyncJobs, enqueueSync } from '../services/sync-jobs.js';
 import { CdnService } from '../services/cdn.service.js';
 import { Router } from 'express';
 import { db, transaction, getSetting } from '../db/index.js';
@@ -271,6 +271,10 @@ serversRouter.get('/', (req, res) => {
 });
 
 serversRouter.get('/operations', (_req, res) => res.json(listSyncJobs()));
+serversRouter.post('/operations/:id/cancel', (req: AuthenticatedRequest, res) => {
+  if (req.user?.role !== 'admin' || req.apiKey) throw new HttpError(403, 'Только для администратора');
+  res.json(cancelQueuedSync(parseId(String(req.params.id))));
+});
 serversRouter.post('/operations', (req: AuthenticatedRequest, res) => {
   const ids: unknown = req.body?.server_ids;
   if (!Array.isArray(ids) || !ids.length || ids.length > 1000) {

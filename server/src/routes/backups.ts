@@ -20,6 +20,11 @@ backupsRouter.put('/settings', (req, res) => {
     throw new HttpError(400, 'Период — 1–168 часов, хранить — 1–100 копий');
   }
   const updates: [string, string | null][] = [];
+  for (const option of ['mirror', 'gfs']) {
+    if (body[option] === undefined) continue;
+    if (typeof body[option] !== 'boolean') throw new HttpError(400, 'Некорректная политика хранения');
+    updates.push([`backup_${option}`, body[option] ? '1' : '0']);
+  }
   for (const [field, key, secret] of [
     ['yandex_username', 'backup_yandex_username', false],
     ['yandex_password', 'backup_yandex_password', true],

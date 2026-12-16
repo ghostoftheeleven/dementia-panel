@@ -862,6 +862,20 @@ const migrations: Array<() => void> = [
       ON CONFLICT(hour) DO UPDATE SET rx=rx+excluded.rx, tx=tx+excluded.tx;
     END;
   `),
+  // v39: снимки настроек проверок перед изменением и удалением.
+  () => db.exec(`
+    CREATE TABLE uptime_revisions (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      monitor_id INTEGER NOT NULL,
+      name TEXT NOT NULL,
+      actor TEXT NOT NULL,
+      removed INTEGER NOT NULL,
+      fields TEXT NOT NULL,
+      snapshot TEXT NOT NULL,
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+    CREATE INDEX idx_uptime_revisions_age ON uptime_revisions(created_at);
+  `),
 ];
 
 /** Версия схемы, которую умеет эта сборка панели (число миграций) */

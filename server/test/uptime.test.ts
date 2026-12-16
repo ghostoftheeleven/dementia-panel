@@ -486,6 +486,28 @@ describe('Встроенный Uptime-мониторинг', () => {
     }
   });
 
+  it('откатывает настройки без выдачи снимка и однократно восстанавливает удалённую проверку на паузе', async () => {
+    const m = UptimeService.create({ name: 'Версия', type: 'http', target: 'https://example.com/private-path', keyword: 'only-in-snapshot' });
+    const path = '/api/uptime/revisions';
+    await api(`/api/uptime/${m.id}`, 'PUT', { name: 'Другая', interval_sec: 120 });
+    const revision = (await api(path)).body[0];
+    expect(revision.actor).toBe('uptime_admin');
+    expect(revision.fields).toContain('Интервал');
+    expect(JSON.stringify(revision)).not.toContain('private-path');
+    expect(db.prepare('SELECT snapshot FROM uptime_revisions WHERE id=?').get(revision.id)?.snapshot).not.toContain('only-in-snapshot');
+    expect((await api(`${path}/${revision.id}/restore`, 'POST')).body.name).toBe('Версия');
+    await api(`/api/uptime/${m.id}`, 'DELETE');
+    const trash = (await api(`${path}?trash=1`)).body[0];
+    const url = `${path}/${trash.id}/restore`;
+    const restored = (await api(url, 'POST')).body;
+    expect(restored).toMatchObject({ name: 'Версия', enabled: 0, keyword: 'only-in-snapshot' });
+    expect(restored.id).not.toBe(m.id);
+    expect((await api(url, 'POST')).status).toBe(404);
+    UptimeService.remove(restored.id);
+    db.prepare(`UPDATE uptime_revisions SET created_at=datetime('now','-31 days') WHERE monitor_id=?`).run(restored.id);
+    expect(UptimeService.revisions(true).some(r => r.monitor_id === restored.id)).toBe(false);
+  });
+
   it('после отмены во время запроса выполняет ещё один опрос без ожидания интервала', async () => {
     const m = UptimeService.create({ name: 'Окно', type: 'dns', target: 'example.com', interval_sec: 3600 });
     UptimeService.maintenance(m.id, { minutes: 2 });

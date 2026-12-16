@@ -1,3 +1,4 @@
+import { MonitorHistory } from './MonitorHistory';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Activity,
@@ -186,7 +187,7 @@ export const UptimeView: React.FC<UptimeViewProps> = ({ servers, readOnly = fals
   const handleDelete = async (m: UptimeMonitor) => {
     const ok = await confirm({
       title: `Удалить проверку «${m.name}»?`,
-      message: 'История проверок по этому монитору будет удалена.',
+      message: 'История замеров будет удалена. Настройки можно восстановить из корзины в течение 30 дней.',
       confirmLabel: 'Удалить',
       danger: true,
     });
@@ -279,6 +280,7 @@ export const UptimeView: React.FC<UptimeViewProps> = ({ servers, readOnly = fals
         )}
       </div>
 
+      {!readOnly && <MonitorHistory reload={load} />}
       {/* Сводка */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
         <div className="bg-card border border-line rounded-xl p-4">

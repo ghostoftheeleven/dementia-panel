@@ -832,6 +832,8 @@ export interface ProviderInput {
   pay_month: string;
 }
 export interface BackupSettings {
+  mirror?: boolean;
+  gfs?: boolean;
   enabled: boolean;
   provider: 'yandex' | 'google';
   interval_hours: number;
