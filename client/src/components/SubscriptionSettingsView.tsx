@@ -193,6 +193,21 @@ export const SubscriptionSettingsView: React.FC<{ subscribers: Subscriber[]; pub
               />
             </div>
 
+            <fieldset className="space-y-2">
+              <legend className="text-sm font-medium text-ink">Напоминания подписчику</legend>
+              <div className="grid gap-3 sm:grid-cols-2">
+                <label className={labelClass}>За сколько дней до окончания
+                  <input type="number" min={0} max={365} value={settings.remind_days ?? 0}
+                    onChange={e => update('remind_days', Number(e.target.value))} className={inputClass} />
+                </label>
+                <label className={labelClass}>Использовано трафика, %
+                  <input type="number" min={0} max={100} value={settings.remind_usage ?? 0}
+                    onChange={e => update('remind_usage', Number(e.target.value))} className={inputClass} />
+                </label>
+              </div>
+              <p className="text-xs text-muted">0 отключает напоминание. Пользователь увидит его на странице подписки и при обновлении в приложениях с поддержкой объявлений.</p>
+            </fieldset>
+
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
               <div>
                 <label className={labelClass}>Обновление, ч</label>

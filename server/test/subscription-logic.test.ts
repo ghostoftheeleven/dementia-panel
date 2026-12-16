@@ -1,3 +1,4 @@
+import { get } from 'node:http';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { db, initDatabase } from '../src/db/index.js';
 import { ProvisionService } from '../src/services/provision.service.js';
@@ -294,4 +295,32 @@ describe('управление пользователями подписки (а
       expect((await admin.api(path, method, {})).status, `${method} ${path}`).toBe(404);
     }
   });
+});
+
+it('персональные напоминания выключены по умолчанию, учитывают оба порога и сохраняют объявление', async () => {
+  const id = insertSubscriber({ expireAt: new Date(Date.now() + 2 * DAY).toISOString(), trafficLimit: 1000 });
+  const peer = insertClient(insertServer(), { subscriberId: id });
+  db.prepare('UPDATE clients SET total_rx=800 WHERE id=?').run(peer.id);
+  const url = '/sub/' + subscriptionOf(id);
+  const read = async (key = 'announce') => Buffer.from((await env.request(url)).headers.get(key)?.slice(7) ?? '', 'base64').toString();
+  updateSubscriptionSettings({ announce: 'Новости' });
+  expect(await read()).toBe('Новости');
+  expect(() => updateSubscriptionSettings({ remind_days: 2, remind_usage: 101 })).toThrow();
+  expect(await read()).toBe('Новости');
+  updateSubscriptionSettings({ remind_days: 2, remind_usage: 80 });
+  expect(await read()).toMatch(/истекает через 2 дня.*80%.*\nНовости/);
+  const page = await new Promise<string>((resolve, reject) => {
+    const headers = { accept: 'text/html', 'sec-fetch-mode': 'navigate', 'sec-fetch-dest': 'document' };
+    get(env.baseUrl + url, { headers }, response => {
+      let html = '';
+      response.setEncoding('utf8').on('data', chunk => { html += chunk; });
+      response.on('end', () => resolve(html)).on('error', reject);
+    }).on('error', reject);
+  });
+  expect(page).toContain('Использовано 80% трафика');
+  updateSubscriptionSettings({ announce: 'я'.repeat(200) });
+  expect(await read()).toBe('я'.repeat(200));
+  expect(await read('profile-description')).toContain('80%');
+  db.prepare('UPDATE subscribers SET traffic_limit=0, expire_at=NULL WHERE id=?').run(id);
+  expect(await read('profile-description')).not.toContain('80%');
 });

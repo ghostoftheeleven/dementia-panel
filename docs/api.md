@@ -106,6 +106,7 @@ HTTP-кодом. Тела — JSON.
 ## Настройки
 - `GET/PUT /api/settings` — `public_url`, `client_dns`, `client_mtu` (GET дополнительно отдаёт производный `subscription_url`). `PUT` принимает любое подмножество изменяемых полей: отсутствующие значения на сервере не перезаписываются.
 - `GET/PUT /api/subscription-settings` — оформление подписки, `servers[{id, sub_name, sub_order}]` и `direct` («напрямую, мимо VPN»); `POST /api/subscription-settings/direct/refresh` — обновить сети стран. Подробно — [direct-routing.md](direct-routing.md).
+- В `settings` поля `remind_days` (0–365) и `remind_usage` (0–100) задают пороги напоминаний подписчику. Допускаются целые числа, 0 выключает порог.
 
 Для клиента VLESS маршрут `config` отдаёт ссылку `vless://` в файле `.txt`, а `qrcode` кодирует ту же ссылку.
 UUID не входит в списки и обычные ответы API. При сбросе ссылки подписчика его VLESS UUID перевыпускаются.

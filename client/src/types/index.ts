@@ -578,6 +578,8 @@ export interface SubscriptionSettings {
   title: string;
   description: string;
   update_interval: number;
+  remind_days?: number;
+  remind_usage?: number;
   announce: string;
   announce_url: string;
   support_url: string;

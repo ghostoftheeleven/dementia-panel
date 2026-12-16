@@ -3,6 +3,7 @@ import { appsFor, subscriptionUrl, SUBSCRIPTION_APPS, type AppPlatform, type App
 interface SubscriptionPage {
   title: string;
   status: string;
+  reminder?: string;
   active: boolean;
   expire: number;
   used: number;
@@ -108,6 +109,7 @@ export function renderSubscriptionPage(page: SubscriptionPage): string {
     .status { display: inline-flex; align-items: center; gap: .5em; padding: 4px 10px; border-radius: 999px; border: 1px solid var(--line);
       background: var(--paper); font: 12px var(--mono); color: var(--bad); }
     .status::before { content: ''; width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+    .reminder { color: var(--warn); }
     .status.active { color: var(--ok); }
     .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 10px; margin-top: 16px; }
     .stat { border: 1px solid var(--line); border-radius: 10px; background: var(--paper); padding: 12px 14px; }
@@ -151,6 +153,7 @@ export function renderSubscriptionPage(page: SubscriptionPage): string {
         </div>
         <span class="status${page.active ? ' active' : ''}">${escapeHtml(page.status)}</span>
       </div>
+      ${page.reminder ? `<p class="reminder">${escapeHtml(page.reminder)}</p>` : ''}
       <div class="stats">
         <div class="stat"><span class="label">Срок</span><b>${expiry}</b><small>${expiryHint}</small></div>
         <div class="stat"><span class="label">Трафик</span><b>${formatTraffic(page.used)} / ${page.limit ? formatTraffic(page.limit) : '∞'}</b>${page.limit ? `<div class="bar${percent >= 95 ? ' bad' : percent >= 80 ? ' warn' : ''}" role="img" aria-label="Использовано ${percent}%"><i style="width:${percent}%"></i></div>` : '<small>без лимита</small>'}</div>

@@ -5,7 +5,7 @@ import type { ClientRow, ServerRow, SubscriberRow } from '../db/types.js';
 import { AwgService } from '../services/awg.service.js';
 import { cdnReady, XrayService } from '../services/xray.service.js';
 import { SubscriptionService } from '../services/subscription.service.js';
-import { buildSubscriptionHeaders, readSubscriptionSettings } from '../services/subscription-settings.service.js';
+import { buildSubscriptionHeaders, readSubscriptionSettings, subscriberReminder } from '../services/subscription-settings.service.js';
 import { asyncHandler, contentDisposition } from '../utils/http.js';
 import { paramsFromRow } from '../utils/awg-params.js';
 import { countryFlag, ProbeService } from '../services/probe.service.js';
@@ -357,7 +357,8 @@ subscriptionRouter.get('/:token', asyncHandler(async (req, res) => {
     `upload=${usage.upload}; download=${usage.download}; total=${subscriber.traffic_limit || 0}; expire=${expire}`
   );
   const subscriptionSettings = readSubscriptionSettings();
-  for (const [name, value] of Object.entries(buildSubscriptionHeaders(subscriptionSettings, subscriber.name, ProbeService.getLegend()))) {
+  const reminder = subscriberReminder(subscriptionSettings, subscriber.expire_at, usage.used, subscriber.traffic_limit);
+  for (const [name, value] of Object.entries(buildSubscriptionHeaders(subscriptionSettings, subscriber.name, ProbeService.getLegend(), reminder))) {
     res.setHeader(name, value);
   }
 
@@ -429,6 +430,7 @@ subscriptionRouter.get('/:token', asyncHandler(async (req, res) => {
     }).catch(() => undefined);
     return res.type('html').send(renderSubscriptionPage({
       title: subscriber.name,
+      reminder,
       status: expired ? 'Срок истёк' : overLimit ? 'Лимит исчерпан' : 'Активна',
       active,
       expire,

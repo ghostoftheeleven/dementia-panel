@@ -11,6 +11,8 @@ export interface SubscriptionSettings {
   description: string;
   update_interval: number;
   /** Объявление на главном экране, до 200 символов */
+  remind_days: number;
+  remind_usage: number;
   announce: string;
   announce_url: string;
   support_url: string;
@@ -31,6 +33,8 @@ const DEFAULTS: SubscriptionSettings = {
   title: '{user}',
   description: '',
   update_interval: 12,
+  remind_days: 0,
+  remind_usage: 0,
   announce: '',
   announce_url: '',
   support_url: '',
@@ -48,6 +52,8 @@ export function readSubscriptionSettings(): SubscriptionSettings {
     title: getSetting('sub_title') || DEFAULTS.title,
     description: getSetting('sub_description') || '',
     update_interval: Number.isInteger(interval) && interval > 0 ? interval : DEFAULTS.update_interval,
+    remind_days: Number(getSetting('sub_remind_days')) || 0,
+    remind_usage: Number(getSetting('sub_remind_usage')) || 0,
     announce: getSetting('sub_announce') || '',
     announce_url: getSetting('sub_announce_url') || '',
     support_url: getSetting('sub_support_url') || '',
@@ -107,6 +113,14 @@ export function updateSubscriptionSettings(body: Record<string, unknown>): Subsc
     if (!Number.isInteger(hours) || hours < 1 || hours > 168) throw new HttpError(400, 'Интервал обновления: от 1 до 168 часов');
     next.update_interval = hours;
   }
+  for (const [field, max] of [['remind_days', 365], ['remind_usage', 100]] as const) {
+    const value = body[field];
+    if (value === undefined) continue;
+    if (typeof value !== 'number' || !Number.isInteger(value) || value < 0 || value > max) {
+      throw new HttpError(400, `Порог напоминания должен быть целым числом от 0 до ${max}`);
+    }
+    next[field] = value;
+  }
   if (body.announce !== undefined) next.announce = limitText(body.announce, ANNOUNCE_MAX, 'Объявление');
   if (body.announce_url !== undefined) next.announce_url = normalizeUrl(body.announce_url, 'Ссылка объявления');
   if (body.support_url !== undefined) next.support_url = normalizeUrl(body.support_url, 'Ссылка поддержки');
@@ -128,6 +142,8 @@ export function updateSubscriptionSettings(body: Record<string, unknown>): Subsc
   store('sub_title', next.title === DEFAULTS.title ? '' : next.title);
   store('sub_description', next.description);
   store('sub_update_interval', next.update_interval === DEFAULTS.update_interval ? '' : String(next.update_interval));
+  store('sub_remind_days', next.remind_days ? String(next.remind_days) : '');
+  store('sub_remind_usage', next.remind_usage ? String(next.remind_usage) : '');
   store('sub_announce', next.announce);
   store('sub_announce_url', next.announce_url);
   store('sub_support_url', next.support_url);
@@ -140,17 +156,37 @@ export function updateSubscriptionSettings(body: Record<string, unknown>): Subsc
   return next;
 }
 
+export function subscriberReminder(settings: SubscriptionSettings, expireAt: string | null, used: number, limit: number) {
+  const parts: string[] = [];
+  if (settings.remind_days && expireAt) {
+    const left = Date.parse(expireAt) - Date.now();
+    if (left <= 0) parts.push('Срок подписки истёк.');
+    else if (left <= settings.remind_days * 86400000) {
+      const days = Math.ceil(left / 86400000);
+      const unit = days % 100 >= 11 && days % 100 <= 14 ? 'дней' : days % 10 === 1 ? 'день' : [2, 3, 4].includes(days % 10) ? 'дня' : 'дней';
+      parts.push(`Подписка истекает через ${days} ${unit}.`);
+    }
+  }
+  if (settings.remind_usage && limit > 0 && used * 100 >= limit * settings.remind_usage) {
+    parts.push(used >= limit ? 'Лимит трафика исчерпан.' : `Использовано ${Math.floor(used * 100 / limit)}% трафика.`);
+  }
+  return parts.join(' ');
+}
+
 /**
  * HTTP-заголовки подписки. Текстовые значения передаются с префиксом base64:, чтобы допускать кириллицу и эмодзи.
  */
-export function buildSubscriptionHeaders(settings: SubscriptionSettings, userName: string, extraDescription: string | null = null): Record<string, string> {
+export function buildSubscriptionHeaders(settings: SubscriptionSettings, userName: string, extraDescription: string | null = null, reminder = ''): Record<string, string> {
   const headers: Record<string, string> = {
     'Profile-Title': base64HeaderValue(renderTitle(settings.title, userName)),
     'Profile-Update-Interval': String(settings.update_interval),
   };
-  const description = [settings.description, extraDescription].filter(Boolean).join('\n');
+  const combined = [reminder, settings.announce].filter(Boolean).join('\n');
+  const fits = [...combined].length <= ANNOUNCE_MAX;
+  const announcement = fits ? combined : settings.announce;
+  const description = [fits ? '' : reminder, settings.description, extraDescription].filter(Boolean).join('\n');
   if (description) headers['Profile-Description'] = base64HeaderValue(description);
-  if (settings.announce) headers['Announce'] = base64HeaderValue(settings.announce);
+  if (announcement) headers['Announce'] = base64HeaderValue(announcement);
   if (settings.announce_url) headers['Announce-Url'] = settings.announce_url;
   if (settings.support_url) headers['Support-Url'] = settings.support_url;
   if (settings.support_email) headers['Support-Email'] = settings.support_email;
