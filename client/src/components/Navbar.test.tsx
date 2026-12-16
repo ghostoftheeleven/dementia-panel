@@ -278,3 +278,10 @@ describe('SubscribersList на телефоне', () => {
     expect(onShow).toHaveBeenCalledWith(sub);
   });
 });
+
+it('показывает три выбранные кнопки в заданном порядке и оставляет меню', () => {
+  const props = setup();
+  render(<Navbar {...props} navigation={{ start: 'events', shortcuts: ['events', 'docs', 'uptime'], pinned: [] }}><main /></Navbar>);
+  const nav = screen.getByRole('navigation', { name: 'Быстрые разделы' });
+  expect(within(nav).getAllByRole('button').map(button => button.textContent)).toEqual(['События', 'Документация', 'Мониторинг', 'Ещё']);
+});

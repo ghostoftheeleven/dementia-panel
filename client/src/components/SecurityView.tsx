@@ -1,3 +1,5 @@
+import { NavigationCard } from './security/NavigationCard';
+import type { NavigationPrefs } from '../uiPreferences';
 import React, { useState, useEffect } from 'react';
 import { AlertTriangle } from 'lucide-react';
 import type { CloudflarePanelStatus, Fail2banStatus, PanelSettings, SslStatus } from '../types';
@@ -16,10 +18,13 @@ import { PanelIpCard } from './security/PanelIpCard';
 import { DatabaseMaintenanceCard } from './security/DatabaseMaintenanceCard';
 
 export const SecurityView: React.FC<{
+  owner?: string;
+  navigation?: NavigationPrefs;
+  onNavigationChange?: (next: NavigationPrefs) => void;
   publicUrl: string | null;
   onSettingsSaved?: (settings: PanelSettings) => void;
   onMigrationChange?: () => void;
-}> = ({ publicUrl, onSettingsSaved, onMigrationChange }) => {
+}> = ({ owner = 'local', navigation, onNavigationChange, publicUrl, onSettingsSaved, onMigrationChange }) => {
   const [sslStatus, setSslStatus] = useState<SslStatus | null>(null);
   const [cfStatus, setCfStatus] = useState<CloudflarePanelStatus | null>(null);
   const [cfError, setCfError] = useState<string | null>(null);
@@ -62,6 +67,7 @@ export const SecurityView: React.FC<{
 
   return (
     <div className="space-y-8">
+      {navigation && onNavigationChange && <NavigationCard value={navigation} change={onNavigationChange} />}
       <PanelSettingsCard onSaved={onSettingsSaved} />
       <GuestAccessCard />
       <OperatorAccessCard />
@@ -103,7 +109,7 @@ export const SecurityView: React.FC<{
         <Fail2banCard f2bStatus={f2bStatus} onReload={loadSecurityData} />
       )}
 
-      <DatabaseMaintenanceCard />
+      <DatabaseMaintenanceCard owner={owner} />
 
       {/* Перенос панели на другой сервер */}
       <MigrationCard publicUrl={publicUrl} onStateChange={onMigrationChange} />

@@ -4,9 +4,9 @@ import { api } from '../../api';
 import { formatBytes } from '../../utils';
 import { useFeedback } from '../ui/feedback-context';
 
-const SECRET_KEY_RE = /token|auth|secret|password|key|session|cookie|jwt/i;
+import { exportPreferences } from '../../uiPreferences';
 
-export const DatabaseMaintenanceCard: React.FC = () => {
+export const DatabaseMaintenanceCard: React.FC<{ owner: string }> = ({ owner }) => {
   const { toast } = useFeedback();
   const [stats, setStats] = useState<{
     db_size_bytes: number | null;
@@ -45,13 +45,7 @@ export const DatabaseMaintenanceCard: React.FC = () => {
   };
 
   const handleExportUiPrefs = () => {
-    const exported: Record<string, string> = {};
-    for (let i = 0; i < localStorage.length; i++) {
-      const k = localStorage.key(i);
-      if (!k || SECRET_KEY_RE.test(k)) continue;
-      const v = localStorage.getItem(k);
-      if (v !== null) exported[k] = v;
-    }
+    const exported = exportPreferences(owner);
     const blob = new Blob([JSON.stringify({ exported_at: new Date().toISOString(), preferences: exported }, null, 2)], {
       type: 'application/json;charset=utf-8',
     });

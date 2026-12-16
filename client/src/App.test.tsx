@@ -189,3 +189,13 @@ describe('App: deep link при первой проверке сессии', () 
     expect(window.location.hash).toBe('#/servers');
   });
 });
+
+it('применяет персональную стартовую страницу только при входе без адреса раздела', async () => {
+  const key = 'dementia.navigation.1:admin';
+  localStorage.setItem(key, JSON.stringify({ start: 'security' }));
+  try {
+    renderApp();
+    await waitFor(() => expect(window.location.hash).toBe('#/security'));
+    expect(screen.getByTestId('navbar-route')).toHaveTextContent('#/security');
+  } finally { localStorage.removeItem(key); }
+});

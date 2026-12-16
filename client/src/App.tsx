@@ -1,3 +1,4 @@
+import { navigationFor, type NavigationPrefs } from './uiPreferences';
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { Navbar, type AppTab } from './components/Navbar';
 import { ServersView } from './components/ServersView';
@@ -55,6 +56,7 @@ export const App: React.FC = () => {
   // Сессия есть, но сервер недоступен (сеть, перезапуск панели): не показываем форму входа и не стираем токен
   const [connectionLost, setConnectionLost] = useState(false);
 
+  const [openedRoot] = useState(() => !window.location.hash);
   const [initialRoute] = useState(() => parseHashRoute(window.location.hash || '#/overview'));
   const [activeTab, setActiveTab] = useState<AppTab>(initialRoute.activeTab);
   const [activePluginId, setActivePluginId] = useState<string | null>(initialRoute.activePluginId);
@@ -128,6 +130,9 @@ export const App: React.FC = () => {
   // Выход, 401 или смена пользователя/роли: закрываем все модальные окна и стираем выбор прежней сессии
   // (QR-коды, открытые карточки клиентов и серверов не должны показаться следующему пользователю вкладки).
   const identity = user ? `${user.id}:${user.role}` : null;
+  const [navState, setNavState] = useState<{ owner: string; value: NavigationPrefs } | null>(null);
+  const navigation = identity && user?.role === 'admin'
+    ? (navState?.owner === identity ? navState.value : navigationFor(identity)) : undefined;
   const prevIdentityRef = useRef<string | null>(identity);
   const hadSessionIdentityRef = useRef(Boolean(identity));
   useEffect(() => {
@@ -135,7 +140,16 @@ export const App: React.FC = () => {
     const hadSessionIdentity = hadSessionIdentityRef.current;
     if (identity) hadSessionIdentityRef.current = true;
     prevIdentityRef.current = identity;
-    if (!hadSessionIdentity) return;
+    if (!hadSessionIdentity) {
+      if (openedRoot && identity && user?.role === 'admin' && window.location.hash === '#/overview') {
+        const start = navigationFor(identity).start;
+        if (start !== 'overview') {
+          window.history.replaceState(null, '', '#/' + start);
+          setActiveTab(start);
+        }
+      }
+      return;
+    }
     setIsAddServerOpen(false);
     setInstallModalServer(null);
     setParamsModalServer(null);
@@ -275,6 +289,7 @@ export const App: React.FC = () => {
       subscribers={subscribers}
       user={user}
       readOnly={isGuest}
+      navigation={navigation}
       live={live ? 'ws' : 'poll'}
       activeTab={activeTab}
       selectedServerId={selectedServerId}
@@ -447,6 +462,13 @@ export const App: React.FC = () => {
         ) : activeTab === 'security' ? (
           /* Security: HTTPS & Fail2ban Tab */
           <SecurityView
+            owner={identity!}
+            navigation={navigation}
+            onNavigationChange={value => {
+              setNavState({ owner: identity!, value });
+              try { localStorage.setItem('dementia.navigation.' + identity, JSON.stringify(value)); }
+              catch { toast('Настройки действуют до закрытия страницы', 'info'); }
+            }}
             publicUrl={publicUrl}
             onSettingsSaved={(settings) => {
             setPublicUrl(settings.public_url || null);

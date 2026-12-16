@@ -1,3 +1,4 @@
+import type { NavigationPrefs } from '../uiPreferences';
 import React, { useState } from 'react';
 import {
   Plus,
@@ -30,6 +31,7 @@ interface NavbarProps {
   user: AdminUser | null;
   /** Гостевой режим: без кнопок добавления, учётной записи и разделов настройки */
   readOnly?: boolean;
+  navigation?: NavigationPrefs;
   live: LiveMode;
   activeTab: AppTab;
   selectedServerId?: number | null;
@@ -59,6 +61,7 @@ export const Navbar: React.FC<NavbarProps> = ({
   subscribers,
   user,
   readOnly = false,
+  navigation,
   live,
   activeTab,
   selectedServerId = null,
@@ -85,6 +88,12 @@ export const Navbar: React.FC<NavbarProps> = ({
   const coreTabs = CORE_TABS.filter(({ id }) =>
     readOnly ? GUEST_CORE_TABS.includes(id) : !isOperator || OPERATOR_CORE_TABS.includes(id)
   );
+  const prefs = !readOnly && !isOperator ? navigation : undefined;
+  if (prefs) {
+    const rank = (id: CoreTabId) => prefs.pinned.includes(id) ? prefs.pinned.indexOf(id) : CORE_TABS.length;
+    coreTabs.sort((a, b) => rank(a.id) - rank(b.id));
+  }
+  const shortcuts = prefs?.shortcuts ?? (isOperator || readOnly ? ['servers', 'plugins', 'events'] : ['overview', 'servers', 'operations']);
   const currentCore = coreTabs.find((t) => t.id === activeTab) ?? coreTabs[0] ?? CORE_TABS[0];
   const selectedServer = activeTab === 'servers' && selectedServerId !== null
     ? servers.find((s) => s.id === selectedServerId) ?? null
@@ -640,13 +649,13 @@ export const Navbar: React.FC<NavbarProps> = ({
           {children}
         </div>
         <nav aria-label="Быстрые разделы" className="lg:hidden fixed inset-x-0 bottom-0 z-30 flex border-t border-line bg-paper pb-[env(safe-area-inset-bottom)] text-xs">
-          {coreTabs.filter(t => (isOperator || readOnly ? ['servers', 'events', 'plugins'] : ['overview', 'servers', 'operations']).includes(t.id))
+          {shortcuts.flatMap(id => coreTabs.filter(tab => tab.id === id))
             .map(({ id, label, icon: Icon }) => <button key={id} data-guest-ok aria-current={activeTab === id ? 'page' : undefined}
-              className="flex-1 flex flex-col gap-1 items-center justify-center min-h-14 text-muted aria-[current=page]:text-ink"
+              className="min-w-0 flex-1 flex flex-col gap-1 items-center justify-center min-h-14 text-muted aria-[current=page]:text-ink"
               onClick={() => { onSelectTab(id); if (id === 'servers') onSelectServer?.(null); }}>
-              <Icon size={17} />{id === 'plugins' ? 'Каталог' : label}
+              <Icon size={17} /><span className="max-w-full truncate">{id === 'plugins' ? 'Каталог' : label}</span>
             </button>)}
-          <button data-guest-ok className="flex-1 flex flex-col gap-1 items-center justify-center min-h-14 text-muted" onClick={() => setMenuOpen(true)}>
+          <button data-guest-ok className="min-w-0 flex-1 flex flex-col gap-1 items-center justify-center min-h-14 text-muted" onClick={() => setMenuOpen(true)}>
             <Menu size={17} />Ещё
           </button>
         </nav>
