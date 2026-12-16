@@ -6,15 +6,15 @@ import { GIB } from '../utils';
 import { CountrySelect } from './CountrySelect';
 import { ModalShell } from './ui/Modal';
 
-function toDateInput(iso: string | null): string {
-  if (!iso) return '';
-  const d = new Date(iso);
-  return Number.isNaN(d.getTime()) ? '' : d.toISOString().slice(0, 10);
-}
-
 function localDateInput(date: Date): string {
   const pad = (value: number) => String(value).padStart(2, '0');
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+}
+
+function toDateInput(iso: string | null): string {
+  if (!iso) return '';
+  const d = new Date(iso);
+  return Number.isNaN(d.getTime()) ? '' : localDateInput(d);
 }
 
 interface AddSubscriberModalProps {

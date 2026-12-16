@@ -53,6 +53,19 @@ pluginsRouter.get('/:id', (req: AuthenticatedRequest, res) => {
   res.json(visiblePlugin(req, PluginService.getPlugin(String(req.params.id))));
 });
 
+// Проверка здоровья, история версий и откат runtime-плагина (Plugin SDK v6)
+pluginsRouter.get('/:id/health', asyncHandler(async (req, res) => {
+  res.json(await PluginRuntime.checkPluginHealth(String(req.params.id)));
+}));
+
+pluginsRouter.get('/:id/history', (req, res) => {
+  res.json(PluginService.listVersionHistory(String(req.params.id)));
+});
+
+pluginsRouter.post('/:id/rollback', asyncHandler(async (req, res) => {
+  res.json(await PluginService.rollbackVersion(String(req.params.id), String(req.body?.version ?? '')));
+}));
+
 // Установить или обновить плагин из каталога
 pluginsRouter.post('/:id/install', asyncHandler(async (req, res) => {
   res.json(await PluginService.installPlugin(String(req.params.id)));

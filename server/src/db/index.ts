@@ -1018,6 +1018,27 @@ const migrations: Array<() => void> = [
         ON subscriber_limit_history(subscriber_id, created_at, id);
     `);
   },
+  // v44: Plugin SDK v6 — изолированное KV-хранилище плагинов и история версий для отката.
+  () => db.exec(`
+    CREATE TABLE IF NOT EXISTS plugin_kv (
+      plugin_id TEXT NOT NULL,
+      key TEXT NOT NULL,
+      value TEXT NOT NULL,
+      updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+      PRIMARY KEY (plugin_id, key)
+    );
+    CREATE TABLE IF NOT EXISTS plugin_version_history (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      plugin_id TEXT NOT NULL,
+      version TEXT NOT NULL,
+      manifest_json TEXT NOT NULL,
+      server_bundle BLOB,
+      client_bundle BLOB,
+      recorded_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+    CREATE INDEX IF NOT EXISTS idx_plugin_version_history_plugin
+      ON plugin_version_history(plugin_id, id DESC);
+  `),
 ];
 
 /** Версия схемы, которую умеет эта сборка панели (число миграций) */

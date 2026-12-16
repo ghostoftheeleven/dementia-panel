@@ -9,6 +9,8 @@ import {
   type PluginManifest,
   type PluginPermission,
   type PluginRuntimeSpec,
+  type PluginDeclaredService,
+  type PluginSettingField,
 } from '../plugins/official-catalog.js';
 import { HttpError } from '../utils/http.js';
 
@@ -23,6 +25,7 @@ const CAP_DROP_RE = /^[A-Z_]{2,32}$/;
 const CATEGORIES: ReadonlySet<string> = new Set(['vpn', 'service', 'network', 'utility']);
 const KINDS: ReadonlySet<string> = new Set(['builtin', 'docker-service', 'runtime']);
 const SDK5_PERMISSIONS: ReadonlySet<string> = new Set(PLUGIN_PERMISSIONS);
+const SDK6_ONLY_PERMISSIONS: ReadonlySet<string> = new Set(['storage:read', 'storage:write', 'tasks:register', 'health:register', 'services:register']);
 interface PluginVersionParts {
   core: [number, number, number];
   prerelease: string[];
@@ -255,9 +258,9 @@ function validateDockerSpec(raw: unknown, allowHostNetwork = false): DockerServi
   return { image: d.image.trim(), ports, env, volumes, network_mode, command, script_url, script_sha256, read_only, inputs, memory_limit, cpus, cap_drop, output };
 }
 
-function validateSdk5Permissions(raw: unknown, pluginId: string): PluginPermission[] {
+function validateSdk5Permissions(raw: unknown, pluginId: string, sdkVersion: number): PluginPermission[] {
   if (raw === undefined) {
-    throw new HttpError(400, `Runtime-плагин ${pluginId} на Plugin SDK v5 должен объявить permissions (можно пустой массив)`);
+    throw new HttpError(400, `Runtime-плагин ${pluginId} на Plugin SDK v${sdkVersion} должен объявить permissions (можно пустой массив)`);
   }
   if (!Array.isArray(raw)) {
     throw new HttpError(400, `Поле permissions плагина ${pluginId} должно быть массивом строк`);
@@ -271,6 +274,9 @@ function validateSdk5Permissions(raw: unknown, pluginId: string): PluginPermissi
     if (!SDK5_PERMISSIONS.has(permission)) {
       throw new HttpError(400, `Неизвестное разрешение плагина ${pluginId}: ${permission}`);
     }
+    if (sdkVersion < 6 && SDK6_ONLY_PERMISSIONS.has(permission)) {
+      throw new HttpError(400, `Разрешение ${permission} плагина ${pluginId} требует Plugin SDK v6`);
+    }
     if (seen.has(permission)) {
       throw new HttpError(400, `Дублирующееся разрешение плагина ${pluginId}: ${permission}`);
     }
@@ -278,6 +284,135 @@ function validateSdk5Permissions(raw: unknown, pluginId: string): PluginPermissi
     result.push(permission as PluginPermission);
   }
   return result;
+}
+
+function validateDependencies(raw: unknown, pluginId: string): string[] | undefined {
+  if (raw === undefined) return undefined;
+  if (!Array.isArray(raw) || raw.length > 16) {
+    throw new HttpError(400, `Поле dependencies плагина ${pluginId} должно быть массивом (до 16 идентификаторов)`);
+  }
+  const seen = new Set<string>();
+  return raw.map((item) => {
+    if (typeof item !== 'string' || !PLUGIN_ID_RE.test(item)) {
+      throw new HttpError(400, `Некорректная зависимость плагина ${pluginId}: ${String(item)}`);
+    }
+    if (item === pluginId) {
+      throw new HttpError(400, `Плагин ${pluginId} не может зависеть сам от себя`);
+    }
+    if (seen.has(item)) {
+      throw new HttpError(400, `Дублирующаяся зависимость плагина ${pluginId}: ${item}`);
+    }
+    seen.add(item);
+    return item;
+  });
+}
+
+const SETTING_FIELD_TYPES: ReadonlySet<string> = new Set(['text', 'number', 'boolean', 'select', 'password']);
+const SERVICE_ID_RE = /^[a-z0-9][a-z0-9._-]{0,63}$/;
+
+function validateSettingsSchema(raw: unknown, pluginId: string): PluginSettingField[] | undefined {
+  if (raw === undefined) return undefined;
+  if (!Array.isArray(raw) || raw.length > 32) {
+    throw new HttpError(400, `Поле settings_schema плагина ${pluginId} должно быть массивом (до 32 полей)`);
+  }
+  const seen = new Set<string>();
+  return raw.map((item) => {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) {
+      throw new HttpError(400, `Некорректное поле settings_schema плагина ${pluginId}`);
+    }
+    const field = item as Record<string, unknown>;
+    const key = typeof field.key === 'string' ? field.key.trim() : '';
+    if (!key || key.length > 64) {
+      throw new HttpError(400, `Некорректный ключ настройки плагина ${pluginId}`);
+    }
+    if (seen.has(key)) {
+      throw new HttpError(400, `Дублирующийся ключ настройки плагина ${pluginId}: ${key}`);
+    }
+    seen.add(key);
+    const label = typeof field.label === 'string' ? field.label.trim() : '';
+    if (!label || label.length > 80) {
+      throw new HttpError(400, `У настройки ${key} плагина ${pluginId} должна быть подпись до 80 символов`);
+    }
+    if (typeof field.type !== 'string' || !SETTING_FIELD_TYPES.has(field.type)) {
+      throw new HttpError(400, `Неизвестный тип настройки ${key} плагина ${pluginId}`);
+    }
+    const type = field.type as PluginSettingField['type'];
+    if (field.required !== undefined && typeof field.required !== 'boolean') {
+      throw new HttpError(400, `required настройки ${key} плагина ${pluginId} должен быть boolean`);
+    }
+    if (field.description !== undefined && (typeof field.description !== 'string' || field.description.length > 300)) {
+      throw new HttpError(400, `Некорректное описание настройки ${key} плагина ${pluginId}`);
+    }
+    if (field.default !== undefined) {
+      const validDefault =
+        (type === 'number' && typeof field.default === 'number' && Number.isFinite(field.default)) ||
+        (type === 'boolean' && typeof field.default === 'boolean') ||
+        ((type === 'text' || type === 'password' || type === 'select') && typeof field.default === 'string' && field.default.length <= 512);
+      if (!validDefault) {
+        throw new HttpError(400, `Значение по умолчанию настройки ${key} плагина ${pluginId} не соответствует типу`);
+      }
+    }
+    let options: string[] | undefined;
+    if (field.options !== undefined) {
+      if (type !== 'select' || !Array.isArray(field.options) || field.options.length === 0 || field.options.length > 32) {
+        throw new HttpError(400, `Некорректные options настройки ${key} плагина ${pluginId}`);
+      }
+      options = field.options.map((option) => {
+        if (typeof option !== 'string' || !option.trim() || option.length > 128) {
+          throw new HttpError(400, `Некорректный вариант настройки ${key} плагина ${pluginId}`);
+        }
+        return option.trim();
+      });
+    }
+    return {
+      key,
+      label,
+      type,
+      default: field.default as string | number | boolean | undefined,
+      options,
+      required: field.required === true ? true : undefined,
+      description: typeof field.description === 'string' ? field.description.trim().slice(0, 300) : undefined,
+    };
+  });
+}
+
+function validateDeclaredServices(raw: unknown, pluginId: string): PluginDeclaredService[] | undefined {
+  if (raw === undefined) return undefined;
+  if (!Array.isArray(raw) || raw.length > 16) {
+    throw new HttpError(400, `Поле services плагина ${pluginId} должно быть массивом (до 16 сервисов)`);
+  }
+  const seen = new Set<string>();
+  return raw.map((item) => {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) {
+      throw new HttpError(400, `Некорректное описание сервиса плагина ${pluginId}`);
+    }
+    const service = item as Record<string, unknown>;
+    const id = typeof service.id === 'string' ? service.id.trim() : '';
+    if (!SERVICE_ID_RE.test(id)) {
+      throw new HttpError(400, `Некорректный идентификатор сервиса плагина ${pluginId}: ${id || '(пустой)'}`);
+    }
+    if (seen.has(id)) {
+      throw new HttpError(400, `Дублирующийся сервис плагина ${pluginId}: ${id}`);
+    }
+    seen.add(id);
+    const name = typeof service.name === 'string' ? service.name.trim() : '';
+    if (!name || name.length > 80) {
+      throw new HttpError(400, `У сервиса ${id} плагина ${pluginId} должно быть название до 80 символов`);
+    }
+    const kind = typeof service.kind === 'string' ? service.kind.trim() : '';
+    if (!kind || kind.length > 64) {
+      throw new HttpError(400, `У сервиса ${id} плагина ${pluginId} должен быть тип до 64 символов`);
+    }
+    if (service.description !== undefined && (typeof service.description !== 'string' || service.description.length > 300)) {
+      throw new HttpError(400, `Некорректное описание сервиса ${id} плагина ${pluginId}`);
+    }
+    return {
+      id,
+      name,
+      kind,
+      description: typeof service.description === 'string' ? service.description.trim().slice(0, 300) : undefined,
+    };
+  });
 }
 
 export function validateManifest(raw: unknown, allowBuiltin = false): PluginManifest {
@@ -341,9 +476,12 @@ export function validateManifest(raw: unknown, allowBuiltin = false): PluginMani
     }
     min_panel_version = m.min_panel_version;
   }
-  const permissions = m.kind === 'runtime' && sdk_version === 5
-    ? validateSdk5Permissions(m.permissions, m.id)
+  const permissions = m.kind === 'runtime' && sdk_version !== undefined && sdk_version >= 5
+    ? validateSdk5Permissions(m.permissions, m.id, sdk_version)
     : undefined;
+  const dependencies = validateDependencies(m.dependencies, m.id);
+  const settings_schema = validateSettingsSchema(m.settings_schema, m.id);
+  const services = validateDeclaredServices(m.services, m.id);
   let runtime: PluginRuntimeSpec | undefined;
   if (m.runtime !== undefined) {
     if (!allowBuiltin) {
@@ -383,6 +521,9 @@ export function validateManifest(raw: unknown, allowBuiltin = false): PluginMani
     runtime,
     sdk_version,
     permissions,
+    dependencies,
+    settings_schema,
+    services,
     min_panel_version,
     changelog,
   };

@@ -25,6 +25,18 @@ export const pluginsApi = {
     await request(`${API_BASE}/plugins/${encodeURIComponent(id)}`, { method: 'DELETE' }, 'Ошибка отключения плагина');
   },
 
+  getPluginHistory(id: string): Promise<Array<{ id: number; plugin_id: string; version: string; sdk_version: number | null; recorded_at: string }>> {
+    return request(`${API_BASE}/plugins/${encodeURIComponent(id)}/history`, {}, 'Не удалось загрузить историю плагина');
+  },
+
+  rollbackPlugin(id: string, version: string): Promise<unknown> {
+    return request(
+      `${API_BASE}/plugins/${encodeURIComponent(id)}/rollback`,
+      { method: 'POST', ...json({ version }) },
+      'Не удалось откатить плагин',
+    );
+  },
+
   addPluginRepo(url: string): Promise<PluginRepoInfo> {
     return request(`${API_BASE}/plugins/repos`, { method: 'POST', ...json({ url }) }, 'Не удалось добавить репозиторий плагинов');
   },

@@ -35,6 +35,19 @@ import type {
 } from '../types';
 import { API_BASE, clearToken, errorMessage, fetchWithAuth, json, request, setToken } from './client';
 
+async function downloadAuthorizedFile(path: string, filename: string, fallback: string): Promise<void> {
+  const res = await fetchWithAuth(`${API_BASE}${path}`);
+  if (!res.ok) throw new Error(await errorMessage(res, fallback));
+  const url = URL.createObjectURL(await res.blob());
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
 export const adminApi = {
   getOverview: () => request<Overview>(`${API_BASE}/overview`, {}, 'Не удалось загрузить обзор'),
   getCloudflarePanel(): Promise<CloudflarePanelStatus> {
@@ -188,6 +201,14 @@ export const adminApi = {
 
   updateSettings(data: Partial<PanelSettings>): Promise<PanelSettings> {
     return request(`${API_BASE}/settings`, { method: 'PUT', ...json(data) }, 'Ошибка сохранения настроек');
+  },
+
+  async downloadOpenApiJson(): Promise<void> {
+    await downloadAuthorizedFile('/settings/openapi.json', 'dementia-openapi.json', 'Ошибка скачивания OpenAPI');
+  },
+
+  async downloadDiagnosticsJson(): Promise<void> {
+    await downloadAuthorizedFile('/settings/diagnostics', 'dementia-diagnostics.json', 'Ошибка скачивания диагностики');
   },
 
   // Партнёрский доступ: выданные доступы к своим нодам

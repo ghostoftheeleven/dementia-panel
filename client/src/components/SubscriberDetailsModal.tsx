@@ -125,7 +125,6 @@ export const SubscriberDetailsModal: React.FC<SubscriberDetailsModalProps> = ({ 
               <h2 className="text-base font-semibold text-ink truncate">{subscriber.name}</h2>
               {subscriber.country && <span title={countryName(subscriber.country)} className="text-sm leading-none">{countryFlag(subscriber.country)}</span>}
               <span className={`inline-flex px-2 py-0.5 rounded-full text-xs font-semibold border border-line ${status.className}`}>{status.text}</span>
-              {subscriber.archived && <span className="inline-flex px-2 py-0.5 rounded-full text-xs font-semibold bg-soft text-muted border border-line">Архив</span>}
             </div>
             <p className="text-xs text-muted mt-1">Создан {formatDate(subscriber.created_at)}</p>
           </div>
@@ -169,7 +168,7 @@ export const SubscriberDetailsModal: React.FC<SubscriberDetailsModalProps> = ({ 
           <div className="bg-paper border border-line rounded-xl p-3.5 space-y-3">
             <div className="flex items-center justify-between gap-3">
               <p className="text-xs font-medium text-muted">Трафик и срок</p>
-              <p className="text-xs font-mono text-muted">до {formatDate(subscriber.expire_at)}</p>
+              <p className="text-xs font-mono text-muted">{subscriber.expire_at ? `до ${formatDate(subscriber.expire_at)}` : 'бессрочно'}</p>
             </div>
             <div>
               <div className="flex items-center justify-between text-xs text-muted mb-1.5">

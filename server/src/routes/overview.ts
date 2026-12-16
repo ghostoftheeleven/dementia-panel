@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { db, getSetting } from '../db/index.js';
 import type { AuthenticatedRequest } from '../middleware/auth.middleware.js';
 import { ProviderService } from '../services/provider.service.js';
+import { PluginRuntime } from '../services/plugin-runtime.service.js';
 import { HttpError } from '../utils/http.js';
 
 export const overviewRouter = Router();
@@ -29,8 +30,15 @@ overviewRouter.get('/', (req: AuthenticatedRequest, res) => {
       failed: !!getSetting('backup_last_error'),
       verificationFailed: !!getSetting('backup_last_verify_error'),
     },
-    services: db.prepare(`
-      SELECT server_id,plugin_id,status,updated_at FROM server_plugin_instances ORDER BY server_id,plugin_id
-    `).all(),
+    services: [
+      ...db.prepare(`
+        SELECT server_id,plugin_id,status,updated_at FROM server_plugin_instances ORDER BY server_id,plugin_id
+      `).all() as object[],
+      ...PluginRuntime.getDeclaredServices().map(({ serverId, ...service }) => ({
+        ...service,
+        server_id: serverId ?? null,
+        updated_at: null,
+      })),
+    ],
   });
 });

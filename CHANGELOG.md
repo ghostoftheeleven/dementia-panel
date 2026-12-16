@@ -3,6 +3,11 @@
 Формат версий `vX.Y.Z` и правила выбора номера — в [docs/releases.md](docs/releases.md). Каждая версия публикуется на GitHub
 как релиз; текст релиза берётся из соответствующего раздела этого файла.
 
+## v0.3.20 — 2026-12-16
+
+- **Plugin SDK v6** (полная обратная совместимость с SDK v1–v5, без новых плагинов): изолированное хранилище `plugin_kv` и однократные миграции (`ctx.storage`, `ctx.migrations`), декларативная регистрация сервисов в «Мои сервисы» (`ctx.services`), проверки здоровья (`ctx.health`, `GET /api/plugins/:id/health`), фоновые задачи с учётом переноса (`ctx.tasks`), зависимости плагинов (`dependencies`), схемы настроек (`settings_schema`), история и откат версий (`plugin_version_history`, миграция v44, `GET /api/plugins/:id/history`, `POST /api/plugins/:id/rollback`).
+- **OpenAPI 3.1 и диагностика:** спецификация `GET /api/settings/openapi.json` (`X-API-Version: 1`) и диагностический отчёт без секретов `GET /api/settings/diagnostics` с кнопками скачивания в разделе документации и историей/откатом плагинов в интерфейсе.
+
 ## v0.3.19 — 2026-12-16
 
 - Пользователи и тарифные шаблоны: группы, метки, заметки, архивирование, единая карточка с историей изменений лимитов (`subscriber_limit_history`), массовое продление и применение тарифов (`POST /api/subscribers/bulk-extend`), экспорт CSV без токенов и секретов (`GET /api/subscribers/export.csv`).

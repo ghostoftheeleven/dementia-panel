@@ -1,9 +1,30 @@
-import { BookOpen, ChevronDown, Search } from 'lucide-react';
+import { Activity, BookOpen, ChevronDown, FileJson, Search } from 'lucide-react';
 import { useState } from 'react';
+import { api } from '../api';
 import { guideSections } from './documentation';
+import { useFeedback } from './ui/feedback-context';
 
 export function DocumentationView() {
+  const { toast } = useFeedback();
   const [query, setQuery] = useState('');
+  const [downloading, setDownloading] = useState<'openapi' | 'diagnostics' | null>(null);
+
+  const download = async (kind: 'openapi' | 'diagnostics') => {
+    setDownloading(kind);
+    try {
+      if (kind === 'openapi') {
+        await api.downloadOpenApiJson();
+        toast('OpenAPI-спецификация сохранена', 'success');
+      } else {
+        await api.downloadDiagnosticsJson();
+        toast('Диагностический отчёт сохранён', 'success');
+      }
+    } catch (err: any) {
+      toast(err.message, 'error');
+    } finally {
+      setDownloading(null);
+    }
+  };
   const words = query.toLocaleLowerCase('ru').trim().split(/\s+/).filter(Boolean);
   const sections = guideSections.map((section) => ({
     ...section,
@@ -34,6 +55,32 @@ export function DocumentationView() {
             className="w-full min-h-10 rounded-lg border border-line bg-paper pl-9 pr-3 text-sm text-ink placeholder-muted focus:outline-2 focus:outline-brand"
           />
         </label>
+        <div className="rounded-xl border border-line bg-paper p-3.5 space-y-3">
+          <div>
+            <h2 className="text-sm font-semibold text-ink">Инструменты администратора</h2>
+            <p className="mt-0.5 text-xs text-muted">Спецификация API и безопасный отчёт для диагностики без паролей, ключей и токенов.</p>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              disabled={downloading !== null}
+              onClick={() => download('openapi')}
+              className="inline-flex min-h-10 items-center gap-1.5 rounded-lg border border-line bg-soft px-3 text-xs font-medium text-ink transition hover:bg-soft-2 disabled:opacity-50"
+            >
+              <FileJson className="w-4 h-4 text-brand" aria-hidden="true" />
+              <span>{downloading === 'openapi' ? 'Скачивание…' : 'OpenAPI 3.1 (JSON)'}</span>
+            </button>
+            <button
+              type="button"
+              disabled={downloading !== null}
+              onClick={() => download('diagnostics')}
+              className="inline-flex min-h-10 items-center gap-1.5 rounded-lg border border-line bg-soft px-3 text-xs font-medium text-ink transition hover:bg-soft-2 disabled:opacity-50"
+            >
+              <Activity className="w-4 h-4 text-info" aria-hidden="true" />
+              <span>{downloading === 'diagnostics' ? 'Скачивание…' : 'Диагностический отчёт (без секретов)'}</span>
+            </button>
+          </div>
+        </div>
         {sections.length > 0 && (
           <nav aria-label="Оглавление документации" className="flex flex-wrap gap-2">
             {sections.map(({ id, title }) => (

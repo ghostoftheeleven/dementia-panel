@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { db } from '../db/index.js';
+import { db, transaction } from '../db/index.js';
 import type { ServerRow } from '../db/types.js';
 import {
   OFFICIAL_CATALOG,
@@ -26,7 +26,7 @@ import { PluginRuntime, getUsedPortsForServer, type PluginMenuItem } from './plu
 import { decryptSecret, encryptSecret } from './secrets.service.js';
 import { PANEL_VERSION, parseVersion } from './version.service.js';
 
-export const CURRENT_PLUGIN_SDK_VERSION = 5;
+export const CURRENT_PLUGIN_SDK_VERSION = 6;
 
 function isPanelVersionBelow(minVersion: string): boolean {
   const cur = parseVersion(PANEL_VERSION);
@@ -69,6 +69,21 @@ export interface ServerPluginInstanceRow {
   last_error: string | null;
   installed_at: string;
   updated_at: string;
+}
+
+export interface PluginVersionHistoryItem {
+  id: number;
+  plugin_id: string;
+  version: string;
+  sdk_version: number | null;
+  recorded_at: string;
+}
+
+interface PluginVersionSnapshot {
+  version: string;
+  manifestJson: string;
+  serverBundle: Buffer | null;
+  clientBundle: Buffer | null;
 }
 
 export interface CatalogPluginItem extends PluginManifest {
@@ -303,6 +318,56 @@ export function runPluginExclusive<T>(pluginId: string, fn: () => Promise<T>): P
   return runExclusive(`plugin:${pluginId}`, fn);
 }
 
+function blobToBuffer(value: unknown): Buffer | null {
+  if (!value) return null;
+  if (value instanceof Uint8Array) return Buffer.from(value);
+  return null;
+}
+
+function capturePluginVersionSnapshot(pluginId: string): PluginVersionSnapshot | null {
+  const installed = db.prepare('SELECT version, manifest_json FROM installed_plugins WHERE id = ?').get(pluginId) as
+    | { version: string; manifest_json: string }
+    | undefined;
+  if (!installed) return null;
+  const bundleRows = db.prepare('SELECT file, content FROM plugin_bundles WHERE plugin_id = ?').all(pluginId) as unknown as {
+    file: 'server.mjs' | 'client.mjs';
+    content: Uint8Array;
+  }[];
+  const bundles = new Map(bundleRows.map((row) => [row.file, blobToBuffer(row.content)]));
+  return {
+    version: installed.version,
+    manifestJson: installed.manifest_json,
+    serverBundle: bundles.get('server.mjs') ?? null,
+    clientBundle: bundles.get('client.mjs') ?? null,
+  };
+}
+
+function recordPluginVersionSnapshot(pluginId: string, snapshot: PluginVersionSnapshot): void {
+  db.prepare(`
+    INSERT INTO plugin_version_history (plugin_id, version, manifest_json, server_bundle, client_bundle)
+    VALUES (?, ?, ?, ?, ?)
+  `).run(pluginId, snapshot.version, snapshot.manifestJson, snapshot.serverBundle, snapshot.clientBundle);
+  db.prepare(`
+    DELETE FROM plugin_version_history
+    WHERE plugin_id = ?
+      AND id NOT IN (
+        SELECT id FROM plugin_version_history
+        WHERE plugin_id = ?
+        ORDER BY id DESC
+        LIMIT 5
+      )
+  `).run(pluginId, pluginId);
+}
+
+function manifestDependencies(manifestJson: string): string[] {
+  try {
+    const parsed = JSON.parse(manifestJson) as { dependencies?: unknown };
+    return Array.isArray(parsed.dependencies) ? parsed.dependencies.filter((item): item is string => typeof item === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+
 function officialCatalogUrl(): string {
   return process.env.DEMENTIA_OFFICIAL_PLUGINS_URL?.trim() || OFFICIAL_CATALOG_URL;
 }
@@ -487,7 +552,9 @@ export class PluginService {
         const sdk = manifest.sdk_version ?? 1;
         if (manifest.id !== row.id || manifest.version !== row.version || !Number.isInteger(sdk) || sdk < 1 ||
             (minimum !== undefined && (typeof minimum !== 'string' || !VERSION_RE.test(minimum)))) throw new Error();
-        return { ...info, minimum, sdk, current_sdk: CURRENT_PLUGIN_SDK_VERSION, meets_minimum: !minimum || compareVersions(version, minimum) >= 0 };
+        // Проверка выполняется для целевой версии панели: сборки до v0.3.20 знали только SDK v5.
+        const targetSdk = compareVersions(version, '0.3.20') >= 0 ? CURRENT_PLUGIN_SDK_VERSION : CURRENT_PLUGIN_SDK_VERSION - 1;
+        return { ...info, minimum, sdk, current_sdk: targetSdk, meets_minimum: !minimum || compareVersions(version, minimum) >= 0 };
       } catch {
         return { ...info, meets_minimum: null };
       }
@@ -577,6 +644,26 @@ export class PluginService {
     return Boolean(db.prepare('SELECT 1 FROM installed_plugins WHERE id = ? AND enabled = 1').get(id));
   }
 
+  private static assertDependenciesSatisfied(manifest: PluginManifest): void {
+    for (const dependency of manifest.dependencies ?? []) {
+      const row = db.prepare('SELECT enabled FROM installed_plugins WHERE id = ?').get(dependency) as { enabled: number } | undefined;
+      if (!row || !row.enabled) {
+        throw new HttpError(409, `Плагин «${manifest.name}» требует установленный и включённый плагин «${dependency}»`);
+      }
+    }
+  }
+
+  private static assertNoInstalledDependents(pluginId: string): void {
+    const rows = db.prepare('SELECT id, manifest_json FROM installed_plugins WHERE id != ? ORDER BY id').all(pluginId) as unknown as {
+      id: string;
+      manifest_json: string;
+    }[];
+    const dependents = rows.filter((row) => manifestDependencies(row.manifest_json).includes(pluginId)).map((row) => row.id);
+    if (dependents.length > 0) {
+      throw new HttpError(409, `Сначала отключите зависимые плагины: ${dependents.map((item) => `«${item}»`).join(', ')}`);
+    }
+  }
+
   static async installPlugin(id: string): Promise<CatalogPluginItem> {
     return runPluginExclusive(id, async () => {
       const item = this.getPlugin(id);
@@ -595,9 +682,14 @@ export class PluginService {
         runtime: item.runtime,
         sdk_version: item.sdk_version,
         permissions: item.permissions,
+        dependencies: item.dependencies,
+        settings_schema: item.settings_schema,
+        services: item.services,
         min_panel_version: item.min_panel_version,
         changelog: item.changelog,
       };
+
+      this.assertDependenciesSatisfied(manifest);
 
       if (manifest.sdk_version && manifest.sdk_version > CURRENT_PLUGIN_SDK_VERSION) {
         throw new HttpError(
@@ -615,17 +707,23 @@ export class PluginService {
       if (manifest.kind === 'runtime' && !manifest.runtime) {
         throw new HttpError(400, 'Каталог не содержит runtime-бандлы плагина. Обновите официальный репозиторий плагинов.');
       }
+      const previousSnapshot = capturePluginVersionSnapshot(item.id);
       const persistManifest = () => {
-        db.prepare(`
-          INSERT INTO installed_plugins (id, repo_id, version, enabled, manifest_json, installed_at, updated_at)
-          VALUES (?, ?, ?, 1, ?, ?, ?)
-          ON CONFLICT(id) DO UPDATE SET
-            repo_id = excluded.repo_id,
-            version = excluded.version,
-            enabled = 1,
-            manifest_json = excluded.manifest_json,
-            updated_at = excluded.updated_at
-        `).run(item.id, item.repo_id, item.version, JSON.stringify(manifest), now, now);
+        transaction(() => {
+          if (previousSnapshot && previousSnapshot.version !== item.version) {
+            recordPluginVersionSnapshot(item.id, previousSnapshot);
+          }
+          db.prepare(`
+            INSERT INTO installed_plugins (id, repo_id, version, enabled, manifest_json, installed_at, updated_at)
+            VALUES (?, ?, ?, 1, ?, ?, ?)
+            ON CONFLICT(id) DO UPDATE SET
+              repo_id = excluded.repo_id,
+              version = excluded.version,
+              enabled = 1,
+              manifest_json = excluded.manifest_json,
+              updated_at = excluded.updated_at
+          `).run(item.id, item.repo_id, item.version, JSON.stringify(manifest), now, now);
+        });
       };
 
       if (manifest.runtime) {
@@ -646,6 +744,7 @@ export class PluginService {
     return runPluginExclusive(id, async () => {
       const inst = db.prepare('SELECT * FROM installed_plugins WHERE id = ?').get(id) as InstalledPluginRow | undefined;
       if (!inst) throw new HttpError(404, 'Плагин не установлен');
+      this.assertNoInstalledDependents(id);
 
       // Плагин нельзя отключить, пока он используется нодами: сервисы на них остались бы без управления.
       // Проверка протокольных нод выполняется ядром для любой версии манифеста (builtin или runtime),
@@ -706,6 +805,118 @@ export class PluginService {
     });
   }
 
+  static listVersionHistory(pluginId: string): PluginVersionHistoryItem[] {
+    const rows = db.prepare(`
+      SELECT id, plugin_id, version, manifest_json, recorded_at
+      FROM plugin_version_history
+      WHERE plugin_id = ?
+      ORDER BY id DESC
+      LIMIT 5
+    `).all(pluginId) as unknown as {
+      id: number;
+      plugin_id: string;
+      version: string;
+      manifest_json: string;
+      recorded_at: string;
+    }[];
+    return rows.map((row) => {
+      let sdkVersion: number | null = null;
+      try {
+        const parsed = JSON.parse(row.manifest_json) as { sdk_version?: unknown };
+        sdkVersion = Number.isInteger(parsed.sdk_version) ? Number(parsed.sdk_version) : null;
+      } catch {
+        sdkVersion = null;
+      }
+      return {
+        id: row.id,
+        plugin_id: row.plugin_id,
+        version: row.version,
+        sdk_version: sdkVersion,
+        recorded_at: row.recorded_at,
+      };
+    });
+  }
+
+  /** Восстанавливает закреплённые манифест и проверенные бандлы версии из истории без обращения к внешнему репозиторию */
+  static async rollbackVersion(pluginId: string, version: string): Promise<CatalogPluginItem> {
+    return runPluginExclusive(pluginId, async () => {
+      if (typeof version !== 'string' || !version.trim()) throw new HttpError(400, 'Укажите версию плагина для отката');
+      const targetVersion = version.trim();
+      const installed = db.prepare('SELECT id FROM installed_plugins WHERE id = ?').get(pluginId) as { id: string } | undefined;
+      if (!installed) throw new HttpError(404, 'Плагин не установлен');
+      const history = db.prepare(`
+        SELECT id, version, manifest_json, server_bundle, client_bundle
+        FROM plugin_version_history
+        WHERE plugin_id = ? AND version = ?
+        ORDER BY id DESC
+        LIMIT 1
+      `).get(pluginId, targetVersion) as {
+        id: number;
+        version: string;
+        manifest_json: string;
+        server_bundle: Uint8Array | null;
+        client_bundle: Uint8Array | null;
+      } | undefined;
+      if (!history) throw new HttpError(404, 'Эта версия не найдена в истории плагина');
+
+      let manifest: PluginManifest;
+      try {
+        manifest = JSON.parse(history.manifest_json) as PluginManifest;
+      } catch {
+        throw new HttpError(500, 'Сохранённый манифест версии повреждён');
+      }
+      if (manifest.id !== pluginId || manifest.version !== targetVersion) {
+        throw new HttpError(500, 'Сохранённая версия плагина повреждена');
+      }
+
+      const serverBundle = blobToBuffer(history.server_bundle);
+      const clientBundle = blobToBuffer(history.client_bundle);
+      const validHistoryBundle = (bundle: Buffer | null, sha256: string): boolean =>
+        bundle !== null && crypto.createHash('sha256').update(bundle).digest('hex') === sha256.toLowerCase();
+      if (manifest.runtime?.server_url && manifest.runtime.server_sha256 && !validHistoryBundle(serverBundle, manifest.runtime.server_sha256)) {
+        throw new HttpError(500, 'Сохранённый серверный бандл версии повреждён');
+      }
+      if (manifest.runtime?.client_url && manifest.runtime.client_sha256 && !validHistoryBundle(clientBundle, manifest.runtime.client_sha256)) {
+        throw new HttpError(500, 'Сохранённый клиентский бандл версии повреждён');
+      }
+      transaction(() => {
+        db.prepare(`
+          UPDATE installed_plugins
+          SET version = ?, manifest_json = ?, enabled = 1, updated_at = ?
+          WHERE id = ?
+        `).run(targetVersion, history.manifest_json, new Date().toISOString(), pluginId);
+        db.prepare('DELETE FROM plugin_bundles WHERE plugin_id = ?').run(pluginId);
+        const insertBundle = db.prepare(`
+          INSERT INTO plugin_bundles (plugin_id, file, version, sha256, content)
+          VALUES (?, ?, ?, ?, ?)
+        `);
+        if (serverBundle && manifest.runtime?.server_sha256) {
+          insertBundle.run(pluginId, 'server.mjs', targetVersion, manifest.runtime.server_sha256, serverBundle);
+        }
+        if (clientBundle && manifest.runtime?.client_sha256) {
+          insertBundle.run(pluginId, 'client.mjs', targetVersion, manifest.runtime.client_sha256, clientBundle);
+        }
+      });
+
+      await PluginRuntime.unloadPlugin(pluginId);
+      if (manifest.runtime) {
+        const materialized = PluginRuntime.materializeBundlesFromDb(pluginId, targetVersion, manifest.runtime);
+        if (!materialized) {
+          throw new HttpError(500, 'Не удалось восстановить бандлы выбранной версии плагина');
+        }
+        if (manifest.runtime.server_url && manifest.runtime.server_sha256) {
+          await PluginRuntime.loadPlugin(pluginId, targetVersion, manifest.runtime, {
+            sdk_version: manifest.sdk_version,
+            permissions: manifest.permissions,
+          });
+        }
+      }
+
+      EventService.log('info', 'plugin.rollback', `Плагин «${pluginId}» откачен на версию ${targetVersion}`);
+      return this.getPlugin(pluginId);
+    });
+  }
+
   // ============================================================================
   // Движок декларативных docker-service плагинов на удалённых нодах по SSH
   // ============================================================================
@@ -731,8 +942,8 @@ export class PluginService {
     }
     const catalogItem = this.getCatalog().find((item) => item.id === pluginId);
     if (catalogItem) {
-      const { id, name, short_description, description, author, category, version, kind, provides, docker, runtime, sdk_version, permissions, min_panel_version, changelog } = catalogItem;
-      const manifest = { id, name, short_description, description, author, category, version, kind, provides, docker, runtime, sdk_version, permissions, min_panel_version, changelog };
+      const { id, name, short_description, description, author, category, version, kind, provides, docker, runtime, sdk_version, permissions, dependencies, settings_schema, services, min_panel_version, changelog } = catalogItem;
+      const manifest = { id, name, short_description, description, author, category, version, kind, provides, docker, runtime, sdk_version, permissions, dependencies, settings_schema, services, min_panel_version, changelog };
       if (row && row.manifest_json.trim() === '{}') {
         db.prepare('UPDATE installed_plugins SET manifest_json = ? WHERE id = ?').run(JSON.stringify(manifest), pluginId);
       }

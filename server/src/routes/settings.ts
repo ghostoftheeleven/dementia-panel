@@ -1,9 +1,12 @@
 import { Router } from 'express';
 import net from 'node:net';
 import { getSetting, setSetting, transaction } from '../db/index.js';
-import { requireAuth } from '../middleware/auth.middleware.js';
+import { requireAuth, type AuthenticatedRequest } from '../middleware/auth.middleware.js';
 import { HttpError } from '../utils/http.js';
 import { FailoverService } from '../services/failover.service.js';
+import { buildDiagnosticsReport } from '../services/diagnostics.service.js';
+import { buildOpenApiSpec } from '../services/openapi.service.js';
+import { PANEL_VERSION } from '../services/version.service.js';
 
 export const settingsRouter = Router();
 
@@ -25,6 +28,17 @@ function readSettings(): PanelSettings {
     client_mtu: Number(getSetting('client_mtu')) || 1280,
   };
 }
+
+settingsRouter.get('/openapi.json', (_req, res) => {
+  res.setHeader('X-API-Version', '1');
+  res.json(buildOpenApiSpec(PANEL_VERSION));
+});
+
+settingsRouter.get('/diagnostics', (req: AuthenticatedRequest, res) => {
+  if (req.user?.role !== 'admin') throw new HttpError(403, 'Диагностический отчёт доступен только администратору');
+  res.setHeader('X-API-Version', '1');
+  res.json(buildDiagnosticsReport());
+});
 
 settingsRouter.get('/', (_req, res) => {
   res.json(readSettings());

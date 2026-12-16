@@ -54,6 +54,14 @@ const permissionLabels = (plugin: CatalogPluginItem): string[] =>
 
 const sdkBadge = (plugin: CatalogPluginItem): string => `SDK v${pluginSdkVersion(plugin)}`;
 
+type PluginHistoryEntry = {
+  id: number;
+  plugin_id: string;
+  version: string;
+  sdk_version: number | null;
+  recorded_at: string;
+};
+
 export const PluginsView: React.FC<PluginsViewProps> = ({ readOnly = false, initialPluginId = null, onOpenPlugin, onChanged }) => {
   const { toast, confirm } = useFeedback();
   const [catalog, setCatalog] = useState<CatalogPluginItem[]>([]);
@@ -67,6 +75,25 @@ export const PluginsView: React.FC<PluginsViewProps> = ({ readOnly = false, init
   const [updateProgress, setUpdateProgress] = useState<{ done: number; total: number } | null>(null);
   const [repoUrl, setRepoUrl] = useState('');
   const [addingRepo, setAddingRepo] = useState(false);
+  const [historyPluginId, setHistoryPluginId] = useState<string | null>(null);
+  const [historyEntries, setHistoryEntries] = useState<PluginHistoryEntry[]>([]);
+  const [historyLoading, setHistoryLoading] = useState(false);
+
+  const resetHistory = () => {
+    setHistoryPluginId(null);
+    setHistoryEntries([]);
+    setHistoryLoading(false);
+  };
+
+  const closeDetails = () => {
+    resetHistory();
+    setSelectedId(null);
+  };
+
+  const openDetails = (pluginId: string) => {
+    resetHistory();
+    setSelectedId(pluginId);
+  };
 
   const load = async () => {
     try {
@@ -246,6 +273,47 @@ export const PluginsView: React.FC<PluginsViewProps> = ({ readOnly = false, init
     }
   };
 
+  const handleToggleHistory = async (plugin: CatalogPluginItem) => {
+    if (historyPluginId === plugin.id) {
+      setHistoryPluginId(null);
+      return;
+    }
+    setHistoryPluginId(plugin.id);
+    setHistoryLoading(true);
+    try {
+      setHistoryEntries(await api.getPluginHistory(plugin.id));
+    } catch (err: any) {
+      setHistoryPluginId(null);
+      setHistoryEntries([]);
+      toast(err.message, 'error');
+    } finally {
+      setHistoryLoading(false);
+    }
+  };
+
+  const handleRollback = async (plugin: CatalogPluginItem, entry: PluginHistoryEntry) => {
+    const ok = await confirm({
+      title: `Откатить плагин «${plugin.name}»?`,
+      message: `Будет восстановлена версия v${entry.version}, записанная в истории панели. Текущая установленная версия будет заменена.`,
+      danger: true,
+      confirmLabel: 'Откатить',
+    });
+    if (!ok) return;
+    setBusyId(plugin.id);
+    try {
+      await api.rollbackPlugin(plugin.id, entry.version);
+      toast(`Плагин «${plugin.name}» откачен до v${entry.version}`, 'success');
+      await load();
+      const entries = await api.getPluginHistory(plugin.id).catch(() => null);
+      if (entries) setHistoryEntries(entries);
+      onChanged?.();
+    } catch (err: any) {
+      toast(err.message, 'error');
+    } finally {
+      setBusyId(null);
+    }
+  };
+
   const handleAddRepo = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!repoUrl.trim()) return;
@@ -308,7 +376,7 @@ export const PluginsView: React.FC<PluginsViewProps> = ({ readOnly = false, init
         <button
           type="button"
           data-guest-ok
-          onClick={() => setSelectedId(null)}
+          onClick={closeDetails}
           className="inline-flex items-center gap-1.5 text-xs text-muted hover:text-ink transition"
         >
           <ArrowLeft className="w-3.5 h-3.5" />
@@ -390,6 +458,15 @@ export const PluginsView: React.FC<PluginsViewProps> = ({ readOnly = false, init
                     <button
                       type="button"
                       disabled={isBusy}
+                      onClick={() => handleToggleHistory(selected)}
+                      className="inline-flex items-center gap-1.5 bg-soft hover:bg-soft-2 border border-line text-ink text-xs font-medium px-3.5 py-2 rounded-lg transition disabled:opacity-50"
+                    >
+                      <History className={`w-3.5 h-3.5 ${historyLoading && historyPluginId === selected.id ? 'animate-pulse' : ''}`} />
+                      <span>{historyPluginId === selected.id ? 'Скрыть историю' : 'История'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={isBusy}
                       onClick={() => handleUninstall(selected)}
                       className="inline-flex items-center gap-1.5 bg-soft hover:bg-bad-soft text-muted hover:text-bad border border-line text-xs font-medium px-3.5 py-2 rounded-lg transition disabled:opacity-50"
                     >
@@ -450,6 +527,52 @@ export const PluginsView: React.FC<PluginsViewProps> = ({ readOnly = false, init
                   </div>
                 </div>
               </div>
+            </div>
+          )}
+
+          {selected.installed && historyPluginId === selected.id && (
+            <div className="pt-4 border-t border-line space-y-3">
+              <div className="flex items-center gap-2 text-xs font-medium text-muted">
+                <History className="w-3.5 h-3.5" />
+                <span>История установки</span>
+              </div>
+              {historyLoading ? (
+                <p className="text-xs text-faint">Загрузка истории…</p>
+              ) : historyEntries.length === 0 ? (
+                <p className="text-xs text-faint">Записей о прошлых версиях пока нет.</p>
+              ) : (
+                <div className="space-y-2">
+                  {historyEntries.map((entry) => {
+                    const current = entry.version === (selected.installed_version ?? selected.version);
+                    return (
+                      <div key={entry.id} className="bg-paper border border-line rounded-xl px-3.5 py-3 flex flex-wrap items-center justify-between gap-3">
+                        <div className="flex flex-wrap items-center gap-2 min-w-0">
+                          <span className="font-mono text-xs font-semibold text-ink">v{entry.version}</span>
+                          {entry.sdk_version !== null && (
+                            <span className="text-xs font-mono px-2 py-0.5 rounded bg-info-soft text-info">SDK v{entry.sdk_version}</span>
+                          )}
+                          {current && (
+                            <span className="text-xs px-2 py-0.5 rounded-full bg-ok-soft text-ok font-medium">Текущая</span>
+                          )}
+                        </div>
+                        <div className="flex items-center gap-2.5 shrink-0">
+                          <time dateTime={entry.recorded_at} className="font-mono text-xs text-faint">{entry.recorded_at}</time>
+                          {!current && (
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={() => handleRollback(selected, entry)}
+                              className="inline-flex items-center gap-1 bg-soft hover:bg-warn-soft border border-line text-ink hover:text-warn text-xs font-medium px-2.5 py-1.5 rounded-lg transition disabled:opacity-50"
+                            >
+                              Откатить
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
             </div>
           )}
 
@@ -572,7 +695,7 @@ export const PluginsView: React.FC<PluginsViewProps> = ({ readOnly = false, init
                 type="button"
                 role="listitem"
                 data-guest-ok
-                onClick={() => setSelectedId(p.id)}
+                onClick={() => openDetails(p.id)}
                 className="group text-left bg-card border border-line hover:border-muted/50 rounded-2xl p-4 flex flex-col justify-between gap-3.5 transition cursor-pointer"
               >
                 <div className="space-y-2">

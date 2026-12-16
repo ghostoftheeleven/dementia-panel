@@ -51,6 +51,7 @@ SQLite (`node:sqlite`, Node ≥ 22.13), файл `data/dementia.db`, режим 
 | v41 | `provider_price_history` — история цен провайдеров для финансовой аналитики, с индексом `(target_type, target_id, recorded_at, id)` и переносом актуальных цен из `provider_accounts` по `updated_at`; логины и пароли не копируются |
 | v42 | `uptime_monitors.component_group` и таблица `status_announcements` (объявления и плановые работы для публичной статус-страницы `/status` и RSS) |
 | v43 | Расширение `subscribers` (`group_name`, `tags`, `notes`, `archived`, `tariff_id`), таблица `subscriber_tariffs` (5 базовых тарифов) и `subscriber_limit_history` |
+| v44 | `plugin_kv` (изолированное хранилище и версии миграций SDK v6) и `plugin_version_history` (история версий и откат плагинов) |
 
 ## Таблицы
 

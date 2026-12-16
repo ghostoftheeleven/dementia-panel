@@ -25,6 +25,7 @@ import { nodeProtocol } from '../utils/vless-params.js';
 import { AcmeDnsService } from './acme-dns.service.js';
 import { TelegramService } from './telegram.service.js';
 import { NotificationService, type NotificationPayload, type NotificationResult } from './notification.service.js';
+import { trackActivity } from './activity.js';
 
 export interface SubscriptionFormatterInput {
   format: string;
@@ -92,6 +93,31 @@ export interface DashboardWidgetSummary extends DashboardWidgetOutput {
 export interface PluginRuntimeAccess {
   sdk_version?: number;
   permissions?: PluginPermission[];
+}
+
+export interface PluginStorageEntry {
+  key: string;
+  value: string;
+  updated_at: string;
+}
+
+export interface PluginRuntimeServiceDefinition {
+  id: string;
+  name: string;
+  serverId?: number | null;
+  status: 'running' | 'stopped' | 'degraded' | 'unknown';
+  version?: string | null;
+  detail?: string | null;
+}
+
+export interface PluginDeclaredServiceInfo extends PluginRuntimeServiceDefinition {
+  plugin_id: string;
+}
+
+export interface PluginHealthReport {
+  status: 'ok' | 'warn' | 'bad';
+  message?: string;
+  details?: Record<string, string | number | boolean>;
 }
 
 export interface PluginServerContext {
@@ -163,10 +189,36 @@ export interface PluginServerContext {
   registerNodeBadges: (handler: (server: ServerRow) => string[]) => void;
   /** Protocol Provider SDK v3: зарегистрировать реализацию VPN-протокола (например, vless) */
   registerProtocolProvider: (protocol: string, provider: ProtocolProvider) => void;
+  /** Plugin SDK v6: изолированное постоянное KV-хранилище плагина */
+  storage: {
+    get: (key: string) => string | null;
+    set: (key: string, value: string) => void;
+    delete: (key: string) => void;
+    list: () => PluginStorageEntry[];
+  };
+  /** Plugin SDK v6: однократные миграции данных в KV-хранилище плагина */
+  migrations: {
+    run: (version: number, fn: () => void) => boolean;
+  };
+  /** Plugin SDK v6: сервисы плагина в общем инвентаре панели */
+  services: {
+    register: (def: PluginRuntimeServiceDefinition) => void;
+  };
+  /** Plugin SDK v6: проверка здоровья плагина */
+  health: {
+    register: (check: () => PluginHealthReport | Promise<PluginHealthReport>) => void;
+  };
+  /** Plugin SDK v6: фоновая задача с учётом переноса панели и активности перед снимком */
+  tasks: {
+    run: <T>(name: string, fn: () => Promise<T>) => Promise<T | null>;
+  };
 }
 
 interface LoadedPluginModule {
   register: (ctx: PluginServerContext) => void | (() => void | Promise<void>) | Promise<void | (() => void | Promise<void>)>;
+  onEnable?: () => void | Promise<void>;
+  onDisable?: () => void | Promise<void>;
+  onUnload?: () => void | Promise<void>;
 }
 
 type NodeTeardownHandler = (server: ServerRow) => Promise<void>;
@@ -174,6 +226,8 @@ type ReservedPortsHandler = (server: ServerRow) => number[];
 type UninstallBlockerHandler = () => { serverId: number; name: string }[];
 type NodeBadgesHandler = (server: ServerRow) => string[];
 type BackupHookHandler = () => void | Promise<void>;
+type PluginHealthCheck = () => PluginHealthReport | Promise<PluginHealthReport>;
+type PluginLifecycleHook = () => void | Promise<void>;
 
 interface ScheduledCallbackState {
   timer: ReturnType<typeof setInterval> | null;
@@ -197,6 +251,13 @@ interface LoadedPluginState {
   backupHooks: BackupHookHandler[];
   menu: Map<string, Required<PluginMenuItem>>;
   dashboardWidgets: Map<string, DashboardWidgetDefinition>;
+  declaredServices: Map<string, PluginRuntimeServiceDefinition>;
+  healthChecks: PluginHealthCheck[];
+  lifecycleHooks: {
+    onEnable?: PluginLifecycleHook;
+    onDisable?: PluginLifecycleHook;
+    onUnload?: PluginLifecycleHook;
+  };
   dispose?: () => void | Promise<void>;
 }
 
@@ -278,6 +339,139 @@ function applySdk5Permissions(ctx: PluginServerContext, permissions: Set<PluginP
   if (!permissions.has('subscriptions')) removeContextKeys(ctx, ['registerSubscriptionFormatter']);
 }
 
+function deleteKeys(target: object, keys: string[]): void {
+  const record = target as Record<string, unknown>;
+  for (const key of keys) delete record[key];
+}
+
+function applySdk6Permissions(ctx: PluginServerContext, permissions: Set<PluginPermission>): void {
+  const canReadStorage = permissions.has('storage:read');
+  const canWriteStorage = permissions.has('storage:write');
+  if (!canReadStorage && !canWriteStorage) {
+    removeContextKeys(ctx, ['storage']);
+  } else {
+    if (!canReadStorage) deleteKeys(ctx.storage, ['get', 'list']);
+    if (!canWriteStorage) deleteKeys(ctx.storage, ['set', 'delete']);
+  }
+  if (!canWriteStorage) removeContextKeys(ctx, ['migrations']);
+  if (!permissions.has('services:register')) removeContextKeys(ctx, ['services']);
+  if (!permissions.has('health:register')) removeContextKeys(ctx, ['health']);
+  if (!permissions.has('tasks:register')) removeContextKeys(ctx, ['tasks']);
+}
+
+function assertPluginKvKey(key: string): string {
+  if (typeof key !== 'string' || key.length === 0 || key.length > 128) {
+    throw new Error('Ключ хранилища плагина должен быть строкой длиной 1–128 символов');
+  }
+  return key;
+}
+
+function pluginKvGet(pluginId: string, key: string): string | null {
+  const row = db.prepare('SELECT value FROM plugin_kv WHERE plugin_id = ? AND key = ?').get(pluginId, assertPluginKvKey(key)) as { value: string } | undefined;
+  return row?.value ?? null;
+}
+
+function pluginKvSet(pluginId: string, key: string, value: string): void {
+  if (typeof value !== 'string') throw new Error('Значение хранилища плагина должно быть строкой');
+  db.prepare(`
+    INSERT INTO plugin_kv (plugin_id, key, value, updated_at)
+    VALUES (?, ?, ?, datetime('now'))
+    ON CONFLICT(plugin_id, key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at
+  `).run(pluginId, assertPluginKvKey(key), value);
+}
+
+function pluginKvDelete(pluginId: string, key: string): void {
+  db.prepare('DELETE FROM plugin_kv WHERE plugin_id = ? AND key = ?').run(pluginId, assertPluginKvKey(key));
+}
+
+function pluginKvList(pluginId: string): PluginStorageEntry[] {
+  return db.prepare('SELECT key, value, updated_at FROM plugin_kv WHERE plugin_id = ? ORDER BY key').all(pluginId) as unknown as PluginStorageEntry[];
+}
+
+function runPluginDataMigration(pluginId: string, version: number, fn: () => void): boolean {
+  if (!Number.isInteger(version) || version < 1 || version > 1_000_000) {
+    throw new Error('Версия миграции плагина должна быть целым положительным числом');
+  }
+  if (typeof fn !== 'function') throw new Error('Миграция плагина должна быть функцией');
+  const currentRaw = pluginKvGet(pluginId, '__schema_version');
+  const current = currentRaw === null ? 0 : Number(currentRaw);
+  if (!Number.isFinite(current) || version <= current) return false;
+  transaction(() => {
+    fn();
+    pluginKvSet(pluginId, '__schema_version', String(version));
+  });
+  return true;
+}
+
+const PLUGIN_SERVICE_STATUSES: ReadonlySet<string> = new Set(['running', 'stopped', 'degraded', 'unknown']);
+const PLUGIN_SERVICE_ID_RE = /^[a-z0-9][a-z0-9._-]{0,63}$/;
+
+function normalizeDeclaredService(raw: unknown): PluginRuntimeServiceDefinition | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const service = raw as Record<string, unknown>;
+  const id = typeof service.id === 'string' ? service.id.trim() : '';
+  const name = typeof service.name === 'string' ? service.name.trim().slice(0, 80) : '';
+  if (!PLUGIN_SERVICE_ID_RE.test(id) || !name) return null;
+  if (typeof service.status !== 'string' || !PLUGIN_SERVICE_STATUSES.has(service.status)) return null;
+  const serverId = service.serverId === undefined || service.serverId === null
+    ? null
+    : Number.isInteger(service.serverId) && Number(service.serverId) > 0
+      ? Number(service.serverId)
+      : undefined;
+  if (serverId === undefined) return null;
+  const version = typeof service.version === 'string' && service.version.trim()
+    ? service.version.trim().slice(0, 64)
+    : null;
+  const detail = typeof service.detail === 'string' && service.detail.trim()
+    ? service.detail.trim().slice(0, 240)
+    : null;
+  return {
+    id,
+    name,
+    serverId,
+    status: service.status as PluginRuntimeServiceDefinition['status'],
+    version,
+    detail,
+  };
+}
+
+const PLUGIN_HEALTH_STATUSES: ReadonlySet<string> = new Set(['ok', 'warn', 'bad']);
+
+function normalizeHealthReport(raw: unknown): PluginHealthReport | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const report = raw as Record<string, unknown>;
+  if (typeof report.status !== 'string' || !PLUGIN_HEALTH_STATUSES.has(report.status)) return null;
+  const result: PluginHealthReport = { status: report.status as PluginHealthReport['status'] };
+  if (typeof report.message === 'string' && report.message.trim()) result.message = report.message.trim().slice(0, 300);
+  if (report.details && typeof report.details === 'object' && !Array.isArray(report.details)) {
+    const details: Record<string, string | number | boolean> = {};
+    for (const [key, value] of Object.entries(report.details as Record<string, unknown>).slice(0, 32)) {
+      if (!key || key.length > 64) continue;
+      if (typeof value === 'string') details[key] = value.slice(0, 240);
+      else if (typeof value === 'number' && Number.isFinite(value)) details[key] = value;
+      else if (typeof value === 'boolean') details[key] = value;
+    }
+    result.details = details;
+  }
+  return result;
+}
+
+async function callPluginLifecycleHook(pluginId: string, state: LoadedPluginState, name: 'onEnable' | 'onDisable' | 'onUnload'): Promise<void> {
+  const hook = state.lifecycleHooks[name];
+  if (typeof hook !== 'function') return;
+  try {
+    await hook();
+  } catch (err) {
+    const message = err instanceof Error ? err.message : 'неизвестная ошибка';
+    console.error(`[PLUGIN:${pluginId}] Ошибка ${name}:`, err);
+    try {
+      EventService.log('warning', 'plugin.lifecycle.failed', `Хук ${name} плагина «${pluginId}» завершился ошибкой: ${message}`, { kind: 'plugin', id: pluginId }, { silent: true });
+    } catch {
+      // журнал событий не должен мешать выгрузке плагина
+    }
+  }
+}
+
 function validDashboardWidgetOutput(raw: unknown): DashboardWidgetOutput | null {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
   const output = raw as Record<string, unknown>;
@@ -326,6 +520,7 @@ async function unloadLoadedPluginState(pluginId: string, state: LoadedPluginStat
       await new Promise((resolve) => setTimeout(resolve, 25));
     }
   }
+  await callPluginLifecycleHook(pluginId, state, 'onDisable');
   if (state.dispose) {
     try {
       await state.dispose();
@@ -333,6 +528,7 @@ async function unloadLoadedPluginState(pluginId: string, state: LoadedPluginStat
       console.error(`[PLUGIN:${pluginId}] Ошибка выгрузки:`, err);
     }
   }
+  await callPluginLifecycleHook(pluginId, state, 'onUnload');
 }
 
 function safeSegment(value: string): string {
@@ -641,6 +837,7 @@ export class PluginRuntime {
     const previous = loaded.get(pluginId);
     loaded.set(pluginId, state);
     if (previous) await unloadLoadedPluginState(pluginId, previous);
+    await callPluginLifecycleHook(pluginId, state, 'onEnable');
   }
 
   private static async stagePlugin(pluginId: string, version: string, runtime: PluginRuntimeSpec, access: PluginRuntimeAccess = {}): Promise<LoadedPluginState | null> {
@@ -669,6 +866,8 @@ export class PluginRuntime {
     const backupHooks: BackupHookHandler[] = [];
     const menu = new Map<string, Required<PluginMenuItem>>();
     const dashboardWidgets = new Map<string, DashboardWidgetDefinition>();
+    const declaredServices = new Map<string, PluginRuntimeServiceDefinition>();
+    const healthChecks: PluginHealthCheck[] = [];
     const { ProvisionService } = await import('./provision.service.js');
     const ctx: PluginServerContext = {
       pluginId,
@@ -751,6 +950,35 @@ export class PluginRuntime {
           protocolProviders.set(key, provider);
         }
       },
+      storage: {
+        get: (key) => pluginKvGet(pluginId, key),
+        set: (key, value) => pluginKvSet(pluginId, key, value),
+        delete: (key) => pluginKvDelete(pluginId, key),
+        list: () => pluginKvList(pluginId),
+      },
+      migrations: {
+        run: (migrationVersion, fn) => runPluginDataMigration(pluginId, migrationVersion, fn),
+      },
+      services: {
+        register(def) {
+          const service = normalizeDeclaredService(def);
+          if (service) declaredServices.set(service.id, service);
+        },
+      },
+      health: {
+        register(check) {
+          if (typeof check === 'function') healthChecks.push(check);
+        },
+      },
+      tasks: {
+        async run<T>(name: string, fn: () => Promise<T>): Promise<T | null> {
+          if (typeof name !== 'string' || !name.trim() || typeof fn !== 'function') {
+            throw new Error('Задаче плагина нужны имя и функция');
+          }
+          if (MigrationService.isBackgroundPaused()) return null;
+          return trackActivity(fn);
+        },
+      },
       scheduleInterval(fn, ms) {
         if (schedulerLifecycle.cancelled) return;
         const callback: ScheduledCallbackState = { timer: null, cancelled: false, running: 0 };
@@ -768,14 +996,20 @@ export class PluginRuntime {
       },
     };
 
-    if (Number(access.sdk_version ?? 1) >= 5) {
+    const sdkVersion = Number(access.sdk_version ?? 1);
+    if (sdkVersion >= 5) {
       ctx.registerDashboardWidget = (rawWidget) => {
         const widget = normalizeDashboardWidget(rawWidget);
         if (!widget) return;
         if (!dashboardWidgets.has(widget.id) && dashboardWidgets.size >= MAX_DASHBOARD_WIDGETS_PER_PLUGIN) return;
         dashboardWidgets.set(widget.id, widget);
       };
-      applySdk5Permissions(ctx, normalizePermissionSet(access.permissions));
+      const permissions = normalizePermissionSet(access.permissions);
+      applySdk5Permissions(ctx, permissions);
+      if (sdkVersion >= 6) applySdk6Permissions(ctx, permissions);
+    }
+    if (sdkVersion < 6) {
+      removeContextKeys(ctx, ['storage', 'migrations', 'services', 'health', 'tasks']);
     }
 
     const state: LoadedPluginState = {
@@ -794,10 +1028,20 @@ export class PluginRuntime {
       backupHooks,
       menu,
       dashboardWidgets,
+      declaredServices,
+      healthChecks,
+      lifecycleHooks: {},
     };
     try {
       const dispose = await mod.register(ctx);
       state.dispose = typeof dispose === 'function' ? dispose : undefined;
+      state.lifecycleHooks = sdkVersion >= 6
+        ? {
+          onEnable: typeof mod.onEnable === 'function' ? mod.onEnable.bind(mod) : undefined,
+          onDisable: typeof mod.onDisable === 'function' ? mod.onDisable.bind(mod) : undefined,
+          onUnload: typeof mod.onUnload === 'function' ? mod.onUnload.bind(mod) : undefined,
+        }
+        : {};
     } catch (err) {
       await unloadLoadedPluginState(pluginId, state);
       throw err;
@@ -810,6 +1054,48 @@ export class PluginRuntime {
     if (!existing) return;
     loaded.delete(pluginId);
     await unloadLoadedPluginState(pluginId, existing);
+  }
+
+  /** Plugin SDK v6: сервисы, зарегистрированные загруженными runtime-плагинами */
+  static getDeclaredServices(): PluginDeclaredServiceInfo[] {
+    const result: PluginDeclaredServiceInfo[] = [];
+    for (const [pluginId, state] of loaded.entries()) {
+      for (const service of state.declaredServices.values()) {
+        result.push({ plugin_id: pluginId, ...service });
+      }
+    }
+    return result;
+  }
+
+  /** Plugin SDK v6: выполняет зарегистрированную проверку здоровья плагина, изолируя её ошибку */
+  static async checkPluginHealth(pluginId: string): Promise<PluginHealthReport> {
+    const state = loaded.get(pluginId);
+    const check = state?.healthChecks.at(-1);
+    if (!state || !check) {
+      throw new HttpError(404, 'Плагин не загружен или не зарегистрировал проверку здоровья');
+    }
+    try {
+      const report = normalizeHealthReport(await check());
+      if (report) return report;
+      console.error(`[PLUGIN:${pluginId}] Проверка здоровья вернула некорректный ответ`);
+      return { status: 'bad', message: 'Проверка здоровья плагина вернула некорректный ответ' };
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'неизвестная ошибка';
+      console.error(`[PLUGIN:${pluginId}] Ошибка проверки здоровья:`, err);
+      return { status: 'bad', message: `Ошибка проверки здоровья: ${message}` };
+    }
+  }
+
+  /** Восстанавливает файлы бандлов указанной версии из plugin_bundles (например, после отката версии) */
+  static materializeBundlesFromDb(pluginId: string, version: string, runtime: PluginRuntimeSpec): boolean {
+    let ok = true;
+    if (runtime.server_url && runtime.server_sha256) {
+      ok = restoreBundleFromDb(pluginId, version, 'server.mjs', runtime.server_sha256) && ok;
+    }
+    if (runtime.client_url && runtime.client_sha256) {
+      ok = restoreBundleFromDb(pluginId, version, 'client.mjs', runtime.client_sha256) && ok;
+    }
+    return ok;
   }
 
   /** Все зарегистрированные teardown-действия плагинов для локальной ноды; выполняются последовательно */

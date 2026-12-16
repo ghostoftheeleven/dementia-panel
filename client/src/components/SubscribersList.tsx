@@ -62,14 +62,14 @@ export const SubscribersList: React.FC<SubscribersListProps> = ({
   const [bulkUnarchive, setBulkUnarchive] = useState(false);
   const [bulkBusy, setBulkBusy] = useState(false);
   const [exporting, setExporting] = useState(false);
-  const writeProbeRef = useRef<HTMLButtonElement>(null);
+  const addButtonRef = useRef<HTMLButtonElement>(null);
   const [guestWriteLocked, setGuestWriteLocked] = useState(false);
   const writeLocked = readOnly || guestWriteLocked;
 
   const [page, setPage] = useState(0);
 
   useEffect(() => {
-    const probe = writeProbeRef.current;
+    const probe = addButtonRef.current;
     if (!probe) return;
     const update = () => setGuestWriteLocked(probe.disabled);
     update();
@@ -384,7 +384,6 @@ export const SubscribersList: React.FC<SubscribersListProps> = ({
 
   return (
     <div className="bg-card border border-line rounded-2xl p-4 sm:p-6 shadow-pop space-y-5">
-      <button ref={writeProbeRef} type="button" aria-hidden="true" tabIndex={-1} className="hidden" />
       <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-4">
         <div>
           <h3 className="text-base font-semibold text-ink flex items-center gap-2">
@@ -462,6 +461,7 @@ export const SubscribersList: React.FC<SubscribersListProps> = ({
               </button>
             )}
             <button
+              ref={addButtonRef}
               onClick={onAddSubscriber}
               className="hidden sm:flex items-center justify-center gap-1.5 bg-brand text-on-accent font-bold text-xs px-3.5 py-1.5 rounded-lg transition btn-press"
             >

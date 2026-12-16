@@ -191,3 +191,6 @@ UUID не входит в списки и обычные ответы API. Пр�
 - POST `/api/subscribers/bulk-extend` — массовое продление или применение тарифа к выбранным пользователям.
 - GET `/api/subscribers/export.csv` — CSV-экспорт пользователей без токенов, приватных ключей и UUID (гостю закрыт).
 - GET `/api/subscribers/:id/history`, POST `/api/subscribers/:id/archive`, POST `/api/subscribers/:id/unarchive` — история изменений лимитов и архивирование.
+- GET `/api/plugins/:id/health`, GET `/api/plugins/:id/history`, POST `/api/plugins/:id/rollback` — здоровье, история версий и откат плагина (SDK v6).
+- GET `/api/settings/openapi.json` — спецификация OpenAPI 3.1.0 (`X-API-Version: 1`).
+- GET `/api/settings/diagnostics` — диагностический отчёт панели без секретов (только администратор).

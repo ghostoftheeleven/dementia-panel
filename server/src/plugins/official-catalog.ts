@@ -17,7 +17,12 @@ export type PluginPermission =
   | 'secrets'
   | 'protocols'
   | 'backups'
-  | 'subscriptions';
+  | 'subscriptions'
+  | 'storage:read'
+  | 'storage:write'
+  | 'tasks:register'
+  | 'health:register'
+  | 'services:register';
 
 export const PLUGIN_PERMISSIONS: readonly PluginPermission[] = [
   'db',
@@ -31,6 +36,11 @@ export const PLUGIN_PERMISSIONS: readonly PluginPermission[] = [
   'protocols',
   'backups',
   'subscriptions',
+  'storage:read',
+  'storage:write',
+  'tasks:register',
+  'health:register',
+  'services:register',
 ];
 
 export interface PluginChangelogEntry {
@@ -99,6 +109,23 @@ export interface PluginRuntimeSpec {
   client_sha256?: string;
 }
 
+export interface PluginSettingField {
+  key: string;
+  label: string;
+  type: 'text' | 'number' | 'boolean' | 'select' | 'password';
+  default?: string | number | boolean;
+  options?: string[];
+  required?: boolean;
+  description?: string;
+}
+
+export interface PluginDeclaredService {
+  id: string;
+  name: string;
+  kind: string;
+  description?: string;
+}
+
 export interface PluginManifest {
   id: string;
   name: string;
@@ -117,6 +144,12 @@ export interface PluginManifest {
   /** Минимально требуемая версия Plugin SDK (по умолчанию 1) */
   sdk_version?: number;
   permissions?: PluginPermission[];
+  /** Идентификаторы включённых плагинов, необходимые для установки и работы */
+  dependencies?: string[];
+  /** Декларативная схема настроек плагина (Plugin SDK v6) */
+  settings_schema?: PluginSettingField[];
+  /** Сервисы, которые плагин может показывать в общем инвентаре (Plugin SDK v6) */
+  services?: PluginDeclaredService[];
   /** Минимально требуемая версия Dementia Panel (X.Y.Z) */
   min_panel_version?: string;
   changelog: PluginChangelogEntry[];
