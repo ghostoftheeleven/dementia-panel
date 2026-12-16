@@ -52,6 +52,27 @@ describe('Управление подписчиками: тарифы, архи�
     expect((await admin.api(`/api/subscribers/tariffs/${tariffId}`, 'PUT', { name: 'x' })).status).toBe(404);
   });
 
+  it('корзина сохраняет конфликтующий тариф до явного переименования и исключает повтор', async () => {
+    const base = '/api/subscribers/tariffs';
+    const item = (await admin.api(base, 'POST', { name: 'Пробный', days: 7, traffic_limit: 99 })).body;
+    const sub = (await admin.api('/api/subscribers', 'POST', { name: 'Для корзины', tariff_id: item.id })).body;
+    await admin.api(`${base}/${item.id}`, 'DELETE');
+    expect((await admin.api(base + '/trash')).body).toContainEqual(expect.objectContaining({ id: item.id, days: 7 }));
+    await admin.api(base, 'POST', { name: item.name, days: 30 });
+    const restore = `${base}/trash/${item.id}/restore`;
+    expect((await admin.api(restore, 'POST')).status).toBe(409);
+    const restored = await admin.api(restore, 'POST', { name: 'Прежний тариф' });
+    expect(restored.status).toBe(201);
+    expect(restored.body).toMatchObject({ name: 'Прежний тариф', days: 7, traffic_limit: 99 });
+    expect(restored.body.id).not.toBe(item.id);
+    expect((await admin.api(restore, 'POST')).status).toBe(404);
+    expect(db.prepare('SELECT tariff_id FROM subscribers WHERE id=?').get(sub.id)?.tariff_id).toBeNull();
+    await admin.api(`${base}/${restored.body.id}`, 'DELETE');
+    db.prepare("UPDATE tariff_trash SET deleted_at=datetime('now','-31 days')").run();
+    expect((await admin.api(base + '/trash')).body).toEqual([]);
+    expect((await admin.api(`${base}/trash/${restored.body.id}/restore`, 'POST')).status).toBe(404);
+  });
+
   it('сохраняет группу, метки и заметки, архивирует пользователя и пишет историю', async () => {
     const tariff = (db.prepare("SELECT id FROM subscriber_tariffs WHERE name = 'Стандарт'").get() as any).id;
     const created = await admin.api('/api/subscribers', 'POST', {

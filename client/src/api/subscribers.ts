@@ -35,6 +35,14 @@ export const subscribersApi = {
     return request(`${API_BASE}/subscribers/tariffs`, {}, 'Ошибка загрузки тарифов');
   },
 
+  getTariffTrash(): Promise<(SubscriberTariff & { deleted_at: string })[]> {
+    return request(`${API_BASE}/subscribers/tariffs/trash`, {}, 'Ошибка загрузки корзины');
+  },
+
+  restoreTariff(id: number, name: string): Promise<SubscriberTariff> {
+    return request(`${API_BASE}/subscribers/tariffs/trash/${id}/restore`, { method: 'POST', ...json({ name }) }, 'Ошибка восстановления тарифа');
+  },
+
   createSubscriberTariff(data: SubscriberTariffInput): Promise<SubscriberTariff> {
     return request(`${API_BASE}/subscribers/tariffs`, { method: 'POST', ...json(data) }, 'Ошибка создания тарифа');
   },

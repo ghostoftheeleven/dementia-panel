@@ -22,6 +22,8 @@ function tariffSummary(tariff: SubscriberTariff): string {
 export const SubscriberTariffsModal: React.FC<SubscriberTariffsModalProps> = ({ onClose, onChanged }) => {
   const { toast, confirm } = useFeedback();
   const [tariffs, setTariffs] = useState<SubscriberTariff[]>([]);
+  const [trash, setTrash] = useState<(SubscriberTariff & { deleted_at: string })[] | null>(null);
+  const [names, setNames] = useState<Record<number, string>>({});
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [editing, setEditing] = useState<SubscriberTariff | null>(null);
@@ -109,16 +111,38 @@ export const SubscriberTariffsModal: React.FC<SubscriberTariffsModalProps> = ({ 
     }
   };
 
-  const remove = async (tariff: SubscriberTariff) => {
-    if (!(await confirm({ message: `Удалить тарифный шаблон «${tariff.name}»? У пользователей текущие лимиты не изменятся.`, danger: true, confirmLabel: 'Удалить' }))) return;
+  const toggleTrash = async () => {
+    if (trash) { setTrash(null); return; }
+    setSaving(true);
+    try { setTrash(await api.getTariffTrash()); }
+    catch (err) { toast(err instanceof Error ? err.message : 'Ошибка загрузки корзины', 'error'); }
+    finally { setSaving(false); }
+  };
+
+  const restore = async (item: SubscriberTariff) => {
+    setSaving(true);
     try {
+      const restored = await api.restoreTariff(item.id, names[item.id] ?? item.name);
+      applyList([...tariffs, restored]);
+      setTrash(current => current?.filter(row => row.id !== item.id) ?? null);
+      toast('Шаблон восстановлен. Лимиты пользователей сохранены', 'success');
+    } catch (err) {
+      toast(err instanceof Error ? err.message : 'Ошибка восстановления', 'error');
+    } finally { setSaving(false); }
+  };
+
+  const remove = async (tariff: SubscriberTariff) => {
+    if (!(await confirm({ message: `Удалить тарифный шаблон «${tariff.name}»? Лимиты пользователей сохранятся. Шаблон можно восстановить в течение 30 дней.`, danger: true, confirmLabel: 'Удалить' }))) return;
+    try {
+      setSaving(true);
       await api.deleteSubscriberTariff(tariff.id);
+      setTrash(null);
       applyList(tariffs.filter((item) => item.id !== tariff.id));
       if (editing?.id === tariff.id) resetForm();
       toast('Тариф удалён', 'success');
     } catch (err) {
       toast(err instanceof Error ? err.message : 'Ошибка удаления тарифа', 'error');
-    }
+    } finally { setSaving(false); }
   };
 
   return (
@@ -157,7 +181,7 @@ export const SubscriberTariffsModal: React.FC<SubscriberTariffsModalProps> = ({ 
                         <button type="button" onClick={() => startEdit(tariff)} aria-label={`Изменить тариф «${tariff.name}»`} className="min-h-10 min-w-10 lg:min-h-0 lg:min-w-0 p-2 inline-flex items-center justify-center text-muted hover:text-info rounded-lg border border-line btn-press">
                           <Pencil className="w-4 h-4" />
                         </button>
-                        <button type="button" onClick={() => void remove(tariff)} aria-label={`Удалить тариф «${tariff.name}»`} className="min-h-10 min-w-10 lg:min-h-0 lg:min-w-0 p-2 inline-flex items-center justify-center text-muted hover:text-bad rounded-lg border border-line btn-press">
+                        <button type="button" disabled={saving} onClick={() => void remove(tariff)} aria-label={`Удалить тариф «${tariff.name}»`} className="min-h-10 min-w-10 lg:min-h-0 lg:min-w-0 p-2 inline-flex items-center justify-center text-muted hover:text-bad rounded-lg border border-line btn-press">
                           <Trash2 className="w-4 h-4" />
                         </button>
                       </div>
@@ -166,6 +190,18 @@ export const SubscriberTariffsModal: React.FC<SubscriberTariffsModalProps> = ({ 
                 ))}
               </ul>
             )}
+            <button type="button" disabled={saving || loading} onClick={() => void toggleTrash()} aria-expanded={!!trash}
+              className="mt-4 rounded-lg border border-line px-3 py-2 text-sm btn-press">Корзина за 30 дней</button>
+            {trash && <div className="mt-3 space-y-3">
+              <p className="text-xs text-muted">{trash.length ? 'Шаблон вернётся без привязки к пользователям. Если название занято, измените его.' : 'Корзина пуста'}</p>
+              {trash.map(row => <div key={row.id} className="space-y-2 border-t border-line pt-3">
+                <p className="font-mono text-xs text-muted">{new Date(row.deleted_at).toLocaleDateString('ru-RU')} · {tariffSummary(row)}</p>
+                <input aria-label={`Название для восстановления «${row.name}»`} maxLength={64} value={names[row.id] ?? row.name}
+                  onChange={e => setNames({ ...names, [row.id]: e.target.value })} className="w-full rounded-lg border border-line bg-paper p-2 text-sm" />
+                <button type="button" disabled={saving} onClick={() => void restore(row)}
+                  className="rounded-lg border border-line px-3 py-2 text-sm btn-press">Восстановить</button>
+              </div>)}
+            </div>}
           </div>
 
           <form onSubmit={submit} className="p-5 space-y-4 bg-paper/40">

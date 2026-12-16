@@ -354,12 +354,38 @@ subscribersRouter.put('/tariffs/:tariffId', (req, res) => {
   res.json(db.prepare('SELECT * FROM subscriber_tariffs WHERE id = ?').get(tariffId) as unknown as SubscriberTariffRow);
 });
 
+subscribersRouter.get('/tariffs/trash', (req: AuthenticatedRequest, res) => {
+  if (req.user?.role !== 'admin' || req.apiKey) throw new HttpError(403, 'Корзина доступна администратору');
+  res.json(db.prepare(`SELECT id, name, days, traffic_limit, sort_order, description,
+    strftime('%Y-%m-%dT%H:%M:%SZ',deleted_at) AS deleted_at FROM tariff_trash
+    WHERE deleted_at >= datetime('now','-30 days') ORDER BY deleted_at DESC, id DESC`).all());
+});
+
+subscribersRouter.post('/tariffs/trash/:id/restore', (req: AuthenticatedRequest, res) => {
+  if (req.user?.role !== 'admin' || req.apiKey) throw new HttpError(403, 'Корзина доступна администратору');
+  const id = parseId(req.params.id);
+  const restored = transaction(() => {
+    const row = db.prepare("SELECT * FROM tariff_trash WHERE id=? AND deleted_at >= datetime('now','-30 days')").get(id);
+    if (!row) throw new HttpError(404, 'Шаблон не найден в корзине');
+    const name = validateTariffName(req.body?.name ?? row.name);
+    assertTariffNameAvailable(name);
+    const result = db.prepare(`INSERT INTO subscriber_tariffs(name,days,traffic_limit,description,sort_order)
+      SELECT ?,days,traffic_limit,description,sort_order FROM tariff_trash WHERE id=?`).run(name, id);
+    db.prepare('DELETE FROM tariff_trash WHERE id=?').run(id);
+    return db.prepare('SELECT * FROM subscriber_tariffs WHERE id=?').get(result.lastInsertRowid);
+  });
+  res.status(201).json(restored);
+});
+
 // DELETE /api/subscribers/tariffs/:tariffId
 subscribersRouter.delete('/tariffs/:tariffId', (req, res) => {
   const tariffId = parseId(req.params.tariffId);
   const existing = db.prepare('SELECT id FROM subscriber_tariffs WHERE id = ?').get(tariffId);
   if (!existing) throw new HttpError(404, 'Тарифный шаблон не найден');
   transaction(() => {
+    db.prepare("DELETE FROM tariff_trash WHERE deleted_at < datetime('now','-30 days')").run();
+    db.prepare(`INSERT INTO tariff_trash(id,name,days,traffic_limit,description,sort_order)
+      SELECT id,name,days,traffic_limit,description,sort_order FROM subscriber_tariffs WHERE id=?`).run(tariffId);
     db.prepare('UPDATE subscribers SET tariff_id = NULL WHERE tariff_id = ?').run(tariffId);
     db.prepare('DELETE FROM subscriber_tariffs WHERE id = ?').run(tariffId);
   });

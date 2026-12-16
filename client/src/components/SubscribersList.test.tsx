@@ -15,6 +15,8 @@ vi.mock('../api', () => ({
     unarchiveSubscriber: vi.fn(),
     downloadSubscribersCsv: vi.fn(),
     getSubscriberTariffs: vi.fn(),
+    getTariffTrash: vi.fn(),
+    restoreTariff: vi.fn(),
     createSubscriberTariff: vi.fn(),
     updateSubscriberTariff: vi.fn(),
     deleteSubscriberTariff: vi.fn(),
@@ -124,6 +126,20 @@ describe('SubscribersList', () => {
     expect(await screen.findByText('Базовый')).toBeInTheDocument();
     expect(screen.getByText(/30 дн · 10 ГБ/)).toBeInTheDocument();
     expect(api.getSubscriberTariffs).toHaveBeenCalled();
+  });
+
+  it('восстанавливает удалённый тариф под новым именем', async () => {
+    vi.mocked(api.getTariffTrash).mockResolvedValue([{ ...tariff, id: 33, deleted_at: '2026-12-16T00:00:00Z' }]);
+    vi.mocked(api.restoreTariff).mockResolvedValue({ ...tariff, id: 34, name: 'Восстановленный' });
+    renderList([subscriber(1, { name: 'Иван' })]);
+    fireEvent.click(screen.getByRole('button', { name: 'Тарифы' }));
+    await screen.findByText('Базовый');
+    fireEvent.click(screen.getByText('Корзина за 30 дней'));
+    fireEvent.change(await screen.findByLabelText(/Название для восстановления/), { target: { value: 'Восстановленный' } });
+    fireEvent.click(screen.getByText('Восстановить'));
+    expect(await screen.findByText('Восстановленный')).toBeVisible();
+    expect(api.restoreTariff).toHaveBeenCalledWith(33, 'Восстановленный');
+    expect(screen.getByText('Корзина пуста')).toBeVisible();
   });
 
   it('открывает карточку пользователя с историей лимитов', async () => {

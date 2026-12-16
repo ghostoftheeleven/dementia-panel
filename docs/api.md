@@ -94,6 +94,7 @@ HTTP-кодом. Тела — JSON.
 | GET | `/api/clients/:id/qrcode` | `{qrcode, config, clientName}` |
 
 ## Пользователи подписок `/api/subscribers`
+- `GET /api/subscribers/tariffs/trash` — доступные для восстановления шаблоны за 30 дней. `POST /api/subscribers/tariffs/trash/:id/restore` принимает необязательное `name`, возвращает новый шаблон (201). Занятое имя даёт 409 без потери записи, истёкший или восстановленный ID — 404. Только сессия администратора.
 `GET /`, `POST /` (`name, server_ids, traffic_limit, expire_at, country`), `PUT /:id` (+ `enabled`), `DELETE /:id`,
 `POST /:id/reset-token` (новый токен и ключи), `POST /:id/reset-traffic`.
 

@@ -1052,6 +1052,19 @@ const migrations: Array<() => void> = [
     );
     CREATE INDEX idx_settings_history_scope ON settings_history(scope, id DESC);
   `),
+  // v46: удалённые шаблоны не участвуют в выборе тарифа и массовом продлении.
+  () => db.exec(`
+    CREATE TABLE tariff_trash (
+      id INTEGER PRIMARY KEY,
+      name TEXT NOT NULL,
+      days INTEGER,
+      traffic_limit INTEGER NOT NULL,
+      description TEXT NOT NULL,
+      sort_order INTEGER NOT NULL,
+      deleted_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+    CREATE INDEX idx_tariff_trash_age ON tariff_trash(deleted_at);
+  `),
 ];
 
 /** Версия схемы, которую умеет эта сборка панели (число миграций) */
