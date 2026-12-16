@@ -1,5 +1,7 @@
 import {
   Activity,
+  LayoutDashboard,
+  Boxes,
   ListChecks,
   BookOpen,
   CreditCard,
@@ -10,12 +12,14 @@ import {
 } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 
-export type AppTab = 'servers' | 'uptime' | 'providers' | 'plugins' | 'operations' | 'events' | 'security' | 'docs' | 'plugin';
+export type AppTab = 'overview' | 'services' | 'servers' | 'uptime' | 'providers' | 'plugins' | 'operations' | 'events' | 'security' | 'docs' | 'plugin';
 export type CoreNavGroup = 'Сеть' | 'Система';
 export type CoreTabId = Exclude<AppTab, 'plugin'>;
 
 export const CORE_TABS: { id: CoreTabId; label: string; group: CoreNavGroup; icon: LucideIcon }[] = [
+  { id: 'overview', label: 'Обзор', group: 'Сеть', icon: LayoutDashboard },
   { id: 'servers', label: 'Серверы', group: 'Сеть', icon: ServerIcon },
+  { id: 'services', label: 'Мои сервисы', group: 'Сеть', icon: Boxes },
   { id: 'uptime', label: 'Мониторинг', group: 'Сеть', icon: Activity },
   { id: 'providers', label: 'Провайдеры', group: 'Сеть', icon: CreditCard },
   { id: 'plugins', label: 'Каталог плагинов', group: 'Система', icon: Puzzle },

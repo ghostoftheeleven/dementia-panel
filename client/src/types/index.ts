@@ -776,6 +776,15 @@ export interface PanelEvent {
   created_at: string;
 }
 export interface EventsPage { items: PanelEvent[]; total: number }
+export interface Overview {
+  monitors: { up: number; total: number };
+  hour: number;
+  since: number;
+  traffic: { hour: number; rx: number; tx: number }[];
+  payments: (Pick<ProviderItem, 'name' | 'amount' | 'currency' | 'next_due' | 'days_left'> & { annual: boolean })[];
+  backups: { enabled: boolean; last: string | null; verified: string | null; failed: boolean; verificationFailed: boolean };
+  services: { server_id: number; plugin_id: string; status: string; updated_at: string }[];
+}
 export interface TelegramSettings {
   enabled: boolean;
   chat_id: string;

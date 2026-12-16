@@ -25,6 +25,7 @@ export function useHashRoute(state: AppRouteState, actions: HashRouteActions): v
     catalogFocusPluginId,
   } = state;
   const actionsRef = useRef(actions);
+  const initialState = useRef(state);
   const selectedServerRef = useRef(selectedServerId);
   const skipFirstWriteRef = useRef(true);
 
@@ -56,7 +57,8 @@ export function useHashRoute(state: AppRouteState, actions: HashRouteActions): v
       }
     };
 
-    applyHashRoute();
+    if (window.location.hash) applyHashRoute();
+    else window.history.replaceState(null, '', hashForRoute(initialState.current));
     window.addEventListener('hashchange', applyHashRoute);
     return () => window.removeEventListener('hashchange', applyHashRoute);
   }, []);

@@ -1,5 +1,6 @@
 import React, { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
-import { Building2, Globe2, Map as MapIcon, LayoutGrid, ArrowRight, ArrowLeft, Search, RefreshCw, CheckSquare, Square, Tag, RotateCw } from 'lucide-react';
+import { Building2, Globe2, Map as MapIcon, LayoutGrid, ArrowRight, ArrowLeft, Search, RefreshCw, CheckSquare, Square, Tag, RotateCw, Star } from 'lucide-react';
+import { useFavorites, usePreference } from '../hooks/usePreference';
 import { useBulkServers, BULK_ACTION_LABEL } from './useBulkServers';
 import type { Bridge, CatalogPluginItem, Client, PluginDashboardWidget, PluginWidgetTone, Server, Subscriber } from '../types';
 import { api } from '../api';
@@ -77,6 +78,7 @@ function compareServers(a: Server, b: Server, sort: ServerSort): number {
 }
 
 interface ServersViewProps {
+  owner?: string;
   readOnly?: boolean;
   /** Оператор: чтение нод, без bulk-операций и перезагрузки ОС (POST /api/servers/bulk и /reboot закрыты на сервере) */
   operator?: boolean;
@@ -155,7 +157,7 @@ const WIDGET_TONE_TEXT: Record<PluginWidgetTone, string> = {
 };
 
 /** Компактные админские сводки runtime-плагинов SDK v5; гостю блок не показывается вообще */
-const PluginWidgetsRow: React.FC = () => {
+export const PluginWidgetsRow: React.FC = () => {
   const [widgets, setWidgets] = useState<PluginDashboardWidget[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -282,6 +284,12 @@ export const ServersView: React.FC<ServersViewProps> = (props) => {
   const [statusFilter, setStatusFilter] = useState<ServerStatusFilter>('all');
   const [tagFilter, setTagFilter] = useState<string | null>(null);
   const [serverSort, setServerSort] = useState<ServerSort>(readSort);
+  const [favorites, setFavorites] = useFavorites(props.owner ?? 'local');
+  const [onlyFavorites, setOnlyFavorites] = useState(false);
+  const [presets, setPresets] = usePreference<{ status: ServerStatusFilter; tag: string | null; favorites: boolean; sort: ServerSort }[]>(
+    `dementia.filters.${props.owner ?? 'local'}`, [], items => Array.isArray(items) && items.every(p =>
+      ['all', 'ok', 'attention', 'bad'].includes(p.status) && ['name', 'status', 'cpu', 'disk'].includes(p.sort)
+      && (p.tag === null || typeof p.tag === 'string') && typeof p.favorites === 'boolean'));
   const [rebootingIds, setRebootingIds] = useState<Record<number, boolean>>({});
   const inspectorRef = useRef<HTMLDivElement>(null);
   const { toast, confirm } = useFeedback();
@@ -534,7 +542,7 @@ export const ServersView: React.FC<ServersViewProps> = (props) => {
     return [server.name, server.host, countryText].some((value) => value.toLowerCase().includes(normalizedServerQuery));
   };
   const attentionServer = (server: Server): boolean => ['warn', 'idle', 'installing'].includes(serverIndicator(server));
-  const queryMatchedServers = servers.filter(matchesServerQuery);
+  const queryMatchedServers = servers.filter(s => (!onlyFavorites || favorites.includes(s.id)) && matchesServerQuery(s));
   const statusCounts: Record<ServerStatusFilter, number> = {
     all: queryMatchedServers.length,
     ok: queryMatchedServers.filter((s) => serverIndicator(s) === 'ok').length,
@@ -549,6 +557,7 @@ export const ServersView: React.FC<ServersViewProps> = (props) => {
     return attentionServer(server);
   }).sort((a, b) => compareServers(a, b, serverSort));
   const resetServerFilters = () => {
+    setOnlyFavorites(false);
     setServerQuery('');
     setStatusFilter('all');
     setTagFilter(null);
@@ -685,6 +694,24 @@ export const ServersView: React.FC<ServersViewProps> = (props) => {
           </div>
         )}
 
+        {props.owner && <div className="flex flex-wrap items-center gap-2 text-xs">
+          <button data-guest-ok aria-pressed={onlyFavorites} onClick={() => setOnlyFavorites(!onlyFavorites)}
+            className={`inline-flex gap-2 items-center min-h-10 rounded-lg border border-line px-3 ${onlyFavorites ? 'text-warn bg-warn-soft' : 'text-muted'}`}>
+            <Star size={15} /> Избранное · {servers.filter(s => favorites.includes(s.id)).length}
+          </button>
+          <button data-guest-ok className="min-h-10 px-3 text-muted hover:text-ink" onClick={() => {
+            const preset = { status: statusFilter, tag: tagFilter, favorites: onlyFavorites, sort: serverSort };
+            setPresets(list => [preset, ...list.filter(p => JSON.stringify(p) !== JSON.stringify(preset))].slice(0, 8));
+          }}>Сохранить фильтры и сортировку</button>
+          {presets.map((p, i) => <span key={i} className="inline-flex bg-card border border-line rounded-lg">
+            <button data-guest-ok className="px-3 min-h-10 break-all" onClick={() => {
+              setServerQuery(''); setStatusFilter(p.status); setTagFilter(p.tag); setOnlyFavorites(p.favorites); changeSort(p.sort);
+            }}>{[p.favorites && 'Избранное', p.tag, { all: 'Все', ok: 'В сети', attention: 'Внимание', bad: 'Нет связи' }[p.status],
+              { name: 'имя', status: 'статус', cpu: 'ЦП', disk: 'диск' }[p.sort]].filter(Boolean).join(' · ')}</button>
+            <button data-guest-ok aria-label={`Удалить фильтр ${i + 1}`} className="min-w-10 text-muted hover:text-bad"
+              onClick={() => setPresets(list => list.filter((_, index) => index !== i))}>×</button>
+          </span>)}
+        </div>}
         {servers.length >= 2 && (
           <div className="bg-card border border-line rounded-2xl p-3 flex flex-col lg:flex-row lg:items-center gap-3">
             <label className="relative flex-1 min-w-0">
@@ -894,6 +921,11 @@ export const ServersView: React.FC<ServersViewProps> = (props) => {
                   )}
                 </div>
                 <div className="flex items-center gap-1.5 shrink-0">
+                  {props.owner && !bulkMode && <button data-guest-ok aria-label={`Избранное: ${s.name}`}
+                    aria-pressed={favorites.includes(s.id)} className="grid place-items-center min-h-10 min-w-10 text-muted aria-pressed:text-warn"
+                    onClick={() => setFavorites(ids => ids.includes(s.id) ? ids.filter(id => id !== s.id) : [...ids, s.id])}>
+                    <Star size={16} fill={favorites.includes(s.id) ? 'currentColor' : 'none'} />
+                  </button>}
                   {canReboot && (
                     <button
                       type="button"

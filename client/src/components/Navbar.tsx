@@ -14,6 +14,7 @@ import { defaultPluginSection, getPluginIcon, getPluginMenu, type PluginSectionI
 import { PanelVersion } from './PanelVersion';
 import { BrandMark } from './BrandMark';
 import { InstallAppButton } from './InstallAppButton';
+import { Inbox } from './Inbox';
 import { ModalShell } from './ui/Modal';
 import { SERVER_INDICATOR_DOT, SERVER_INDICATOR_LABEL, serverIndicator, serverReachable } from '../serverHealth';
 
@@ -445,6 +446,7 @@ export const Navbar: React.FC<NavbarProps> = ({
 
         {/* Главное действие раздела */}
         <div className="flex items-center gap-2 shrink-0">
+          {user?.role === 'admin' && !readOnly && children !== undefined && <Inbox key={user.id} owner={String(user.id)} />}
           {user && readOnly && (
             <span title="Гостевой доступ: только просмотр" className="flex items-center gap-1.5 px-2.5 py-1.5 text-info bg-info-soft rounded-lg text-xs font-medium">
               <Eye className="w-4 h-4" />
@@ -633,10 +635,21 @@ export const Navbar: React.FC<NavbarProps> = ({
     return (
       <div className="min-h-dvh bg-page text-ink flex flex-col lg:flex-row font-sans">
         {sidebar}
-        <div className="flex-1 min-w-0 flex flex-col">
+        <div className="flex-1 min-w-0 flex flex-col pb-[calc(3.75rem+env(safe-area-inset-bottom))] lg:pb-0">
           {header}
           {children}
         </div>
+        <nav aria-label="Быстрые разделы" className="lg:hidden fixed inset-x-0 bottom-0 z-30 flex border-t border-line bg-paper pb-[env(safe-area-inset-bottom)] text-xs">
+          {coreTabs.filter(t => (isOperator || readOnly ? ['servers', 'events', 'plugins'] : ['overview', 'servers', 'operations']).includes(t.id))
+            .map(({ id, label, icon: Icon }) => <button key={id} data-guest-ok aria-current={activeTab === id ? 'page' : undefined}
+              className="flex-1 flex flex-col gap-1 items-center justify-center min-h-14 text-muted aria-[current=page]:text-ink"
+              onClick={() => { onSelectTab(id); if (id === 'servers') onSelectServer?.(null); }}>
+              <Icon size={17} />{id === 'plugins' ? 'Каталог' : label}
+            </button>)}
+          <button data-guest-ok className="flex-1 flex flex-col gap-1 items-center justify-center min-h-14 text-muted" onClick={() => setMenuOpen(true)}>
+            <Menu size={17} />Ещё
+          </button>
+        </nav>
         {drawer}
       </div>
     );

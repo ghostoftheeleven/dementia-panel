@@ -16,6 +16,7 @@ import { migrationRouter } from '../src/routes/migration.js';
 import { probesRouter } from '../src/routes/probes.js';
 import { bridgesRouter } from '../src/routes/bridges.js';
 import { eventsRouter } from '../src/routes/events.js';
+import { overviewRouter } from '../src/routes/overview.js';
 import { telegramRouter } from '../src/routes/telegram.js';
 import { notificationsRouter } from '../src/routes/notifications.js';
 import { apiKeysRouter } from '../src/routes/api-keys.js';
@@ -82,6 +83,7 @@ export function createTestApp() {
   protectedApi.use('/probes', probesRouter);
   protectedApi.use('/bridges', bridgesRouter);
   protectedApi.use('/events', eventsRouter);
+  protectedApi.use('/overview', overviewRouter);
   protectedApi.use('/telegram', telegramRouter);
   protectedApi.use('/notifications', notificationsRouter);
   protectedApi.use('/api-keys', apiKeysRouter);

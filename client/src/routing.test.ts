@@ -20,7 +20,7 @@ describe('hash routing', () => {
   });
 
   it('разбирает основные разделы ядра', () => {
-    for (const tab of ['uptime', 'providers', 'events', 'security', 'docs'] as const) {
+    for (const tab of ['overview', 'services', 'uptime', 'providers', 'events', 'security', 'docs'] as const) {
       expect(parseHashRoute(`#/${tab}`)).toEqual({ ...DEFAULT_ROUTE, activeTab: tab });
     }
   });
@@ -66,6 +66,10 @@ describe('hash routing', () => {
     expect(guestCanOpenTab('uptime')).toBe(false);
     expect(guestCanOpenTab('security')).toBe(false);
     expect(guestCanOpenTab('providers')).toBe(false);
+    for (const tab of ['overview', 'services'] as const) {
+      expect(guestCanOpenTab(tab)).toBe(false);
+      expect(operatorCanOpenTab(tab)).toBe(false);
+    }
   });
 
   it('оператору доступны чтение мониторинга и Сирена, но не админские разделы и чужие плагины', () => {

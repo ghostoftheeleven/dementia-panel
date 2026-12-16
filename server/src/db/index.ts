@@ -842,6 +842,26 @@ const migrations: Array<() => void> = [
   },
   // v37: постоянная защита от повторного использования TOTP-кода (переживает перезапуск панели).
   () => addColumn('admins', 'totp_last_step INTEGER NOT NULL DEFAULT -1'),
+  // v38: почасовые дельты локальных клиентов, без идентификаторов клиентов.
+  () => db.exec(`
+    CREATE TABLE traffic_hours (
+      hour INTEGER PRIMARY KEY,
+      rx INTEGER NOT NULL,
+      tx INTEGER NOT NULL
+    );
+    INSERT INTO settings(key,value) VALUES('traffic_since', unixepoch());
+    CREATE TRIGGER traffic_hour_rollover AFTER INSERT ON traffic_hours BEGIN
+      DELETE FROM traffic_hours WHERE hour < NEW.hour - 24 * 31;
+    END;
+    CREATE TRIGGER traffic_hour_update AFTER UPDATE OF total_rx, total_tx ON clients
+    WHEN (NEW.total_rx > OLD.total_rx OR NEW.total_tx > OLD.total_tx)
+      AND EXISTS (SELECT 1 FROM servers WHERE id=NEW.server_id AND remote_panel_id IS NULL)
+    BEGIN
+      INSERT INTO traffic_hours(hour,rx,tx)
+      VALUES(unixepoch()/3600, MAX(0,NEW.total_rx-OLD.total_rx), MAX(0,NEW.total_tx-OLD.total_tx))
+      ON CONFLICT(hour) DO UPDATE SET rx=rx+excluded.rx, tx=tx+excluded.tx;
+    END;
+  `),
 ];
 
 /** Версия схемы, которую умеет эта сборка панели (число миграций) */

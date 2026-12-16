@@ -27,6 +27,7 @@ import { ConnectionLost } from './components/ConnectionLost';
 import { defaultPluginSection, type PluginSectionId } from './plugins/menu';
 
 const SecurityView = React.lazy(() => import('./components/SecurityView').then((m) => ({ default: m.SecurityView })));
+const OverviewView = React.lazy(() => import('./components/OverviewView'));
 const ProvidersView = React.lazy(() => import('./components/ProvidersView').then((m) => ({ default: m.ProvidersView })));
 const UptimeView = React.lazy(() => import('./components/UptimeView').then((m) => ({ default: m.UptimeView })));
 const OperationsView = React.lazy(() => import('./components/OperationsView'));
@@ -54,7 +55,7 @@ export const App: React.FC = () => {
   // Сессия есть, но сервер недоступен (сеть, перезапуск панели): не показываем форму входа и не стираем токен
   const [connectionLost, setConnectionLost] = useState(false);
 
-  const [initialRoute] = useState(() => parseHashRoute(window.location.hash));
+  const [initialRoute] = useState(() => parseHashRoute(window.location.hash || '#/overview'));
   const [activeTab, setActiveTab] = useState<AppTab>(initialRoute.activeTab);
   const [activePluginId, setActivePluginId] = useState<string | null>(initialRoute.activePluginId);
   const [activePluginSection, setActivePluginSection] = useState<PluginSectionId | null>(initialRoute.activePluginSection);
@@ -366,6 +367,9 @@ export const App: React.FC = () => {
           <div className="flex items-center justify-center py-24 text-faint text-sm">
             Загрузка данных...
           </div>
+        ) : activeTab === 'overview' || activeTab === 'services' ? (
+          user.role === 'admin' && <OverviewView key={`${identity}:${activeTab}`} owner={identity!} servicesOnly={activeTab === 'services'}
+            servers={servers} subscribers={subscribers} plugins={installedCatalogPlugins} />
         ) : activeTab === 'providers' ? (
           <ProvidersView />
         ) : activeTab === 'plugins' ? (
@@ -501,6 +505,8 @@ export const App: React.FC = () => {
         ) : (
           /* Карта сети с инспектором (или список) */
           <ServersView
+            key={identity}
+            owner={identity!}
             readOnly={isGuest}
             operator={isOperator}
             installedPlugins={installedPlugins}

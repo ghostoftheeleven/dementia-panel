@@ -11,6 +11,7 @@ import type {
   GuestAccess,
   MigrationStatus,
   NotificationSettings,
+  Overview,
   PanelIpApplyResult,
   PanelIpStatus,
   PanelSettings,
@@ -32,6 +33,7 @@ import type {
 import { API_BASE, clearToken, errorMessage, fetchWithAuth, json, request, setToken } from './client';
 
 export const adminApi = {
+  getOverview: () => request<Overview>(`${API_BASE}/overview`, {}, 'Не удалось загрузить обзор'),
   getCloudflarePanel(): Promise<CloudflarePanelStatus> {
     return request(`${API_BASE}/security/cloudflare`, {}, 'Ошибка загрузки домена панели');
   },
