@@ -978,6 +978,46 @@ const migrations: Array<() => void> = [
         ON status_announcements(active, created_at);
     `);
   },
+  // v43: расширенный учёт подписчиков — группы, метки, заметки, архив, тарифные шаблоны и история лимитов.
+  () => {
+    addColumn('subscribers', 'group_name TEXT');
+    addColumn('subscribers', "tags TEXT NOT NULL DEFAULT '[]'");
+    addColumn('subscribers', "notes TEXT NOT NULL DEFAULT ''");
+    addColumn('subscribers', 'archived INTEGER NOT NULL DEFAULT 0');
+    addColumn('subscribers', 'tariff_id INTEGER');
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS subscriber_tariffs (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        name TEXT NOT NULL UNIQUE,
+        days INTEGER,
+        traffic_limit INTEGER NOT NULL DEFAULT 0,
+        description TEXT NOT NULL DEFAULT '',
+        sort_order INTEGER NOT NULL DEFAULT 0,
+        created_at TEXT NOT NULL DEFAULT (datetime('now'))
+      );
+      INSERT OR IGNORE INTO subscriber_tariffs (name, days, traffic_limit, description, sort_order) VALUES
+        ('Тестовый', 3, 10737418240, '3 дня · 10 ГБ', 1),
+        ('Стандарт', 30, 322122547200, '30 дней · 300 ГБ', 2),
+        ('Расширенный', 30, 1099511627776, '30 дней · 1 ТБ', 3),
+        ('Семейный', 90, 2199023255552, '90 дней · 2 ТБ', 4),
+        ('Безлимитный', 365, 0, '365 дней · безлимит', 5);
+
+      CREATE TABLE IF NOT EXISTS subscriber_limit_history (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        subscriber_id INTEGER NOT NULL REFERENCES subscribers(id) ON DELETE CASCADE,
+        actor TEXT NOT NULL,
+        action TEXT NOT NULL,
+        old_traffic_limit INTEGER,
+        new_traffic_limit INTEGER,
+        old_expire_at TEXT,
+        new_expire_at TEXT,
+        note TEXT,
+        created_at TEXT NOT NULL DEFAULT (datetime('now'))
+      );
+      CREATE INDEX IF NOT EXISTS idx_subscriber_limit_history_sub
+        ON subscriber_limit_history(subscriber_id, created_at, id);
+    `);
+  },
 ];
 
 /** Версия схемы, которую умеет эта сборка панели (число миграций) */

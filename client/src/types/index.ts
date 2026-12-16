@@ -39,6 +39,56 @@ export interface Subscriber {
   }[];
   /** Страна пользователя (код ISO в нижнем регистре): по ней подписка выбирает мост; null — не задана */
   country: string | null;
+  group_name?: string | null;
+  tags?: string[];
+  notes?: string;
+  archived?: boolean;
+  tariff_id?: number | null;
+}
+
+export interface SubscriberTariff {
+  id: number;
+  name: string;
+  days: number | null;
+  traffic_limit: number;
+  description: string;
+  sort_order: number;
+  created_at: string;
+}
+
+export interface SubscriberLimitHistoryEntry {
+  id: number;
+  subscriber_id: number;
+  actor: string;
+  action: string;
+  old_traffic_limit: number | null;
+  new_traffic_limit: number | null;
+  old_expire_at: string | null;
+  new_expire_at: string | null;
+  note: string | null;
+  created_at: string;
+}
+
+export interface SubscriberWriteInput {
+  name?: string;
+  enabled?: number;
+  server_ids?: number[];
+  traffic_limit?: number;
+  expire_at?: string | null;
+  country?: string | null;
+  group_name?: string | null;
+  tags?: string[];
+  notes?: string;
+  tariff_id?: number | null;
+  archived?: boolean;
+}
+
+export interface SubscriberTariffInput {
+  name: string;
+  days?: number | null;
+  traffic_limit?: number;
+  description?: string;
+  sort_order?: number;
 }
 
 export type ServerStatus = 'uninstalled' | 'installing' | 'online' | 'offline' | 'error';

@@ -187,3 +187,7 @@ UUID не входит в списки и обычные ответы API. Пр�
 - GET /api/plugins/compatibility?target=v0.3.8 — требования установленных версий. meets_minimum равно null при ошибке чтения манифеста.
 - GET /api/subscribers/:id — карточка подписчика; при чтении API-ключом поле `token` возвращается только при `subscribers:write` или `subscribers:token`.
 - GET /api/subscribers/:id/diagnostics — причины ограничений, остаток и диагностика назначенных нод. Гостям недоступен.
+- GET/POST `/api/subscribers/tariffs`, PUT/DELETE `/api/subscribers/tariffs/:tariffId` — управление редактируемыми тарифными шаблонами.
+- POST `/api/subscribers/bulk-extend` — массовое продление или применение тарифа к выбранным пользователям.
+- GET `/api/subscribers/export.csv` — CSV-экспорт пользователей без токенов, приватных ключей и UUID (гостю закрыт).
+- GET `/api/subscribers/:id/history`, POST `/api/subscribers/:id/archive`, POST `/api/subscribers/:id/unarchive` — история изменений лимитов и архивирование.

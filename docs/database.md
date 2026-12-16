@@ -50,6 +50,7 @@ SQLite (`node:sqlite`, Node ≥ 22.13), файл `data/dementia.db`, режим 
 | v40 | Долгосрочная история ресурсов: `server_metrics` дополнена `swap_total`, `swap_used`, `swap_free`, `swap_percent`, `uptime_seconds`; таблица `server_metrics_rollups` хранит агрегаты по `(server_id, bucket_sec, bucket_start)` для бакетов 5 минут, 1 часа, 6 часов и суток. При обновлении с v39 существующие сырые метрики разворачиваются во все бакеты. |
 | v41 | `provider_price_history` — история цен провайдеров для финансовой аналитики, с индексом `(target_type, target_id, recorded_at, id)` и переносом актуальных цен из `provider_accounts` по `updated_at`; логины и пароли не копируются |
 | v42 | `uptime_monitors.component_group` и таблица `status_announcements` (объявления и плановые работы для публичной статус-страницы `/status` и RSS) |
+| v43 | Расширение `subscribers` (`group_name`, `tags`, `notes`, `archived`, `tariff_id`), таблица `subscriber_tariffs` (5 базовых тарифов) и `subscriber_limit_history` |
 
 ## Таблицы
 

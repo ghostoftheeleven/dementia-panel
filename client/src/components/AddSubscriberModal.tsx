@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useId } from 'react';
 import { X, UserPlus, Server as ServerIcon, Shield } from 'lucide-react';
-import type { Server, Subscriber } from '../types';
+import type { Server, Subscriber, SubscriberTariff } from '../types';
 import { api } from '../api';
 import { GIB } from '../utils';
 import { CountrySelect } from './CountrySelect';
@@ -12,18 +12,29 @@ function toDateInput(iso: string | null): string {
   return Number.isNaN(d.getTime()) ? '' : d.toISOString().slice(0, 10);
 }
 
+function localDateInput(date: Date): string {
+  const pad = (value: number) => String(value).padStart(2, '0');
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+}
+
 interface AddSubscriberModalProps {
   isOpen: boolean;
   servers: Server[];
   editingSubscriber: Subscriber | null;
+  tariffs?: SubscriberTariff[];
   onClose: () => void;
   onSaved: (subscriber: Subscriber) => void;
+}
+
+function parseTags(value: string): string[] {
+  return [...new Set(value.split(',').map((tag) => tag.trim()).filter(Boolean))];
 }
 
 export const AddSubscriberModal: React.FC<AddSubscriberModalProps> = ({
   isOpen,
   servers,
   editingSubscriber,
+  tariffs: initialTariffs,
   onClose,
   onSaved,
 }) => {
@@ -32,12 +43,20 @@ export const AddSubscriberModal: React.FC<AddSubscriberModalProps> = ({
   const [limitGb, setLimitGb] = useState('');
   const [expireDate, setExpireDate] = useState('');
   const [country, setCountry] = useState('');
+  const [groupName, setGroupName] = useState('');
+  const [tagsInput, setTagsInput] = useState('');
+  const [notes, setNotes] = useState('');
+  const [tariffId, setTariffId] = useState<number | null>(null);
+  const [tariffs, setTariffs] = useState<SubscriberTariff[]>(initialTariffs ?? []);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const nameId = useId();
   const limitId = useId();
   const expireId = useId();
   const nodesId = useId();
+  const groupId = useId();
+  const tagsId = useId();
+  const notesId = useId();
 
   // Форма заполняется только при открытии: периодический опрос серверов не должен затирать ввод
   useEffect(() => {
@@ -48,6 +67,10 @@ export const AddSubscriberModal: React.FC<AddSubscriberModalProps> = ({
       setLimitGb(editingSubscriber.traffic_limit ? String(+(editingSubscriber.traffic_limit / GIB).toFixed(2)) : '');
       setExpireDate(toDateInput(editingSubscriber.expire_at));
       setCountry(editingSubscriber.country ?? '');
+      setGroupName(editingSubscriber.group_name ?? '');
+      setTagsInput((editingSubscriber.tags ?? []).join(', '));
+      setNotes(editingSubscriber.notes ?? '');
+      setTariffId(editingSubscriber.tariff_id ?? null);
     } else {
       setName('');
       // By default select all online servers
@@ -55,10 +78,28 @@ export const AddSubscriberModal: React.FC<AddSubscriberModalProps> = ({
       setLimitGb('');
       setExpireDate('');
       setCountry('');
+      setGroupName('');
+      setTagsInput('');
+      setNotes('');
+      setTariffId(null);
     }
     setError(null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isOpen, editingSubscriber?.id]);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    if (initialTariffs) {
+      setTariffs(initialTariffs);
+      return;
+    }
+    if (typeof api.getSubscriberTariffs !== 'function') return;
+    let cancelled = false;
+    void Promise.resolve().then(() => api.getSubscriberTariffs())
+      .then((items) => { if (!cancelled) setTariffs(Array.isArray(items) ? items : []); })
+      .catch(() => { if (!cancelled) setTariffs([]); });
+    return () => { cancelled = true; };
+  }, [isOpen, initialTariffs]);
 
   if (!isOpen) return null;
 
@@ -74,6 +115,18 @@ export const AddSubscriberModal: React.FC<AddSubscriberModalProps> = ({
 
   const deselectAll = () => {
     setSelectedServerIds([]);
+  };
+
+  const applyTariff = (tariff: SubscriberTariff) => {
+    setTariffId(tariff.id);
+    setLimitGb(tariff.traffic_limit > 0 ? String(+(tariff.traffic_limit / GIB).toFixed(2)) : '');
+    if (tariff.days === null) {
+      setExpireDate('');
+      return;
+    }
+    const until = new Date();
+    until.setDate(until.getDate() + tariff.days);
+    setExpireDate(localDateInput(until));
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -92,24 +145,21 @@ export const AddSubscriberModal: React.FC<AddSubscriberModalProps> = ({
     setLoading(true);
 
     try {
+      const payload = {
+        name: name.trim(),
+        server_ids: selectedServerIds,
+        traffic_limit: limit,
+        expire_at: expireAt,
+        country: country || null,
+        group_name: groupName.trim() || null,
+        tags: parseTags(tagsInput),
+        notes: notes.trim(),
+        tariff_id: tariffId,
+      };
       if (editingSubscriber) {
-        const updated = await api.updateSubscriber(editingSubscriber.id, {
-          name: name.trim(),
-          server_ids: selectedServerIds,
-          traffic_limit: limit,
-          expire_at: expireAt,
-          country: country || null,
-        });
-        onSaved(updated);
+        onSaved(await api.updateSubscriber(editingSubscriber.id, payload));
       } else {
-        const created = await api.createSubscriber({
-          name: name.trim(),
-          server_ids: selectedServerIds,
-          traffic_limit: limit,
-          expire_at: expireAt,
-          country: country || null,
-        });
-        onSaved(created);
+        onSaved(await api.createSubscriber(payload));
       }
       onClose();
     } catch (err: any) {
@@ -160,6 +210,7 @@ export const AddSubscriberModal: React.FC<AddSubscriberModalProps> = ({
               id={nameId}
               type="text"
               required
+              maxLength={64}
               autoFocus
               placeholder="например: Иван, Alex-iOS, Client-01"
               value={name}
@@ -192,6 +243,73 @@ export const AddSubscriberModal: React.FC<AddSubscriberModalProps> = ({
                 className="w-full bg-paper border border-line rounded-xl px-3.5 py-2.5 text-ink focus:outline-none focus:border-brand transition text-sm"
               />
             </div>
+          </div>
+
+          {tariffs.length > 0 && (
+            <div>
+              <span className="block text-xs font-medium text-muted mb-1.5">Тарифный шаблон</span>
+              <div className="flex flex-wrap gap-2" role="group" aria-label="Тарифные шаблоны">
+                {tariffs.map((tariff) => (
+                  <button
+                    key={tariff.id}
+                    type="button"
+                    aria-pressed={tariffId === tariff.id}
+                    onClick={() => applyTariff(tariff)}
+                    className={`px-3 py-2 rounded-lg border text-xs font-medium transition btn-press ${
+                      tariffId === tariff.id
+                        ? 'bg-brand text-on-accent border-brand'
+                        : 'bg-paper border-line text-ink hover:bg-soft'
+                    }`}
+                    title={tariff.description || tariff.name}
+                  >
+                    {tariff.name}
+                    <span className={tariffId === tariff.id ? 'text-on-accent/80' : 'text-faint'}>
+                      {' · '}{tariff.days === null ? 'бессрочно' : `${tariff.days} дн`}{' · '}{tariff.traffic_limit ? `${+(tariff.traffic_limit / GIB).toFixed(1)} ГБ` : 'безлимит'}
+                    </span>
+                  </button>
+                ))}
+              </div>
+              <p className="text-xs text-faint mt-1">Шаблон подставит срок и лимит; перед сохранением их можно изменить.</p>
+            </div>
+          )}
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label htmlFor={groupId} className="block text-xs font-medium text-muted mb-1.5">Группа</label>
+              <input
+                id={groupId}
+                type="text"
+                maxLength={64}
+                placeholder="например: Семья, Клиенты, VIP"
+                value={groupName}
+                onChange={(e) => setGroupName(e.target.value)}
+                className="w-full bg-paper border border-line rounded-xl px-3.5 py-2.5 text-ink placeholder-faint focus:outline-none focus:border-brand transition text-sm"
+              />
+            </div>
+            <div>
+              <label htmlFor={tagsId} className="block text-xs font-medium text-muted mb-1.5">Метки (через запятую)</label>
+              <input
+                id={tagsId}
+                type="text"
+                placeholder="оплачен, ios, офис"
+                value={tagsInput}
+                onChange={(e) => setTagsInput(e.target.value)}
+                className="w-full bg-paper border border-line rounded-xl px-3.5 py-2.5 text-ink placeholder-faint focus:outline-none focus:border-brand transition text-sm"
+              />
+            </div>
+          </div>
+
+          <div>
+            <label htmlFor={notesId} className="block text-xs font-medium text-muted mb-1.5">Заметки</label>
+            <textarea
+              id={notesId}
+              rows={3}
+              maxLength={2000}
+              placeholder="Внутренний комментарий: оплата, контакт, особенности доступа"
+              value={notes}
+              onChange={(e) => setNotes(e.target.value)}
+              className="w-full bg-paper border border-line rounded-xl px-3.5 py-2.5 text-ink placeholder-faint focus:outline-none focus:border-brand transition text-sm resize-y"
+            />
           </div>
 
           <div>

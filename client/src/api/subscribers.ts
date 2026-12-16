@@ -1,5 +1,14 @@
-import type { DirectRouting, Subscriber, SubscriptionServer, SubscriptionSettings } from '../types';
-import { API_BASE, json, request } from './client';
+import type {
+  DirectRouting,
+  Subscriber,
+  SubscriberLimitHistoryEntry,
+  SubscriberTariff,
+  SubscriberTariffInput,
+  SubscriberWriteInput,
+  SubscriptionServer,
+  SubscriptionSettings,
+} from '../types';
+import { API_BASE, errorMessage, fetchWithAuth, json, request } from './client';
 
 export const subscribersApi = {
   getSubscriberDiagnostics(id: number): Promise<{
@@ -14,15 +23,63 @@ export const subscribersApi = {
     return request(`${API_BASE}/subscribers`, {}, 'Ошибка загрузки подписчиков');
   },
 
-  createSubscriber(data: { name: string; server_ids: number[]; traffic_limit?: number; expire_at?: string | null; country?: string | null }): Promise<Subscriber> {
+  createSubscriber(data: SubscriberWriteInput & { name: string; server_ids: number[] }): Promise<Subscriber> {
     return request(`${API_BASE}/subscribers`, { method: 'POST', ...json(data) }, 'Ошибка создания пользователя');
   },
 
-  updateSubscriber(
-    id: number,
-    data: { name?: string; enabled?: number; server_ids?: number[]; traffic_limit?: number; expire_at?: string | null; country?: string | null }
-  ): Promise<Subscriber> {
+  updateSubscriber(id: number, data: SubscriberWriteInput): Promise<Subscriber> {
     return request(`${API_BASE}/subscribers/${id}`, { method: 'PUT', ...json(data) }, 'Ошибка обновления пользователя');
+  },
+
+  getSubscriberTariffs(): Promise<SubscriberTariff[]> {
+    return request(`${API_BASE}/subscribers/tariffs`, {}, 'Ошибка загрузки тарифов');
+  },
+
+  createSubscriberTariff(data: SubscriberTariffInput): Promise<SubscriberTariff> {
+    return request(`${API_BASE}/subscribers/tariffs`, { method: 'POST', ...json(data) }, 'Ошибка создания тарифа');
+  },
+
+  updateSubscriberTariff(id: number, data: Partial<SubscriberTariffInput>): Promise<SubscriberTariff> {
+    return request(`${API_BASE}/subscribers/tariffs/${id}`, { method: 'PUT', ...json(data) }, 'Ошибка обновления тарифа');
+  },
+
+  async deleteSubscriberTariff(id: number): Promise<void> {
+    await request(`${API_BASE}/subscribers/tariffs/${id}`, { method: 'DELETE' }, 'Ошибка удаления тарифа');
+  },
+
+  bulkExtendSubscribers(data: {
+    subscriber_ids: number[];
+    days?: number;
+    tariff_id?: number;
+    reset_traffic?: boolean;
+    unarchive?: boolean;
+  }): Promise<{ updated: number; subscribers: Subscriber[] }> {
+    return request(`${API_BASE}/subscribers/bulk-extend`, { method: 'POST', ...json(data) }, 'Ошибка массового продления');
+  },
+
+  getSubscriberHistory(id: number): Promise<SubscriberLimitHistoryEntry[]> {
+    return request(`${API_BASE}/subscribers/${id}/history`, {}, 'Ошибка загрузки истории пользователя');
+  },
+
+  archiveSubscriber(id: number): Promise<Subscriber> {
+    return request(`${API_BASE}/subscribers/${id}/archive`, { method: 'POST' }, 'Ошибка архивирования пользователя');
+  },
+
+  unarchiveSubscriber(id: number): Promise<Subscriber> {
+    return request(`${API_BASE}/subscribers/${id}/unarchive`, { method: 'POST' }, 'Ошибка восстановления пользователя из архива');
+  },
+
+  async downloadSubscribersCsv(): Promise<void> {
+    const res = await fetchWithAuth(`${API_BASE}/subscribers/export.csv`);
+    if (!res.ok) throw new Error(await errorMessage(res, 'Ошибка выгрузки пользователей'));
+    const url = URL.createObjectURL(await res.blob());
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = 'subscribers.csv';
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(url);
   },
 
   async deleteSubscriber(id: number): Promise<void> {

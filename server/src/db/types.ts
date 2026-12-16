@@ -35,6 +35,11 @@ export interface SubscriberRow {
   traffic_limit: number;
   expire_at: string | null;
   country: string | null;
+  group_name: string | null;
+  tags: string;
+  notes: string;
+  archived: number;
+  tariff_id: number | null;
   created_at: string;
 }
 
