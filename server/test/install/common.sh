@@ -50,8 +50,14 @@ SHIM
 chmod +x /usr/local/bin/docker
 
 export DEBIAN_FRONTEND=noninteractive
-apt-get update -qq >/dev/null 2>&1
-apt-get install -y -qq iproute2 netcat-openbsd >/dev/null 2>&1   # ss и nc для проверок; сам install.sh ставит curl/git
+# В образе noble индексы security.ubuntu.com и пакеты иногда расходятся (404).
+# Оставляем noble-security и подписи Ubuntu, используем общий архив для всех suites.
+sed -i 's|http://security.ubuntu.com/ubuntu|http://archive.ubuntu.com/ubuntu|g' /etc/apt/sources.list.d/ubuntu.sources || exit 1
+printf '%s\n' 'Acquire::Retries "3";' 'Acquire::http::No-Cache "true";' > /etc/apt/apt.conf.d/90-harness
+apt-get update -qq --error-on=any || exit 1
+apt-get install -y -qq iproute2 netcat-openbsd ca-certificates >/dev/null || exit 1
+sed -i 's|http://archive.ubuntu.com/ubuntu|https://archive.ubuntu.com/ubuntu|g' /etc/apt/sources.list.d/ubuntu.sources || exit 1
+apt-get update -qq --error-on=any || exit 1
 
 # grep -q с pipefail ненадёжен: найдя строку, grep выходит сразу, и пишущая сторона конвейера (echo большого вывода, sed)
 # получает SIGPIPE — проверка «проваливается», хотя строка есть. grep_q дочитывает ввод до конца.
