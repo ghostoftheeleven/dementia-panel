@@ -353,6 +353,31 @@ serversRouter.put('/:id/tags', (req, res) => {
   res.json(serializeServer(selectServerWithCounts(id)));
 });
 
+// GET comparison of resource metrics for several local servers (registered before /:id)
+serversRouter.get('/metrics/compare', (req, res) => {
+  const rangeParam = typeof req.query.range === 'string' ? req.query.range : '24h';
+  if (!ServerMetricsService.isValidRange(rangeParam)) {
+    throw new HttpError(400, 'Недопустимый период: используйте 1h, 6h, 24h, 7d, 30d или 1y');
+  }
+  const rawIds = req.query.ids;
+  const ids: number[] = [];
+  if (rawIds !== undefined) {
+    if (typeof rawIds !== 'string') {
+      throw new HttpError(400, 'Недопустимый список серверов: ids должен содержать положительные целые числа через запятую');
+    }
+    if (rawIds.trim()) {
+      for (const part of rawIds.split(',')) {
+        const id = Number(part.trim());
+        if (!Number.isInteger(id) || id <= 0) {
+          throw new HttpError(400, 'Недопустимый список серверов: ids должен содержать положительные целые числа через запятую');
+        }
+        ids.push(id);
+      }
+    }
+  }
+  res.json(ServerMetricsService.compare(ids, rangeParam));
+});
+
 // GET single server
 serversRouter.get('/:id', (req, res) => {
   const id = parseId(req.params.id);
@@ -360,15 +385,22 @@ serversRouter.get('/:id', (req, res) => {
   res.json(serializeServer(selectServerWithCounts(id)));
 });
 
-// GET server resource metrics history (CPU, RAM, disk)
+// GET server resource metrics history (CPU, RAM, disk, swap, uptime)
 serversRouter.get('/:id/metrics', (req, res) => {
   const server = getServerOr404(parseId(req.params.id));
   const rangeParam = typeof req.query.range === 'string' ? req.query.range : '24h';
   if (!ServerMetricsService.isValidRange(rangeParam)) {
-    throw new HttpError(400, 'Недопустимый период: используйте 1h, 6h, 24h или 7d');
+    throw new HttpError(400, 'Недопустимый период: используйте 1h, 6h, 24h, 7d, 30d или 1y');
   }
   if (server.remote_panel_id) {
-    res.json({ range: rangeParam, latest: null, points: [] });
+    res.json({
+      range: rangeParam,
+      granularity: ServerMetricsService.granularityFor(rangeParam),
+      latest: null,
+      points: [],
+      summary: ServerMetricsService.emptySummary(),
+      forecast: ServerMetricsService.emptyForecast(),
+    });
     return;
   }
   res.json(ServerMetricsService.history(server.id, rangeParam));

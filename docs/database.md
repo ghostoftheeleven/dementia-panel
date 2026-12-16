@@ -39,7 +39,7 @@ SQLite (`node:sqlite`, Node ≥ 22.13), файл `data/dementia.db`, режим 
 | v22 | Удаление избыточного индекса `idx_events_id` (`id` уже `INTEGER PRIMARY KEY`) |
 | v23 | `servers.applied_baseline` — JSON колонок порта/подсети/параметров, заведомо работающих на ноде: база отката неудачных правок переживает перезапуск панели (инвариант 28) |
 | v24 | `servers.rustdesk_public_key` — публичный ключ `hbbs` RustDesk Server; приватный ключ остаётся на ноде |
-| v25 | Таблица `server_metrics` (ЦП, ОЗУ, диск нод с хранением истории за 7 дней и индексом `(server_id, recorded_at, id)`) |
+| v25 | Таблица `server_metrics` (ЦП, ОЗУ, диск нод с индексом `(server_id, recorded_at, id)`) |
 | v26 | Система плагинов: таблицы `plugin_repos`, `installed_plugins`, `server_plugin_instances` + автоактивация `amneziawg`/`vless-reality`/`rustdesk` для существующих нод |
 | v27 | Постоянная ссылка на публичный репозиторий официального каталога плагинов (`plugin_repos.url` для `official`) |
 | v28 | Таблица `plugin_bundles` — проверенные по SHA-256 runtime-бандлы плагинов (`server.mjs`/`client.mjs`) в БД: переживают перенос панели и потерю `data/plugins`, см. [plugins.md](plugins.md) |
@@ -47,6 +47,7 @@ SQLite (`node:sqlite`, Node ≥ 22.13), файл `data/dementia.db`, режим 
 | v37 | `admins.totp_last_step` — последний принятый шаг TOTP; постоянная защита от повторного использования кода после перезапуска панели |
 | v38 | `traffic_hours` — почасовой прирост `total_rx`/`total_tx` локальных клиентов с момента `settings.traffic_since`. При записи нового часа удаляются строки старше 31 дня. Сбросы счётчиков не вычитают накопленные байты. |
 | v39 | `uptime_revisions` — предыдущая конфигурация монитора в зашифрованном `snapshot`, имя, автор, изменённые поля, время и признак удаления. Хранение 30 дней, очистка вместе со старыми замерами. |
+| v40 | Долгосрочная история ресурсов: `server_metrics` дополнена `swap_total`, `swap_used`, `swap_free`, `swap_percent`, `uptime_seconds`; таблица `server_metrics_rollups` хранит агрегаты по `(server_id, bucket_sec, bucket_start)` для бакетов 5 минут, 1 часа, 6 часов и суток. При обновлении с v39 существующие сырые метрики разворачиваются во все бакеты. |
 
 ## Таблицы
 
@@ -118,6 +119,14 @@ SQLite (`node:sqlite`, Node ≥ 22.13), файл `data/dementia.db`, режим 
 `bridge_state`:
 по паре нода × страна — `active` (мост выдаётся), серии проверок `fail_streak`/`ok_streak`, `reason` (`probe`/`clients`), `changed_at`.
 Связи удаляются каскадно вместе с мостом и нодой.
+
+### `server_metrics`, `server_metrics_rollups` — ресурсы нод
+
+`server_metrics` — сырые замеры ЦП, load average, ОЗУ, корневого диска, Swap и uptime (`recorded_at` в UTC); каскадно удаляются
+вместе с нодой и хранятся два дня. `server_metrics_rollups` — инкрементальные агрегаты с ключом `(server_id, bucket_sec,
+bucket_start)`: `samples`, средние и максимальные проценты ресурсов, средние занятые/свободные байты, свежие объёмы и
+`uptime_max`. Бакеты: 300 секунд (хранятся 8 дней), 3600 (35 дней), 21600 (370 дней) и 86400 (1100 дней). Очистка обеих
+таблиц — `ServerMetricsService.prune()`; строки обеих таблиц удаляются каскадно вместе с сервером.
 
 ### `provider_accounts`, `provider_reminders` — провайдеры ([providers.md](providers.md))
 `provider_accounts` — по строке на панель (`target_type='panel'`, `target_id=0`), ноду (`node`) или мост (`bridge`): `url`, `login`, `password` (**зашифрован** `encryptSecret`), `amount`, `currency` (RUB/USD/EUR), `pay_day` (1–31), `pay_month` (NULL — ежемесячно, иначе раз в год). Внешних ключей нет (связь полиморфная), строки удалённых серверов чистит `ProviderService.tick`. `provider_reminders` — уже отправленные напоминания (`due_date`, `days_before`), чтобы каждое уходило один раз.

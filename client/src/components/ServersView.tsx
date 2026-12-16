@@ -1,5 +1,5 @@
 import React, { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
-import { Building2, Globe2, Map as MapIcon, LayoutGrid, ArrowRight, ArrowLeft, Search, RefreshCw, CheckSquare, Square, Tag, RotateCw, Star } from 'lucide-react';
+import { Building2, Globe2, Map as MapIcon, LayoutGrid, ArrowRight, ArrowLeft, Search, RefreshCw, CheckSquare, Square, Tag, RotateCw, Star, BarChart2 } from 'lucide-react';
 import { useFavorites, usePreference } from '../hooks/usePreference';
 import { useBulkServers, BULK_ACTION_LABEL } from './useBulkServers';
 import type { Bridge, CatalogPluginItem, Client, PluginDashboardWidget, PluginWidgetTone, Server, Subscriber } from '../types';
@@ -8,6 +8,7 @@ import { nodeKey, type Selection } from '../topology/model';
 import { TopologyMap } from './TopologyMap';
 import { NodeDetails } from './NodeDetails';
 import { NodeResources } from './NodeResources';
+import { ServerMetricsCompareModal } from './ServerMetricsCompareModal';
 import { NetworkOverview } from './NetworkOverview';
 import { BridgeInspector, CountryInspector } from './TopologyInspectors';
 import { ProbesCard } from './ProbesCard';
@@ -291,6 +292,7 @@ export const ServersView: React.FC<ServersViewProps> = (props) => {
       ['all', 'ok', 'attention', 'bad'].includes(p.status) && ['name', 'status', 'cpu', 'disk'].includes(p.sort)
       && (p.tag === null || typeof p.tag === 'string') && typeof p.favorites === 'boolean'));
   const [rebootingIds, setRebootingIds] = useState<Record<number, boolean>>({});
+  const [metricsCompareOpen, setMetricsCompareOpen] = useState(false);
   const inspectorRef = useRef<HTMLDivElement>(null);
   const { toast, confirm } = useFeedback();
 
@@ -352,6 +354,18 @@ export const ServersView: React.FC<ServersViewProps> = (props) => {
   }, []);
 
   const activeServer = selectedServerId !== null ? servers.find((s) => s.id === selectedServerId) ?? null : null;
+  const localServers = servers.filter((server) => server.remote_panel_id === null);
+  const canCompareMetrics = !props.readOnly && !props.operator && localServers.length >= 2;
+  const compareButton = canCompareMetrics ? (
+    <button
+      type="button"
+      onClick={() => setMetricsCompareOpen(true)}
+      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-card border border-line text-xs text-muted hover:text-ink transition"
+    >
+      <BarChart2 className="w-3.5 h-3.5" />
+      <span>Сравнить</span>
+    </button>
+  ) : null;
 
   // Мобильные чипы подвкладок («Обзор» + каждый сервер) — на десктопе они в левом сайдбаре
   const mobileSubtabs = (
@@ -570,7 +584,9 @@ export const ServersView: React.FC<ServersViewProps> = (props) => {
 
         <div className="flex items-center justify-between gap-3 flex-wrap">
           {toggle}
-          {!props.readOnly && !props.operator && servers.length > 0 && (
+          <div className="flex items-center gap-2 flex-wrap">
+            {compareButton}
+            {!props.readOnly && !props.operator && servers.length > 0 && (
             <button
               type="button"
               disabled={bulkBusy}
@@ -583,6 +599,7 @@ export const ServersView: React.FC<ServersViewProps> = (props) => {
               <span>{bulkMode ? 'Готово' : 'Выбрать'}</span>
             </button>
           )}
+          </div>
         </div>
 
         {bulkMode && !props.readOnly && !props.operator && (
@@ -969,6 +986,9 @@ export const ServersView: React.FC<ServersViewProps> = (props) => {
         ) : null}
 
         <ProbesCard readOnly={props.readOnly || props.operator} onChanged={props.onServerChanged} />
+        {metricsCompareOpen && canCompareMetrics && (
+          <ServerMetricsCompareModal servers={localServers} onClose={() => setMetricsCompareOpen(false)} />
+        )}
       </div>
     );
   }
@@ -977,7 +997,10 @@ export const ServersView: React.FC<ServersViewProps> = (props) => {
   return (
     <div className="space-y-3">
       {mobileSubtabs}
-      <div className="flex items-center justify-between gap-3 flex-wrap">{toggle}</div>
+      <div className="flex items-center justify-between gap-3 flex-wrap">
+        {toggle}
+        {compareButton}
+      </div>
       <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_420px] gap-4 items-start">
         {mode === 'city' ? (
           <Suspense fallback={<p className="rounded-2xl border border-line bg-card p-5 text-xs text-muted">Загружается город…</p>}>
@@ -1073,6 +1096,9 @@ export const ServersView: React.FC<ServersViewProps> = (props) => {
           )}
         </div>
       </div>
+      {metricsCompareOpen && canCompareMetrics && (
+        <ServerMetricsCompareModal servers={localServers} onClose={() => setMetricsCompareOpen(false)} />
+      )}
     </div>
   );
 };

@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Activity } from 'lucide-react';
-import type { MetricsRange, Server, ServerMetricsPoint } from '../types';
+import type { MetricsRange, ResourceForecastItem, Server, ServerMetricsPoint, ServerResourceForecast } from '../types';
 import { api } from '../api';
 import { formatBytes } from '../utils';
 
@@ -13,6 +13,8 @@ const RANGES: { id: MetricsRange; label: string }[] = [
   { id: '6h', label: '6ч' },
   { id: '24h', label: '24ч' },
   { id: '7d', label: '7д' },
+  { id: '30d', label: '30д' },
+  { id: '1y', label: '1г' },
 ];
 
 const CHART_W = 340;
@@ -42,10 +44,29 @@ function formatTime(isoUtc: string, range: MetricsRange): string {
   const normalized = isoUtc.includes('T') ? isoUtc : `${isoUtc.replace(' ', 'T')}Z`;
   const d = new Date(normalized);
   if (Number.isNaN(d.getTime())) return isoUtc;
-  if (range === '7d') {
+  if (range === '1y') {
+    return d.toLocaleDateString('ru-RU', { day: '2-digit', month: '2-digit', year: '2-digit' });
+  }
+  if (range === '7d' || range === '30d') {
     return d.toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
   }
   return d.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
+}
+
+function formatUptime(seconds: number): string {
+  const minutes = Math.floor(seconds / 60);
+  if (minutes < 1) return 'менее минуты';
+  if (minutes < 60) return `${minutes} мин`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 48) return `${hours} ч`;
+  const days = Math.floor(hours / 24);
+  const restHours = hours % 24;
+  return restHours > 0 ? `${days} д ${restHours} ч` : `${days} д`;
+}
+
+function forecastText(label: string, item: ResourceForecastItem): string {
+  const slope = item.slope_per_day !== null ? ` (+${item.slope_per_day.toFixed(1)}%/сут)` : '';
+  return `Прогноз ${label}: 90% через ~${Math.max(0, Math.round(item.days_to_90 ?? 0))} д${slope}`;
 }
 
 function buildPolyline(points: ServerMetricsPoint[], getter: (p: ServerMetricsPoint) => number | null): string {
@@ -82,11 +103,16 @@ const ResourceBar: React.FC<{ label: string; percent: number | null; detail: str
 );
 
 /**
- * Системные ресурсы ноды (ЦП, ОЗУ, диск) и график истории за 1ч / 6ч / 24ч / 7д.
+ * Системные ресурсы ноды (ЦП, ОЗУ, диск, swap) и график истории за период от часа до года.
  */
 export const NodeResources: React.FC<NodeResourcesProps> = ({ server }) => {
   const [range, setRange] = useState<MetricsRange>('24h');
-  const [loaded, setLoaded] = useState<{ key: string; points: ServerMetricsPoint[]; latest: ServerMetricsPoint | null }>({
+  const [loaded, setLoaded] = useState<{
+    key: string;
+    points: ServerMetricsPoint[];
+    latest: ServerMetricsPoint | null;
+    forecast?: ServerResourceForecast;
+  }>({
     key: '',
     points: [],
     latest: null,
@@ -103,7 +129,7 @@ export const NodeResources: React.FC<NodeResourcesProps> = ({ server }) => {
       .getServerMetrics(server.id, range)
       .then((res) => {
         if (cancelled) return;
-        setLoaded({ key: requestKey, points: res.points, latest: res.latest });
+        setLoaded({ key: requestKey, points: res.points, latest: res.latest, forecast: res.forecast });
       })
       .catch(() => {
         if (!cancelled) setLoaded({ key: requestKey, points: [], latest: null });
@@ -141,6 +167,39 @@ export const NodeResources: React.FC<NodeResourcesProps> = ({ server }) => {
       ? `${formatBytes(active.disk_used)} / ${formatBytes(active.disk_total)} · своб. ${formatBytes(active.disk_free)}`
       : '—';
 
+  const swapDetail =
+    active && active.swap_total != null && active.swap_used != null && active.swap_free != null
+      ? `${formatBytes(active.swap_used)} / ${formatBytes(active.swap_total)} · своб. ${formatBytes(active.swap_free)}`
+      : '—';
+
+  const forecast = isCurrent ? loaded.forecast : undefined;
+  const forecastMessages: { key: string; text: string; tone: string }[] = [];
+  if (forecast) {
+    if (forecast.disk.status === 'growing' && forecast.disk.days_to_90 !== null) {
+      const days = forecast.disk.days_to_90;
+      forecastMessages.push({
+        key: 'disk',
+        text: forecastText('диска', forecast.disk),
+        tone: days <= 7 ? 'text-bad' : days <= 30 ? 'text-warn' : 'text-muted',
+      });
+    } else if (forecast.disk.status === 'stable') {
+      forecastMessages.push({ key: 'disk', text: 'Диск: расход стабильный', tone: 'text-muted' });
+    } else if ((range === '30d' || range === '1y') && forecast.disk.status === 'insufficient_data') {
+      forecastMessages.push({ key: 'disk', text: 'Недостаточно истории для прогноза диска', tone: 'text-faint' });
+    }
+
+    for (const [key, label] of [['ram', 'ОЗУ'], ['cpu', 'ЦП']] as const) {
+      const item = forecast[key];
+      if (item.status === 'growing' && item.days_to_90 !== null && item.days_to_90 <= 30) {
+        forecastMessages.push({
+          key,
+          text: forecastText(label, item),
+          tone: item.days_to_90 <= 7 ? 'text-bad' : 'text-warn',
+        });
+      }
+    }
+  }
+
   const cpuLine = buildPolyline(points, (p) => p.cpu_percent);
   const ramLine = buildPolyline(points, (p) => p.ram_percent);
   const diskLine = buildPolyline(points, (p) => p.disk_percent);
@@ -160,6 +219,11 @@ export const NodeResources: React.FC<NodeResourcesProps> = ({ server }) => {
         <div className="flex items-center gap-2 text-xs">
           <Activity className="w-3.5 h-3.5 text-muted" />
           <span className="font-medium text-ink">Ресурсы сервера</span>
+          {active?.uptime_seconds != null && active.uptime_seconds > 0 && (
+            <span className="px-1.5 py-0.5 rounded bg-soft border border-line text-faint font-mono">
+              аптайм {formatUptime(active.uptime_seconds)}
+            </span>
+          )}
           {active?.recorded_at && safeHover !== null && (
             <span className="text-faint font-mono">
               {formatTime(active.recorded_at, range)}
@@ -193,6 +257,9 @@ export const NodeResources: React.FC<NodeResourcesProps> = ({ server }) => {
             <ResourceBar label="ЦП" percent={active?.cpu_percent ?? null} detail={cpuDetail} />
             <ResourceBar label="ОЗУ" percent={active?.ram_percent ?? null} detail={ramDetail} />
             <ResourceBar label="Диск" percent={active?.disk_percent ?? null} detail={diskDetail} />
+            {active?.swap_total != null && active.swap_total > 0 && (
+              <ResourceBar label="Swap" percent={active.swap_percent ?? null} detail={swapDetail} />
+            )}
           </div>
 
           {points.length >= 2 ? (
@@ -263,6 +330,16 @@ export const NodeResources: React.FC<NodeResourcesProps> = ({ server }) => {
             <p className="text-xs text-faint pt-1 border-t border-line/70">
               График появится после нескольких опросов ноды.
             </p>
+          )}
+
+          {forecastMessages.length > 0 && (
+            <div className="pt-2 border-t border-line/70 space-y-1" aria-label="Прогноз ресурсов">
+              {forecastMessages.map((message) => (
+                <p key={message.key} className={`text-xs ${message.tone}`}>
+                  {message.text}
+                </p>
+              ))}
+            </div>
           )}
         </>
       )}

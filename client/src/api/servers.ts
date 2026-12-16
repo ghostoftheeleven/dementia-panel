@@ -9,6 +9,7 @@ import type {
   QrCodeData,
   ScanResult,
   Server,
+  ServerMetricsComparison,
   ServerMetricsHistory,
   ServerUpdate,
 } from '../types';
@@ -52,6 +53,12 @@ export const serversApi = {
 
   getServerMetrics(id: number, range: MetricsRange = '24h'): Promise<ServerMetricsHistory> {
     return request(`${API_BASE}/servers/${id}/metrics?range=${encodeURIComponent(range)}`, {}, 'Ошибка загрузки статистики сервера');
+  },
+
+  compareServerMetrics(ids: number[], range: MetricsRange = '24h'): Promise<ServerMetricsComparison> {
+    const params = new URLSearchParams({ range });
+    if (ids.length > 0) params.set('ids', ids.join(','));
+    return request(`${API_BASE}/servers/metrics/compare?${params.toString()}`, {}, 'Ошибка сравнения ресурсов серверов');
   },
 
   createServer(data: Partial<Server> & { ssh_password?: string; ssh_key?: string }): Promise<Server> {

@@ -55,12 +55,63 @@ describe('новая БД', () => {
     expect(hasTable(db, 'trusted_login_ips')).toBe(true);
     expect(hasTable(db, 'server_metrics')).toBe(true);
     expect(hasIndex(db, 'idx_server_metrics_server_time')).toBe(true);
+    expect(hasTable(db, 'server_metrics_rollups')).toBe(true);
+    expect(hasIndex(db, 'idx_server_metrics_rollups_lookup')).toBe(true);
+    expect(columns(db, 'server_metrics')).toEqual(expect.arrayContaining(['swap_total', 'swap_used', 'swap_free', 'swap_percent', 'uptime_seconds']));
     expect(hasTable(db, 'plugin_repos')).toBe(true);
     expect(hasTable(db, 'installed_plugins')).toBe(true);
     expect(hasTable(db, 'server_plugin_instances')).toBe(true);
     expect(columns(db, 'servers')).toContain('rustdesk_public_key');
     expect(db.prepare('PRAGMA foreign_keys').get()).toEqual({ foreign_keys: 1 });
     expect(db.prepare('PRAGMA journal_mode').get()).toEqual({ journal_mode: 'wal' });
+  });
+});
+
+describe('миграция v40: долгосрочные агрегаты метрик', () => {
+  it('переносит существующие строки server_metrics во все бакеты server_metrics_rollups', async () => {
+    const { db, initDatabase, SCHEMA_VERSION } = await openFresh();
+    initDatabase(39);
+    expect(hasTable(db, 'server_metrics_rollups')).toBe(false);
+    db.prepare("INSERT INTO servers (name, host) VALUES ('metrics-legacy', '198.51.100.77')").run();
+    const insert = db.prepare(`
+      INSERT INTO server_metrics (
+        server_id, cpu_percent, load_1m, cpu_cores,
+        ram_total, ram_used, ram_free, ram_percent,
+        disk_total, disk_used, disk_free, disk_percent,
+        recorded_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `);
+    insert.run(1, 20, 0.2, 2, 2_000, 1_000, 1_000, 50, 20_000, 10_000, 10_000, 50, '2026-12-01 10:01:00');
+    insert.run(1, 40, 0.4, 2, 2_000, 1_200, 800, 60, 20_000, 14_000, 6_000, 70, '2026-12-01 10:04:00');
+
+    initDatabase(40);
+
+    expect(version(db)).toBe(40);
+    expect(SCHEMA_VERSION).toBeGreaterThanOrEqual(40);
+    expect(columns(db, 'server_metrics')).toEqual(expect.arrayContaining(['swap_total', 'swap_used', 'swap_free', 'swap_percent', 'uptime_seconds']));
+    const bucketStart = Math.floor(Date.UTC(2026, 11, 1, 10, 1, 0) / 1000 / 300) * 300;
+    const rollup = db.prepare(`
+      SELECT * FROM server_metrics_rollups WHERE server_id = 1 AND bucket_sec = 300 AND bucket_start = ?
+    `).get(bucketStart) as any;
+    expect(rollup).toMatchObject({
+      samples: 2,
+      cpu_max: 40,
+      cpu_cores: 2,
+      ram_total: 2000,
+      ram_used_avg: 1100,
+      ram_free_avg: 900,
+      ram_max: 60,
+      disk_total: 20000,
+      disk_used_avg: 12000,
+      disk_free_avg: 8000,
+      disk_max: 70,
+    });
+    expect(rollup.cpu_avg).toBeCloseTo(30);
+    expect(rollup.ram_avg).toBeCloseTo(55);
+    expect(rollup.disk_avg).toBeCloseTo(60);
+    for (const bucket of [300, 3600, 21600, 86400]) {
+      expect((db.prepare('SELECT COUNT(*) AS c FROM server_metrics_rollups WHERE bucket_sec = ?').get(bucket) as any).c).toBe(1);
+    }
   });
 });
 

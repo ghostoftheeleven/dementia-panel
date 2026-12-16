@@ -876,6 +876,69 @@ const migrations: Array<() => void> = [
     );
     CREATE INDEX idx_uptime_revisions_age ON uptime_revisions(created_at);
   `),
+  // v40: долгосрочная история системных метрик. Сырые точки дополнены Swap/uptime, а в rollups
+  // заранее агрегируются 5m/1h/6h/1d — за 7 дней, месяц и год не читаются тысячи сырых строк.
+  () => {
+    addColumn('server_metrics', 'swap_total INTEGER');
+    addColumn('server_metrics', 'swap_used INTEGER');
+    addColumn('server_metrics', 'swap_free INTEGER');
+    addColumn('server_metrics', 'swap_percent REAL');
+    addColumn('server_metrics', 'uptime_seconds INTEGER');
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS server_metrics_rollups (
+        server_id INTEGER NOT NULL REFERENCES servers(id) ON DELETE CASCADE,
+        bucket_sec INTEGER NOT NULL,
+        bucket_start INTEGER NOT NULL,
+        samples INTEGER NOT NULL,
+        cpu_avg REAL,
+        cpu_max REAL,
+        load_avg REAL,
+        cpu_cores INTEGER,
+        ram_total INTEGER,
+        ram_used_avg INTEGER,
+        ram_free_avg INTEGER,
+        ram_avg REAL,
+        ram_max REAL,
+        disk_total INTEGER,
+        disk_used_avg INTEGER,
+        disk_free_avg INTEGER,
+        disk_avg REAL,
+        disk_max REAL,
+        swap_total INTEGER,
+        swap_used_avg INTEGER,
+        swap_free_avg INTEGER,
+        swap_avg REAL,
+        uptime_max INTEGER,
+        PRIMARY KEY (server_id, bucket_sec, bucket_start)
+      );
+      CREATE INDEX IF NOT EXISTS idx_server_metrics_rollups_lookup
+        ON server_metrics_rollups(server_id, bucket_sec, bucket_start);
+    `);
+
+    // Обновление с v39 не должно стирать уже накопленную историю: разворачиваем сырые строки во все бакеты.
+    for (const bucketSec of [300, 3600, 21600, 86400]) {
+      db.prepare(`
+        INSERT OR REPLACE INTO server_metrics_rollups (
+          server_id, bucket_sec, bucket_start, samples,
+          cpu_avg, cpu_max, load_avg, cpu_cores,
+          ram_total, ram_used_avg, ram_free_avg, ram_avg, ram_max,
+          disk_total, disk_used_avg, disk_free_avg, disk_avg, disk_max,
+          swap_total, swap_used_avg, swap_free_avg, swap_avg, uptime_max
+        )
+        SELECT
+          server_id,
+          ?,
+          (CAST(strftime('%s', recorded_at) AS INTEGER) / CAST(? AS INTEGER)) * CAST(? AS INTEGER),
+          COUNT(*),
+          AVG(cpu_percent), MAX(cpu_percent), AVG(load_1m), MAX(cpu_cores),
+          MAX(ram_total), CAST(AVG(ram_used) AS INTEGER), CAST(AVG(ram_free) AS INTEGER), AVG(ram_percent), MAX(ram_percent),
+          MAX(disk_total), CAST(AVG(disk_used) AS INTEGER), CAST(AVG(disk_free) AS INTEGER), AVG(disk_percent), MAX(disk_percent),
+          MAX(swap_total), CAST(AVG(swap_used) AS INTEGER), CAST(AVG(swap_free) AS INTEGER), AVG(swap_percent), MAX(uptime_seconds)
+        FROM server_metrics
+        GROUP BY server_id, (CAST(strftime('%s', recorded_at) AS INTEGER) / CAST(? AS INTEGER)) * CAST(? AS INTEGER)
+      `).run(bucketSec, bucketSec, bucketSec, bucketSec, bucketSec);
+    }
+  },
 ];
 
 /** Версия схемы, которую умеет эта сборка панели (число миграций) */

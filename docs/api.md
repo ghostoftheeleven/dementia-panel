@@ -39,7 +39,8 @@ HTTP-кодом. Тела — JSON.
 | Метод | Путь | Описание |
 |---|---|---|
 | GET | `/`, `/:id` | Серверы (без секретов; `has_ssh_password`, `has_ssh_key`, параметры AWG, `remote_panel_name`, `metrics`, `plugin_badges`…). Связность хоста: `monitor_status`, `monitor_fail_count`, `monitor_error`; готовый цветовой статус интерфейса — `indicator` (`ok`/`warn`/`bad`/`idle`/`installing`), см. [node-management.md](node-management.md#мониторинг-fetchserverstats-applydump) |
-| GET | `/:id/metrics?range=1h\|6h\|24h\|7d` | История системных ресурсов ноды (ЦП, ОЗУ, диск): `{range, latest, points}` (до 120 точек после прореживания) |
+| GET | `/:id/metrics?range=1h\|6h\|24h\|7d\|30d\|1y` | История системных ресурсов ноды (ЦП, ОЗУ, диск, Swap, uptime): `{range, granularity, latest, points, summary, forecast}` (до 120 точек после прореживания). Детализация: `raw` для 1h/6h/24h, `5m` для 7d, `1h` для 30d, `6h` для 1y; для партнёрской ноды `latest` и `points` пусты |
+| GET | `/metrics/compare?range=…&ids=1,2` | Сравнение ресурсов до 8 локальных нод: `{range, granularity, servers[{server_id, server_name, country, latest, summary, forecast, points}]}`. Без `ids` — до 6 первых локальных серверов; партнёрские ноды исключаются, гостю закрыто |
 | POST | `/` | Создать: `name, host, ssh_port, ssh_user, ssh_password \| ssh_key, awg_port, subnet`. 409, если сервер с таким хостом и портом AmneziaWG уже есть (то же при смене хоста/порта в PUT) |
 | POST | `/awg-signature` | `{preset: "quic" \| "dns" \| "stun", domain?}` → `{preset, i1}` — готовый сигнатурный пакет I1 ([awg-protocol.md](awg-protocol.md)); ничего не сохраняет |
 | POST | `/import-amnezia` | `{keys}` — импорт по ключам AmneziaVPN, см. [amnezia-import.md](amnezia-import.md) |

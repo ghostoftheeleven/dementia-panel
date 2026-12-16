@@ -125,12 +125,17 @@ PUT и randomize ждут результата (`applyOrRollback` в routes/serv
 ## Мониторинг (`fetchServerStats`, `applyDump`)
 
 Опрос локальной ноды состоит из двух независимых уровней. Сначала по SSH снимаются системные метрики
-(`ServerMetricsService.collectDetailed`): ЦП (`/proc/stat`, `loadavg`, `nproc`), ОЗУ (`/proc/meminfo` по `MemAvailable`)
-и корневой диск (`df -B1 -P /`). Эта команда не требует Docker, AmneziaWG, VLESS или другого плагина, поэтому является
+(`ServerMetricsService.collectDetailed`): ЦП (`/proc/stat`, `loadavg`, `nproc`), ОЗУ (`/proc/meminfo` по `MemAvailable`),
+Swap (`SwapTotal`/`SwapFree`), uptime (`/proc/uptime`) и корневой диск (`df -B1 -P /`). Эта команда не требует Docker, AmneziaWG, VLESS или другого плагина, поэтому является
 базовой проверкой связности любого сервера — включая «чистый» сервер, добавленный только для мониторинга или будущих
 сервисов. Результат пишется в поля `monitor_status`/`monitor_fail_count`/`monitor_error`: `pending` до первого опроса,
 `online` после успешного чтения метрик, после трёх неудач подряд — `offline`, несовпадение ключа SSH-хоста — `error`.
-Точки сохраняются в `server_metrics` (с автоочисткой старше 7 дней) и отдаются в `GET /api/servers/:id/metrics`.
+Сырые точки сохраняются в `server_metrics` два дня. Одновременно `ServerMetricsService.record` обновляет долгосрочные
+агрегаты `server_metrics_rollups`: 5 минут (8 дней), 1 час (35 дней), 6 часов (370 дней) и 1 сутки (1100 дней); миграция v40
+заполняет их из уже накопленных сырых строк. `GET /api/servers/:id/metrics` принимает периоды `1h`, `6h`, `24h` (сырые точки),
+`7d` (5 минут), `30d` (1 час) и `1y` (6 часов), возвращает до 120 точек, сводку `summary` и линейный прогноз `forecast`
+заполнения диска/ОЗУ/ЦП. `GET /api/servers/metrics/compare` возвращает те же ряды и прогнозы для сравнения нескольких
+локальных нод (не более 8; партнёрские ноды исключаются).
 При загрузке ресурса ≥ 90% (для ЦП — 2 опроса подряд) создаётся предупреждение `server.resource.*`, которое уходит в Telegram;
 повторное уведомление подавляется гистерезисом до возвращения ниже 80% (или на 6 часов).
 
