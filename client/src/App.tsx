@@ -22,7 +22,7 @@ import { usePanelData } from './hooks/usePanelData';
 import { useHashRoute } from './hooks/useHashRoute';
 import { guestCanOpenTab, operatorCanOpenTab } from './navigation';
 import { parseHashRoute } from './routing';
-import { ShieldCheck, Plus, Terminal, Zap, Sparkles, AlertTriangle, Eye, WifiOff } from 'lucide-react';
+import { Server as ServerIcon, Plus, AlertTriangle, Eye, WifiOff } from 'lucide-react';
 import { ConnectionLost } from './components/ConnectionLost';
 
 import { defaultPluginSection, type PluginSectionId } from './plugins/menu';
@@ -228,6 +228,7 @@ export const App: React.FC = () => {
   // Новая нода добавляется в панель как чистый сервер с базовым мониторингом; установка протоколов и сервисов — через меню плагинов
   const handleServerAdded = (newServer: Server) => {
     setServers((prev) => [newServer, ...prev]);
+    setActiveTab('servers');
     setSelectedServerId(newServer.id);
     toast(`Сервер «${newServer.name}» добавлен. Установить протоколы и сервисы можно через меню плагинов.`, 'success');
   };
@@ -285,8 +286,6 @@ export const App: React.FC = () => {
   return (
     <Navbar
       servers={servers}
-      bridges={bridges}
-      subscribers={subscribers}
       user={user}
       readOnly={isGuest}
       navigation={navigation}
@@ -384,13 +383,14 @@ export const App: React.FC = () => {
           </div>
         ) : activeTab === 'overview' || activeTab === 'services' ? (
           user.role === 'admin' && <OverviewView key={`${identity}:${activeTab}`} owner={identity!} servicesOnly={activeTab === 'services'}
-            servers={servers} subscribers={subscribers} plugins={installedCatalogPlugins} />
+            servers={servers} plugins={installedCatalogPlugins} onAddServer={() => setIsAddServerOpen(true)} />
         ) : activeTab === 'providers' ? (
           <ProvidersView />
         ) : activeTab === 'plugins' ? (
           <PluginsView
             key={catalogFocusPluginId ?? 'catalog'}
             readOnly={isGuest || isOperator}
+            workspaces={installedCatalogPlugins.filter(p => !isOperator || p.id === 'sirena')}
             initialPluginId={catalogFocusPluginId}
             onOpenPlugin={(pluginId) => openPlugin(pluginId)}
             onChanged={() => loadData()}
@@ -477,53 +477,20 @@ export const App: React.FC = () => {
             onMigrationChange={loadData}
           />
         ) : servers.length === 0 ? (
-          /* Empty Servers Screen */
-          <div className="max-w-2xl mx-auto text-center py-16 px-6 bg-card border border-line rounded-2xl shadow-pop space-y-6">
-            <div className="w-16 h-16 rounded-2xl bg-brand mx-auto flex items-center justify-center shadow-pop">
-              <ShieldCheck className="w-9 h-9 text-on-accent stroke-[2.5]" />
-            </div>
-
-            <div className="space-y-2">
-              <h2 className="text-2xl font-bold text-ink tracking-tight">
-                Добро пожаловать в Dementia Panel
-              </h2>
-              <p className="text-sm text-muted max-w-lg mx-auto">
-                Добавляйте удаленные серверы по SSH, и панель автоматически развернет изолированный Docker-контейнер с AmneziaWG или VLESS Reality и сгенерирует подписки для клиентов.
+          <section className="max-w-2xl mx-auto text-center py-14 px-6 bg-card rounded-2xl space-y-5">
+            <ServerIcon className="size-8 text-brand mx-auto" />
+            <h1 className="text-3xl font-serif tracking-tight">Серверов пока нет</h1>
+            {!isOperator && !isGuest && <>
+              <p className="text-sm text-muted max-w-md mx-auto">
+                Подключите Linux-сервер по SSH, чтобы следить за его доступностью и нагрузкой.
+                Сервисы можно установить позже через плагины.
               </p>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-left pt-2">
-              <div className="p-4 bg-paper border border-line rounded-2xl">
-                <Terminal className="w-5 h-5 text-ok mb-2" />
-                <h4 className="text-xs font-semibold text-ink">Agentless по SSH</h4>
-                <p className="text-xs text-muted mt-1">Никаких сторонних демонов на сервере — только чистый Docker.</p>
-              </div>
-
-              <div className="p-4 bg-paper border border-line rounded-2xl">
-                <Sparkles className="w-5 h-5 text-info mb-2" />
-                <h4 className="text-xs font-semibold text-ink">Параметры протокола</h4>
-                <p className="text-xs text-muted mt-1">Автоматическая генерация параметров AmneziaWG или Reality для каждой ноды.</p>
-              </div>
-
-              <div className="p-4 bg-paper border border-line rounded-2xl">
-                <Zap className="w-5 h-5 text-warn mb-2" />
-                <h4 className="text-xs font-semibold text-ink">Подписки Incy и mihomo</h4>
-                <p className="text-xs text-muted mt-1">Автообновление списка серверов без ручной настройки.</p>
-              </div>
-            </div>
-
-            <div className="pt-4">
-              {!isOperator && (
-              <button
-                onClick={() => setIsAddServerOpen(true)}
-                className="inline-flex items-center gap-2 bg-brand text-on-accent font-bold text-sm px-6 py-3 rounded-2xl transition border border-line btn-press"
-              >
-                <Plus className="w-4 h-4" />
-                <span>Добавить первый сервер</span>
+              <button onClick={() => setIsAddServerOpen(true)}
+                className="inline-flex items-center gap-2 bg-brand text-on-accent font-semibold text-sm px-5 py-3 rounded-lg btn-press">
+                <Plus size={16} /> Добавить первый сервер
               </button>
-              )}
-            </div>
-          </div>
+            </>}
+          </section>
         ) : (
           /* Карта сети с инспектором (или список) */
           <ServersView

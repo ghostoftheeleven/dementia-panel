@@ -299,8 +299,8 @@ export const ServersView: React.FC<ServersViewProps> = (props) => {
   const handleRebootServer = async (server: Server) => {
     if (rebootingIds[server.id]) return;
     const ok = await confirm({
-      title: 'Перезагрузить ноду?',
-      message: `Отправить команду перезагрузки ОС на «${server.name}»?\n\nVPN и сервисы на ноде будут недоступны 1–2 минуты, пока сервер запускается.`,
+      title: 'Перезагрузить сервер?',
+      message: `Отправить команду перезагрузки ОС на «${server.name}»?\n\nСервисы будут недоступны 1–2 минуты, пока сервер запускается.`,
       danger: true,
       confirmLabel: 'Перезагрузить',
     });
@@ -310,7 +310,7 @@ export const ServersView: React.FC<ServersViewProps> = (props) => {
       const res = await api.rebootServer(server.id);
       toast(res.message ?? `Команда перезагрузки отправлена на «${server.name}»`, 'success');
     } catch (err: any) {
-      toast(err?.message || 'Ошибка перезагрузки ноды', 'error');
+      toast(err?.message || 'Ошибка перезагрузки сервера', 'error');
     } finally {
       setRebootingIds((prev) => {
         const next = { ...prev };
@@ -367,7 +367,7 @@ export const ServersView: React.FC<ServersViewProps> = (props) => {
     </button>
   ) : null;
 
-  // Мобильные чипы подвкладок («Обзор» + каждый сервер) — на десктопе они в левом сайдбаре
+  // Мобильные чипы подвкладок («Обзор» + каждый сервер)
   const mobileSubtabs = (
     <div
       data-guest-ok
@@ -711,24 +711,6 @@ export const ServersView: React.FC<ServersViewProps> = (props) => {
           </div>
         )}
 
-        {props.owner && <div className="flex flex-wrap items-center gap-2 text-xs">
-          <button data-guest-ok aria-pressed={onlyFavorites} onClick={() => setOnlyFavorites(!onlyFavorites)}
-            className={`inline-flex gap-2 items-center min-h-10 rounded-lg border border-line px-3 ${onlyFavorites ? 'text-warn bg-warn-soft' : 'text-muted'}`}>
-            <Star size={15} /> Избранное · {servers.filter(s => favorites.includes(s.id)).length}
-          </button>
-          <button data-guest-ok className="min-h-10 px-3 text-muted hover:text-ink" onClick={() => {
-            const preset = { status: statusFilter, tag: tagFilter, favorites: onlyFavorites, sort: serverSort };
-            setPresets(list => [preset, ...list.filter(p => JSON.stringify(p) !== JSON.stringify(preset))].slice(0, 8));
-          }}>Сохранить фильтры и сортировку</button>
-          {presets.map((p, i) => <span key={i} className="inline-flex bg-card border border-line rounded-lg">
-            <button data-guest-ok className="px-3 min-h-10 break-all" onClick={() => {
-              setServerQuery(''); setStatusFilter(p.status); setTagFilter(p.tag); setOnlyFavorites(p.favorites); changeSort(p.sort);
-            }}>{[p.favorites && 'Избранное', p.tag, { all: 'Все', ok: 'В сети', attention: 'Внимание', bad: 'Нет связи' }[p.status],
-              { name: 'имя', status: 'статус', cpu: 'ЦП', disk: 'диск' }[p.sort]].filter(Boolean).join(' · ')}</button>
-            <button data-guest-ok aria-label={`Удалить фильтр ${i + 1}`} className="min-w-10 text-muted hover:text-bad"
-              onClick={() => setPresets(list => list.filter((_, index) => index !== i))}>×</button>
-          </span>)}
-        </div>}
         {servers.length >= 2 && (
           <div className="bg-card border border-line rounded-2xl p-3 flex flex-col lg:flex-row lg:items-center gap-3">
             <label className="relative flex-1 min-w-0">
@@ -784,40 +766,69 @@ export const ServersView: React.FC<ServersViewProps> = (props) => {
           </div>
         )}
 
-        {allTags.length > 0 && (
-          <div className="flex items-center gap-1.5 flex-wrap" role="group" aria-label="Фильтр серверов по тегам">
-            <Tag className="w-3.5 h-3.5 text-faint shrink-0" />
-            <button
-              type="button"
-              onClick={() => setTagFilter(null)}
-              className={`px-2.5 py-1 rounded-lg text-xs border transition ${
-                tagFilter === null ? 'bg-soft-2 border-line text-ink font-medium' : 'bg-paper border-line text-muted hover:text-ink'
-              }`}
-            >
-              Все теги
-            </button>
-            {allTags.map((tag) => {
-              const active = tagFilter?.toLowerCase() === tag.toLowerCase();
-              return (
-                <button
-                  key={tag}
-                  type="button"
-                  onClick={() => setTagFilter(active ? null : tag)}
-                  className={`px-2.5 py-1 rounded-lg text-xs border transition ${
-                    active ? 'bg-soft-2 border-line text-ink font-medium' : 'bg-paper border-line text-muted hover:text-ink'
-                  }`}
-                >
-                  {tag}
+        {((props.owner && servers.length > 0) || allTags.length > 0) && (
+          <details className="text-sm text-muted" data-guest-ok>
+            <summary className="cursor-pointer hover:text-brand py-2">
+              {props.owner ? 'Избранное и фильтры' : 'Теги'}
+              {onlyFavorites && ' · Избранное'}{tagFilter && ` · ${tagFilter}`}
+            </summary>
+            <div className="space-y-3 py-2">
+              {props.owner && <div className="flex flex-wrap items-center gap-2 text-xs">
+                <button data-guest-ok aria-pressed={onlyFavorites} onClick={() => setOnlyFavorites(!onlyFavorites)}
+                  className={`inline-flex gap-2 items-center min-h-10 rounded-lg border border-line px-3 ${onlyFavorites ? 'text-warn bg-warn-soft' : 'text-muted'}`}>
+                  <Star size={15} /> Избранное · {servers.filter(s => favorites.includes(s.id)).length}
                 </button>
-              );
-            })}
-          </div>
+                <button data-guest-ok className="min-h-10 px-3 text-muted hover:text-ink" onClick={() => {
+                  const preset = { status: statusFilter, tag: tagFilter, favorites: onlyFavorites, sort: serverSort };
+                  setPresets(list => [preset, ...list.filter(p => JSON.stringify(p) !== JSON.stringify(preset))].slice(0, 8));
+                }}>Сохранить фильтры и сортировку</button>
+                {presets.map((p, i) => <span key={i} className="inline-flex bg-card border border-line rounded-lg">
+                  <button data-guest-ok className="px-3 min-h-10 break-all" onClick={() => {
+                    setServerQuery(''); setStatusFilter(p.status); setTagFilter(p.tag); setOnlyFavorites(p.favorites); changeSort(p.sort);
+                  }}>{[p.favorites && 'Избранное', p.tag, { all: 'Все', ok: 'В сети', attention: 'Внимание', bad: 'Нет связи' }[p.status],
+                    { name: 'имя', status: 'статус', cpu: 'ЦП', disk: 'диск' }[p.sort]].filter(Boolean).join(' · ')}</button>
+                  <button data-guest-ok aria-label={`Удалить фильтр ${i + 1}`} className="min-w-10 text-muted hover:text-bad"
+                    onClick={() => setPresets(list => list.filter((_, index) => index !== i))}>×</button>
+                </span>)}
+              </div>}
+              {allTags.length > 0 && (
+                <div className="flex items-center gap-1.5 flex-wrap" role="group" aria-label="Фильтр серверов по тегам">
+                  <Tag className="w-3.5 h-3.5 text-faint shrink-0" />
+                  <button
+                    type="button"
+                    onClick={() => setTagFilter(null)}
+                    className={`px-2.5 py-1 rounded-lg text-xs border transition ${
+                      tagFilter === null ? 'bg-soft-2 border-line text-ink font-medium' : 'bg-paper border-line text-muted hover:text-ink'
+                    }`}
+                  >
+                    Все теги
+                  </button>
+                  {allTags.map((tag) => {
+                    const active = tagFilter?.toLowerCase() === tag.toLowerCase();
+                    return (
+                      <button
+                        key={tag}
+                        type="button"
+                        onClick={() => setTagFilter(active ? null : tag)}
+                        className={`px-2.5 py-1 rounded-lg text-xs border transition ${
+                          active ? 'bg-soft-2 border-line text-ink font-medium' : 'bg-paper border-line text-muted hover:text-ink'
+                        }`}
+                      >
+                        {tag}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+
+            </div>
+          </details>
         )}
 
         {/* Компактная сводка */}
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
           <div className="bg-card border border-line rounded-2xl px-4 py-3">
-            <div className="text-xs text-faint">Ноды в сети</div>
+            <div className="text-xs text-faint">Серверы в сети</div>
             <div className="flex items-baseline justify-between gap-2 mt-1">
               <span className="text-lg font-semibold font-mono text-ink">{onlineCount}/{servers.length}</span>
               <span className={`text-xs truncate ${offlineCount > 0 ? 'text-bad' : 'text-faint'}`}>
@@ -947,8 +958,8 @@ export const ServersView: React.FC<ServersViewProps> = (props) => {
                     <button
                       type="button"
                       disabled={isRebooting}
-                      aria-label={`Перезагрузить ноду ${s.name}`}
-                      title="Перезагрузить ноду"
+                      aria-label={`Перезагрузить сервер ${s.name}`}
+                      title="Перезагрузить сервер"
                       onClick={() => void handleRebootServer(s)}
                       className="inline-flex items-center justify-center min-h-10 min-w-10 sm:min-h-7 sm:min-w-7 rounded-lg border border-line bg-paper text-muted hover:text-warn hover:bg-warn-soft transition btn-press disabled:opacity-50"
                     >
@@ -962,7 +973,7 @@ export const ServersView: React.FC<ServersViewProps> = (props) => {
                     onClick={() => (bulkMode ? toggleSelect(s.id) : onSelectServer(s.id))}
                     className="inline-flex items-center gap-1 text-muted hover:text-ink group-hover:text-ink transition px-1.5 py-1 rounded-lg"
                   >
-                    <span>{bulkMode ? (isSelected ? 'Выбрано' : 'Выбрать ноду') : 'Открыть'}</span>
+                    <span>{bulkMode ? (isSelected ? 'Выбрано' : 'Выбрать сервер') : 'Открыть'}</span>
                     <ArrowRight className="w-3.5 h-3.5" />
                   </button>
                 </div>

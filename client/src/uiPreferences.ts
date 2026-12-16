@@ -1,7 +1,7 @@
 import { CORE_TABS, type CoreTabId } from './navigation';
 
 export interface NavigationPrefs { start: CoreTabId; shortcuts: CoreTabId[]; pinned: CoreTabId[] }
-export const defaults: NavigationPrefs = { start: 'overview', shortcuts: ['overview', 'servers', 'operations'], pinned: [] };
+export const defaults: NavigationPrefs = { start: 'overview', shortcuts: ['overview', 'servers', 'uptime'], pinned: [] };
 const isTab = (value: unknown): value is CoreTabId => CORE_TABS.some(tab => tab.id === value);
 
 function read(key: string) {

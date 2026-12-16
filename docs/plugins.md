@@ -269,7 +269,7 @@ export function register(ctx) {
 - `telegram.notify(text)` (SDK v4) — отправка уведомлений в Telegram-бот панели;
 - `notify(payload)` — единая шина уведомлений панели (Telegram + HTTPS webhook с опциональной HMAC-SHA256 подписью, тихие часы и дедупликация по `dedupeKey`; в SDK v5 требует разрешение `telegram`);
 - `registerBackupHook(handler)` (SDK v4) — хук, вызываемый перед созданием резервной копии панели;
-- `registerMenu(items)` (SDK v4) — декларативные подвкладки меню плагина в сайдбаре;
+- `registerMenu(items)` (SDK v4) — декларативные подразделы внутри рабочей области плагина;
 - `registerDashboardWidget(widget)` (SDK v5) — компактная сводка плагина для администратора на экране серверов.
 
 ### Plugin SDK v5: разрешения и виджеты

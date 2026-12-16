@@ -1,6 +1,6 @@
 import React from 'react';
 
-/** Логотип панели: минималистичный знак (оформление Obsidian Linear) */
+/** Логотип панели: минималистичный знак (оформление «Сводка») */
 export const BrandMark: React.FC<{ className?: string }> = ({ className = 'w-8 h-8' }) => (
   <span
     className={`${className} shrink-0 rounded-lg bg-brand text-on-accent relative inline-flex items-center justify-center`}

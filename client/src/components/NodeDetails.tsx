@@ -97,8 +97,8 @@ export const NodeDetails: React.FC<NodeDetailsProps> = ({
 
   const handleReboot = async () => {
     const ok = await confirm({
-      title: 'Перезагрузить ноду?',
-      message: `Отправить команду перезагрузки ОС на «${server.name}»?\n\nVPN и сервисы на ноде будут недоступны 1–2 минуты, пока сервер запускается.`,
+      title: 'Перезагрузить сервер?',
+      message: `Отправить команду перезагрузки ОС на «${server.name}»?\n\nСервисы будут недоступны 1–2 минуты, пока сервер запускается.`,
       danger: true,
       confirmLabel: 'Перезагрузить',
     });

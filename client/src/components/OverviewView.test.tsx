@@ -8,7 +8,7 @@ import OverviewView from './OverviewView';
 vi.mock('../api', () => ({ api: { getEvents: vi.fn(), getOverview: vi.fn() } }));
 vi.mock('./ServersView', () => ({ PluginWidgetsRow: () => null }));
 
-const props = { servers: [{ id: 7, name: 'Riga', indicator: 'bad' }] as Server[], subscribers: [], plugins: [], servicesOnly: false };
+const props = { servers: [{ id: 7, name: 'Riga', indicator: 'bad' }] as Server[], onAddServer: vi.fn(), plugins: [], servicesOnly: false };
 const data: Overview = {
   since: 0, hour: 2400, traffic: [{ hour: 2400, rx: 1024, tx: 1024 }, { hour: 2376, rx: 2048, tx: 0 }],
   monitors: { up: 1, total: 2 }, payments: [], services: [{ server_id: 7, plugin_id: 'sample', updated_at: '2026-12-15 10:00:00', status: 'stopped' }],
@@ -22,18 +22,36 @@ beforeEach(() => {
 
 it('суммирует только видимый период и сохраняет раскладку отдельно для каждого пользователя', async () => {
   const first = render(<OverviewView {...props} owner="1" />);
+  fireEvent.click(screen.getByText('Настроить'));
+  fireEvent.click(screen.getByLabelText('Трафик VPN'));
+  fireEvent.click(screen.getByText('Готово'));
   expect(await screen.findByText('2 KB')).toBeInTheDocument();
   fireEvent.click(screen.getByText('7 дн.'));
   expect(screen.getByText('4 KB')).toBeInTheDocument();
-  expect(screen.getByText('Riga').closest('a')).toHaveAttribute('href', '#/servers/7');
-  fireEvent.click(screen.getByText('Настроить'));
-  fireEvent.click(screen.getByLabelText('Трафик локальных нод'));
+  expect(screen.getByText('Открыть сервер').closest('a')).toHaveAttribute('href', '#/servers/7');
   first.unmount();
   const again = render(<OverviewView {...props} owner="1" />);
-  expect(screen.queryByText('Трафик локальных нод')).toBeNull();
+  expect(await screen.findByText('2 KB')).toBeInTheDocument();
   again.unmount();
   render(<OverviewView {...props} owner="2" />);
-  expect(await screen.findByText('2 KB')).toBeInTheDocument();
+  expect(screen.queryByText('Трафик VPN')).toBeNull();
+});
+
+it('на чистой панели предлагает подключить сервер и не показывает VPN или подписки', async () => {
+  render(<OverviewView {...props} servers={[]} owner="1" />);
+  fireEvent.click(screen.getByText('Добавить сервер'));
+  expect(props.onAddServer).toHaveBeenCalledOnce();
+  await screen.findByText('Пока нет событий');
+  expect(screen.queryByText(/подписок|VPN|пользователи/i)).toBeNull();
+});
+
+it('показывает проблему связи раньше диска и считает доступный хост без VPN', async () => {
+  const disk = { id: 8, name: 'Берлин', status: 'uninstalled', monitor_status: 'online', metrics: { disk_percent: 92 } } as Server;
+  render(<OverviewView {...props} servers={[disk, ...props.servers]} owner="1" />);
+  expect(screen.getByText('Серверы в сети · 1 из 2')).toBeVisible();
+  expect(screen.getByText('Открыть сервер').closest('a')).toHaveAttribute('href', '#/servers/7');
+  fireEvent.click(screen.getByText(/Ещё требуют внимания/));
+  expect(await screen.findByText('Диск заполнен на 92%')).toBeVisible();
 });
 
 it('сервисы показывают сохранённое состояние и ведут к нужному серверу', async () => {

@@ -1,8 +1,8 @@
 @import "tailwindcss";
 
 /*
- * Оформление Obsidian Linear: тёмный ультра-минимализм — глубокий нейтральный графит, тонкие 1px разделители,
- * чистый светлый акцент (токен brand) для главного действия и выбора, спокойные статусы (ok — изумрудный,
+ * Оформление «Сводка»: тёмный ультра-минимализм — глубокий тёплый графит, тонкие 1px разделители,
+ * песочный акцент (токен brand) для главного действия и выбора, спокойные статусы (ok — изумрудный,
  * warn — янтарный, bad — коралловый, info — голубой, violet — мосты). Без фоновой сетки, скосов и HUD-уголков.
  * Основной и заголовочный шрифт — Onest, данные и числа — JetBrains Mono (tabular-nums).
  * Цвета интерфейса — только семантические токены ниже (bg-card, text-muted, border-line, bg-brand text-on-accent…),
@@ -24,20 +24,20 @@
   --font-display: 'Twemoji Country Flags', Onest, system-ui, -apple-system, 'Segoe UI', sans-serif;
   --font-mono: 'Twemoji Country Flags', 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 
-  /* Поверхности и текст — нейтральный графит */
-  --color-page: #09090b;      /* фон страницы */
-  --color-paper: #0d0d10;     /* сайдбар, поля ввода и вложенные блоки */
-  --color-card: #111114;      /* плитки, карточки, модальные окна */
-  --color-soft: #18181c;      /* вторичные кнопки, выделение, активный пункт */
-  --color-soft-2: #222228;    /* наведение на soft */
-  --color-line: #232329;      /* тонкие рамки и разделители */
-  --color-ink: #f4f4f5;       /* основной текст */
-  --color-muted: #a1a1aa;     /* второстепенный текст */
-  --color-faint: #8e8e98;     /* подписи, плейсхолдеры (WCAG AA >= 4.5:1 на всех поверхностях) */
-  --color-on-accent: #09090b; /* текст на светлой/яркой заливке */
+  /* Поверхности и текст — тёплый графит */
+  --color-page: #191815;      /* фон страницы */
+  --color-paper: #1e1d19;     /* сайдбар, поля ввода и вложенные блоки */
+  --color-card: #24221e;      /* плитки, карточки, модальные окна */
+  --color-soft: #2d2a24;      /* вторичные кнопки, выделение, активный пункт */
+  --color-soft-2: #37332c;    /* наведение на soft */
+  --color-line: #3e3a32;      /* тонкие рамки и разделители */
+  --color-ink: #fff8e9;       /* основной текст */
+  --color-muted: #c3bcaf;     /* второстепенный текст */
+  --color-faint: #aaa394;     /* подписи, плейсхолдеры (WCAG AA >= 4.5:1 на всех поверхностях) */
+  --color-on-accent: #191815; /* текст на светлой/яркой заливке */
 
   /* Акценты — сдержанные, без кислоты */
-  --color-brand: #f4f4f5;     /* основное действие, выбранный элемент (чистый светлый) */
+  --color-brand: #f5bc76;     /* основное действие, выбранный элемент (песочный) */
   --color-pink: #f43f5e;
   --color-blue: #60a5fa;
   --color-violet: #a78bfa;    /* мосты */
@@ -55,13 +55,13 @@
   --color-info-soft: rgb(96 165 250 / 0.12);
   --color-accent: #a78bfa;
   --color-accent-soft: rgb(167 139 250 / 0.12);
-  --color-brand-soft: rgb(244 244 245 / 0.08);
+  --color-brand-soft: rgb(245 188 118 / 0.08);
 
   --shadow-pop: 0 20px 50px -20px rgb(0 0 0 / 0.75);
 
   --radius-lg: 0.5rem;
-  --radius-xl: 0.625rem;
-  --radius-2xl: 0.75rem;
+  --radius-xl: 0.75rem;
+  --radius-2xl: 1rem;
 }
 
 :root {
@@ -141,7 +141,7 @@ body {
   textarea:focus {
     outline: none;
     border-color: var(--color-muted);
-    box-shadow: 0 0 0 3px rgb(244 244 245 / 0.08);
+    box-shadow: 0 0 0 3px rgb(245 188 118 / 0.08);
   }
   input[type='checkbox'],
   input[type='radio'] {
@@ -152,7 +152,7 @@ body {
     outline-offset: 2px;
   }
   ::selection {
-    background: rgb(244 244 245 / 0.18);
+    background: rgb(245 188 118 / 0.18);
     color: var(--color-ink);
   }
 }

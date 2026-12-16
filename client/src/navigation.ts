@@ -17,7 +17,7 @@ export type CoreNavGroup = 'Сеть' | 'Система';
 export type CoreTabId = Exclude<AppTab, 'plugin'>;
 
 export const CORE_TABS: { id: CoreTabId; label: string; group: CoreNavGroup; icon: LucideIcon }[] = [
-  { id: 'overview', label: 'Обзор', group: 'Сеть', icon: LayoutDashboard },
+  { id: 'overview', label: 'Сводка', group: 'Сеть', icon: LayoutDashboard },
   { id: 'servers', label: 'Серверы', group: 'Сеть', icon: ServerIcon },
   { id: 'services', label: 'Мои сервисы', group: 'Сеть', icon: Boxes },
   { id: 'uptime', label: 'Мониторинг', group: 'Сеть', icon: Activity },

@@ -98,6 +98,15 @@ beforeEach(() => {
 });
 
 describe('App: deep link при первой проверке сессии', () => {
+  it('предлагает подключить первый сервер без установки VPN и подписок', async () => {
+    window.history.replaceState(null, '', '/#/servers');
+    api.getServers.mockResolvedValue([]);
+    api.getPlugins.mockResolvedValue({ installed_ids: [], catalog: [] });
+    renderApp();
+    expect(await screen.findByText('Добавить первый сервер')).toBeVisible();
+    expect(screen.queryByText(/AmneziaWG|VLESS|подписки/i)).toBeNull();
+  });
+
   it('сохраняет deep link плагина после начального ответа /auth/me', async () => {
     window.history.replaceState(null, '', '/#/plugins/sirena/incidents');
     renderApp();

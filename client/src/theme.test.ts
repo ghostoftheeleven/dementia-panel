@@ -21,7 +21,7 @@ const contrast = (a: string, b: string) => {
   return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05);
 };
 
-describe('контраст темы Obsidian Linear', () => {
+describe('контраст темы «Сводка»', () => {
   it('второстепенный текст и подписи — не меньше 4.5:1 на карточках и вторичных фонах', () => {
     for (const text of ['ink', 'muted', 'faint']) {
       for (const surface of ['page', 'card', 'soft', 'soft-2']) {

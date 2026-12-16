@@ -100,7 +100,7 @@ describe('ServersView', () => {
     const list = screen.getByRole('list', { name: 'Список серверов' });
 
     expect(screen.queryByRole('button', { name: 'Выбрать' })).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Перезагрузить ноду node-1' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Перезагрузить сервер node-1' })).toBeNull();
     fireEvent.click(within(list).getByText('node-1'));
     expect(onSelectServer).toHaveBeenCalledWith(1);
   });
@@ -109,7 +109,7 @@ describe('ServersView', () => {
     window.localStorage.clear();
     setup([server(1)]);
     expect(screen.getByRole('button', { name: 'Выбрать' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Перезагрузить ноду node-1' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Перезагрузить сервер node-1' })).toBeInTheDocument();
   });
 
   it('без SSH-полей в ответе сервера не рисует артефакт «SSH :»', () => {

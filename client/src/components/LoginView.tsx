@@ -47,8 +47,8 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSuccess }) => {
         {/* Логотип */}
         <div className="flex flex-col items-center text-center mb-7">
           <BrandMark className="w-11 h-11" />
-          <h1 className="mt-4 text-xl font-semibold text-ink tracking-tight">Dementia</h1>
-          <p className="text-xs text-muted mt-1">Вход в панель управления AmneziaWG</p>
+          <h1 className="mt-4 text-3xl font-serif text-ink tracking-tight">Dementia</h1>
+          <p className="text-xs text-muted mt-1">Управление серверами и плагинами</p>
         </div>
 
         {/* Form */}
@@ -142,9 +142,6 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSuccess }) => {
           </button>
         </form>
 
-        <p className="text-xs text-faint text-center mt-6">
-          Dementia Panel &bull; Изолированное управление AmneziaWG
-        </p>
       </div>
     </div>
   );

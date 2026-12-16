@@ -41,14 +41,15 @@ describe('Покрытие документации разделами и эле
     };
 
     render(<Navbar {...props} />);
-    const nav = screen.getByRole('navigation', { name: 'Разделы панели' });
+    fireEvent.click(screen.getByRole('button', { name: 'Меню разделов' }));
+    const nav = screen.getByRole('navigation', { name: 'Разделы панели (меню)' });
     const tabButtons = within(nav).getAllByRole('button');
     const tabLabels = tabButtons.map((b) => b.textContent?.trim() ?? '').filter(Boolean);
 
     // Явное соответствие подписи вкладки -> ID секции документации
     // «Серверы» -> topology (в документации серверы также дополняются секцией clients)
     const TAB_TO_SECTION_ID: Record<string, string> = {
-      'Обзор': 'panel',
+      'Сводка': 'panel',
       'Мои сервисы': 'panel',
       'Серверы': 'topology',
       'Мониторинг': 'uptime',

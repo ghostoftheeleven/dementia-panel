@@ -66,7 +66,7 @@ describe('Navbar: разделение ядра панели и меню пла�
     const drawer = screen.getByRole('dialog', { name: 'Меню разделов' });
     const nav = within(drawer).getByRole('navigation', { name: 'Разделы панели (меню)' });
     expect(within(nav).getAllByRole('button').map((b) => b.textContent)).toEqual([
-      'Обзор', 'Серверы', 'Мои сервисы', 'Мониторинг', 'Провайдеры', 'Каталог плагинов', 'Операции', 'События', 'Безопасность', 'Документация',
+      'Сводка', 'Серверы', 'Мои сервисы', 'Мониторинг', 'Провайдеры', 'Каталог плагинов', 'Операции', 'События', 'Безопасность', 'Документация',
     ]);
     expect(within(nav).getByRole('button', { name: 'Серверы' })).toHaveAttribute('aria-current', 'page');
     // Функции AmneziaWG не лежат в навигации ядра
@@ -145,12 +145,12 @@ describe('Navbar: разделение ядра панели и меню пла�
     expect(within(pluginsBox).getByRole('button', { name: 'Сирена' })).toBeInTheDocument();
     expect(within(pluginsBox).queryByRole('button', { name: 'AmneziaWG' })).toBeNull();
     expect(within(drawer).queryByRole('button', { name: /Учётная запись/ })).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Добавить: Нода' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Добавить: Сервер' })).toBeNull();
   });
 
   it('главное действие раздела в шапке подписано для скринридера', () => {
     const props = setup();
-    fireEvent.click(screen.getByRole('button', { name: 'Добавить: Нода' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Добавить: Сервер' }));
     expect(props.onAddServer).toHaveBeenCalled();
   });
 
@@ -163,14 +163,12 @@ describe('Navbar: разделение ядра панели и меню пла�
     expect(props.onOpenCommandPalette).toHaveBeenCalled();
   });
 
-  it('показывает подвкладки серверов в сайдбаре и переключает выбранный сервер', () => {
+  it('показывает подвкладки серверов в меню и переключает выбранный сервер', () => {
     const onSelectTab = vi.fn();
     const onSelectServer = vi.fn();
     render(
       <Navbar
         servers={[{ id: 10, name: 'de-fra-01', status: 'uninstalled', monitor_status: 'online' } as any]}
-        bridges={[]}
-        subscribers={[]}
         live="ws"
         user={admin}
         activeTab="servers"
@@ -183,6 +181,8 @@ describe('Navbar: разделение ядра панели и меню пла�
         onLogout={vi.fn()}
       />,
     );
+    fireEvent.click(screen.getByRole('button', { name: 'Меню разделов' }));
+    fireEvent.click(screen.getByText('Выбрать сервер'));
     const subtabs = screen.getByLabelText('Подвкладки серверов');
     expect(within(subtabs).getByTitle('В сети')).toHaveClass('bg-ok');
     fireEvent.click(within(subtabs).getByRole('button', { name: 'de-fra-01: В сети' }));
@@ -190,20 +190,18 @@ describe('Navbar: разделение ядра панели и меню пла�
     expect(onSelectServer).toHaveBeenCalledWith(10);
   });
 
-  it('показывает собственное подменю активного плагина AmneziaWG в сайдбаре и кнопку + Пользователь', () => {
+  it.each(['amneziawg', 'vless-reality'])('в %s действие относится к разделу пользователей, без дубля подменю', (id) => {
     const onSelectPlugin = vi.fn();
     const onAddSubscriber = vi.fn();
     render(
       <Navbar
         servers={[]}
-        bridges={[]}
-        subscribers={[]}
         live="ws"
         user={admin}
         activeTab="plugin"
-        activePluginId="amneziawg"
+        activePluginId={id}
         activePluginSection="subscribers"
-        installedCatalogPlugins={[awgPlugin]}
+        installedCatalogPlugins={[{ ...awgPlugin, id }]}
         onSelectTab={vi.fn()}
         onSelectPlugin={onSelectPlugin}
         onAddServer={vi.fn()}
@@ -213,19 +211,7 @@ describe('Navbar: разделение ядра панели и меню пла�
       />,
     );
 
-    const submenu = screen.getByLabelText('Подменю плагина AmneziaWG');
-    expect(within(submenu).getAllByRole('button').map((b) => b.textContent)).toEqual([
-      'Ноды AmneziaWG',
-      'Пользователи и подписки',
-      'Оформление подписки',
-      'Мосты',
-      'Партнёры',
-      'Обновления образов',
-    ]);
-
-    fireEvent.click(within(submenu).getByRole('button', { name: 'Обновления образов' }));
-    expect(onSelectPlugin).toHaveBeenCalledWith('amneziawg', 'updates');
-
+    expect(screen.queryByText('Пользователи и подписки')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Добавить: Пользователь' }));
     expect(onAddSubscriber).toHaveBeenCalled();
   });
@@ -234,8 +220,6 @@ describe('Navbar: разделение ядра панели и меню пла�
     render(
       <Navbar
         servers={[]}
-        bridges={[]}
-        subscribers={[]}
         live="ws"
         user={admin}
         activeTab="servers"
@@ -247,7 +231,8 @@ describe('Navbar: разделение ядра панели и меню пла�
         onLogout={vi.fn()}
       />,
     );
-    expect(screen.getByRole('button', { name: 'Серверы' })).toBeInTheDocument();
+    const top = screen.getByRole('navigation', { name: 'Разделы панели' });
+    expect(within(top).getAllByRole('button').map(b => b.textContent)).toEqual(['Сводка', 'Серверы', 'Мониторинг', 'Плагины']);
     expect(screen.getByRole('button', { name: 'Каталог плагинов' })).toBeInTheDocument();
     expect(screen.queryByLabelText('Установленные плагины')).toBeNull();
     expect(screen.queryByRole('button', { name: 'Мосты' })).toBeNull();

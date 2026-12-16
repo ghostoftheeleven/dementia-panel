@@ -247,7 +247,7 @@ export const AddServerModal: React.FC<AddServerModalProps> = ({
 
           {!editing && (
             <p className="text-xs text-muted bg-paper border border-line rounded-xl px-3.5 py-2.5">
-              Сервер добавляется в панель как чистый Linux-хост с базовым мониторингом (ЦП, ОЗУ, диск). Установка AmneziaWG, VLESS Reality, RustDesk и других сервисов выполняется в меню нужного плагина.
+              После подключения панель начнёт отслеживать загрузку процессора, памяти и диска. Сервисы устанавливаются отдельно в разделе «Плагины».
             </p>
           )}
 

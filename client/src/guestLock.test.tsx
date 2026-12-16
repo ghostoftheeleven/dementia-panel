@@ -53,6 +53,6 @@ describe('гостевой режим интерфейса', () => {
     expect(screen.getByText('Гость')).toBeInTheDocument();
     expect(screen.queryByText('Безопасность')).toBeNull();
     expect(screen.queryByText('Оформление подписки')).toBeNull();
-    expect(screen.getByText('События')).toBeInTheDocument();
+    expect(screen.getByText('Серверы', { selector: 'button' })).toBeInTheDocument();
   });
 });

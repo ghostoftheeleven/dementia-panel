@@ -15,11 +15,13 @@ import {
   ExternalLink,
 } from 'lucide-react';
 import type { CatalogPluginItem, PluginCategory, PluginPermission, PluginRepoInfo } from '../types';
+import { getPluginIcon } from '../plugins/menu';
 import { api } from '../api';
 import { useFeedback } from './ui/feedback-context';
 
 interface PluginsViewProps {
   readOnly?: boolean;
+  workspaces?: CatalogPluginItem[];
   initialPluginId?: string | null;
   onOpenPlugin?: (pluginId: string) => void;
   onChanged?: () => void;
@@ -62,7 +64,7 @@ type PluginHistoryEntry = {
   recorded_at: string;
 };
 
-export const PluginsView: React.FC<PluginsViewProps> = ({ readOnly = false, initialPluginId = null, onOpenPlugin, onChanged }) => {
+export const PluginsView: React.FC<PluginsViewProps> = ({ readOnly = false, workspaces = [], initialPluginId = null, onOpenPlugin, onChanged }) => {
   const { toast, confirm } = useFeedback();
   const [catalog, setCatalog] = useState<CatalogPluginItem[]>([]);
   const [repos, setRepos] = useState<PluginRepoInfo[]>([]);
@@ -610,6 +612,22 @@ export const PluginsView: React.FC<PluginsViewProps> = ({ readOnly = false, init
   // ===== Главная страница «Плагины» (Каталог / Репозитории) =====
   return (
     <div className="space-y-5">
+      {tab === 'catalog' && workspaces.length > 0 && onOpenPlugin && (
+        <section aria-label="Установленные плагины">
+          <h1 className="font-serif text-3xl tracking-tight mb-4">Мои плагины</h1>
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+            {workspaces.map(plugin => {
+              const Icon = getPluginIcon(plugin);
+              return <button key={plugin.id} type="button" data-guest-ok onClick={() => onOpenPlugin(plugin.id)}
+                className="flex items-center gap-3 rounded-2xl bg-card border border-line p-4 text-left hover:border-brand btn-press min-w-0">
+                <Icon className="size-5 shrink-0 text-brand" />
+                <span className="font-medium truncate">{plugin.name}</span>
+                <ExternalLink size={15} className="ml-auto shrink-0 text-muted" />
+              </button>;
+            })}
+          </div>
+        </section>
+      )}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="inline-flex rounded-lg bg-card border border-line p-0.5" role="tablist" aria-label="Разделы плагинов" data-guest-ok>
           <button

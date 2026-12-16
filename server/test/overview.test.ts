@@ -27,6 +27,9 @@ it('после обновления считает только прирост, 
   expect(result.status).toBe(200);
   expect(result.body.traffic).toEqual([{ hour: result.body.hour, rx: 30, tx: 100 }]);
   expect(db.prepare('SELECT hour FROM traffic_hours WHERE hour=0').get()).toBeUndefined();
+  expect(result.body.monitors).toEqual({ up: 0, total: 0 });
+  expect(result.body).not.toHaveProperty('subscribers');
+  expect(result.body).not.toHaveProperty('clients');
   expect(result.body.services[0].plugin_id).toBe('sample');
   expect(JSON.stringify(result.body)).not.toContain('not-public');
 });

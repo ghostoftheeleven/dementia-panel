@@ -80,6 +80,15 @@ describe('PluginsView', () => {
     });
   });
 
+  it('открывает рабочую область установленного плагина прямо из раздела плагинов', async () => {
+    const open = vi.fn();
+    render(<FeedbackProvider><PluginsView onOpenPlugin={open} workspaces={[{ ...sdk5Plugin, installed: true }]} /></FeedbackProvider>);
+    const list = await screen.findByLabelText('Установленные плагины');
+    fireEvent.click(within(list).getByRole('button', { name: 'Сирена' }));
+    expect(open).toHaveBeenCalledWith('sirena');
+    expect(within(list).queryByText('AmneziaWG')).toBeNull();
+  });
+
   it('открывает страничку плагина с историей версий и устанавливает его', async () => {
     const onChanged = vi.fn();
     render(
