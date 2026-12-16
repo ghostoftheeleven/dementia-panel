@@ -3,7 +3,7 @@ import { db, setSetting, transaction } from '../db/index.js';
 import { requireAuth, AuthenticatedRequest } from '../middleware/auth.middleware.js';
 import { reauthLimiter } from '../middleware/rate-limit.js';
 import { AuthService } from '../services/auth.service.js';
-import { BackupService } from '../services/backup.service.js';
+import { BackupService, isBackupProvider } from '../services/backup.service.js';
 import { encryptSecret } from '../services/secrets.service.js';
 import { asyncHandler, contentDisposition, HttpError } from '../utils/http.js';
 
@@ -14,13 +14,21 @@ backupsRouter.get('/settings', (_req, res) => res.json({ settings: BackupService
 backupsRouter.put('/settings', (req, res) => {
   if (BackupService.busy) throw new HttpError(409, 'Дождитесь окончания копирования или проверки');
   const body = req.body ?? {};
-  if (typeof body.enabled !== 'boolean' || !['yandex', 'google'].includes(body.provider)) throw new HttpError(400, 'Некорректные настройки копирования');
+  if (typeof body.enabled !== 'boolean' || !isBackupProvider(body.provider)) throw new HttpError(400, 'Некорректные настройки копирования');
   const interval = Number(body.interval_hours);
   const retention = Number(body.retention);
   if (!Number.isInteger(interval) || interval < 1 || interval > 168 || !Number.isInteger(retention) || retention < 1 || retention > 100) {
     throw new HttpError(400, 'Период — 1–168 часов, хранить — 1–100 копий');
   }
   const updates: [string, string | null][] = [];
+  if (body.mirror_provider !== undefined) {
+    if (!isBackupProvider(body.mirror_provider) || body.mirror_provider === body.provider) {
+      throw new HttpError(400, 'Выберите другое хранилище для зеркала');
+    }
+    updates.push(['backup_mirror_provider', body.mirror_provider]);
+  } else if (body.provider !== BackupService.getSettings().provider) {
+    updates.push(['backup_mirror_provider', null]);
+  }
   if (body.mirror_retention !== undefined) {
     const limit = body.mirror_retention;
     if (!Number.isInteger(limit) || limit < 0 || limit > 100) throw new HttpError(400, 'Лимит зеркала — от 0 до 100 копий');

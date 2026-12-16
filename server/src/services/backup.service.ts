@@ -1,3 +1,4 @@
+import { LocalBackupStorage } from './local-backup-storage.js';
 import { checkRestore } from './restore-check.js';
 import crypto from 'node:crypto';
 import { getSetting, setSetting, transaction } from '../db/index.js';
@@ -28,7 +29,12 @@ async function ownedFiles(storage: BackupStorage) {
   return (await storage.list()).filter(file => id && BACKUP_FILE_NAME_PATTERN.exec(file.name)?.[1] === id);
 }
 
-export type BackupProvider = 'yandex' | 'google';
+export const backupProviders = { yandex: 'Яндекс Диск', google: 'Google Drive', local: 'Локальный каталог' };
+export type BackupProvider = keyof typeof backupProviders;
+
+export function isBackupProvider(value: unknown): value is BackupProvider {
+  return typeof value === 'string' && Object.hasOwn(backupProviders, value);
+}
 // На входе архивы от новых к старым. Неделя по UTC начинается в понедельник.
 export function gfsKeep(times: number[]) {
   const limits = [24, 7, 4, 12];
@@ -87,6 +93,7 @@ function verification(provider: BackupProvider) {
 }
 
 export interface BackupSettings extends ReturnType<typeof verification> {
+  mirror_provider: BackupProvider;
   mirror_retention: number;
   mirror_verify: boolean;
   mirror_status: ReturnType<typeof verification>;
@@ -113,11 +120,15 @@ export class BackupService {
   static get busy(): boolean { return this.running || this.verifying; }
 
   static getSettings(): BackupSettings {
-    const provider = getSetting('backup_provider') === 'google' ? 'google' : 'yandex';
+    const primary = getSetting('backup_provider');
+    const provider = isBackupProvider(primary) ? primary : 'yandex';
+    const secondary = getSetting('backup_mirror_provider');
+    const mirrorProvider = isBackupProvider(secondary) && secondary !== provider ? secondary : other(provider);
     return {
       provider,
       ...verification(provider),
-      mirror_status: verification(other(provider)),
+      mirror_provider: mirrorProvider,
+      mirror_status: verification(mirrorProvider),
       mirror_retention: Number(getSetting('backup_mirror_retention')) || 0,
       mirror_verify: getSetting('backup_mirror_verify') === '1',
       mirror: getSetting('backup_mirror') === '1',
@@ -137,7 +148,7 @@ export class BackupService {
   }
 
   static settingsWithHistory() {
-    return { ...this.getSettings(), checks: { google: history('google'), yandex: history('yandex') } };
+    return { ...this.getSettings(), checks: { local: history('local'), google: history('google'), yandex: history('yandex') } };
   }
 
   static recoveryKey(): string {
@@ -167,9 +178,9 @@ export class BackupService {
       };
       const [primary, mirror] = await Promise.allSettled([
         upload(settings.provider),
-        settings.mirror ? upload(other(settings.provider)) : Promise.resolve(null),
+        settings.mirror ? upload(settings.mirror_provider) : Promise.resolve(null),
       ]);
-      const secondary = other(settings.provider);
+      const secondary = settings.mirror_provider;
       if (mirror.status === 'fulfilled' && mirror.value) {
         setSetting(`backup_${secondary}_verify_retry_at`, null);
       }
@@ -185,7 +196,7 @@ export class BackupService {
       setSetting('backup_last_error', null);
       this.clearRetryBackoff();
       setSetting(`backup_${settings.provider}_verify_retry_at`, null);
-      EventService.log('info', 'backup.created', `Резервная копия «${name}» загружена во внешнее хранилище`);
+      EventService.log('info', 'backup.created', `Резервная копия «${name}» загружена в основное хранилище`);
       try {
         await this.prune(primary.value, settings.retention, settings.gfs, settings.provider);
       } catch (err) {
@@ -239,9 +250,9 @@ export class BackupService {
     if (MigrationService.isBackgroundPaused()) return { success: false, error: 'Проверка недоступна во время переноса панели' };
     const settings = this.getSettings();
     if (mirror && !settings.mirror) return { success: false, error: 'Дублирование архивов выключено' };
-    const provider = mirror ? other(settings.provider) : settings.provider;
+    const provider = mirror ? settings.mirror_provider : settings.provider;
     const prefix = `backup_${provider}_`;
-    const label = provider === 'google' ? 'Google Drive' : 'Яндекс Диск';
+    const label = backupProviders[provider];
     const started = Date.now();
     let stage: CheckResult = 'list';
     let file: string | null = null;
@@ -299,7 +310,7 @@ export class BackupService {
     for (const mirror of [false, true]) {
       if (mirror && !(settings.mirror && settings.mirror_verify)) continue;
       if (MigrationService.isBackgroundPaused()) break;
-      const provider = mirror ? other(settings.provider) : settings.provider;
+      const provider = mirror ? settings.mirror_provider : settings.provider;
       const status = mirror ? settings.mirror_status : settings;
       const retryKey = `backup_${provider}_verify_retry_at`;
       const now = Date.now();
@@ -363,6 +374,7 @@ export class BackupService {
 
   private static getStorage(provider?: BackupProvider): BackupStorage {
     const settings = this.getSettings();
+    if ((provider ?? settings.provider) === 'local') return new LocalBackupStorage();
     if ((provider ?? settings.provider) === 'google') {
       const clientSecret = decryptSecret(getSetting('backup_google_client_secret'));
       const refreshToken = decryptSecret(getSetting('backup_google_refresh_token'));

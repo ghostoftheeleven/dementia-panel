@@ -996,15 +996,18 @@ export interface BackupCheck {
   duration_ms: number;
 }
 
+export type BackupProvider = 'yandex' | 'google' | 'local';
+
 export interface BackupSettings extends BackupVerification {
-  checks?: Record<'yandex' | 'google', BackupCheck[]>;
+  checks?: Partial<Record<BackupProvider, BackupCheck[]>>;
+  mirror_provider?: BackupProvider;
   mirror_status?: BackupVerification;
   mirror_retention?: number;
   mirror_verify?: boolean;
   mirror?: boolean;
   gfs?: boolean;
   enabled: boolean;
-  provider: 'yandex' | 'google';
+  provider: BackupProvider;
   interval_hours: number;
   retention: number;
   yandex_username: string;

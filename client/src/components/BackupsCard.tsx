@@ -1,10 +1,13 @@
 import React, { useEffect, useState } from 'react';
 import { CheckCircle2, CloudDownload, DatabaseBackup, KeyRound, Loader2, Play, Save, ShieldCheck, Trash2 } from 'lucide-react';
 import { api } from '../api';
-import type { BackupVerification, BackupSettings, RemoteBackup } from '../types';
+import type { BackupProvider, BackupVerification, BackupSettings, RemoteBackup } from '../types';
 import { useFeedback } from './ui/feedback-context';
 
 const input = 'w-full bg-paper border border-line rounded-xl px-3 py-2 text-sm text-ink';
+
+const providers = { yandex: 'Яндекс Диск', google: 'Google Drive', local: 'Локальный каталог' };
+const destinations = Object.keys(providers) as BackupProvider[];
 
 const checkLabels = {
   list: 'Не удалось получить архив для проверки',
@@ -54,7 +57,7 @@ export const BackupsCard: React.FC = () => {
     }
   };
   useEffect(() => {
-    api.getBackupSettings().then((settings) => { setSavedTarget(settings); setForm(settings); if (settings.yandex_password_saved || settings.google_refresh_token_saved) void loadFiles(); })
+    api.getBackupSettings().then((settings) => { setSavedTarget(settings); setForm(settings); if (settings.provider === 'local' || settings.yandex_password_saved || settings.google_refresh_token_saved) void loadFiles(); })
       .catch((err) => setMessage({ ok: false, text: err.message }));
   }, []);
   if (!form) return message ? <p role="alert" className="text-bad text-sm">{message.text}</p> : null;
@@ -74,8 +77,9 @@ export const BackupsCard: React.FC = () => {
     setMessage({ ok: true, text: 'Настройки резервных копий сохранены' });
   });
 
-  const targetChanged = form.provider !== savedTarget?.provider || !!form.mirror !== !!savedTarget?.mirror;
-  const mirrorName = form.provider === 'google' ? 'Яндекс Диск' : 'Google Drive';
+  const targetChanged = form.mirror_provider !== savedTarget?.mirror_provider || form.provider !== savedTarget?.provider || !!form.mirror !== !!savedTarget?.mirror;
+  const secondary = form.mirror_provider ?? (form.provider === 'google' ? 'yandex' : 'google');
+  const mirrorName = providers[secondary];
   const verify = (mirror: boolean) => action(async () => {
     try {
       const result = await api.verifyBackup(mirror);
@@ -113,26 +117,35 @@ export const BackupsCard: React.FC = () => {
 
   return (
     <section className="bg-card border border-line rounded-2xl p-6 space-y-5">
-      <div className="flex items-center gap-2"><DatabaseBackup className="w-5 h-5 text-warn" /><div><h3 className="text-base font-semibold text-ink">Резервные копии</h3><p className="text-xs text-muted">Зашифрованные архивы во внешнем хранилище</p></div></div>
+      <div className="flex items-center gap-2"><DatabaseBackup className="w-5 h-5 text-warn" /><div><h3 className="text-base font-semibold text-ink">Резервные копии</h3><p className="text-xs text-muted">Зашифрованные архивы в выбранном хранилище</p></div></div>
       {message && <div role="status" className={`p-3 rounded-xl border border-line text-xs ${message.warning ? 'bg-warn-soft text-warn' : message.ok ? 'bg-ok-soft text-ok' : 'bg-bad-soft text-bad'}`}>{message.text}</div>}
       <label className="flex items-center gap-3 text-sm text-ink"><input type="checkbox" checked={form.enabled} onChange={(e) => setForm({ ...form, enabled: e.target.checked })} />Автоматически создавать копии</label>
       <label className="flex items-center gap-3 text-sm"><input type="checkbox" checked={!!form.gfs} onChange={e => setForm({ ...form, gfs: e.target.checked })} />Дополнительно хранить по одной копии за 24 часа, 7 дней, 4 недели и 12 месяцев (GFS)</label>
       <label className="flex items-center gap-3 text-sm"><input type="checkbox" checked={!!form.mirror} onChange={e => setForm({ ...form, mirror: e.target.checked })} />Дублировать архивы в {mirrorName}</label>
       {form.mirror && <div className="border-l border-line pl-3 space-y-3">
-        <p className="text-xs text-muted">Сначала настройте оба хранилища. Список файлов показывает основное облако.</p>
+        <label className="block text-xs text-muted">Хранилище зеркала
+          <select className={input} value={secondary} onChange={e => setForm({ ...form, mirror_provider: e.target.value as BackupProvider })}>
+            {destinations.filter(id => id !== form.provider).map(id => <option key={id} value={id}>{providers[id]}</option>)}
+          </select>
+        </label>
+        <p className="text-xs text-muted">Сначала настройте оба хранилища. Список файлов показывает основное хранилище.</p>
         <label className="flex items-center gap-3 text-sm"><input type="checkbox" checked={!!form.mirror_verify} onChange={e => setForm({ ...form, mirror_verify: e.target.checked })} />Проверять зеркало раз в неделю при автоматическом копировании</label>
         <label className="block text-xs text-muted">Хранить копий на зеркале
           <input type="number" min={0} max={100} value={form.mirror_retention ?? 0} onChange={e => setForm({ ...form, mirror_retention: Number(e.target.value) })} className={`${input} mt-1`} />
         </label>
-        <p className="text-xs text-warn">{form.mirror_retention ? 'После загрузки в оба облака панель удалит лишние копии на зеркале. Последняя проверенная копия сохранится. Если включён GFS, его правила действуют и на зеркале.' : '0 — без ограничения. Введите от 1 до 100 для автоматической очистки.'}</p>
+        <p className="text-xs text-warn">{form.mirror_retention ? 'После загрузки в оба хранилища панель удалит лишние копии на зеркале. Последняя проверенная копия сохранится. Если включён GFS, его правила действуют и на зеркале.' : '0 — без ограничения. Введите от 1 до 100 для автоматической очистки.'}</p>
       </div>}
       {targetChanged && <p className="text-xs text-warn">Сохраните выбор хранилищ перед проверкой и созданием копии.</p>}
       <div className="grid md:grid-cols-3 gap-3">
-        <select aria-label="Хранилище" value={form.provider} onChange={(e) => setForm({ ...form, provider: e.target.value as 'yandex' | 'google' })} className={input}><option value="yandex">Яндекс Диск</option><option value="google">Google Drive</option></select>
+        <select aria-label="Хранилище" value={form.provider} onChange={e => {
+          const provider = e.target.value as BackupProvider;
+          setForm({ ...form, provider, mirror_provider: provider === secondary ? form.provider : secondary });
+        }} className={input}>{destinations.map(id => <option key={id} value={id}>{providers[id]}</option>)}</select>
         <label className="text-xs text-muted">Период, часов<input type="number" min={1} max={168} value={form.interval_hours} onChange={(e) => setForm({ ...form, interval_hours: Number(e.target.value) })} className={`${input} mt-1`} /></label>
         <label className="text-xs text-muted">Хранить копий<input type="number" min={1} max={100} value={form.retention} onChange={(e) => setForm({ ...form, retention: Number(e.target.value) })} className={`${input} mt-1`} /></label>
       </div>
-      {form.provider === 'yandex' ? <div className="grid md:grid-cols-2 gap-3">
+      {(form.provider === 'local' || (form.mirror && secondary === 'local')) && <p className="text-xs text-muted">Архивы сохраняются на сервере панели в data/archives или каталоге DEMENTIA_BACKUP_DIR. Для защиты от потери диска используйте второе хранилище.</p>}
+      {form.provider === 'local' ? null : form.provider === 'yandex' ? <div className="grid md:grid-cols-2 gap-3">
         <input aria-label="Логин Яндекс Диска" placeholder="Логин Яндекс Диска" value={form.yandex_username} onChange={(e) => setForm({ ...form, yandex_username: e.target.value })} className={input} />
         <input aria-label="Пароль приложения" type="password" placeholder={form.yandex_password_saved ? 'Пароль приложения сохранён' : 'Пароль приложения'} value={secrets.yandex_password} onChange={(e) => setSecrets({ ...secrets, yandex_password: e.target.value })} className={input} />
       </div> : <div className="grid md:grid-cols-2 gap-3">
@@ -159,11 +172,11 @@ export const BackupsCard: React.FC = () => {
 
       {form.checks && <details className="border-t border-line pt-3">
         <summary className="cursor-pointer py-2 text-sm text-ink">История проверок и пробных восстановлений</summary>
-        {(['yandex', 'google'] as const).map(provider => {
+        {destinations.map(provider => {
           const rows = form.checks?.[provider] ?? [];
           if (!rows.length) return null;
           return <div key={provider} className="mt-3">
-            <h4 className="text-sm font-medium">{provider === 'google' ? 'Google Drive' : 'Яндекс Диск'}</h4>
+            <h4 className="text-sm font-medium">{providers[provider]}</h4>
             <ol className="divide-y divide-line">
               {rows.map((row, i) => <li key={`${row.at}-${i}`} className="py-2 space-y-1 text-xs">
                 <div className="flex flex-wrap justify-between gap-1">
@@ -175,11 +188,11 @@ export const BackupsCard: React.FC = () => {
             </ol>
           </div>;
         })}
-        {!form.checks.google.length && !form.checks.yandex.length && <p className="text-xs text-muted">Проверок пока нет</p>}
+        {!destinations.some(id => form.checks?.[id]?.length) && <p className="text-xs text-muted">Проверок пока нет</p>}
       </details>}
 
       <div className="border-t border-line pt-4 space-y-2">
-        <div className="flex items-center justify-between"><h4 className="text-sm font-semibold text-ink">Удалённые копии</h4><button onClick={() => void loadFiles()} className="text-xs text-muted hover:text-ink">Обновить</button></div>
+        <div className="flex items-center justify-between"><h4 className="text-sm font-semibold text-ink">Сохранённые копии</h4><button onClick={() => void loadFiles()} className="text-xs text-muted hover:text-ink">Обновить</button></div>
         {listState === 'loading' && <p role="status" className="text-xs text-muted">Загрузка списка…</p>}
         {listState === 'error' && <p role="alert" className="text-xs text-bad">Не удалось обновить список: {listError}</p>}
         {files.some(file => file.legacy) && <p className="text-xs text-muted">Старые архивы без идентификатора панели доступны только для скачивания.</p>}

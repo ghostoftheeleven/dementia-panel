@@ -81,6 +81,15 @@ describe('BackupsCard', () => {
     expect(api.updateBackupSettings.mock.calls[0][0]).not.toHaveProperty('checks');
   });
 
+  it('позволяет выбрать диск зеркалом и меняет назначения местами без дублирования', async () => {
+    setup();
+    fireEvent.click(await screen.findByLabelText('Дублировать архивы в Google Drive'));
+    fireEvent.change(screen.getByLabelText('Хранилище зеркала'), { target: { value: 'local' } });
+    expect(screen.getByText(/DEMENTIA_BACKUP_DIR/)).toBeVisible();
+    fireEvent.change(screen.getByLabelText('Хранилище'), { target: { value: 'local' } });
+    expect(screen.getByLabelText('Хранилище зеркала')).toHaveValue('yandex');
+  });
+
   it('при ошибке обновления сохраняет список и показывает причину', async () => {
     setup();
     await screen.findByText(backupFile.name);
