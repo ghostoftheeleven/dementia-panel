@@ -1,5 +1,7 @@
+import { useMetricTime } from '../hooks/useMetricTime';
+import { FilterBar, StatusBadge } from './ui/Controls';
 import React, { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
-import { Building2, Globe2, Map as MapIcon, LayoutGrid, ArrowRight, ArrowLeft, Search, RefreshCw, CheckSquare, Square, Tag, RotateCw, Star, BarChart2 } from 'lucide-react';
+import { Building2, Globe2, Map as MapIcon, LayoutGrid, ArrowRight, ArrowLeft, Search, RefreshCw, CheckSquare, Square, Tag, Power, Star, BarChart2 } from 'lucide-react';
 import { useFavorites, usePreference } from '../hooks/usePreference';
 import { useBulkServers, BULK_ACTION_LABEL } from './useBulkServers';
 import type { Bridge, CatalogPluginItem, Client, PluginDashboardWidget, PluginWidgetTone, Server, Subscriber } from '../types';
@@ -14,7 +16,7 @@ import { BridgeInspector, CountryInspector } from './TopologyInspectors';
 import { ProbesCard } from './ProbesCard';
 import { ProbeBadges } from './ProbeBadges';
 import { NodeCountry } from './NodeCountry';
-import { SERVER_INDICATOR_DOT, SERVER_INDICATOR_LABEL, serverIndicator, fleetLoad } from '../serverHealth';
+import { SERVER_INDICATOR_DOT, SERVER_INDICATOR_LABEL, serverIndicator, freshMetrics, fleetLoad } from '../serverHealth';
 import { countryName } from '../utils';
 import { useFeedback } from './ui/feedback-context';
 
@@ -136,8 +138,8 @@ const MiniBar: React.FC<{ label: string; percent: number | null | undefined }> =
     </div>
     <div className="h-1 w-full rounded-full bg-soft overflow-hidden">
       <div
-        className={`h-full rounded-full transition-all ${barTone(percent)}`}
-        style={{ width: `${Math.min(100, Math.max(0, percent ?? 0))}%` }}
+        className={`h-full rounded-full origin-left transition-transform ${barTone(percent)}`}
+        style={{ transform: `scaleX(${Math.min(100, Math.max(0, percent ?? 0)) / 100})` }}
       />
     </div>
   </div>
@@ -291,6 +293,7 @@ export const ServersView: React.FC<ServersViewProps> = (props) => {
     `dementia.filters.${props.owner ?? 'local'}`, [], items => Array.isArray(items) && items.every(p =>
       ['all', 'ok', 'attention', 'bad'].includes(p.status) && ['name', 'status', 'cpu', 'disk'].includes(p.sort)
       && (p.tag === null || typeof p.tag === 'string') && typeof p.favorites === 'boolean'));
+  const now = useMetricTime();
   const [rebootingIds, setRebootingIds] = useState<Record<number, boolean>>({});
   const [metricsCompareOpen, setMetricsCompareOpen] = useState(false);
   const inspectorRef = useRef<HTMLDivElement>(null);
@@ -503,17 +506,17 @@ export const ServersView: React.FC<ServersViewProps> = (props) => {
   const selectOnMap = (next: Selection | null) => {
     setSelection(next);
     if (next && window.matchMedia('(max-width: 1023px)').matches) {
-      requestAnimationFrame(() => inspectorRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }));
+      requestAnimationFrame(() => inspectorRef.current?.scrollIntoView({ behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth', block: 'start' }));
     }
   };
 
   const mapSelectedServer = valid?.kind === 'server' ? servers.find((s) => s.id === valid.id) ?? null : null;
 
   const toggle = (
-    <div className="inline-flex rounded-lg bg-card border border-line p-0.5 overflow-x-auto max-w-full" role="group" aria-label="Режим раздела" data-guest-ok>
+    <div className="grid grid-cols-4 rounded-lg bg-paper border border-line p-0.5 w-full sm:w-auto" role="group" aria-label="Режим раздела" data-guest-ok>
       {(
         [
-          ['overview', 'Обзор', LayoutGrid],
+          ['overview', 'Список', LayoutGrid],
           ['map', 'Карта', MapIcon],
           ['globe', 'Глобус', Globe2],
           ['city', 'Город', Building2],
@@ -524,11 +527,11 @@ export const ServersView: React.FC<ServersViewProps> = (props) => {
           type="button"
           onClick={() => changeMode(id)}
           aria-pressed={mode === id}
-          className={`flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium transition shrink-0 ${
+          className={`flex items-center justify-center gap-1.5 sm:px-3 min-h-10 rounded-md text-xs font-medium transition ${
             mode === id ? 'bg-soft-2 text-ink' : 'text-muted hover:text-ink'
           }`}
         >
-          <Icon className="w-3.5 h-3.5" />
+          <Icon className="hidden sm:block w-3.5 h-3.5" />
           {label}
         </button>
       ))}
@@ -536,11 +539,11 @@ export const ServersView: React.FC<ServersViewProps> = (props) => {
   );
 
   // Сводные метрики для обзора
-  const { online: onlineCount, cpu: avgCpu, ram: avgRam } = fleetLoad(servers);
-  const offlineCount = servers.filter((s) => serverIndicator(s) === 'bad').length;
+  const { online: onlineCount, cpu: avgCpu, ram: avgRam, cpuCount, ramCount } = fleetLoad(servers, now);
+  const offline = servers.filter((s) => serverIndicator(s) === 'bad');
   const warningCount = servers.filter((s) => serverIndicator(s) === 'warn').length;
   const maxDiskServer = servers.reduce<Server | null>((best, s) => {
-    const pct = s.metrics?.disk_percent;
+    const pct = freshMetrics(s, now)?.disk_percent;
     if (pct === null || pct === undefined) return best;
     const bestPct = best?.metrics?.disk_percent ?? -1;
     return pct > bestPct ? s : best;
@@ -553,7 +556,8 @@ export const ServersView: React.FC<ServersViewProps> = (props) => {
     return [server.name, server.host, countryText].some((value) => value.toLowerCase().includes(normalizedServerQuery));
   };
   const attentionServer = (server: Server): boolean => ['warn', 'idle', 'installing'].includes(serverIndicator(server));
-  const queryMatchedServers = servers.filter(s => (!onlyFavorites || favorites.includes(s.id)) && matchesServerQuery(s));
+  const queryMatchedServers = servers.filter(s => (!onlyFavorites || favorites.includes(s.id)) && matchesServerQuery(s)
+    && (!tagFilter || s.tags?.some(t => t.toLowerCase() === tagFilter.toLowerCase())));
   const statusCounts: Record<ServerStatusFilter, number> = {
     all: queryMatchedServers.length,
     ok: queryMatchedServers.filter((s) => serverIndicator(s) === 'ok').length,
@@ -561,7 +565,6 @@ export const ServersView: React.FC<ServersViewProps> = (props) => {
     bad: queryMatchedServers.filter((s) => serverIndicator(s) === 'bad').length,
   };
   const visibleServers = queryMatchedServers.filter((server) => {
-    if (tagFilter && !(server.tags ?? []).some((t) => t.toLowerCase() === tagFilter.toLowerCase())) return false;
     if (statusFilter === 'all') return true;
     if (statusFilter === 'ok') return serverIndicator(server) === 'ok';
     if (statusFilter === 'bad') return serverIndicator(server) === 'bad';
@@ -574,12 +577,26 @@ export const ServersView: React.FC<ServersViewProps> = (props) => {
     setTagFilter(null);
   };
 
+  const outage = offline.length > 0 && (
+    <button type="button" data-guest-ok disabled={bulkBusy}
+      className="flex items-center justify-between w-full rounded-lg bg-bad-soft text-bad text-sm font-medium gap-3 p-3 text-left hover:underline"
+      onClick={() => {
+        if (offline.length === 1) return onSelectServer(offline[0].id);
+        resetServerFilters();
+        setStatusFilter('bad');
+        changeMode('overview');
+      }}>
+      <span className="wrap-anywhere">Нет связи: {offline.length === 1 ? offline[0].name : offline.length}</span>
+      <ArrowRight size={16} className="shrink-0" />
+    </button>
+  );
+
   if (mode === 'overview') {
     return (
-      <div className="space-y-5">
-        {mobileSubtabs}
+      <div className="space-y-3 sm:space-y-4">
+        {outage}
 
-        <div className="flex items-center justify-between gap-3 flex-wrap">
+        <div className="flex items-center justify-between gap-2 flex-wrap">
           {toggle}
           <div className="flex items-center gap-2 flex-wrap">
             {compareButton}
@@ -686,8 +703,8 @@ export const ServersView: React.FC<ServersViewProps> = (props) => {
                     className="h-1.5 w-full rounded-full bg-soft overflow-hidden"
                   >
                     <div
-                      className="h-full rounded-full bg-brand transition-all"
-                      style={{ width: `${Math.round((bulkReport.processed / bulkReport.total) * 100)}%` }}
+                      className="h-full rounded-full bg-brand origin-left transition-transform"
+                      style={{ transform: `scaleX(${bulkReport.processed / Math.max(1, bulkReport.total)})` }}
                     />
                   </div>
                 )}
@@ -709,7 +726,7 @@ export const ServersView: React.FC<ServersViewProps> = (props) => {
         )}
 
         {servers.length >= 2 && (
-          <div className="bg-card border border-line rounded-2xl p-3 flex flex-col lg:flex-row lg:items-center gap-3">
+          <div data-guest-ok className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_auto] xl:grid-cols-[minmax(0,1fr)_auto_auto] items-center">
             <label className="relative flex-1 min-w-0">
               <span className="sr-only">Поиск серверов</span>
               <Search className="w-4 h-4 text-faint absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
@@ -735,11 +752,11 @@ export const ServersView: React.FC<ServersViewProps> = (props) => {
                 <option value="disk">По диску</option>
               </select>
             </label>
-            <div className="flex items-center gap-1.5 overflow-x-auto" role="group" aria-label="Фильтр серверов по статусу">
+            <FilterBar data-guest-ok className="grid grid-cols-2 sm:flex sm:col-span-2 xl:col-span-1" role="group" aria-label="Фильтр серверов по статусу">
               {([
                 ['all', 'Все'],
                 ['ok', 'В сети'],
-                ['attention', 'Внимание'],
+                ['attention', 'Проверить'],
                 ['bad', 'Нет связи'],
               ] as const).map(([id, label]) => {
                 const active = statusFilter === id;
@@ -748,9 +765,10 @@ export const ServersView: React.FC<ServersViewProps> = (props) => {
                     key={id}
                     type="button"
                     aria-label={label}
+                    title={id === 'attention' ? 'Мало места, ожидание опроса или установка' : undefined}
                     aria-pressed={active}
                     onClick={() => setStatusFilter(id)}
-                    className={`shrink-0 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs border transition ${
+                    className={`inline-flex items-center justify-between gap-1.5 px-3 min-h-10 rounded-lg text-xs border transition ${
                       active ? 'bg-soft-2 border-line text-ink font-medium' : 'bg-paper border-line text-muted hover:text-ink'
                     }`}
                   >
@@ -759,7 +777,7 @@ export const ServersView: React.FC<ServersViewProps> = (props) => {
                   </button>
                 );
               })}
-            </div>
+            </FilterBar>
           </div>
         )}
 
@@ -767,13 +785,14 @@ export const ServersView: React.FC<ServersViewProps> = (props) => {
           <details className="text-sm text-muted" data-guest-ok>
             <summary className="cursor-pointer hover:text-brand py-2">
               {props.owner ? 'Избранное и фильтры' : 'Теги'}
-              {onlyFavorites && ' · Избранное'}{tagFilter && ` · ${tagFilter}`}
+              {onlyFavorites && ', избранное'}{tagFilter && `, ${tagFilter}`}
             </summary>
             <div className="space-y-3 py-2">
+              {mobileSubtabs}
               {props.owner && <div className="flex flex-wrap items-center gap-2 text-xs">
                 <button data-guest-ok aria-pressed={onlyFavorites} onClick={() => setOnlyFavorites(!onlyFavorites)}
                   className={`inline-flex gap-2 items-center min-h-10 rounded-lg border border-line px-3 ${onlyFavorites ? 'text-warn bg-warn-soft' : 'text-muted'}`}>
-                  <Star size={15} /> Избранное · {servers.filter(s => favorites.includes(s.id)).length}
+                  <Star size={15} /> Избранное: {servers.filter(s => favorites.includes(s.id)).length}
                 </button>
                 <button data-guest-ok className="min-h-10 px-3 text-muted hover:text-ink" onClick={() => {
                   const preset = { status: statusFilter, tag: tagFilter, favorites: onlyFavorites, sort: serverSort };
@@ -782,8 +801,8 @@ export const ServersView: React.FC<ServersViewProps> = (props) => {
                 {presets.map((p, i) => <span key={i} className="inline-flex bg-card border border-line rounded-lg">
                   <button data-guest-ok className="px-3 min-h-10 break-all" onClick={() => {
                     setServerQuery(''); setStatusFilter(p.status); setTagFilter(p.tag); setOnlyFavorites(p.favorites); changeSort(p.sort);
-                  }}>{[p.favorites && 'Избранное', p.tag, { all: 'Все', ok: 'В сети', attention: 'Внимание', bad: 'Нет связи' }[p.status],
-                    { name: 'имя', status: 'статус', cpu: 'ЦП', disk: 'диск' }[p.sort]].filter(Boolean).join(' · ')}</button>
+                  }}>{[p.favorites && 'Избранное', p.tag, { all: 'Все', ok: 'В сети', attention: 'Проверить', bad: 'Нет связи' }[p.status],
+                    { name: 'имя', status: 'статус', cpu: 'ЦП', disk: 'диск' }[p.sort]].filter(Boolean).join(', ')}</button>
                   <button data-guest-ok aria-label={`Удалить фильтр ${i + 1}`} className="min-w-10 text-muted hover:text-bad"
                     onClick={() => setPresets(list => list.filter((_, index) => index !== i))}>×</button>
                 </span>)}
@@ -822,46 +841,13 @@ export const ServersView: React.FC<ServersViewProps> = (props) => {
           </details>
         )}
 
-        {/* Компактная сводка */}
-        <div className="fleet-band">
-          <div className="min-w-0 px-4 py-3">
-            <div className="text-xs text-faint">Серверы в сети</div>
-            <div className="flex items-baseline justify-between gap-2 mt-1">
-              <span className="text-lg font-semibold font-mono text-ink">{onlineCount}/{servers.length}</span>
-              <span className={`text-xs truncate ${offlineCount > 0 ? 'text-bad' : warningCount ? 'text-warn' : 'text-faint'}`}>
-                {offlineCount ? `Нет связи · ${offlineCount}` : warningCount ? `Внимание · ${warningCount}` : onlineCount === servers.length ? 'все в норме' : 'идёт проверка'}
-              </span>
-            </div>
-          </div>
-          <div className="min-w-0 px-4 py-3">
-            <div className="text-xs text-faint">Средний ЦП</div>
-            <div className="flex items-baseline justify-between gap-2 mt-1">
-              <span className={`text-lg font-semibold font-mono ${pctTone(avgCpu)}`}>
-                {avgCpu !== null ? `${avgCpu}%` : '—'}
-              </span>
-              <span className="text-xs text-faint truncate">по активным</span>
-            </div>
-          </div>
-          <div className="min-w-0 px-4 py-3">
-            <div className="text-xs text-faint">Средняя ОЗУ</div>
-            <div className="flex items-baseline justify-between gap-2 mt-1">
-              <span className={`text-lg font-semibold font-mono ${pctTone(avgRam)}`}>
-                {avgRam !== null ? `${avgRam}%` : '—'}
-              </span>
-              <span className="text-xs text-faint truncate">по активным</span>
-            </div>
-          </div>
-          <div className="min-w-0 px-4 py-3">
-            <div className="text-xs text-faint">Диск (макс.)</div>
-            <div className="flex items-baseline justify-between gap-2 mt-1">
-              <span className={`text-lg font-semibold font-mono ${pctTone(maxDiskServer?.metrics?.disk_percent)}`}>
-                {maxDiskServer?.metrics?.disk_percent !== null && maxDiskServer?.metrics?.disk_percent !== undefined
-                  ? `${Math.round(maxDiskServer.metrics.disk_percent)}%`
-                  : '—'}
-              </span>
-              <span className="text-xs text-faint truncate">{maxDiskServer?.name ?? 'нет данных'}</span>
-            </div>
-          </div>
+        <div className="flex flex-wrap gap-x-5 gap-y-2 border-y border-line py-3 text-xs text-muted">
+          <span>Вся сеть: доступны <strong className="font-mono text-ink">{onlineCount}/{servers.length}</strong></span>
+          {warningCount > 0 && <span className="text-warn">Мало места: {warningCount}</span>}
+          {avgCpu != null && <span>Средний ЦП <strong className={pctTone(avgCpu)}>{avgCpu}%</strong> ({cpuCount} из {servers.length})</span>}
+          {avgRam != null && <span>Средняя ОЗУ <strong className={pctTone(avgRam)}>{avgRam}%</strong> ({ramCount} из {servers.length})</span>}
+          {maxDiskServer && <span className="wrap-anywhere">Диск (макс.) {Math.round(maxDiskServer.metrics!.disk_percent!)}% на {maxDiskServer.name}</span>}
+          {avgCpu == null && avgRam == null && !maxDiskServer && <span>Нет свежих замеров</span>}
         </div>
 
         {!props.readOnly && !props.operator && <PluginWidgetsRow />}
@@ -870,6 +856,7 @@ export const ServersView: React.FC<ServersViewProps> = (props) => {
         {visibleServers.length > 0 ? (
         <div className="fleet-list" role="list" aria-label="Список серверов">
           {visibleServers.map((s) => {
+            const metrics = freshMetrics(s, now);
             const isSelected = bulkMode && selectedIds.includes(s.id);
             const isRebooting = Boolean(rebootingIds[s.id]);
             const canReboot = !props.readOnly && !props.operator && !bulkMode && s.remote_panel_id === null && s.status !== 'installing';
@@ -921,24 +908,27 @@ export const ServersView: React.FC<ServersViewProps> = (props) => {
                   </div>
                 )}
               </div>
-              {s.remote_panel_id === null ? (
+              {s.remote_panel_id === null ? metrics ? (
                 <div className="grid grid-cols-3 gap-3">
-                  <MiniBar label="ЦП" percent={s.metrics?.cpu_percent} />
-                  <MiniBar label="ОЗУ" percent={s.metrics?.ram_percent} />
-                  <MiniBar label="Диск" percent={s.metrics?.disk_percent} />
+                  <MiniBar label="ЦП" percent={metrics.cpu_percent} />
+                  <MiniBar label="ОЗУ" percent={metrics.ram_percent} />
+                  <MiniBar label="Диск" percent={metrics.disk_percent} />
                 </div>
+              ) : (
+                <span className="text-xs text-muted">{s.metrics ? 'Последний замер устарел или сервер недоступен' : 'Нет измерений'}</span>
               ) : (
                 <div className="text-xs text-muted bg-paper border border-line rounded-lg px-3 py-2 truncate">
                   Нода партнёра · {s.remote_panel_name}
                 </div>
               )}
 
+              {serverIndicator(s) !== 'ok' && <StatusBadge tone={serverIndicator(s) === 'bad' ? 'bad' : 'warn'}>{statusLabel(s)}</StatusBadge>}
               {cardError(s) && (
                 <div className="text-xs text-bad truncate">{cardError(s)}</div>
               )}
             </button>
 
-              <div className="mx-4 pb-3 pt-2.5 border-t border-line/70 flex flex-wrap items-center justify-between gap-2 text-xs lg:ml-0 lg:pl-4 lg:border-t-0 lg:border-l lg:w-72">
+              <div className="mx-4 pb-3 pt-2.5 border-t border-line/70 flex flex-wrap items-center justify-between gap-2 text-xs lg:ml-0 lg:pl-4 lg:border-t-0 lg:border-l lg:w-80">
                 <div className="min-w-0 flex items-center gap-1.5 overflow-hidden">
                   {s.probes && s.probes.length > 0 ? (
                     <ProbeBadges probes={s.probes} showRtt />
@@ -946,30 +936,33 @@ export const ServersView: React.FC<ServersViewProps> = (props) => {
                     s.ssh_port != null && <span className="text-faint font-mono">SSH :{s.ssh_port}</span>
                   )}
                 </div>
-                <div className="flex items-center gap-1.5 shrink-0">
+                <div className="flex items-center gap-1.5 flex-wrap max-w-full">
                   {props.owner && !bulkMode && <button data-guest-ok aria-label={`Избранное: ${s.name}`}
                     aria-pressed={favorites.includes(s.id)} className="grid place-items-center min-h-10 min-w-10 text-muted aria-pressed:text-warn"
                     onClick={() => setFavorites(ids => ids.includes(s.id) ? ids.filter(id => id !== s.id) : [...ids, s.id])}>
                     <Star size={16} fill={favorites.includes(s.id) ? 'currentColor' : 'none'} />
                   </button>}
                   {canReboot && (
-                    <button
-                      type="button"
-                      disabled={isRebooting}
-                      aria-label={`Перезагрузить сервер ${s.name}`}
-                      title="Перезагрузить сервер"
-                      onClick={() => void handleRebootServer(s)}
-                      className="inline-flex items-center justify-center min-h-10 min-w-10 sm:min-h-7 sm:min-w-7 rounded-lg border border-line bg-paper text-muted hover:text-warn hover:bg-warn-soft transition btn-press disabled:opacity-50"
-                    >
-                      <RotateCw className={`w-3.5 h-3.5 ${isRebooting ? 'animate-spin' : ''}`} />
-                    </button>
+                    <details className="min-w-0">
+                      <summary className="py-2 min-h-10 cursor-pointer text-muted">Действия</summary>
+                      <button
+                        type="button"
+                        disabled={isRebooting}
+                        aria-label={`Перезагрузить сервер ${s.name}`}
+                        title="Перезагрузить ОС сервера"
+                        onClick={() => void handleRebootServer(s)}
+                        className="inline-flex items-center justify-center min-h-10 gap-2 px-2 rounded-lg text-warn whitespace-nowrap hover:bg-warn-soft transition btn-press disabled:opacity-50"
+                      >
+                        <Power size={14} /> {isRebooting ? 'Перезагрузка…' : 'Перезагрузить ОС'}
+                      </button>
+                    </details>
                   )}
                   <button
                     type="button"
                     disabled={bulkBusy}
                     data-guest-ok
                     onClick={() => (bulkMode ? toggleSelect(s.id) : onSelectServer(s.id))}
-                    className="inline-flex items-center gap-1 text-muted hover:text-ink group-hover:text-ink transition px-1.5 py-1 rounded-lg"
+                    className="inline-flex items-center gap-1 text-muted hover:text-ink group-hover:text-ink transition px-1.5 min-h-10 rounded-lg"
                   >
                     <span>{bulkMode ? (isSelected ? 'Выбрано' : 'Выбрать сервер') : 'Открыть'}</span>
                     <ArrowRight className="w-3.5 h-3.5" />
@@ -986,7 +979,7 @@ export const ServersView: React.FC<ServersViewProps> = (props) => {
             <p className="text-xs text-muted">Измените поисковый запрос или выберите другой статус.</p>
             <button
               type="button"
-              onClick={resetServerFilters}
+              data-guest-ok onClick={resetServerFilters}
               className="px-4 py-2 rounded-lg bg-soft hover:bg-soft-2 border border-line text-xs font-medium text-ink transition"
             >
               Сбросить фильтр
@@ -1005,6 +998,7 @@ export const ServersView: React.FC<ServersViewProps> = (props) => {
   // ===== Режимы визуализации: Карта / Глобус / Город =====
   return (
     <div className="space-y-3">
+      {outage}
       {mobileSubtabs}
       <div className="flex items-center justify-between gap-3 flex-wrap">
         {toggle}

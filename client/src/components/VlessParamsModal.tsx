@@ -174,7 +174,7 @@ export function VlessParamsModal({ server, onClose, onUpdated }: VlessParamsModa
                 type="button"
                 onClick={probeCandidates}
                 disabled={probing || busy}
-                className="flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded-lg border border-line bg-card hover:bg-soft text-ink disabled:opacity-50 transition"
+                className="flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded-lg border border-line bg-paper hover:bg-soft text-ink disabled:opacity-50 transition"
                 title="Проверить доступность сайтов-кандидатов (TLS 1.3, HTTP/2) с сервера ноды"
               >
                 {probing ? <Loader2 className="w-3.5 h-3.5 animate-spin text-brand" /> : <Search className="w-3.5 h-3.5 text-muted" />}
@@ -220,7 +220,7 @@ export function VlessParamsModal({ server, onClose, onUpdated }: VlessParamsModa
                               className={`px-2 py-0.5 rounded text-xs transition border ${
                                 isSelected
                                   ? 'bg-brand text-on-accent border-brand font-medium'
-                                  : 'bg-card text-ink border-line hover:bg-soft'
+                                  : 'bg-paper text-ink border-line hover:bg-soft'
                               }`}
                             >
                               {isSelected ? 'Выбран' : 'Выбрать'}

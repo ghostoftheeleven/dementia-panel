@@ -1,3 +1,4 @@
+import { Button, Field } from './ui/Controls';
 import { PanelOperations } from './PanelOperations';
 import { useEffect, useState } from 'react';
 import { api } from '../api';
@@ -35,14 +36,17 @@ export default function OperationsView({ servers }: { servers: Server[] }) {
     return () => { stopped = true; clearTimeout(timer); };
   }, [revision]);
 
+  const [query, setQuery] = useState('');
   const available = servers.filter(s => s.status !== 'uninstalled');
+  const needle = query.trim().toLowerCase();
+  const matches = available.filter(s => [s.name, s.host].some(value => value?.toLowerCase().includes(needle)));
   const byId = new Map(available.map(s => [s.id, s]));
   const blocked = busy || jobs.some(job => !job.finished_at);
   const start = async (ids: number[]) => {
     const targets = ids.flatMap(id => byId.get(id) ?? []);
     if (!targets.length || blocked) return;
     const count = targets.reduce((sum, s) => sum + (s.client_count ?? 0), 0);
-    const names = targets.slice(0, 10).map(s => s.name).join(', ');
+    const names = targets.slice(0, 10).map(s => s.host ? `${s.name} (${s.host})` : s.name).join(', ');
     const rest = targets.length > 10 ? ` и ещё ${targets.length - 10}` : '';
     if (!await confirm({
       title: 'Синхронизация нод',
@@ -80,15 +84,20 @@ export default function OperationsView({ servers }: { servers: Server[] }) {
     <div className="rounded-xl border border-line bg-card p-4 space-y-3">
       <h2 className="font-semibold">Фоновая синхронизация</h2>
       <p className="text-muted">Можно закрыть вкладку. Одновременно обрабатываются до трёх нод.</p>
+      {available.length > 0 && <Field type="search" aria-label="Поиск нод" placeholder="Имя или адрес сервера"
+        value={query} onChange={event => setQuery(event.target.value)} />}
+      {available.length > 0 && !matches.length && <p role="status">Ничего не найдено</p>}
       {available.length ? <div className="grid md:grid-cols-2 max-h-60 overflow-y-auto gap-2">
-        {available.map(s => <label key={s.id} className="flex gap-2 items-center min-h-10">
+        {matches.map(s => <label key={s.id} className="flex gap-2 items-center min-h-10">
           <input type="checkbox" disabled={targets.length >= 1000 && !selected.includes(s.id)} checked={selected.includes(s.id)} onChange={e => setSelected(e.target.checked ? [...selected, s.id] : selected.filter(id => id !== s.id))} />
-          <span className="truncate">{s.name}</span>
+          <span className="min-w-0 wrap-anywhere">{s.name}<span className="block font-mono text-xs text-muted">{s.host}</span></span>
         </label>)}
       </div> : <p>Нет нод с установленным VPN.</p>}
       <div className="flex flex-wrap gap-3">
-        <button className="rounded-lg btn-press border border-line px-3 py-2" onClick={() => setSelected(targets.length ? [] : available.map(s => s.id).slice(0, 1000))}>{targets.length ? 'Сбросить' : 'Выбрать все (до 1000)'}</button>
-        <button className="rounded-lg btn-press bg-brand text-on-accent px-3 py-2 disabled:opacity-50" disabled={blocked || !targets.length || targets.length > 1000} onClick={() => void start(targets)}>Проверить и запустить ({targets.length})</button>
+        <Button disabled={!targets.length && !matches.length} onClick={() => setSelected(targets.length ? [] : matches.map(s => s.id).slice(0, 1000))}>
+          {targets.length ? 'Сбросить' : needle ? 'Выбрать найденные (до 1000)' : 'Выбрать все (до 1000)'}
+        </Button>
+        <Button tone="primary" disabled={blocked || !targets.length || targets.length > 1000} onClick={() => void start(targets)}>Проверить и запустить ({targets.length})</Button>
       </div>
     </div>
     {error && <p role="alert" className="text-bad">{error}</p>}
@@ -101,7 +110,7 @@ export default function OperationsView({ servers }: { servers: Server[] }) {
       const cancelled = job.items.filter(i => i.state === 'cancelled').length;
       const processed = done + failed.length + cancelled;
       return <details key={job.id} className="rounded-xl border border-line bg-card p-4">
-        <summary className="cursor-pointer break-words">№{job.id} · {new Date(job.created_at).toLocaleString('ru-RU')} · {job.actor} · {job.finished_at ? 'Завершено' : 'В работе'} · успешно {done}/{job.items.length} · ошибок {failed.length} · отменено {cancelled}
+        <summary className="cursor-pointer break-words">№{job.id}, {new Date(job.created_at).toLocaleString('ru-RU')}, {job.actor}, {job.finished_at ? 'Завершено' : 'В работе'}, успешно {done}/{job.items.length}, ошибок {failed.length}, отменено {cancelled}
           <progress aria-label={`Ход задания №${job.id}`} className="mt-2 block h-1.5 w-full accent-ok" value={processed} max={job.items.length} />
         </summary>
         {job.finished_at && <p className="text-xs text-muted py-2">Завершено: {new Date(job.finished_at).toLocaleString('ru-RU')}</p>}

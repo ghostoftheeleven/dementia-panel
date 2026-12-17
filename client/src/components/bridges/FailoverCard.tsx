@@ -105,12 +105,12 @@ export const FailoverCard: React.FC<{ refreshKey: number; onChanged: (url: strin
             {status.enabled && <span className="text-xs font-semibold rounded-full px-2.5 py-0.5 bg-ok-soft text-ok">включён</span>}
           </h2>
           <p className="text-xs text-muted">
-            Одна ссылка подписки — несколько путей к панели. У домена без оранжевого облака панель держит A-записи: IP мостов с включённой
+            Одна ссылка подписки поддерживает несколько путей к панели. У домена без оранжевого облака панель держит A-записи: IP мостов с включённой
             «Панелью через мост» и, по выбору, прямой IP панели. Мост пересылает порт панели как есть, TLS завершается на панели. Если
             один адрес заблокирован, приложение подключается к следующему. Работает и там, где режут Cloudflare.
           </p>
         </div>
-        {busy && <Loader2 className="w-4 h-4 animate-spin text-info" />}
+        {busy && <Loader2 className="w-4 h-4 motion-safe:animate-spin text-info" />}
       </div>
 
       {status.error && <p className="p-3 bg-bad-soft text-bad rounded-lg text-xs">{status.error}</p>}
@@ -131,7 +131,7 @@ export const FailoverCard: React.FC<{ refreshKey: number; onChanged: (url: strin
       <details className="text-xs text-muted bg-paper border border-line rounded-lg px-3 py-2">
         <summary className="cursor-pointer text-ink">Как это работает и как проверить</summary>
         <ol className="list-decimal pl-5 mt-2 space-y-1.5">
-          <li>На мостах включите «Панель через мост» и нажмите «Проверить путь к панели» — все шаги должны быть зелёными.</li>
+          <li>На мостах включите «Панель через мост» и нажмите «Проверить путь к панели». Все шаги должны быть зелёными.</li>
           <li>Включите резервный домен здесь. Панель создаст для имени A-записи с IP мостов (и панели, если отмечено) и добавит имя в сертификат.</li>
           <li>
             <b className="text-ink">Выдайте пользователям новую ссылку</b> (она строится с резервным доменом — «Пользователи → Подписка»). Ссылки,

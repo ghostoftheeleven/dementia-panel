@@ -173,7 +173,7 @@ const LinkState: React.FC<{ bridge: Bridge; link: Bridge['links'][number] }> = (
         <span className="text-faint">не используется</span>
       ) : bridge.status !== 'online' ? (
         <span className="text-faint" title="Подписка выдаёт мост, только пока он работает">
-          {flag} напрямую — мост не работает
+          {flag} напрямую (мост не работает)
         </span>
       ) : link.cascade_pending ? (
         <span className="text-warn">каскад ожидает применения</span>
@@ -270,7 +270,7 @@ export const BridgesView: React.FC<{ servers: Server[]; onSubscriptionUrlChange?
   const handlePanelCheck = (b: Bridge) =>
     act(b.id, async () => {
       const result = await api.checkBridgePanelPath(b.id);
-      const lines = result.steps.map((s) => `${s.ok ? '✅' : '❌'} ${s.title}\n    ${s.detail}`);
+      const lines = result.steps.map((s) => `${s.ok ? 'Готово:' : 'Ошибка:'} ${s.title}\n    ${s.detail}`);
       const footer = result.ok
         ? '\n\nМост пересылает панель. Пользователям нужна ссылка подписки с резервным доменом — старые ссылки (через Cloudflare или IP панели) мимо моста.'
         : '\n\nПроверка идёт из панели: она показывает, что мост пересылает панель, но не то, доступен ли мост из страны пользователей.';

@@ -95,8 +95,8 @@ const ResourceBar: React.FC<{ label: string; percent: number | null; detail: str
     </div>
     <div className="h-1.5 w-full rounded-full bg-soft overflow-hidden">
       <div
-        className={`h-full rounded-full transition-all duration-300 ${barTone(percent)}`}
-        style={{ width: `${Math.min(100, Math.max(0, percent ?? 0))}%` }}
+        className={`h-full rounded-full origin-left transition-transform duration-300 ${barTone(percent)}`}
+        style={{ transform: `scaleX(${Math.min(100, Math.max(0, percent ?? 0)) / 100})` }}
       />
     </div>
   </div>

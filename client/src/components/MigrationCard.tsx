@@ -30,7 +30,7 @@ const CopyRow: React.FC<{ label: string; value: string; secret?: boolean }> = ({
         className="w-full flex items-center gap-2 text-left bg-paper border border-line hover:border-faint rounded-xl px-3 py-2 transition"
         title="Скопировать"
       >
-        <span className={`flex-1 font-mono break-all ${secret ? 'text-lg tracking-widest text-ok' : 'text-xs text-ink'}`}>{value}</span>
+        <span className={`flex-1 font-mono break-all ${secret ? 'text-lg text-ok' : 'text-xs text-ink'}`}>{value}</span>
         {copied ? <Check className="w-4 h-4 text-ok flex-shrink-0" /> : <Copy className="w-4 h-4 text-faint flex-shrink-0" />}
       </button>
     </div>
@@ -123,13 +123,13 @@ export const MigrationCard: React.FC<{ publicUrl: string | null; onStateChange?:
   const expires = status.expiresAt ? new Date(status.expiresAt).toLocaleString() : '';
 
   return (
-    <div className="bg-card border border-line rounded-2xl p-6 sm:p-8 shadow-pop space-y-6">
+    <div className="bg-card border border-line rounded-2xl p-4 sm:p-6 space-y-6">
       <div className="flex items-center gap-3 pb-4 border-b border-line">
         <div className="w-10 h-10 rounded-2xl bg-accent-soft border border-line flex items-center justify-center">
           <ArrowRightLeft className="w-5 h-5 text-accent" />
         </div>
         <div>
-          <h2 className="text-lg font-bold text-ink tracking-wide">Перенос панели на другой сервер</h2>
+          <h2 className="text-lg font-bold text-ink">Перенос панели на другой сервер</h2>
           <p className="text-xs text-muted">
             Администратор, ноды, клиенты, пользователи, подписки, партнёры и ключ шифрования переезжают целиком
           </p>
@@ -196,7 +196,7 @@ export const MigrationCard: React.FC<{ publicUrl: string | null; onStateChange?:
         <form onSubmit={handlePrepare} className="space-y-3">
           {status.state === 'prepared' && !issued && (
             <p className="text-xs text-muted">
-              Код переноса уже выдан и действует до {expires}, но показывается только один раз. Выдайте новый — прежний перестанет действовать.
+              Код переноса уже выдан и действует до {expires}, но показывается только один раз. При выдаче нового кода прежний перестанет действовать.
             </p>
           )}
           <label className="block text-xs font-medium text-muted">Пароль администратора для подтверждения</label>
@@ -240,7 +240,7 @@ export const MigrationCard: React.FC<{ publicUrl: string | null; onStateChange?:
         <div className="space-y-4">
           <div className="p-3 rounded-xl border bg-warn-soft border-line text-warn text-xs flex items-start gap-2">
             <AlertTriangle className="w-4 h-4 flex-shrink-0 mt-0.5" />
-            <span>Код показан один раз и действует до {new Date(issued.expiresAt).toLocaleString()}. Он расшифровывает данные переноса — не публикуйте его.</span>
+            <span>Код показан один раз и действует до {new Date(issued.expiresAt).toLocaleString()}. Он расшифровывает данные переноса. Не публикуйте его.</span>
           </div>
 
           <CopyRow label="Код переноса" value={issued.code} secret />

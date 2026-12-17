@@ -109,6 +109,9 @@ describe('ServersView', () => {
     window.localStorage.clear();
     setup([server(1)]);
     expect(screen.getByRole('button', { name: 'Выбрать' })).toBeInTheDocument();
+    const actions = screen.getByText('Действия');
+    expect(actions.closest('details')).not.toHaveAttribute('open');
+    fireEvent.click(actions);
     expect(screen.getByRole('button', { name: 'Перезагрузить сервер node-1' })).toBeInTheDocument();
   });
 
@@ -121,10 +124,10 @@ describe('ServersView', () => {
   it('на странице ноды оператору не показываются админские SSH-действия', () => {
     window.localStorage.clear();
     setup([server(1)], 1, false, true);
-    expect(screen.queryByRole('button', { name: 'Перезагрузить' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Перезагрузить ОС' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Настройки сервера' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Тест SSH' })).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Удалить сервер' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Удалить сервер из панели' })).toBeNull();
     expect(screen.getByRole('button', { name: 'Синхронизировать' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Теги' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Изменить' })).toBeNull();
@@ -187,7 +190,7 @@ describe('ServersView', () => {
     // Базовые действия ядра доступны прямо на странице сервера
     expect(screen.getByRole('button', { name: 'Настройки сервера' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Тест SSH' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Удалить сервер' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Удалить сервер из панели' })).toBeInTheDocument();
 
     // Мобильные чипы подвкладок и кнопка возврата к обзору переключают сервер
     const tabs = screen.getByRole('tablist', { name: 'Переключение серверов' });
@@ -489,4 +492,25 @@ describe('VLESS Reality', () => {
     await waitFor(() => expect(onUpdated).toHaveBeenCalledWith(expect.objectContaining({ cdn_enabled: true })));
     expect(await screen.findByText('включён')).toBeInTheDocument();
   });
+});
+
+it('ведёт к единственному недоступному серверу до списка', () => {
+  localStorage.clear();
+  const { onSelectServer } = setup();
+  fireEvent.click(screen.getByRole('button', { name: 'Нет связи: node-2' }));
+  expect(onSelectServer).toHaveBeenCalledWith(2);
+});
+
+it('считает статусы после тега и открывает все сбои независимо от фильтров', () => {
+  localStorage.clear();
+  setup([server(1, { tags: ['Дом'] }), server(2, { tags: ['Дом'], indicator: 'bad' }), server(3, { indicator: 'bad' })]);
+  fireEvent.click(screen.getByText('Теги'));
+  fireEvent.click(within(screen.getByRole('group', { name: 'Фильтр серверов по тегам' })).getByText('Дом'));
+  expect(screen.getByRole('button', { name: 'Все' })).toHaveTextContent('2');
+  expect(screen.getByRole('button', { name: 'Нет связи' })).toHaveTextContent('1');
+  fireEvent.click(screen.getByRole('button', { name: 'Нет связи: 2' }));
+  const rows = within(screen.getByRole('list', { name: 'Список серверов' }));
+  expect(rows.getAllByRole('listitem')).toHaveLength(2);
+  expect(rows.queryByText('node-1')).toBeNull();
+  expect(rows.getByText('node-3')).toBeVisible();
 });

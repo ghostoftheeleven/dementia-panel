@@ -237,7 +237,7 @@ export const RemindersCard: React.FC<RemindersCardProps> = ({ settings, telegram
         <legend className="text-xs text-muted">Когда напоминать</legend>
         <div className="flex flex-wrap gap-2">
           {options.map((day) => (
-            <label key={day} className={`px-3 h-10 inline-flex items-center gap-2 rounded-lg border text-sm cursor-pointer btn-press ${form.remind_days.includes(day) ? 'border-brand bg-brand-soft text-ink' : 'border-line bg-paper text-muted'}`}>
+            <label key={day} className={`px-3 h-10 inline-flex items-center gap-2 rounded-lg border text-sm cursor-pointer focus-within:outline-2 focus-within:outline-brand btn-press ${form.remind_days.includes(day) ? 'border-brand bg-brand-soft text-ink' : 'border-line bg-paper text-muted'}`}>
               <input type="checkbox" className="sr-only" checked={form.remind_days.includes(day)} onChange={() => toggleDay(day)} />
               {day === 0 ? 'В день платежа' : day === 1 ? 'За 1 день' : `За ${day} дн.`}
             </label>
@@ -294,6 +294,9 @@ export const ProvidersView: React.FC = () => {
     await api.downloadProvidersCsv();
   }, []);
 
+  const nextPayment = data?.items.filter(item => item.days_left != null && item.next_due)
+    .sort((a, b) => a.days_left! - b.days_left!)[0];
+
   const providerSaved = useCallback((items: ProviderItem[]) => {
     setData((current) => current ? { ...current, items } : current);
     void loadAnalytics();
@@ -308,7 +311,7 @@ export const ProvidersView: React.FC = () => {
           <h2 className="font-display text-xl font-bold text-ink flex items-center gap-2"><CreditCard className="w-5 h-5 text-brand" />Провайдеры</h2>
           <p className="text-sm text-muted mt-1">Личные кабинеты, суммы и даты платежей за панель, ноды и мосты. Пароли хранятся зашифрованными.</p>
         </div>
-        <button type="button" onClick={() => void load()} className="p-2 rounded-full bg-paper text-muted hover:text-ink" title="Обновить" aria-label="Обновить"><RefreshCw className="w-4 h-4" /></button>
+        <button type="button" onClick={() => void load()} className="p-3 rounded-lg bg-paper text-muted hover:text-ink" title="Обновить" aria-label="Обновить"><RefreshCw className="w-4 h-4" /></button>
       </div>
 
       {error && <div className="p-3 rounded-xl border border-line bg-bad-soft text-bad text-sm">{error}</div>}
@@ -316,8 +319,17 @@ export const ProvidersView: React.FC = () => {
 
       {data && (
         <>
+          {nextPayment && <p className="text-sm text-muted wrap-anywhere">
+            Ближайший платёж <strong className="text-ink">{nextPayment.name}</strong>, {dueLabel(nextPayment)}
+          </p>}
           <ProviderCosts items={data.items} analytics={analytics} onSaveBudgets={saveBudgets} onExportCsv={exportCsv} />
-          <RemindersCard settings={data.settings} telegramReady={data.telegram_ready} onSaved={(settings) => setData({ ...data, settings })} />
+          <details className="border-y border-line py-2">
+            <summary className="text-sm py-2 font-medium">
+              Напоминания о платежах
+              <span className="ml-2 text-muted">{!data.telegram_ready ? 'Telegram не настроен' : data.settings.remind_enabled ? 'Включены' : 'Выключены'}</span>
+            </summary>
+            <RemindersCard settings={data.settings} telegramReady={data.telegram_ready} onSaved={(settings) => setData({ ...data, settings })} />
+          </details>
           <div className="grid gap-4 xl:grid-cols-2">
             {data.items.map((item) => (
               <ProviderCard key={`${keyOf(item)}:${item.url}:${item.login}:${item.amount}:${item.currency}:${item.pay_day}:${item.pay_month}:${item.password_saved}`}

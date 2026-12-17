@@ -6,7 +6,7 @@ import {
   Pencil,
   AlertTriangle,
   Copy,
-  RotateCw,
+  Power,
   RefreshCw,
   Tag,
   X,
@@ -241,6 +241,20 @@ export const NodeDetails: React.FC<NodeDetailsProps> = ({
         </div>
       </div>
 
+      {/* Ошибка связи с хостом и ошибка установленного сервиса — это независимые состояния */}
+      {server.monitor_error && indicator === 'bad' && (
+        <div className="bg-bad-soft border border-line rounded-xl p-3 flex items-start gap-2 text-xs text-bad">
+          <AlertTriangle className="w-4 h-4 flex-shrink-0 mt-0.5" />
+          <p className="break-all">Ошибка связи: {server.monitor_error}</p>
+        </div>
+      )}
+      {server.last_error && server.status !== 'uninstalled' && server.last_error !== server.monitor_error && (
+        <div className="bg-warn-soft border border-line rounded-xl p-3 flex items-start gap-2 text-xs text-warn">
+          <AlertTriangle className="w-4 h-4 flex-shrink-0 mt-0.5" />
+          <p className="break-all">Последняя ошибка сервиса: {server.last_error}</p>
+        </div>
+      )}
+
       {/* Основные действия ядра и отдельные операции, разрешённые оператору серверной RBAC-моделью */}
       {(canManageServer || showSync || showTags) && (
       <div className="flex flex-wrap items-center gap-2">
@@ -248,32 +262,13 @@ export const NodeDetails: React.FC<NodeDetailsProps> = ({
           <span className="text-xs text-warn bg-warn-soft border border-line px-3 py-1.5 rounded-lg">Нода партнёра · {server.remote_panel_name}</span>
         ) : (
           <>
+            <button type="button" disabled={busySsh} onClick={handleTestSsh} className={actionButton}>
+              <KeyRound className="w-3.5 h-3.5 text-muted" />
+              <span>{busySsh ? 'Проверка SSH…' : 'Тест SSH'}</span>
+            </button>
             <button type="button" onClick={() => onEditServer(server)} className={actionButton}>
               <Pencil className="w-3.5 h-3.5 text-muted" />
               <span>Настройки сервера</span>
-            </button>
-            <button type="button" disabled={busySsh} onClick={handleTestSsh} className={actionButton}>
-              <KeyRound className="w-3.5 h-3.5 text-muted" />
-              <span>{busySsh ? 'Проверка SSH...' : 'Тест SSH'}</span>
-            </button>
-            {canReboot && (
-              <button
-                type="button"
-                disabled={busyReboot || server.status === 'installing'}
-                onClick={handleReboot}
-                className="flex items-center gap-1.5 bg-soft hover:bg-warn-soft text-warn text-xs font-medium px-3 py-2 rounded-lg border border-line transition disabled:opacity-50"
-              >
-                <RotateCw className={`w-3.5 h-3.5 ${busyReboot ? 'animate-spin' : ''}`} />
-                <span>{busyReboot ? 'Перезагрузка...' : 'Перезагрузить'}</span>
-              </button>
-            )}
-            <button
-              type="button"
-              onClick={handleDelete}
-              className="flex items-center gap-1.5 bg-soft hover:bg-bad-soft text-bad text-xs font-medium px-3 py-2 rounded-lg border border-line transition"
-            >
-              <Trash2 className="w-3.5 h-3.5" />
-              <span>Удалить сервер</span>
             </button>
           </>
         ))}
@@ -290,6 +285,30 @@ export const NodeDetails: React.FC<NodeDetailsProps> = ({
           </button>
         )}
       </div>
+      )}
+
+      {canManageServer && !partner && (
+        <div className="flex items-center flex-wrap gap-2 border-t border-line pt-3" role="group" aria-label="Опасные действия">
+          {canReboot && (
+            <button
+              type="button"
+              disabled={busyReboot || server.status === 'installing'}
+              onClick={handleReboot}
+              className="flex items-center gap-1.5 bg-soft hover:bg-warn-soft text-warn text-xs font-medium px-3 py-2 rounded-lg border border-line transition disabled:opacity-50"
+            >
+              <Power className={`w-3.5 h-3.5 ${busyReboot ? 'animate-spin' : ''}`} />
+              <span>{busyReboot ? 'Перезагрузка…' : 'Перезагрузить ОС'}</span>
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={handleDelete}
+            className="flex items-center gap-1.5 bg-soft hover:bg-bad-soft text-bad text-xs font-medium px-3 py-2 rounded-lg border border-line transition"
+          >
+            <Trash2 className="w-3.5 h-3.5" />
+            <span>Удалить сервер из панели</span>
+          </button>
+        </div>
       )}
 
       {showTags && tagsOpen && (
@@ -385,20 +404,6 @@ export const NodeDetails: React.FC<NodeDetailsProps> = ({
 
       {/* Системные ресурсы и графики истории */}
       {showResources && <NodeResources server={server} />}
-
-      {/* Ошибка связи с хостом и ошибка установленного сервиса — это независимые состояния */}
-      {server.monitor_error && indicator === 'bad' && (
-        <div className="bg-bad-soft border border-line rounded-xl p-3 flex items-start gap-2 text-xs text-bad">
-          <AlertTriangle className="w-4 h-4 flex-shrink-0 mt-0.5" />
-          <p className="break-all">Ошибка связи: {server.monitor_error}</p>
-        </div>
-      )}
-      {server.last_error && server.status !== 'uninstalled' && server.last_error !== server.monitor_error && (
-        <div className="bg-warn-soft border border-line rounded-xl p-3 flex items-start gap-2 text-xs text-warn">
-          <AlertTriangle className="w-4 h-4 flex-shrink-0 mt-0.5" />
-          <p className="break-all">Последняя ошибка сервиса: {server.last_error}</p>
-        </div>
-      )}
 
       {partner && (
         <div className="bg-paper border border-line rounded-xl p-3 text-xs text-muted">

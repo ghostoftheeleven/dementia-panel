@@ -84,7 +84,7 @@ export function CascadeModal({ bridge, link, onClose, onChanged }: {
         )}
         {error && <p role="alert" className="text-sm text-bad">{error}</p>}
         <div className="flex flex-wrap justify-end gap-2">
-          <button type="button" disabled={busy} onClick={onClose} className="min-h-10 rounded-lg px-3 text-sm text-muted hover:bg-soft">Закрыть</button>
+          <button type="button" disabled={busy} onClick={onClose} className="min-h-10 rounded-lg px-3 text-sm text-muted hover:bg-soft focus-visible:outline-brand">Закрыть</button>
           {link.cascade_port && (
             <button type="button" disabled={busy} onClick={() => void apply(null)} className="min-h-10 rounded-lg border border-line px-3 text-sm text-bad hover:bg-bad-soft">
               Отключить каскад

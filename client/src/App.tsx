@@ -1,3 +1,4 @@
+import type { SecurityGroup } from './components/SecurityView';
 import { navigationFor, type NavigationPrefs } from './uiPreferences';
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { Navbar, type AppTab } from './components/Navbar';
@@ -58,6 +59,7 @@ export const App: React.FC = () => {
 
   const [openedRoot] = useState(() => !window.location.hash);
   const [initialRoute] = useState(() => parseHashRoute(window.location.hash || '#/overview'));
+  const [securityGroup, setSecurityGroup] = useState<SecurityGroup>('protection');
   const [activeTab, setActiveTab] = useState<AppTab>(initialRoute.activeTab);
   const [activePluginId, setActivePluginId] = useState<string | null>(initialRoute.activePluginId);
   const [activePluginSection, setActivePluginSection] = useState<PluginSectionId | null>(initialRoute.activePluginSection);
@@ -351,7 +353,7 @@ export const App: React.FC = () => {
               IP панели изменился: <span className="font-mono">{panelIpChange.known}</span> → <span className="font-mono">{panelIpChange.detected}</span>.
               Домен, мосты и резервный домен пока ведут на старый адрес.
             </span>
-            <button onClick={() => setActiveTab('security')} className="underline hover:text-ink">
+            <button onClick={() => { setSecurityGroup('protection'); setActiveTab('security'); }} className="underline hover:text-ink">
               Обновить адрес
             </button>
           </div>
@@ -365,7 +367,7 @@ export const App: React.FC = () => {
             <span>
               Идёт перенос панели на другой сервер: изменения сейчас не сохраняются, опрос нод приостановлен.
             </span>
-            <button onClick={() => setActiveTab('security')} className="underline hover:text-ink">
+            <button onClick={() => { setSecurityGroup('backups'); setActiveTab('security'); }} className="underline hover:text-ink">
               Завершить или отменить перенос
             </button>
           </div>
@@ -382,7 +384,7 @@ export const App: React.FC = () => {
             Загрузка данных...
           </div>
         ) : activeTab === 'overview' || activeTab === 'services' ? (
-          user.role === 'admin' && <OverviewView key={`${identity}:${activeTab}`} owner={identity!} servicesOnly={activeTab === 'services'}
+          user.role === 'admin' && <OverviewView onBackups={() => setSecurityGroup('backups')} key={`${identity}:${activeTab}`} owner={identity!} servicesOnly={activeTab === 'services'}
             servers={servers} plugins={installedCatalogPlugins} onAddServer={() => setIsAddServerOpen(true)} />
         ) : activeTab === 'providers' ? (
           <ProvidersView />
@@ -461,7 +463,7 @@ export const App: React.FC = () => {
           <UptimeView servers={servers} readOnly={isGuest || isOperator} />
         ) : activeTab === 'security' ? (
           /* Security: HTTPS & Fail2ban Tab */
-          <SecurityView
+          <SecurityView group={securityGroup} onGroup={setSecurityGroup}
             owner={identity!}
             navigation={navigation}
             onNavigationChange={value => {
@@ -479,11 +481,11 @@ export const App: React.FC = () => {
         ) : servers.length === 0 ? (
           <section className="max-w-2xl mx-auto text-center py-14 px-6 bg-card rounded-2xl space-y-5">
             <ServerIcon className="size-8 text-brand mx-auto" />
-            <h1 className="text-3xl font-serif tracking-tight">Серверов пока нет</h1>
+            <h1 className="text-3xl font-semibold tracking-tight">Серверов пока нет</h1>
             {!isOperator && !isGuest && <>
               <p className="text-sm text-muted max-w-md mx-auto">
                 Подключите Linux-сервер по SSH, чтобы следить за его доступностью и нагрузкой.
-                Сервисы можно установить позже через плагины.
+                Понадобятся адрес сервера, логин и пароль или приватный ключ. Сервисы устанавливаются позже через плагины.
               </p>
               <button onClick={() => setIsAddServerOpen(true)}
                 className="inline-flex items-center gap-2 bg-brand text-on-accent font-semibold text-sm px-5 py-3 rounded-lg btn-press">

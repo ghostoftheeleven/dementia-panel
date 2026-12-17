@@ -8,12 +8,12 @@ const path = require('node:path');
 const { chromium } = require('playwright');
 
 const OUT = path.resolve(__dirname, '../public');
-const BG = '#08080c';
+const BG = '#09090b';
 const art = `
   <g stroke-width="26" fill="none" transform="translate(256 256)">
-    <ellipse rx="212" ry="76" stroke="#7eeaff" transform="rotate(-18)"/>
-    <ellipse rx="212" ry="76" stroke="#c7a6ff" transform="rotate(-62)"/>
-    <circle r="38" fill="#f6f6ff"/>
+    <ellipse rx="212" ry="76" stroke="#93c5fd" transform="rotate(-18)"/>
+    <ellipse rx="212" ry="76" stroke="#f4f4f5" transform="rotate(-62)"/>
+    <circle r="38" fill="#f4f4f5"/>
   </g>`;
 
 const svg = (rounded) =>

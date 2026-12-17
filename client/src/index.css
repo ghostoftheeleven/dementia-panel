@@ -1,7 +1,11 @@
+/* Hallmark · scope: app · theme: Obsidian Linear (by request) · redesign: full · genre: modern-minimal · built: the project · signature: live fleet health */
+/* Critique: lead with unavailable hosts, keep diagnostics ahead of destructive actions and use measured values only. */
 @import "tailwindcss";
 
 /*
- * Orbital Glass — обсидиан, светлые стеклянные кромки, фиолетовый и голубой свет.
+ * Оформление Obsidian Linear: тёмный ультра-минимализм — глубокий нейтральный графит, тонкие 1px разделители,
+ * чистый светлый акцент (токен brand) для главного действия и выбора, спокойные статусы (ok — изумрудный,
+ * warn — янтарный, bad — коралловый, info — голубой, violet — мосты). Без фоновой сетки, скосов и HUD-уголков.
  * Основной и заголовочный шрифт — Onest, данные и числа — JetBrains Mono (tabular-nums).
  * Цвета интерфейса — только семантические токены ниже (bg-card, text-muted, border-line, bg-brand text-on-accent…),
  * а не палитра Tailwind: так тема меняется в одном месте. Текст на яркой заливке — text-on-accent.
@@ -22,22 +26,23 @@
   --font-display: 'Twemoji Country Flags', Onest, system-ui, -apple-system, 'Segoe UI', sans-serif;
   --font-mono: 'Twemoji Country Flags', 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 
-  /* Поверхности и текст — обсидиан */
-  --color-page: #08080c;      /* фон страницы */
-  --color-paper: #101019;     /* сайдбар, поля ввода и вложенные блоки */
-  --color-card: #151520;      /* плитки, карточки, модальные окна */
-  --color-soft: #202032;      /* вторичные кнопки, выделение, активный пункт */
-  --color-soft-2: #2a2a40;    /* наведение на soft */
-  --color-line: #35354c;      /* тонкие рамки и разделители */
-  --color-ink: #f6f6ff;       /* основной текст */
-  --color-muted: #c4c5db;     /* второстепенный текст */
-  --color-faint: #a3a6bf;     /* подписи, плейсхолдеры (WCAG AA >= 4.5:1 на всех поверхностях) */
-  --color-on-accent: #08080c; /* текст на светлой/яркой заливке */
+  /* Поверхности и текст — нейтральный графит */
+  --color-page: #09090b;      /* фон страницы */
+  --color-paper: #0d0d10;     /* сайдбар, поля ввода и вложенные блоки */
+  --color-card: #111114;      /* плитки, карточки, модальные окна */
+  --color-soft: #18181c;      /* вторичные кнопки, выделение, активный пункт */
+  --color-soft-2: #222228;    /* наведение на soft */
+  --color-line: #232329;      /* тонкие рамки и разделители */
+  --color-ink: #f4f4f5;       /* основной текст */
+  --color-muted: #a1a1aa;     /* второстепенный текст */
+  --color-faint: #9999a3;     /* подписи, плейсхолдеры (WCAG AA >= 4.5:1 на всех поверхностях) */
+  --color-on-accent: #09090b; /* текст на светлой/яркой заливке */
 
   /* Акценты — сдержанные, без кислоты */
-  --color-brand: #c7a6ff;     /* основное действие, выбранный элемент */
-  --color-cyan: #7eeaff;
-  --color-cobalt: #4957ff;
+  --color-brand: #f4f4f5;     /* основное действие, выбранный элемент (чистый светлый) */
+  --color-cyan: #93c5fd;
+  --color-field-edge: #72727e;
+  --color-selection: rgb(244 244 245 / 0.18);
   --color-pink: #f43f5e;
   --color-blue: #60a5fa;
   --color-violet: #a78bfa;    /* мосты */
@@ -55,13 +60,13 @@
   --color-info-soft: rgb(96 165 250 / 0.12);
   --color-accent: #a78bfa;
   --color-accent-soft: rgb(167 139 250 / 0.12);
-  --color-brand-soft: rgb(177 129 255 / 0.08);
+  --color-brand-soft: rgb(244 244 245 / 0.08);
 
   --shadow-pop: 0 20px 50px -20px rgb(0 0 0 / 0.75);
 
   --radius-lg: 0.5rem;
-  --radius-xl: 0.75rem;
-  --radius-2xl: 1rem;
+  --radius-xl: 0.625rem;
+  --radius-2xl: 0.75rem;
 }
 
 :root {
@@ -125,6 +130,9 @@ body {
   h3 {
     font-family: var(--font-display);
     letter-spacing: -0.02em;
+    overflow-wrap: break-word;
+    min-width: 0;
+    text-wrap: balance;
   }
 
   .font-mono {
@@ -134,14 +142,13 @@ body {
   input:not([type='checkbox']):not([type='radio']):not([type='range']),
   select,
   textarea {
-    transition: border-color 0.15s, box-shadow 0.15s;
+    caret-color: var(--color-ink);
   }
   input:not([type='checkbox']):not([type='radio']):not([type='range']):focus,
   select:focus,
   textarea:focus {
-    outline: none;
-    border-color: var(--color-muted);
-    box-shadow: 0 0 0 3px rgb(177 129 255 / 0.08);
+    border-color: var(--color-brand);
+    box-shadow: 0 0 0 3px var(--color-brand-soft);
   }
   input[type='checkbox'],
   input[type='radio'] {
@@ -152,7 +159,7 @@ body {
     outline-offset: 2px;
   }
   ::selection {
-    background: rgb(177 129 255 / 0.18);
+    background: var(--color-selection);
     color: var(--color-ink);
   }
 }
@@ -162,17 +169,13 @@ body {
   .btn-press {
     transition: transform 0.12s, opacity 0.15s, background-color 0.15s;
   }
-  .btn-press:not(:disabled):hover {
+  .btn-press:enabled:hover {
     opacity: 0.9;
   }
-  .btn-press:not(:disabled):active {
+  .btn-press:enabled:active {
     transform: scale(0.98);
   }
 
-  /* Деликатный верхний блик на карточках — придаёт глубину без визуального шума */
-  .rounded-2xl.border.bg-card {
-    box-shadow: inset 0 1px 0 0 rgb(255 255 255 / 0.04);
-  }
 }
 
 /* Полосы прокрутки */
@@ -295,153 +298,50 @@ body {
   cursor: not-allowed;
 }
 
-/* Orbital Glass. Непрозрачная основа сохраняет контраст и в модальных окнах. */
-@layer components {
-  .orbital-shell {
-    background-image:
-      radial-gradient(ellipse at 75% 0, color-mix(in srgb, var(--color-cobalt) 12%, transparent), transparent 55%),
-      radial-gradient(ellipse at 0 15%, var(--color-brand-soft), transparent 50%);
-    background-size: 100% 46rem;
-    background-repeat: no-repeat;
-  }
-  .orbital-nav {
-    background: color-mix(in srgb, var(--color-page) 89%, transparent);
-    backdrop-filter: blur(20px);
-  }
-  .orbital-nav nav button {
-    position: relative;
-    letter-spacing: .025em;
-  }
-  .orbital-nav nav [aria-current]::after {
-    content: '';
-    position: absolute;
-    inset: auto 16% -2px;
-    height: 2px;
-    background: linear-gradient(90deg, var(--color-violet), var(--color-cyan));
-    box-shadow: 0 0 12px var(--color-violet);
-  }
-  .chrome-title {
-    font-weight: 600;
-    letter-spacing: -.045em;
-    line-height: 1.15;
-  }
-  @supports (background-clip: text) {
-    @media (forced-colors: none) {
-      .chrome-title {
-        background: linear-gradient(175deg, var(--color-ink) 24%, var(--color-muted) 50%, var(--color-ink) 66%, var(--color-brand));
-        background-clip: text;
-        color: transparent;
-      }
-    }
-  }
-  .bg-card.border:is(.rounded-xl,.rounded-2xl) {
-    background-image: linear-gradient(125deg, var(--color-brand-soft), transparent 42%, color-mix(in srgb, var(--color-cobalt) 6%, transparent));
-    box-shadow: inset 0 1px 0 color-mix(in srgb, var(--color-ink) 6%, transparent);
-  }
-  .orbital-art, .module-art {
-    background: url('./assets/orbital.webp') center / contain no-repeat;
-    mix-blend-mode: screen;
-    mask-image: radial-gradient(ellipse, black 54%, transparent 75%);
-    pointer-events: none;
-  }
-  .module-art { background-image: url('./assets/modules.webp'); }
-  .plugin-glyph {
-    color: var(--color-brand);
-    background: radial-gradient(ellipse at top, color-mix(in srgb, currentColor 19%, transparent), var(--color-paper));
-    border: 1px solid color-mix(in srgb, currentColor 30%, transparent);
-    box-shadow: inset 0 1px 1px var(--color-line);
-  }
-  .plugin-glyph:is([data-plugin="caddy-manager"],[data-plugin="rustdesk"]) { color: var(--color-cyan); }
-  .plugin-glyph:is([data-plugin="sirena"],[data-plugin="midnight-protocol"]) { color: var(--color-warn); }
-  .plugin-glyph:is([data-plugin="adguard-home"],[data-plugin="amneziawg"]) { color: var(--color-ok); }
-  details[data-panel] {
-    border: 1px solid var(--color-line);
-    transition: border-color .2s;
-  }
-  details[data-panel]:is([open],:hover) {
-    border-color: color-mix(in srgb, var(--color-brand) 50%, var(--color-line));
-  }
-  details[data-panel] > summary::marker { color: var(--color-cyan); }
-  .btn-press.bg-brand {
-    background-image: linear-gradient(110deg, transparent 10%, var(--color-cyan));
-    box-shadow: 0 0 18px var(--color-accent-soft), inset 0 1px 0 var(--color-ink);
-  }
-}
+html, body { overflow-x: clip; }
 
 @layer components {
-  .cluster-stage {
-    position: relative;
-    display: flex;
+  .control {
+    display: inline-flex;
     align-items: center;
-    min-height: clamp(24rem, 34vw, 31rem);
-    background: radial-gradient(ellipse at 68% 48%, var(--color-accent-soft), transparent 56%);
+    justify-content: center;
+    gap: .5rem;
+    min-height: 2.5rem;
+    padding: .5rem .875rem;
+    font-size: .875rem;
+    font-weight: 500;
   }
-  .cluster-stage .orbital-art {
-    position: absolute;
-    inset: -4% 0 -4% 36%;
+  .control-icon { width: 2.5rem; padding: 0; flex-shrink: 0; }
+  .control-field {
+    min-width: 0;
+    width: 100%;
+    min-height: 2.5rem;
+    padding: .5rem .75rem;
+    font-size: .875rem;
+    background: var(--color-paper);
+    border: 1px solid var(--color-field-edge);
+    border-radius: var(--radius-lg);
   }
-  .cluster-copy {
-    position: relative;
-    width: 52%;
-    padding: 1.5rem 0 1.5rem 2%;
-  }
-  .cluster-copy h1 {
-    font: italic 500 clamp(3.75rem, 6.8vw, 6.25rem)/.98 Georgia, serif;
-    letter-spacing: -.055em;
-    text-wrap: balance;
-    padding: .12em .12em .18em 0;
-  }
-  .module-link, .telemetry-pane, .module-shelf {
-    background: linear-gradient(120deg, var(--color-accent-soft), transparent 70%),
-      color-mix(in srgb, var(--color-paper) 83%, transparent);
-    border: 1px solid var(--color-line);
-    box-shadow: inset 0 1px 0 var(--color-line), 0 12px 40px rgb(0 0 0 / .2);
-    border-radius: var(--radius-2xl);
-    backdrop-filter: blur(18px);
-  }
-  .module-link, .telemetry-pane {
-    border-color: color-mix(in srgb, var(--color-violet) 38%, var(--color-line));
-    transition: border-color .2s, box-shadow .2s;
-  }
-  .module-link:hover, .telemetry-pane:hover {
-    border-color: var(--color-cyan);
-    box-shadow: 0 0 22px var(--color-accent-soft);
-  }
-  .module-link {
-    display: flex;
-    align-items: center;
-    width: min(100%, 22rem);
-    gap: .75rem;
-    margin-top: 1.6rem;
-    padding-right: 1.25rem;
-  }
-  .module-link .module-art { width: 34%; height: 6rem; background-size: 130%; }
-  .telemetry-pane { position: absolute; right: 1%; bottom: 5%; width: 17rem; padding: 1rem; }
+  .plugin-glyph { color: var(--color-ink); background: var(--color-soft); }
+  .plugin-glyph:is([data-plugin="caddy-manager"],[data-plugin="rustdesk"]) { color: var(--color-info); }
+  .plugin-glyph:is([data-plugin="sirena"],[data-plugin="midnight-protocol"]) { color: var(--color-warn); }
+  .plugin-glyph:is([data-plugin="adguard-home"],[data-plugin="amneziawg"]) { color: var(--color-ok); }
   .dashboard-stream { display: flex; flex-wrap: wrap; gap: 1.125rem; align-items: start; }
   .dashboard-stream > section { flex: 1 1 21rem; }
   .dashboard-stream > [data-block="events"] { flex-grow: 2; flex-basis: 52%; }
   .dashboard-stream > section.stream-wide { flex-basis: 100%; }
   .module-library, .module-workspace { display: flex; gap: 1.5rem; align-items: start; }
   .module-shelf { padding: 1rem; width: clamp(17rem, 26%, 21rem); flex: none; }
-  .module-shelf .module-art { height: 9rem; mask-image: radial-gradient(ellipse, black 40%, transparent 69%); }
   .module-launchers { display: flex; flex-direction: column; }
   .module-content { width: 100%; }
   .module-content section.bg-card { border-radius: var(--radius-xl); }
   .module-content details[data-panel] { background-color: var(--color-page); }
-  .fleet-band {
-    display: flex;
-    flex-wrap: wrap;
-    padding: .5rem 0;
-    border-block: 1px solid var(--color-line);
-    background: linear-gradient(105deg, var(--color-accent-soft), transparent, var(--color-info-soft));
-  }
-  .fleet-band > div { flex: 1 1 25%; }
   .fleet-list { display: flex; flex-direction: column; gap: .625rem; }
   .fleet-view { display: flex; flex-direction: column; gap: .875rem; }
   .fleet-view > * { min-width: 0; }
   @media (min-width: 64rem) {
     .fleet-view { display: grid; grid-template-columns: minmax(0, 4fr) minmax(0, 5fr); align-items: center; gap: 1rem 2rem; }
-    .fleet-view > :nth-child(3) { grid-column: 1 / -1; }
+    .fleet-view > :nth-child(n+3) { grid-column: 1 / -1; justify-self: start; max-width: 100%; }
     .module-content .grid:has(> details[data-panel]) > :not(details[data-panel]:not([open])) { grid-column: 1 / -1; }
     .module-content section.bg-card:has(> details[data-panel]) {
       display: flex;
@@ -455,21 +355,7 @@ body {
   @media (max-width: 63.999rem) {
     .module-library, .module-workspace { flex-direction: column; align-items: stretch; }
     .module-shelf { width: 100%; }
-    .module-shelf .module-art { float: right; width: 5rem; height: 3rem; }
     .module-launchers { clear: both; display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,14rem),1fr)); }
-    .fleet-band > div { flex-basis: 50%; }
-  }
-  @media (max-width: 47.999rem) {
-    .cluster-stage { display: block; min-height: 0; }
-    .cluster-stage .orbital-art { inset: auto 0 12.6rem; height: 12rem; }
-    .cluster-stage:not(:has(.telemetry-pane)) .orbital-art { bottom: 4.25rem; }
-    .cluster-copy { width: 100%; padding: 0; }
-    .cluster-copy h1 { font-size: clamp(2.5rem,10vw,3.8rem); padding-bottom: .3em; }
-    .cluster-copy h1, .cluster-copy time, .cluster-copy a { filter: drop-shadow(0 2px 6px var(--color-page)); }
-    .module-link { margin-top: 10.5rem; width: 100%; }
-    .module-link .module-art { height: 4.5rem; background-size: contain; }
-    .telemetry-pane { position: static; display: block; width: 100%; margin-top: .75rem; }
-    .telemetry-pane svg { height: 2rem; }
   }
 }
 
@@ -484,4 +370,32 @@ body {
       grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr));
     }
   }
+}
+
+/* Границы управляющих элементов контрастнее обычных разделителей. */
+:is(input, textarea, select).border-line:not([aria-invalid="true"]) {
+  border-color: var(--color-field-edge);
+}
+:is(input, textarea, select):focus-visible {
+  outline: 2px solid var(--color-brand);
+  outline-offset: 1px;
+  transition: none;
+}
+button:enabled, summary { cursor: pointer; }
+button:disabled { cursor: not-allowed; }
+.control:disabled { background: var(--color-soft); color: var(--color-faint); }
+.control[aria-busy="true"] { cursor: progress; }
+@media (max-width: 63.999rem) {
+  button:has(> svg:only-child):not(.topology-node) {
+    min-width: 2.5rem;
+    min-height: 2.5rem;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation: none !important;
+    transition: none !important;
+    scroll-behavior: auto !important;
+  }
+  .btn-press:active { transform: none !important; }
 }

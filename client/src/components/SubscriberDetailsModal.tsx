@@ -182,11 +182,11 @@ export const SubscriberDetailsModal: React.FC<SubscriberDetailsModalProps> = ({ 
               )}
             </div>
             <div className="grid grid-cols-2 gap-3 text-xs font-mono">
-              <div className="bg-card border border-line rounded-lg p-2.5">
+              <div className="border-t border-line py-2.5">
                 <p className="text-faint font-sans">Получено</p>
                 <p className="text-ok mt-1">{formatBytes(subscriber.total_tx)}</p>
               </div>
-              <div className="bg-card border border-line rounded-lg p-2.5">
+              <div className="border-t border-line py-2.5">
                 <p className="text-faint font-sans">Отправлено</p>
                 <p className="text-info mt-1">{formatBytes(subscriber.total_rx)}</p>
               </div>

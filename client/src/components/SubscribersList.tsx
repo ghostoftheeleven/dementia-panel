@@ -483,7 +483,7 @@ export const SubscribersList: React.FC<SubscribersListProps> = ({
               type="button"
               aria-pressed={!bulkTariffId && bulkDays === 30}
               onClick={() => { setBulkDays(30); setBulkTariffId(''); }}
-              className={`px-3 py-1.5 rounded-lg border transition btn-press ${!bulkTariffId && bulkDays === 30 ? 'bg-brand text-on-accent border-brand' : 'bg-card border-line text-muted hover:text-ink'}`}
+              className={`px-3 py-1.5 rounded-lg border transition btn-press ${!bulkTariffId && bulkDays === 30 ? 'bg-brand text-on-accent border-brand' : 'bg-paper border-line text-muted hover:text-ink'}`}
             >
               +30 дн
             </button>
@@ -491,7 +491,7 @@ export const SubscribersList: React.FC<SubscribersListProps> = ({
               type="button"
               aria-pressed={!bulkTariffId && bulkDays === 90}
               onClick={() => { setBulkDays(90); setBulkTariffId(''); }}
-              className={`px-3 py-1.5 rounded-lg border transition btn-press ${!bulkTariffId && bulkDays === 90 ? 'bg-brand text-on-accent border-brand' : 'bg-card border-line text-muted hover:text-ink'}`}
+              className={`px-3 py-1.5 rounded-lg border transition btn-press ${!bulkTariffId && bulkDays === 90 ? 'bg-brand text-on-accent border-brand' : 'bg-paper border-line text-muted hover:text-ink'}`}
             >
               +90 дн
             </button>
@@ -499,7 +499,7 @@ export const SubscribersList: React.FC<SubscribersListProps> = ({
               aria-label="Тариф для массового продления"
               value={bulkTariffId}
               onChange={(e) => setBulkTariffId(e.target.value)}
-              className="bg-card border border-line rounded-lg px-2.5 py-1.5 text-xs text-ink focus:outline-none focus:border-brand"
+              className="bg-paper border border-line rounded-lg px-2.5 py-1.5 text-xs text-ink focus:outline-none focus:border-brand"
             >
               <option value="">Без тарифа</option>
               {tariffs.map((tariff) => (

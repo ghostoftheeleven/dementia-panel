@@ -38,7 +38,7 @@ export const ConnectionLost: React.FC<{ onRetry: () => Promise<void> | void }> =
         <div className="space-y-2">
           <h1 className="text-xl font-bold text-ink">Нет связи с панелью</h1>
           <p className="text-sm text-muted">
-            Не удалось связаться с сервером. Вы остаётесь в системе — как только связь появится, панель откроется сама.
+            Не удалось связаться с сервером. Вы остаётесь в системе. Как только связь появится, панель откроется сама.
           </p>
         </div>
         <button

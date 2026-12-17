@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Server } from './types';
-import { diskNearlyFull, serverIndicator, serverReachable } from './serverHealth';
+import { fleetLoad, diskNearlyFull, serverIndicator, serverReachable } from './serverHealth';
 
 const server = (patch: Partial<Server>): Server => ({
   id: 1,
@@ -42,4 +42,16 @@ describe('serverIndicator', () => {
     expect(serverIndicator(server({ monitor_status: 'pending' }))).toBe('idle');
     expect(serverIndicator(server({ status: 'installing', installing: true }))).toBe('installing');
   });
+});
+
+it('считает охват по каждой метрике, пропускает старые и недоступные, учитывает ноль', () => {
+  const point = (recorded_at: string, cpu_percent: number, ram_percent: number | null, indicator: Server['indicator'] = 'ok') =>
+    server({ indicator, metrics: { recorded_at, cpu_percent, ram_percent } as Server['metrics'] });
+  const result = fleetLoad([
+    point('2026-12-17 11:55:00', 0, null),
+    point('2026-12-17 12:00:00', 60, 30),
+    point('2026-12-17 11:54:59', 100, 100),
+    point('2026-12-17 12:00:00', 100, 100, 'bad'),
+  ], Date.parse('2026-12-17T12:00:00Z'));
+  expect(result).toEqual({ online: 3, cpu: 30, ram: 30, cpuCount: 2, ramCount: 1 });
 });

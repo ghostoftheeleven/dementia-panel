@@ -289,28 +289,65 @@ export const UptimeView: React.FC<UptimeViewProps> = ({ servers, readOnly = fals
 
       {!readOnly && <MonitorHistory reload={load} />}
       {/* Сводка */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-        <div className="bg-card border border-line rounded-xl p-4">
-          <div className="text-xs text-muted">Всего проверок</div>
-          <div className="text-xl font-semibold text-ink font-mono tabular-nums mt-1">{monitors.length}</div>
+      {loading ? (
+        <div className="bg-card border border-line rounded-xl p-8 text-center text-xs text-muted">Загрузка проверок…</div>
+      ) : monitors.length === 0 ? (
+        <div className="bg-card border border-line rounded-xl p-8 text-center space-y-4">
+          <Activity className="w-8 h-8 text-muted mx-auto" />
+          <div>
+            <div className="text-sm font-medium text-ink">Проверок пока нет</div>
+            <p className="text-xs text-muted mt-1">
+              Добавьте сайт, API, порт сервера или домен. Панель будет проверять доступность по расписанию и писать в Telegram при сбоях.
+            </p>
+          </div>
+          {!readOnly && servers.length > 0 && (
+            <div className="flex flex-wrap justify-center gap-2 pt-2">
+              {servers.slice(0, 4).map((s) => (
+                <button
+                  key={s.id}
+                  type="button"
+                  onClick={() =>
+                    openCreate({
+                      name: `${s.name} (SSH)`,
+                      type: 'tcp',
+                      target: s.host,
+                      port: s.ssh_port || 22,
+                      server_id: s.id,
+                    })
+                  }
+                  className="inline-flex items-center gap-1.5 bg-soft hover:bg-soft-2 border border-line text-ink text-xs px-3 min-h-10 rounded-lg btn-press"
+                >
+                  <ServerIcon className="w-3.5 h-3.5 text-muted" />
+                  <span>Добавить {s.name}</span>
+                </button>
+              ))}
+            </div>
+          )}
         </div>
-        <div className="bg-card border border-line rounded-xl p-4">
-          <div className="text-xs text-muted">Доступны</div>
-          <div className="text-xl font-semibold text-ok font-mono tabular-nums mt-1">{upCount}</div>
-        </div>
-        <div className="bg-card border border-line rounded-xl p-4">
-          <div className="text-xs text-muted">Недоступны</div>
-          <div className={`text-xl font-semibold font-mono tabular-nums mt-1 ${downCount > 0 ? 'text-bad' : 'text-ink'}`}>
-            {downCount}
+      ) : (
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+          <div className="bg-card border border-line rounded-xl p-4">
+            <div className="text-xs text-muted">Всего проверок</div>
+            <div className="text-xl font-semibold text-ink font-mono tabular-nums mt-1">{monitors.length}</div>
+          </div>
+          <div className="bg-card border border-line rounded-xl p-4">
+            <div className="text-xs text-muted">Доступны</div>
+            <div className="text-xl font-semibold text-ok font-mono tabular-nums mt-1">{upCount}</div>
+          </div>
+          <div className="bg-card border border-line rounded-xl p-4">
+            <div className="text-xs text-muted">Недоступны</div>
+            <div className={`text-xl font-semibold font-mono tabular-nums mt-1 ${downCount > 0 ? 'text-bad' : 'text-ink'}`}>
+              {downCount}
+            </div>
+          </div>
+          <div className="bg-card border border-line rounded-xl p-4">
+            <div className="text-xs text-muted">Средний аптайм (24ч)</div>
+            <div className="text-xl font-semibold text-ink font-mono tabular-nums mt-1">
+              {avgUptime24h !== null ? `${avgUptime24h}%` : '—'}
+            </div>
           </div>
         </div>
-        <div className="bg-card border border-line rounded-xl p-4">
-          <div className="text-xs text-muted">Средний аптайм (24ч)</div>
-          <div className="text-xl font-semibold text-ink font-mono tabular-nums mt-1">
-            {avgUptime24h !== null ? `${avgUptime24h}%` : '—'}
-          </div>
-        </div>
-      </div>
+      )}
 
       {/* Публичная статус-страница */}
       <div className="bg-card border border-line rounded-xl p-4 space-y-3">
@@ -391,43 +428,7 @@ export const UptimeView: React.FC<UptimeViewProps> = ({ servers, readOnly = fals
 
       {!readOnly && <StatusAnnouncementsCard />}
 
-      {/* Список мониторов */}
-      {loading ? (
-        <div className="bg-card border border-line rounded-xl p-8 text-center text-xs text-muted">Загрузка проверок…</div>
-      ) : monitors.length === 0 ? (
-        <div className="bg-card border border-line rounded-xl p-8 text-center space-y-4">
-          <Activity className="w-8 h-8 text-muted mx-auto" />
-          <div>
-            <div className="text-sm font-medium text-ink">Проверок пока нет</div>
-            <p className="text-xs text-muted mt-1">
-              Добавьте сайт, API, порт сервера или домен — панель будет проверять доступность по расписанию и писать в Telegram при сбоях.
-            </p>
-          </div>
-          {!readOnly && servers.length > 0 && (
-            <div className="flex flex-wrap justify-center gap-2 pt-2">
-              {servers.slice(0, 4).map((s) => (
-                <button
-                  key={s.id}
-                  type="button"
-                  onClick={() =>
-                    openCreate({
-                      name: `${s.name} (SSH)`,
-                      type: 'tcp',
-                      target: s.host,
-                      port: s.ssh_port || 22,
-                      server_id: s.id,
-                    })
-                  }
-                  className="inline-flex items-center gap-1.5 bg-soft hover:bg-soft-2 border border-line text-ink text-xs px-3 py-1.5 rounded-lg btn-press"
-                >
-                  <ServerIcon className="w-3.5 h-3.5 text-muted" />
-                  <span>Добавить {s.name}</span>
-                </button>
-              ))}
-            </div>
-          )}
-        </div>
-      ) : (
+      {!loading && monitors.length > 0 && (
         <div className="space-y-3">
           {monitors.map((m) => {
             const badge = STATUS_BADGE[m.status];

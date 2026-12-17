@@ -2,6 +2,7 @@ import React from 'react';
 import { Download, Search, X } from 'lucide-react';
 
 interface EventsTimelineFiltersProps {
+  levelControl: React.ReactNode;
   query: string;
   from: string;
   to: string;
@@ -14,10 +15,11 @@ interface EventsTimelineFiltersProps {
   onExport: () => void;
 }
 
-const inputClass = 'w-full bg-card border border-line rounded-xl px-3 py-2 text-xs text-ink placeholder-faint focus:outline-none focus:border-brand transition';
-const buttonClass = 'inline-flex min-h-10 items-center justify-center gap-1.5 px-3 py-2 rounded-lg bg-card hover:bg-soft border border-line text-xs text-muted hover:text-ink transition disabled:opacity-40 btn-press';
+const inputClass = 'w-full bg-paper border border-line rounded-xl px-3 py-2 text-xs text-ink placeholder-faint focus:outline-none focus:border-brand transition';
+const buttonClass = 'inline-flex min-h-10 items-center justify-center gap-1.5 px-3 py-2 rounded-lg bg-soft hover:bg-soft-2 border border-line text-xs text-muted hover:text-ink transition disabled:opacity-40 btn-press';
 
 export const EventsTimelineFilters: React.FC<EventsTimelineFiltersProps> = ({
+  levelControl,
   query,
   from,
   to,
@@ -32,8 +34,9 @@ export const EventsTimelineFilters: React.FC<EventsTimelineFiltersProps> = ({
   const timeFilterActive = Boolean(from || to);
 
   return (
-    <div className="rounded-xl border border-line bg-paper p-3 space-y-2">
-      <div className="grid gap-2 md:grid-cols-2 xl:grid-cols-[minmax(220px,1fr)_auto_auto_auto_auto] xl:items-end">
+    <div className="border-y border-line py-4 space-y-3">
+      <div className="grid gap-2 md:grid-cols-2 xl:grid-cols-[minmax(155px,1fr)_auto_auto_auto_auto_auto] xl:items-end">
+        <label className="flex flex-col gap-1"><span className="text-xs text-muted">Уровень</span>{levelControl}</label>
         <label className="space-y-1 md:col-span-2 xl:col-span-1">
           <span className="block text-xs text-muted">Поиск</span>
           <span className="relative block">
@@ -95,7 +98,7 @@ export const EventsTimelineFilters: React.FC<EventsTimelineFiltersProps> = ({
       </div>
 
       <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-xs text-faint">
-        <span>Время локальное; фильтры действуют на загруженную страницу. В экспорт попадают только тип, время и уровень события.</span>
+        <span>Время локальное. Фильтры действуют на загруженную страницу. В экспорт попадают только тип, время и уровень события.</span>
         <span aria-live="polite" className="font-mono">Показано {filteredCount} из {loadedCount}</span>
       </div>
     </div>

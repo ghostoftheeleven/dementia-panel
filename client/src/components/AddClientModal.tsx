@@ -50,7 +50,7 @@ export const AddClientModal: React.FC<AddClientModalProps> = ({
     <ModalShell label="Новый клиент" onClose={onClose}>
       <div className="bg-card border border-line rounded-2xl w-full max-w-md shadow-pop overflow-hidden flex flex-col">
         {/* Header */}
-        <div className="flex items-center justify-between px-6 py-4 border-b border-line bg-card">
+        <div className="flex items-center justify-between px-6 py-4 border-b border-line">
           <div className="flex items-center gap-2">
             <UserPlus className="w-5 h-5 text-ok" />
             <div>

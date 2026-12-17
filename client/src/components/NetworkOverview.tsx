@@ -61,12 +61,12 @@ export const NetworkOverview: React.FC<NetworkOverviewProps> = ({ servers, bridg
   return (
     <div className="space-y-4">
       <div>
-        <div className="text-xs font-mono uppercase tracking-wide text-faint">Состояние сети</div>
-        <h2 className="text-2xl font-bold leading-tight text-ink mt-1">
+        <h2 className="text-sm font-semibold">Состояние сети</h2>
+        <p className="text-xl font-semibold leading-tight text-ink mt-2">
           {headline[0]}
           <br />
           <span className={online === servers.length ? 'text-ok' : online === 0 ? 'text-bad' : 'text-warn'}>{headline[1]}</span>
-        </h2>
+        </p>
       </div>
 
       <dl className="grid grid-cols-3 gap-2 text-xs">
@@ -89,7 +89,7 @@ export const NetworkOverview: React.FC<NetworkOverviewProps> = ({ servers, bridg
         </div>
       ) : (
         <div className="space-y-1.5">
-          <div className="flex items-center gap-2 text-xs font-mono uppercase tracking-wide text-faint">
+          <div className="flex items-center gap-2 text-xs text-faint">
             <AlertTriangle className="w-3.5 h-3.5" />
             Требуют внимания · {attention.length}
           </div>

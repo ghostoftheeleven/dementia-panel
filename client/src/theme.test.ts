@@ -21,7 +21,13 @@ const contrast = (a: string, b: string) => {
   return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05);
 };
 
-describe('контраст темы Orbital Glass', () => {
+describe('контраст темы Obsidian Linear', () => {
+  it('контур поля различим на всех поверхностях', () => {
+    for (const surface of ['page', 'paper', 'card', 'soft', 'soft-2']) {
+      expect(contrast('field-edge', surface), surface).toBeGreaterThanOrEqual(3);
+    }
+  });
+
   it('второстепенный текст и подписи — не меньше 4.5:1 на карточках и вторичных фонах', () => {
     for (const text of ['ink', 'muted', 'faint', 'brand', 'cyan']) {
       for (const surface of ['page', 'card', 'soft', 'soft-2']) {

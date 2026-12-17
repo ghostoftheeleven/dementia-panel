@@ -107,7 +107,7 @@ export const AddServerModal: React.FC<AddServerModalProps> = ({
   return (
     <ModalShell label="Сервер" onClose={onClose}>
       <div className="bg-card border border-line rounded-2xl w-full max-w-lg shadow-pop overflow-hidden flex flex-col max-h-[90vh]">
-        <div className="flex items-center justify-between px-6 py-4 border-b border-line bg-card">
+        <div className="flex items-center justify-between px-6 py-4 border-b border-line">
           <div className="flex items-center gap-2">
             <Server className="w-5 h-5 text-ok" />
             <h2 className="text-lg font-semibold text-ink">{editing ? 'Настройки сервера' : 'Добавить сервер'}</h2>

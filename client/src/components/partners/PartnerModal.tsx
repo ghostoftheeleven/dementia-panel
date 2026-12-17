@@ -104,7 +104,7 @@ export const PartnerModal: React.FC<{
             Отмена
           </button>
           <button type="submit" disabled={saving} className="flex items-center gap-2 bg-brand hover:bg-brand disabled:opacity-50 text-on-accent text-sm font-bold px-5 py-2 rounded-lg btn-press hover:text-on-accent">
-            {saving && <Loader2 className="w-4 h-4 animate-spin" />}
+            {saving && <Loader2 className="w-4 h-4 motion-safe:animate-spin" />}
             <span>{partner ? 'Сохранить' : 'Создать доступ'}</span>
           </button>
         </div>

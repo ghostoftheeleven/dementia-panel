@@ -39,7 +39,7 @@ export const CustomCertificateTab: React.FC<TabProps> = ({ sslStatus, setMessage
   };
 
   return (
-        <form onSubmit={handleSaveCustom} className="space-y-4 bg-paper p-5 rounded-2xl border border-line">
+        <form onSubmit={handleSaveCustom} className="space-y-4">
           <div>
             <label className="block text-xs font-medium text-muted mb-1">
               Домен или IP (для идентификации)

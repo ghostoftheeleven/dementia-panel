@@ -48,7 +48,8 @@ it('на чистой панели предлагает подключить с�
 it('показывает проблему связи раньше диска и считает доступный хост без VPN', async () => {
   const disk = { id: 8, name: 'Берлин', status: 'uninstalled', monitor_status: 'online', metrics: { disk_percent: 92 } } as Server;
   render(<OverviewView {...props} servers={[disk, ...props.servers]} owner="1" />);
-  expect(screen.getByText('Серверы в сети · 1 из 2')).toBeVisible();
+  expect(screen.getByRole('link', { name: /Нет связи с сервером/ })).toHaveAttribute('href', '#/servers/7');
+  expect(screen.getByText('Серверы в сети: 1 из 2')).toBeVisible();
   expect(screen.getByText('Открыть сервер').closest('a')).toHaveAttribute('href', '#/servers/7');
   fireEvent.click(screen.getByText(/Ещё требуют внимания/));
   expect(await screen.findByText('Диск заполнен на 92%')).toBeVisible();

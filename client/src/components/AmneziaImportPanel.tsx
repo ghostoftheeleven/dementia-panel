@@ -56,7 +56,7 @@ export const AmneziaImportPanel: React.FC<{ onImported: () => void; onClose: () 
         </div>
         <p className="text-xs text-faint">
           Клиенты, созданные в AmneziaVPN, продолжают работать и видны в панели с пометкой «импорт», но их конфигурации панель выдать не может.
-          Новых клиентов создавайте в панели. Не меняйте клиентов этих серверов в приложении AmneziaVPN — панель перезапишет конфигурацию.
+          Новых клиентов создавайте в панели. Не меняйте клиентов этих серверов в приложении AmneziaVPN. Панель перезапишет конфигурацию.
         </p>
         <div className="flex justify-end gap-2">
           <button type="button" onClick={() => setResults(null)} className="px-4 py-2 text-sm text-muted hover:text-ink">
@@ -79,7 +79,7 @@ export const AmneziaImportPanel: React.FC<{ onImported: () => void; onClose: () 
           <strong className="text-ink">«Полный доступ»</strong> и скопируйте ключ <code>vpn://…</code>.
         </p>
         <p>
-          Панель подключится к серверу по SSH из ключа и заберёт работающий AmneziaWG вместе с ключами, параметрами и клиентами — переустанавливать
+          Панель подключится к серверу по SSH из ключа и заберёт работающий AmneziaWG вместе с ключами, параметрами и клиентами. Переустанавливать
           ничего не нужно. Можно вставить несколько ключей, по одному на строку.
         </p>
       </div>
@@ -103,7 +103,7 @@ export const AmneziaImportPanel: React.FC<{ onImported: () => void; onClose: () 
           disabled={loading}
           className="flex items-center gap-2 bg-brand hover:bg-brand disabled:opacity-50 text-on-accent font-bold text-sm px-5 py-2 rounded-lg transition btn-press hover:text-on-accent"
         >
-          {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Download className="w-4 h-4" />}
+          {loading ? <Loader2 className="w-4 h-4 motion-safe:animate-spin" /> : <Download className="w-4 h-4" />}
           <span>{loading ? 'Подключение к серверам...' : 'Импортировать'}</span>
         </button>
       </div>

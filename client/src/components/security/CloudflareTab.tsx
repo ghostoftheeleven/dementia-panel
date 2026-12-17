@@ -124,7 +124,7 @@ export const CloudflareTab: React.FC<TabProps> = ({
     'w-full bg-paper border border-line rounded-xl px-3.5 py-2 text-ink text-xs focus:outline-none focus:border-brand';
 
   return (
-    <form onSubmit={handleSubmit} className="space-y-4 bg-paper p-5 rounded-2xl border border-line">
+    <form onSubmit={handleSubmit} className="space-y-4">
       <div className="flex items-start gap-2 text-xs text-muted">
         <Cloud className="w-4 h-4 text-warn shrink-0 mt-0.5" />
         <span>
@@ -138,7 +138,7 @@ export const CloudflareTab: React.FC<TabProps> = ({
         <label htmlFor="cfApiToken" className="block text-xs font-medium text-muted mb-1">
           API Токен Cloudflare (Zone:Read и DNS:Edit)
         </label>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-col sm:flex-row sm:items-center gap-2">
           <input
             id="cfApiToken"
             type="password"
@@ -159,7 +159,7 @@ export const CloudflareTab: React.FC<TabProps> = ({
             disabled={cfVerifying || (!cfToken.trim() && !saved)}
             className="flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium bg-soft hover:bg-soft-2 text-ink rounded-xl transition disabled:opacity-50 border border-line"
           >
-            {cfVerifying ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <CheckCircle2 className="w-3.5 h-3.5 text-ok" />}
+            {cfVerifying ? <Loader2 className="w-3.5 h-3.5 motion-safe:animate-spin" /> : <CheckCircle2 className="w-3.5 h-3.5 text-ok" />}
             <span>{cfValid ? 'Подтвержден' : 'Проверить'}</span>
           </button>
         </div>
@@ -291,7 +291,7 @@ export const CloudflareTab: React.FC<TabProps> = ({
         >
           {busy ? (
             <>
-              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              <Loader2 className="w-3.5 h-3.5 motion-safe:animate-spin" />
               <span>{proxyEnabled ? 'Настройка домена…' : 'Выпуск сертификата (проверка DNS)...'}</span>
             </>
           ) : (

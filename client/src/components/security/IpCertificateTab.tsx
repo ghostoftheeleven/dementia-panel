@@ -26,7 +26,7 @@ export const IpCertificateTab: React.FC<TabProps> = ({ setMessage, onReload }) =
       setMessage({
         type: 'success',
         text:
-          `🎉 Самоподписанный сертификат для ${ipTarget} установлен. Браузер покажет предупреждение — это ожидаемо. ` +
+          `Самоподписанный сертификат для ${ipTarget} установлен. Браузер покажет предупреждение — это ожидаемо. ` +
           'Подписки по https:// с таким сертификатом в приложениях работать не будут (http-ссылки работают, но без шифрования) — ' +
           'для подписок нужен домен и сертификат Let\'s Encrypt.' +
           HTTPS_SWITCH_NOTE,
@@ -41,7 +41,7 @@ export const IpCertificateTab: React.FC<TabProps> = ({ setMessage, onReload }) =
   };
 
   return (
-        <form onSubmit={handleIssueIp} className="space-y-4 bg-paper p-5 rounded-2xl border border-line">
+        <form onSubmit={handleIssueIp} className="space-y-4">
           <div className="flex items-start gap-2 text-xs text-muted">
             <Server className="w-4 h-4 text-info flex-shrink-0 mt-0.5" />
             <span>

@@ -322,7 +322,7 @@ export function TopologyGlobe({ servers, bridges, subscribers, selected, onSelec
         {pointer && selectedLocation && (
           <g data-horizon-pointer="" className="cursor-pointer" onClick={() => selectedAnchor && flyToPoint(selectedAnchor)}
             transform={`translate(${pointer.x} ${pointer.y}) rotate(${pointer.angle})`}>
-            <title>{nodeLabel(selectedLocation.node)} — за горизонтом, нажмите, чтобы повернуть</title>
+            <title>{nodeLabel(selectedLocation.node)} за горизонтом. Нажмите, чтобы повернуть</title>
             <circle r={14} fill="var(--color-card)" stroke={kindColors[selectedLocation.node.kind]} strokeWidth={1.5} />
             <path d="M-4,-6 L6,0 L-4,6 Z" fill={kindColors[selectedLocation.node.kind]} />
           </g>
@@ -339,8 +339,8 @@ export function TopologyGlobe({ servers, bridges, subscribers, selected, onSelec
       <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs">
         <span className="text-brand">● Ноды</span><span className="text-violet">● Мосты</span>
         <span className="text-info">● Страны подписчиков</span>
-        <span className="text-muted">Подсвечены страны с объектами · бегущие штрихи — маршруты с трафиком</span>
-        <span className="text-faint font-mono">{placed} на глобусе · ×{zoom.toFixed(1)}</span>
+        <span className="text-muted">Подсвечены страны с объектами. Штрихи отмечают маршруты с трафиком.</span>
+        <span className="text-faint font-mono">{placed} на глобусе, масштаб ×{zoom.toFixed(1)}</span>
       </div>
       {unlocated.length > 0 && <p className="text-xs text-muted">Без геопривязки: {unlocated.length}. Эти объекты доступны в списке над глобусом.</p>}
       {selectedRoutes.length > 0 && (

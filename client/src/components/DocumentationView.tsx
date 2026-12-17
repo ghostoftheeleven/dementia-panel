@@ -1,11 +1,12 @@
 import { Activity, BookOpen, ChevronDown, FileJson, Search } from 'lucide-react';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { api } from '../api';
 import { guideSections } from './documentation';
 import { useFeedback } from './ui/feedback-context';
 
 export function DocumentationView() {
   const { toast } = useFeedback();
+  const search = useRef<HTMLInputElement>(null);
   const [query, setQuery] = useState('');
   const [downloading, setDownloading] = useState<'openapi' | 'diagnostics' | null>(null);
 
@@ -46,7 +47,7 @@ export function DocumentationView() {
         </div>
         <label className="relative block max-w-xl">
           <Search className="absolute left-3 top-3 w-4 h-4 text-muted" aria-hidden="true" />
-          <input
+          <input ref={search}
             type="search"
             aria-label="Поиск по документации"
             placeholder="Например, запасные порты"
@@ -55,7 +56,7 @@ export function DocumentationView() {
             className="w-full min-h-10 rounded-lg border border-line bg-paper pl-9 pr-3 text-sm text-ink placeholder-muted focus:outline-2 focus:outline-brand"
           />
         </label>
-        <div className="rounded-xl border border-line bg-paper p-3.5 space-y-3">
+        <div className="border-y border-line py-3.5 space-y-3">
           <div>
             <h2 className="text-sm font-semibold text-ink">Инструменты администратора</h2>
             <p className="mt-0.5 text-xs text-muted">Спецификация API и безопасный отчёт для диагностики без паролей, ключей и токенов.</p>
@@ -84,7 +85,11 @@ export function DocumentationView() {
         {sections.length > 0 && (
           <nav aria-label="Оглавление документации" className="flex flex-wrap gap-2">
             {sections.map(({ id, title }) => (
-              <a key={id} href={`#guide-${id}`} className="inline-flex min-h-10 items-center rounded-lg border border-line px-3 text-xs text-brand hover:bg-soft">
+              <a key={id} href={`#guide-${id}`} onClick={event => {
+                if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+                event.preventDefault();
+                document.getElementById(`guide-${id}`)?.focus();
+              }} className="inline-flex min-h-10 items-center rounded-lg border border-line px-3 text-xs text-brand hover:bg-soft">
                 {title}
               </a>
             ))}
@@ -93,8 +98,14 @@ export function DocumentationView() {
       </div>
       {sections.length === 0 && <p role="status" className="text-sm text-muted">Совпадений нет. Попробуйте другое название кнопки или функции.</p>}
       {sections.map(({ id, title, entries }) => (
-        <section key={id} id={`guide-${id}`} aria-labelledby={`guide-title-${id}`} className="scroll-mt-4 bg-card border border-line rounded-2xl overflow-hidden">
-          <h2 id={`guide-title-${id}`} className="px-5 py-4 text-base font-semibold text-ink border-b border-line">{title}</h2>
+        <section key={id} tabIndex={-1} id={`guide-${id}`} aria-labelledby={`guide-title-${id}`} className="scroll-mt-32 bg-card border border-line rounded-2xl overflow-hidden">
+          <div className="flex items-center justify-between gap-3 px-4 py-2 border-b border-line">
+            <h2 id={`guide-title-${id}`} className="text-base font-semibold">{title}</h2>
+            <button type="button" className="shrink-0 min-h-10 text-xs text-muted hover:text-ink" onClick={() => {
+              search.current?.focus({ preventScroll: true });
+              search.current?.scrollIntoView?.({ block: 'center' });
+            }}>К поиску</button>
+          </div>
           <div className="divide-y divide-line">
             {entries.map(([label, description]) => (
               <details key={label} className="group">

@@ -16,7 +16,7 @@ export const TokenModal: React.FC<{ connectString: string; onClose: () => void }
         </h2>
         <p className="text-xs text-muted">
           Передайте её партнёру по защищённому каналу. Он вставит её в своей панели: «Партнёры» → «Подключить панель партнёра».
-          <strong className="text-warn"> Токен показывается только один раз</strong> — при утере перевыпустите его.
+          <strong className="text-warn"> Токен показывается только один раз</strong>. При утере перевыпустите его.
         </p>
         <textarea readOnly value={connectString} rows={3} className={`${inputClass} font-mono text-xs select-all`} />
         {insecure && (

@@ -216,7 +216,7 @@ export const BackupsCard: React.FC = () => {
 
       <div className="border-t border-line pt-4 space-y-3">
         <p className="text-xs text-muted">Ключ восстановления нужен вместе с файлом копии. Сохраните его отдельно: без него расшифровать архив невозможно.</p>
-        {recoveryKey ? <textarea readOnly value={recoveryKey} aria-label="Ключ восстановления" className={`${input} h-20 font-mono`} /> : <div className="flex gap-2"><input type="password" placeholder="Пароль администратора" value={password} onChange={(e) => setPassword(e.target.value)} className={input} /><button disabled={!password} onClick={() => action(async () => { setRecoveryKey((await api.getBackupRecoveryKey(password)).recovery_key); setPassword(''); })} className="flex items-center gap-2 px-4 rounded-lg btn-press bg-paper text-ink text-sm"><KeyRound className="w-4 h-4" />Показать ключ</button></div>}
+        {recoveryKey ? <textarea readOnly value={recoveryKey} aria-label="Ключ восстановления" className={`${input} h-20 font-mono`} /> : <div className="flex flex-col sm:flex-row gap-2"><input type="password" aria-label="Пароль администратора для получения ключа" placeholder="Пароль администратора" value={password} onChange={(e) => setPassword(e.target.value)} className={input} /><button disabled={!password} onClick={() => action(async () => { setRecoveryKey((await api.getBackupRecoveryKey(password)).recovery_key); setPassword(''); })} className="flex shrink-0 justify-center min-h-10 items-center gap-2 px-4 rounded-lg btn-press bg-soft text-ink text-sm"><KeyRound className="w-4 h-4" />Показать ключ</button></div>}
       </div>
     </section>
   );

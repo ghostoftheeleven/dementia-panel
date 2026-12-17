@@ -28,7 +28,7 @@ export const HttpIssueTab: React.FC<TabProps> = ({ setMessage, onReload }) => {
       });
       setMessage({
         type: 'success',
-        text: `🎉 Сертификат Let's Encrypt для ${httpDomain} выпущен, HTTPS включён, автопродление настроено.` + HTTPS_SWITCH_NOTE,
+        text: `Сертификат Let's Encrypt для ${httpDomain} выпущен, HTTPS включён, автопродление настроено.` + HTTPS_SWITCH_NOTE,
       });
       onReload();
       switchToHttps(httpDomain.trim());
@@ -40,7 +40,7 @@ export const HttpIssueTab: React.FC<TabProps> = ({ setMessage, onReload }) => {
   };
 
   return (
-        <form onSubmit={handleIssueHttp} className="space-y-4 bg-paper p-5 rounded-2xl border border-line">
+        <form onSubmit={handleIssueHttp} className="space-y-4">
           <div className="p-3 bg-warn-soft border border-line rounded-xl text-warn text-xs flex items-center gap-2">
             <AlertTriangle className="w-4 h-4 flex-shrink-0" />
             <span>

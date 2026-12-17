@@ -137,7 +137,7 @@ describe('NodeDetails', () => {
 
     expect(screen.queryByRole('button', { name: 'Настройки сервера' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Тест SSH' })).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Перезагрузить' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Перезагрузить ОС' })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Синхронизировать' }));
 
     await waitFor(() => expect(apiMock.syncServer).toHaveBeenCalledWith(1));
@@ -177,11 +177,11 @@ describe('NodeDetails', () => {
         />
       </FeedbackProvider>,
     );
-    expect(screen.queryByRole('button', { name: 'Перезагрузить' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Перезагрузить ОС' })).toBeNull();
     unmount();
 
     renderDetails(server());
-    fireEvent.click(screen.getByRole('button', { name: 'Перезагрузить' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Перезагрузить ОС' }));
     const dialog = await screen.findByRole('dialog');
     const confirmBtn = Array.from(dialog.querySelectorAll('button')).find((b) => b.textContent?.trim() === 'Перезагрузить');
     expect(confirmBtn).toBeTruthy();

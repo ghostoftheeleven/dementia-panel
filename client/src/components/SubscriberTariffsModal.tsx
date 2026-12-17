@@ -210,7 +210,7 @@ export const SubscriberTariffsModal: React.FC<SubscriberTariffsModalProps> = ({ 
                 <Plus className="w-4 h-4 text-ok" />
                 {editing ? `Изменить «${editing.name}»` : 'Новый тариф'}
               </h3>
-              <p className="text-xs text-faint mt-1">Пустой срок — бессрочно, пустой лимит — безлимит.</p>
+              <p className="text-xs text-faint mt-1">Оставьте срок и лимит пустыми, чтобы снять ограничения.</p>
             </div>
             {error && <div role="alert" className="p-3 bg-bad-soft border border-line rounded-xl text-bad text-xs">{error}</div>}
             <div>

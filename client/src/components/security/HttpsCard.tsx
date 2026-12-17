@@ -104,7 +104,7 @@ export const HttpsCard: React.FC<{
 
       <section
         aria-label="Домен и HTTPS панели"
-        className="bg-card border border-line rounded-2xl p-6 sm:p-8 shadow-pop space-y-6"
+        className="bg-card border border-line rounded-2xl p-4 sm:p-6 space-y-6"
       >
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-line">
           <div className="flex items-center gap-3">
@@ -112,7 +112,7 @@ export const HttpsCard: React.FC<{
               <Lock className="w-5 h-5 text-ok" />
             </div>
             <div>
-              <h2 className="text-lg font-bold text-ink tracking-wide">Домен и HTTPS</h2>
+              <h2 className="text-lg font-semibold text-ink">Домен и HTTPS</h2>
               <p className="text-xs text-muted">
                 TLS-сертификат, автовыпуск Let&apos;s Encrypt, проксирование домена через Cloudflare или сертификат на IP
               </p>
@@ -121,7 +121,7 @@ export const HttpsCard: React.FC<{
           </div>
 
           {/* SSL Status Badge and Toggle */}
-          <div className="flex items-center gap-4">
+          <div className="flex flex-wrap items-center gap-4">
             <div className="flex items-center gap-2">
               <span
                 className={`w-2.5 h-2.5 rounded-full ${
@@ -129,7 +129,7 @@ export const HttpsCard: React.FC<{
                 }`}
               />
               <span className="text-xs font-semibold text-ink">
-                {sslStatus?.enabled ? 'HTTPS АКТИВЕН' : 'HTTP (НЕ ЗАЩИЩЕНО)'}
+                {sslStatus?.enabled ? 'HTTPS включён' : 'HTTP без защиты'}
               </span>
             </div>
 
@@ -163,7 +163,7 @@ export const HttpsCard: React.FC<{
 
                 <div className="space-y-1">
                   <span className="text-faint font-medium">Режим выпуска:</span>
-                  <div className="text-ink font-semibold uppercase">
+                  <div className="text-ink font-semibold">
                     {sslStatus.mode === 'letsencrypt_cf'
                       ? 'Let’s Encrypt (Cloudflare DNS)'
                       : sslStatus.mode === 'letsencrypt_http'
@@ -224,11 +224,11 @@ export const HttpsCard: React.FC<{
 
         {/* SSL / Domain Method Tabs */}
         <div className="space-y-4">
-          <div className="flex items-center gap-2 border-b border-line pb-2 overflow-x-auto">
+          <div className="flex flex-wrap items-center gap-2 border-b border-line pb-2">
             <button
               type="button"
               onClick={() => setSslTab('cf')}
-              className={`flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-medium transition whitespace-nowrap ${
+              className={`flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-medium transition text-left ${
                 sslTab === 'cf' ? 'bg-soft text-ink' : 'text-muted hover:text-ink'
               }`}
             >
@@ -239,7 +239,7 @@ export const HttpsCard: React.FC<{
             <button
               type="button"
               onClick={() => setSslTab('ip')}
-              className={`flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-medium transition whitespace-nowrap ${
+              className={`flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-medium transition text-left ${
                 sslTab === 'ip' ? 'bg-soft text-ink' : 'text-muted hover:text-ink'
               }`}
             >
@@ -250,7 +250,7 @@ export const HttpsCard: React.FC<{
             <button
               type="button"
               onClick={() => setSslTab('http')}
-              className={`flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-medium transition whitespace-nowrap ${
+              className={`flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-medium transition text-left ${
                 sslTab === 'http' ? 'bg-soft text-ink' : 'text-muted hover:text-ink'
               }`}
             >
@@ -261,7 +261,7 @@ export const HttpsCard: React.FC<{
             <button
               type="button"
               onClick={() => setSslTab('custom')}
-              className={`flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-medium transition whitespace-nowrap ${
+              className={`flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-medium transition text-left ${
                 sslTab === 'custom' ? 'bg-soft text-ink' : 'text-muted hover:text-ink'
               }`}
             >

@@ -43,7 +43,7 @@ export const QrCodeModal: React.FC<QrCodeModalProps> = ({
     <ModalShell label="Конфигурация клиента" onClose={onClose}>
       <div className="bg-card border border-line rounded-2xl w-full max-w-md shadow-pop overflow-hidden flex flex-col max-h-[90vh]">
         {/* Header */}
-        <div className="flex items-center justify-between px-6 py-4 border-b border-line bg-card">
+        <div className="flex items-center justify-between px-6 py-4 border-b border-line">
           <div className="flex items-center gap-2">
             <QrCode className="w-5 h-5 text-ok" />
             <div>

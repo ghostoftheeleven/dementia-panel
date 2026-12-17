@@ -173,7 +173,7 @@ export const ProbesCard: React.FC<{ onChanged?: () => void; readOnly?: boolean }
   );
 
   return (
-    <div className="bg-card border border-line rounded-2xl shadow-pop">
+    <div className="bg-card border border-line rounded-2xl">
       <button
         type="button"
         data-guest-ok

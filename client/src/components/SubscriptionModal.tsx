@@ -80,7 +80,7 @@ export const SubscriptionModal: React.FC<SubscriptionModalProps> = ({
     <ModalShell label="Подписка пользователя" onClose={onClose}>
       <div className="bg-card border border-line rounded-2xl w-full max-w-lg shadow-pop overflow-hidden flex flex-col max-h-[90vh]">
         {/* Header */}
-        <div className="flex items-center justify-between px-6 py-4 border-b border-line bg-card">
+        <div className="flex items-center justify-between px-6 py-4 border-b border-line">
           <div className="flex items-center gap-2.5">
             <Link2 className="w-5 h-5 text-ok" />
             <div>
@@ -187,7 +187,7 @@ export const SubscriptionModal: React.FC<SubscriptionModalProps> = ({
         </div>
 
         {/* Footer */}
-        <div className="px-6 py-3 border-t border-line bg-card flex justify-end">
+        <div className="px-6 py-3 border-t border-line flex justify-end">
           <button
             onClick={onClose}
             className="px-4 py-2 bg-soft hover:bg-soft-2 text-ink rounded-xl text-xs font-medium transition border border-line"

@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AlertTriangle, CheckCircle2, Info, X, XCircle } from 'lucide-react';
+import { IconButton } from './Controls';
 import { ModalShell } from './Modal';
 import { FeedbackContext, type Feedback, type ConfirmOptions, type ToastKind } from './feedback-context';
 
@@ -35,13 +36,13 @@ const ToastView: React.FC<{ item: ToastItem; onDismiss: (id: number) => void }> 
   return (
     <div
       role={item.kind === 'error' ? 'alert' : 'status'}
-      className={`pointer-events-auto flex items-start gap-3 bg-card border rounded-xl px-4 py-3 shadow-pop animate-in fade-in ${TOAST_STYLE[item.kind]}`}
+      className={`pointer-events-auto flex items-start gap-3 bg-card border rounded-xl px-4 py-3 shadow-pop animate-in fade-in motion-reduce:animate-none ${TOAST_STYLE[item.kind]}`}
     >
       <Icon className="w-5 h-5 shrink-0 mt-0.5" />
       <p className="text-sm text-ink whitespace-pre-line break-words flex-1 min-w-0">{item.message}</p>
-      <button onClick={() => onDismiss(item.id)} aria-label="Закрыть уведомление" className="text-faint hover:text-ink transition shrink-0">
+      <IconButton onClick={() => onDismiss(item.id)} aria-label="Закрыть уведомление" className="text-faint hover:text-ink transition shrink-0">
         <X className="w-4 h-4" />
-      </button>
+      </IconButton>
     </div>
   );
 };

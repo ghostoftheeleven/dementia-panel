@@ -607,7 +607,7 @@ export const PluginWorkspaceView: React.FC<PluginWorkspaceViewProps> = ({
     <div className="module-workspace">
       {/* Заголовок и собственное меню плагина */}
       <div className="module-shelf space-y-4">
-        <div className="module-art" aria-hidden="true" />
+
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="flex items-start gap-3 min-w-0">
             <div data-plugin={plugin.id} className="plugin-glyph size-12 rounded-xl flex items-center justify-center shrink-0">
@@ -615,7 +615,7 @@ export const PluginWorkspaceView: React.FC<PluginWorkspaceViewProps> = ({
             </div>
             <div className="min-w-0">
               <div className="flex items-center gap-2 flex-wrap">
-                <h2 className="chrome-title text-2xl wrap-anywhere">{plugin.name}</h2>
+                <h2 className="font-semibold text-xl wrap-anywhere">{plugin.name}</h2>
                 <span className="text-xs font-mono px-2 py-0.5 rounded bg-soft text-muted">
                   v{plugin.installed_version || plugin.version}
                 </span>

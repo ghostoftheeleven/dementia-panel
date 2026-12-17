@@ -614,8 +614,8 @@ export const PluginsView: React.FC<PluginsViewProps> = ({ readOnly = false, work
     <div className="module-library">
       {tab === 'catalog' && workspaces.length > 0 && onOpenPlugin && (
         <section aria-label="Установленные плагины" className="module-shelf">
-          <div className="module-art" aria-hidden="true" />
-          <h1 className="chrome-title text-3xl mb-3">Мои плагины</h1>
+
+          <h1 className="font-semibold text-xl mb-3">Мои плагины</h1>
           <div className="module-launchers">
             {workspaces.map(plugin => {
               const Icon = getPluginIcon(plugin);
@@ -721,7 +721,7 @@ export const PluginsView: React.FC<PluginsViewProps> = ({ readOnly = false, work
                   role="listitem"
                   data-guest-ok
                   onClick={() => openDetails(p.id)}
-                  className="group text-left bg-card border border-line hover:border-brand rounded-xl p-4 flex flex-col xl:flex-row xl:items-center justify-between gap-3 transition cursor-pointer"
+                  className="group text-left bg-card border border-line hover:border-brand rounded-xl p-4 min-w-0 flex flex-col xl:flex-row xl:items-center justify-between gap-3 transition cursor-pointer"
                 >
                   <div className="space-y-2 min-w-0 flex-1">
                     <div className="flex items-start justify-between gap-2">
@@ -732,34 +732,19 @@ export const PluginsView: React.FC<PluginsViewProps> = ({ readOnly = false, work
                       <span className="shrink-0 text-right">
                         <span className="block text-xs font-mono text-faint">v{p.version}</span>
                         {p.kind === 'runtime' && (
-                          <span className="block text-xs font-mono text-info mt-0.5">{sdkBadge(p)}</span>
+                          <span className="block text-xs text-muted mt-0.5">{sdkBadge(p)}</span>
                         )}
                       </span>
                     </div>
-                    <p className="text-xs text-muted leading-relaxed line-clamp-2">{p.short_description}</p>
+                    <p className="text-xs text-muted leading-relaxed wrap-anywhere">{p.short_description}</p>
                     {isSdk5RuntimePlugin(p) && (
-                      <div className="flex flex-wrap gap-1 pt-0.5">
-                        {permissionLabels(p).length > 0 ? (
-                          <>
-                            {permissionLabels(p).slice(0, 2).map((label) => (
-                              <span key={label} className="px-2 py-0.5 rounded-full bg-info-soft text-info text-xs">
-                                {label}
-                              </span>
-                            ))}
-                            {permissionLabels(p).length > 2 && (
-                              <span className="px-2 py-0.5 rounded-full bg-soft text-muted text-xs">
-                                +{permissionLabels(p).length - 2}
-                              </span>
-                            )}
-                          </>
-                        ) : (
-                          <span className="px-2 py-0.5 rounded-full bg-soft text-muted text-xs">Без дополнительных разрешений SDK</span>
-                        )}
-                      </div>
+                      <p className="text-xs text-muted wrap-anywhere">
+                        {permissionLabels(p).length ? <>Доступ: {permissionLabels(p).map((label, index) => <React.Fragment key={label}>{index > 0 && ', '}<span>{label}</span></React.Fragment>)}</> : 'Без дополнительных разрешений SDK'}
+                      </p>
                     )}
                   </div>
 
-                  <div className="pt-2.5 border-t border-line/70 flex items-center justify-between gap-2 text-xs xl:border-t-0 xl:border-l xl:pl-4 xl:py-2 xl:flex-col xl:w-36 xl:*:max-w-full">
+                  <div className="pt-2.5 border-t border-line/70 flex items-center justify-between gap-2 text-xs xl:border-t-0 xl:border-l xl:pl-4 xl:py-2 xl:flex-col xl:w-36 xl:shrink-0 xl:*:max-w-full">
                     <span className="text-faint truncate">
                       {p.repo_builtin ? 'Официальный' : p.repo_name}
                     </span>
@@ -773,7 +758,7 @@ export const PluginsView: React.FC<PluginsViewProps> = ({ readOnly = false, work
                         Установлен
                       </span>
                     ) : (
-                      <span className="text-muted group-hover:text-ink transition shrink-0">Открыть →</span>
+                      <span className="text-muted group-hover:text-ink transition shrink-0">Открыть</span>
                     )}
                   </div>
                 </button>

@@ -1,3 +1,4 @@
+import { IconButton } from './ui/Controls';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { AlertTriangle, ChevronLeft, ChevronRight, Info, RefreshCw, XCircle } from 'lucide-react';
 import { api } from '../api';
@@ -80,24 +81,24 @@ export const EventsView: React.FC = () => {
   };
 
   return (
-    <section data-guest-ok className="bg-card border border-line rounded-2xl p-6 space-y-5">
+    <section data-guest-ok className="bg-card border border-line rounded-2xl p-3 sm:p-5 space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h2 className="font-display text-xl font-bold text-ink">Журнал событий</h2>
           <p className="text-sm text-muted mt-1">Последние 5000 событий панели</p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <select aria-label="Уровень событий" value={level} onChange={(e) => { setLevel(e.target.value as EventLevel | ''); setOffset(0); }} className="bg-paper border border-line rounded-xl px-3 py-2 text-sm text-ink">
-            <option value="">Все уровни</option>
-            <option value="info">Информация</option>
-            <option value="warning">Предупреждения</option>
-            <option value="error">Ошибки</option>
-          </select>
-          <button type="button" onClick={() => void load()} className="p-2 rounded-full bg-paper text-muted hover:text-ink" title="Обновить"><RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} /></button>
+          <IconButton aria-label="Обновить журнал" onClick={() => void load()} title="Обновить"><RefreshCw className={`size-4 ${loading ? 'animate-spin' : ''}`} /></IconButton>
         </div>
       </div>
 
       <EventsTimelineFilters
+        levelControl={<select aria-label="Уровень событий" value={level} onChange={(e) => { setLevel(e.target.value as EventLevel | ''); setOffset(0); }} className="bg-paper border border-line rounded-xl px-3 py-2 text-sm text-ink">
+            <option value="">Все уровни</option>
+            <option value="info">Информация</option>
+            <option value="warning">Предупреждения</option>
+            <option value="error">Ошибки</option>
+          </select>}
         query={query}
         from={from}
         to={to}

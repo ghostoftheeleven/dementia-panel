@@ -105,7 +105,7 @@ export const ApiKeysCard: React.FC = () => {
       {createdKey && (
         <div className="p-3.5 rounded-xl bg-ok-soft border border-line space-y-2">
           <p className="text-xs text-ok font-medium">
-            Ключ «{createdKey.name}» создан — сохраните его сейчас, повторно он не показывается:
+            Ключ «{createdKey.name}» создан. Сохраните его сейчас. Повторно ключ не показывается.
           </p>
           <div className="flex items-center gap-2">
             <code className="flex-1 min-w-0 break-all font-mono text-xs text-ink bg-paper border border-line rounded-lg px-3 py-2 select-all">

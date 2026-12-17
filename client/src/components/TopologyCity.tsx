@@ -158,7 +158,7 @@ export function TopologyCity({ servers, bridges, subscribers, selected, onSelect
 
   const empty = !plan.lots.some((l) => l.kind === 'server');
   const emptyHint = empty && (
-    <p className="text-sm text-muted">Нод пока нет — город начнётся со штаба. Добавьте первую ноду кнопкой «+ Нода» в шапке.</p>
+    <p className="text-sm text-muted">Нод пока нет. Город начинается со штаба. Добавьте первый сервер кнопкой в шапке.</p>
   );
 
   if (!supported) {
@@ -185,7 +185,7 @@ export function TopologyCity({ servers, bridges, subscribers, selected, onSelect
     >
       <div className="absolute inset-0 pointer-events-none [&>button]:pointer-events-auto">{labels}</div>
       {empty && <div className="absolute inset-x-4 top-4 bg-page/85 border border-line rounded-lg px-4 py-3 pointer-events-none">{emptyHint}</div>}
-      <p className="absolute left-3 right-3 bottom-3 text-xs text-faint pointer-events-none">Тяните — вращать · Ctrl + колесо или щипок — приблизить</p>
+      <p className="absolute left-3 right-3 bottom-3 text-xs text-faint pointer-events-none">Потяните для вращения. Для масштаба используйте Ctrl и колесо или щипок.</p>
     </section>
   );
 }

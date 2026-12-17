@@ -31,7 +31,7 @@ export const DirectRoutingCard: React.FC<{
   const networks = (code: string) => status?.find((s) => s.country === code)?.networks ?? 0;
 
   return (
-    <div className="bg-card border border-line rounded-2xl p-6 shadow-pop space-y-4">
+    <div className="bg-card border border-line rounded-2xl p-4 sm:p-6 space-y-4">
       <div>
         <h3 className="text-sm font-semibold text-ink flex items-center gap-2">
           <Globe2 className="w-4 h-4 text-brand" />

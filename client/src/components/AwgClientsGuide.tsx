@@ -44,7 +44,7 @@ export const AwgClientsGuide: React.FC<{ compact?: boolean }> = ({ compact = fal
 
       <div className="rounded-xl bg-paper border border-line p-3 text-xs space-y-1">
         <h3 className="font-semibold text-ink">Приложения для VLESS Reality</h3>
-        <p className="text-muted">Android — v2rayNG или Hiddify. iOS — Streisand или Happ. Windows — v2rayN.</p>
+        <p className="text-muted">На Android используйте v2rayNG или Hiddify, на iOS Streisand или Happ, на Windows v2rayN.</p>
         <p className="text-muted">Добавьте подписку или импортируйте ссылку vless:// либо QR-код клиента.</p>
       </div>
 
@@ -61,7 +61,7 @@ export const AwgClientsGuide: React.FC<{ compact?: boolean }> = ({ compact = fal
             </div>
             {list.length === 0 ? (
               <p className="text-xs text-warn bg-warn-soft rounded-xl px-3 py-2">
-                Для этой платформы нет приложений, которые принимают подписку с AmneziaWG — только ручная настройка.
+                Для этой платформы нет приложений, которые принимают подписку с AmneziaWG. Настройте подключение вручную.
               </p>
             ) : (
               <div className={`grid gap-2 ${compact ? '' : 'sm:grid-cols-2'}`}>

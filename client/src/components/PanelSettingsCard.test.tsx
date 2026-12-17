@@ -27,8 +27,8 @@ describe('PanelSettingsCard', () => {
   it('отправляет только изменённый MTU и не затирает внешне изменённый public_url', async () => {
     render(<PanelSettingsCard />);
 
-    fireEvent.change(await screen.findByDisplayValue('1280'), { target: { value: '1400' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Сохранить' }));
+    fireEvent.change(await screen.findByLabelText('MTU клиентов'), { target: { value: '1400' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Сохранить настройки' }));
 
     await waitFor(() => expect(api.updateSettings).toHaveBeenCalledTimes(1));
     expect(vi.mocked(api.updateSettings).mock.calls[0][0]).toEqual({ client_mtu: 1400 });
@@ -37,10 +37,10 @@ describe('PanelSettingsCard', () => {
   it('по-прежнему отправляет публичный адрес, если его изменили в форме', async () => {
     render(<PanelSettingsCard />);
 
-    fireEvent.change(await screen.findByDisplayValue('https://panel.example.com'), {
+    fireEvent.change(await screen.findByLabelText(/Публичный адрес панели/), {
       target: { value: 'https://new-panel.example.com' },
     });
-    fireEvent.click(screen.getByRole('button', { name: 'Сохранить' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Сохранить настройки' }));
 
     await waitFor(() => expect(api.updateSettings).toHaveBeenCalledTimes(1));
     expect(vi.mocked(api.updateSettings).mock.calls[0][0]).toEqual({ public_url: 'https://new-panel.example.com' });

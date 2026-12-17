@@ -39,3 +39,18 @@ it('повторяет только проверку после подтверж
   await waitFor(() => expect(api.verifyBackup).toHaveBeenCalledWith(true));
   expect(confirm).toHaveBeenCalledTimes(1);
 });
+
+it('ищет по хосту и не теряет выбор при смене запроса', async () => {
+  vi.mocked(api.getSyncJobs).mockResolvedValue([]);
+  vi.mocked(api.getPanelOperations).mockResolvedValue([]);
+  render(<FeedbackContext.Provider value={{ confirm: vi.fn(), toast: vi.fn(), alert: vi.fn() }}>
+    <OperationsView servers={[{ id: 1, name: 'Рига', host: 'lv.example' }, { id: 2, name: 'Прага', host: 'cz.example' }] as Server[]} />
+  </FeedbackContext.Provider>);
+  await screen.findByText('История пока пуста.');
+  const search = screen.getByRole('searchbox');
+  fireEvent.change(search, { target: { value: 'LV.' } });
+  fireEvent.click(screen.getByRole('checkbox'));
+  fireEvent.change(search, { target: { value: 'прага' } });
+  expect(screen.getByRole('checkbox')).not.toBeChecked();
+  expect(screen.getByText('Проверить и запустить (1)')).toBeEnabled();
+});

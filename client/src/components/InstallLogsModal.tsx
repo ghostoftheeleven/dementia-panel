@@ -111,7 +111,7 @@ export const InstallLogsModal: React.FC<InstallLogsModalProps> = ({
     <ModalShell label={`Установка ${protocolName}`} onClose={onClose}>
       <div className="bg-paper border border-line rounded-2xl w-full max-w-3xl shadow-pop flex flex-col h-[75vh] overflow-hidden">
         {/* Terminal Header */}
-        <div className="flex items-center justify-between px-6 py-3.5 border-b border-line bg-card">
+        <div className="flex items-center justify-between px-6 py-3.5 border-b border-line">
           <div className="flex items-center gap-2.5">
             <Terminal className="w-5 h-5 text-ok" />
             <div>
@@ -192,7 +192,7 @@ export const InstallLogsModal: React.FC<InstallLogsModalProps> = ({
         </div>
 
         {/* Footer */}
-        <div className="px-6 py-3 border-t border-line bg-card flex items-center justify-between text-xs text-faint">
+        <div className="px-6 py-3 border-t border-line flex items-center justify-between text-xs text-faint">
           <span>Поддерживаемые ОС: Ubuntu 20.04+, Debian 11+, AlmaLinux 9+</span>
           <button
             onClick={onClose}

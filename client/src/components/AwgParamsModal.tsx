@@ -217,7 +217,7 @@ const AwgParamsForm: React.FC<{ server: Server; onClose: () => void; onUpdated: 
     <ModalShell label="Параметры AmneziaWG" onClose={onClose}>
       <div className="bg-card border border-line rounded-2xl w-full max-w-2xl shadow-pop overflow-hidden flex flex-col max-h-[90vh]">
         {/* Header */}
-        <div className="flex items-center justify-between px-6 py-4 border-b border-line bg-card">
+        <div className="flex items-center justify-between px-6 py-4 border-b border-line">
           <div className="flex items-center gap-2">
             <Dna className="w-5 h-5 text-ok" />
             <div>
@@ -260,7 +260,7 @@ const AwgParamsForm: React.FC<{ server: Server; onClose: () => void; onUpdated: 
           </div>
 
           <div className="space-y-3">
-            <h3 className="text-xs font-semibold uppercase tracking-wider text-ok">Мусорные пакеты</h3>
+            <h3 className="text-xs font-semibold text-ok">Мусорные пакеты</h3>
             <div className="grid grid-cols-3 gap-3">
               <Field label="Jc (кол-во)" value={form.jc} onChange={set('jc')} accent="focus:border-brand" numeric />
               <Field label="Jmin (байт)" value={form.jmin} onChange={set('jmin')} accent="focus:border-brand" numeric />
@@ -269,7 +269,7 @@ const AwgParamsForm: React.FC<{ server: Server; onClose: () => void; onUpdated: 
           </div>
 
           <div className="space-y-3">
-            <h3 className="text-xs font-semibold uppercase tracking-wider text-info">Дополнение пакетов (padding)</h3>
+            <h3 className="text-xs font-semibold text-info">Дополнение пакетов (padding)</h3>
             <div className={`grid gap-3 ${modern ? 'grid-cols-4' : 'grid-cols-2'}`}>
               <Field label="S1 (init)" value={form.s1} onChange={set('s1')} accent="focus:border-brand" numeric />
               <Field label="S2 (response)" value={form.s2} onChange={set('s2')} accent="focus:border-brand" numeric />
@@ -279,7 +279,7 @@ const AwgParamsForm: React.FC<{ server: Server; onClose: () => void; onUpdated: 
           </div>
 
           <div className="space-y-3">
-            <h3 className="text-xs font-semibold uppercase tracking-wider text-accent">
+            <h3 className="text-xs font-semibold text-accent">
               Заголовки {modern ? '(диапазоны без пересечений, например 100000-200000)' : ''}
             </h3>
             <div className="grid grid-cols-2 gap-3">
@@ -292,7 +292,7 @@ const AwgParamsForm: React.FC<{ server: Server; onClose: () => void; onUpdated: 
 
           {modern && (
             <div className="space-y-2">
-              <h3 className="text-xs font-semibold uppercase tracking-wider text-warn">Защита заголовков</h3>
+              <h3 className="text-xs font-semibold text-warn">Защита заголовков</h3>
               <div className="flex items-center gap-2">
                 <input
                   value={form.header_protection_key}
@@ -310,12 +310,12 @@ const AwgParamsForm: React.FC<{ server: Server; onClose: () => void; onUpdated: 
                   <span>Новый</span>
                 </button>
               </div>
-              <p className="text-xs text-faint">HeaderProtectionKey шифрует заголовки пакетов. Требует S1–S4 не меньше 12.</p>
+              <p className="text-xs text-faint">HeaderProtectionKey шифрует заголовки пакетов. Значения S1, S2, S3 и S4 должны быть не меньше 12.</p>
             </div>
           )}
 
           <div className="space-y-2">
-            <h3 className="text-xs font-semibold uppercase tracking-wider text-ink">Сигнатурные пакеты I1–I5 (необязательно)</h3>
+            <h3 className="text-xs font-semibold text-ink">Сигнатурные пакеты I1–I5 (необязательно)</h3>
             <p className="text-xs text-faint">
               Отправляются клиентом перед рукопожатием. Теги: <code>&lt;b 0x…&gt;</code>, <code>&lt;r N&gt;</code>, <code>&lt;rd N&gt;</code>,{' '}
               <code>&lt;rc N&gt;</code>, <code>&lt;t&gt;</code>. Есть только в конфигурации клиента: их смена не перезапускает ноду.

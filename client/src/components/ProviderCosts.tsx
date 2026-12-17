@@ -182,7 +182,7 @@ export function ProviderCosts({ items, analytics = null, onSaveBudgets, onExport
     <div className="flex flex-wrap items-center justify-between gap-3">
       <div>
         <h3 className="font-semibold text-ink">Финансовая аналитика</h3>
-        <p className="text-xs text-muted mt-1">По сохранённым месячным суммам, включая договоры с ежегодной оплатой. Валюты не суммируются между собой. Без суммы — {items.filter((item) => item.amount === null).length}.</p>
+        <p className="text-xs text-muted mt-1">По сохранённым месячным суммам, включая договоры с ежегодной оплатой. Валюты не суммируются между собой. Без суммы: {items.filter((item) => item.amount === null).length}.</p>
       </div>
       <div className="flex flex-wrap gap-2">
         <button type="button" onClick={toggleBudgets} aria-expanded={budgetsOpen}
@@ -246,7 +246,7 @@ export function ProviderCosts({ items, analytics = null, onSaveBudgets, onExport
                   {over && <span className="font-medium text-bad">Превышение бюджета</span>}
                   {warn && <span className="font-medium text-warn">Близко к лимиту</span>}
                 </div>
-                <div className="h-1.5 rounded-full bg-card overflow-hidden" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.min(100, Math.max(0, percent ?? 0))} aria-label={`Использование бюджета ${item.currency}`}>
+                <div className="h-1.5 rounded-full bg-soft-2 overflow-hidden" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.min(100, Math.max(0, percent ?? 0))} aria-label={`Использование бюджета ${item.currency}`}>
                   <div className={`h-full rounded-full ${over ? 'bg-bad' : warn ? 'bg-warn' : 'bg-ok'}`} style={{ width: `${Math.min(100, Math.max(0, percent ?? 0))}%` }} />
                 </div>
               </div>
@@ -334,7 +334,7 @@ export function NodeCosts({ item }: { item: ProviderItem }) {
   const usage = item.month_usage;
   if (!usage || usage.bytes <= 0 || !usage.clients) return null;
   return <div className="text-xs text-muted space-y-1">
-    <p>С начала месяца UTC или установки обновления · {formatBytes(usage.bytes)} · активных клиентов {usage.clients}</p>
-    {item.amount !== null && <p>Месячная сумма на текущий объём · {money(item.amount / usage.clients, item.currency)} за клиента · {money(item.amount * 1e12 / usage.bytes, item.currency)} за ТБ</p>}
+    <p>С начала месяца UTC или установки обновления: {formatBytes(usage.bytes)}, активных клиентов {usage.clients}</p>
+    {item.amount !== null && <p>Месячная сумма на текущий объём: {money(item.amount / usage.clients, item.currency)} за клиента, {money(item.amount * 1e12 / usage.bytes, item.currency)} за ТБ</p>}
   </div>;
 }

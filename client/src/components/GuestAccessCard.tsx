@@ -69,7 +69,7 @@ export const GuestAccessCard: React.FC = () => {
   };
 
   return (
-    <form onSubmit={handleSave} className="bg-card border border-line rounded-2xl p-6 shadow-pop space-y-4">
+    <form onSubmit={handleSave} className="bg-card border border-line rounded-2xl p-4 sm:p-6 space-y-4">
       <div className="flex items-center gap-2">
         <Eye className="w-5 h-5 text-info" />
         <h3 className="text-base font-semibold text-ink">Гостевой доступ</h3>
@@ -139,7 +139,7 @@ export const GuestAccessCard: React.FC = () => {
           className="flex items-center gap-2 bg-brand disabled:opacity-50 text-on-accent font-bold text-sm px-5 py-2 rounded-lg transition btn-press"
         >
           {saving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
-          <span>Сохранить</span>
+          <span>Сохранить доступ</span>
         </button>
       </div>
     </form>

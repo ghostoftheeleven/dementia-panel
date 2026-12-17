@@ -1,3 +1,4 @@
+import { parseServerDate } from './utils';
 import type { Server, ServerIndicator, ServerMetricsPoint, ServerMonitorStatus } from './types';
 
 /** Меньше 10% свободного места. Точное отношение free/total важнее округлённого процента заполнения. */
@@ -36,14 +37,25 @@ export function serverReachable(server: Server): boolean {
   return indicator === 'ok' || indicator === 'warn';
 }
 
-/** Недоступные серверы могут сохранять устаревшие показания. Нулевые значения учитываются. */
-export function fleetLoad(servers: Server[]) {
+/** Пропуски опроса не должны превращать старые показатели в текущую нагрузку. */
+export function freshMetrics(server: Server, now: number) {
+  const point = server.metrics;
+  if (!serverReachable(server) || !point) return null;
+  if (!point.recorded_at) return point; // Старые снимки без отметки времени.
+  const age = now - parseServerDate(point.recorded_at).getTime();
+  return age >= -60_000 && age <= 5 * 60_000 ? point : null;
+}
+
+export function fleetLoad(servers: Server[], now = Date.now()) {
   const available = servers.filter(serverReachable);
+  const samples = available.map(s => freshMetrics(s, now));
   const mean = (field: 'cpu_percent' | 'ram_percent') => {
-    const values = available.map(s => s.metrics?.[field]).filter((v): v is number => v != null && Number.isFinite(v));
-    return values.length ? Math.round(values.reduce((sum, n) => sum + n, 0) / values.length) : null;
+    const values = samples.map(point => point?.[field]).filter((v): v is number => v != null && Number.isFinite(v));
+    return { count: values.length, value: values.length ? Math.round(values.reduce((sum, n) => sum + n, 0) / values.length) : null };
   };
-  return { online: available.length, cpu: mean('cpu_percent'), ram: mean('ram_percent') };
+  const cpu = mean('cpu_percent');
+  const ram = mean('ram_percent');
+  return { online: available.length, cpu: cpu.value, ram: ram.value, cpuCount: cpu.count, ramCount: ram.count };
 }
 
 export const SERVER_INDICATOR_LABEL: Record<ServerIndicator, string> = {

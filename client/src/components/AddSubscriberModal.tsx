@@ -173,7 +173,7 @@ export const AddSubscriberModal: React.FC<AddSubscriberModalProps> = ({
     <ModalShell label="Пользователь" onClose={onClose}>
       <div className="bg-card border border-line rounded-2xl w-full max-w-lg shadow-pop overflow-hidden flex flex-col max-h-[90vh]">
         {/* Header */}
-        <div className="flex items-center justify-between px-6 py-4 border-b border-line bg-card">
+        <div className="flex items-center justify-between px-6 py-4 border-b border-line">
           <div className="flex items-center gap-2.5">
             <UserPlus className="w-5 h-5 text-ok" />
             <div>
@@ -370,7 +370,7 @@ export const AddSubscriberModal: React.FC<AddSubscriberModalProps> = ({
                       className={`flex items-center justify-between gap-3 p-3 rounded-2xl border cursor-pointer transition select-none ${
                         isChecked
                           ? 'bg-soft border-line text-ink'
-                          : 'bg-paper border-line text-muted hover:bg-card'
+                          : 'bg-paper border-line text-muted hover:bg-soft'
                       }`}
                     >
                       <input

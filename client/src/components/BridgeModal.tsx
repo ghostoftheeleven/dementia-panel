@@ -91,7 +91,7 @@ export const BridgeModal: React.FC<BridgeModalProps> = ({ isOpen, bridge, server
   return (
     <ModalShell label="Мост" onClose={onClose}>
       <div className="bg-card border border-line rounded-2xl w-full max-w-lg shadow-pop overflow-hidden flex flex-col max-h-[90vh]">
-        <div className="flex items-center justify-between px-6 py-4 border-b border-line bg-card">
+        <div className="flex items-center justify-between px-6 py-4 border-b border-line">
           <div className="flex items-center gap-2">
             <Waypoints className="w-5 h-5 text-ok" />
             <h2 className="text-lg font-semibold text-ink">{bridge ? 'Настройки моста' : 'Добавить мост'}</h2>
@@ -179,7 +179,7 @@ export const BridgeModal: React.FC<BridgeModalProps> = ({ isOpen, bridge, server
             <div>
               <label className="block text-xs font-medium text-ink mb-2">Ноды, к которым ведёт мост</label>
               {linkable.length === 0 ? (
-                <p className="text-xs text-faint">Нод пока нет — привязать их можно позже на карточке моста.</p>
+                <p className="text-xs text-faint">Ноды можно привязать позже в карточке моста.</p>
               ) : (
                 <div className="space-y-1.5 max-h-44 overflow-y-auto pr-1">
                   {linkable.map((s) => {

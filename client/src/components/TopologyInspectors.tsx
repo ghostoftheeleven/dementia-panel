@@ -52,8 +52,8 @@ export const BridgeInspector: React.FC<{ bridge: Bridge; servers: Server[]; onOp
     )}
 
     <div className="space-y-2">
-      <div className="text-xs font-mono uppercase tracking-wide text-faint">Привязанные ноды · {bridge.links.length}</div>
-      {bridge.links.length === 0 && <p className="text-xs text-muted">Ни одна нода не привязана — пересылать нечего.</p>}
+      <div className="text-xs text-faint">Привязанные ноды · {bridge.links.length}</div>
+      {bridge.links.length === 0 && <p className="text-xs text-muted">Для пересылки привяжите ноду.</p>}
       {bridge.links.map((link) => {
         const server = servers.find((s) => s.id === link.server_id);
         const live = linkInUse(link) && link.check_ok !== false && bridge.status === 'online';
@@ -107,7 +107,7 @@ export const CountryInspector: React.FC<{ code: string; servers: Server[]; bridg
 
       {probed.length > 0 && (
         <div className="space-y-2">
-          <div className="text-xs font-mono uppercase tracking-wide text-faint">Доступность нод из страны</div>
+          <div className="text-xs text-faint">Доступность нод из страны</div>
           {probed.map((s) => (
             <div key={s.id} className="bg-paper border border-line rounded-lg px-3 py-2 text-xs flex items-center gap-2">
               <span className="font-semibold text-ink">{s.name}</span>
@@ -122,7 +122,7 @@ export const CountryInspector: React.FC<{ code: string; servers: Server[]; bridg
 
       {localBridges.length > 0 && (
         <div className="space-y-2">
-          <div className="text-xs font-mono uppercase tracking-wide text-faint">Мосты в стране</div>
+          <div className="text-xs text-faint">Мосты в стране</div>
           {localBridges.map((b) => (
             <div key={b.id} className="bg-paper border border-line rounded-lg px-3 py-2 text-xs flex items-center gap-2">
               <Waypoints className="w-3.5 h-3.5 text-violet" />
@@ -135,7 +135,7 @@ export const CountryInspector: React.FC<{ code: string; servers: Server[]; bridg
 
       {people.length > 0 && (
         <div className="space-y-2">
-          <div className="text-xs font-mono uppercase tracking-wide text-faint">Пользователи</div>
+          <div className="text-xs text-faint">Пользователи</div>
           <ul className="space-y-1">
             {people.slice(0, 12).map((s) => (
               <li key={s.id} className="flex items-center gap-2 text-xs bg-paper border border-line rounded-lg px-3 py-1.5">

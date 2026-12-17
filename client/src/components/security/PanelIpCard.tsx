@@ -51,7 +51,7 @@ export function PanelIpCard() {
     try {
       const result = await api.applyPanelIp(target);
       await alert(
-        result.steps.map((s) => `${s.ok ? '✅' : '❌'} ${s.title}\n    ${s.detail}`).join('\n'),
+        result.steps.map((s) => `${s.ok ? 'Готово:' : 'Ошибка:'} ${s.title}\n    ${s.detail}`).join('\n'),
         `IP панели: ${result.previous ?? '—'} → ${result.ip}`,
       );
       await load();

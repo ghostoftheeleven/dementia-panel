@@ -200,6 +200,13 @@ describe('ServerMetricsService: сбор, API и уведомления в Teleg
       disk_percent: 30,
     });
 
+    // Сводка и список используют время той же пробы, что и страница ноды.
+    const fleet = await admin.api('/api/servers');
+    const row = fleet.body.find((item: { id: number }) => item.id === server.id);
+    expect(row.metrics.recorded_at).toEqual(expect.any(String));
+    expect(row.metrics.recorded_at).toBe(srvRes.body.metrics.recorded_at);
+    expect(row.indicator).toBe('ok');
+
     const histRes = await admin.api(`/api/servers/${server.id}/metrics?range=1h`);
     expect(histRes.status).toBe(200);
     expect(histRes.body.range).toBe('1h');

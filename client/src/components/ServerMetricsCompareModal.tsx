@@ -185,7 +185,7 @@ export const ServerMetricsCompareModal: React.FC<ServerMetricsCompareModalProps>
             </span>
             <div className="min-w-0">
               <h2 className="text-base font-semibold text-ink truncate">Сравнение ресурсов серверов</h2>
-              <p className="text-xs text-faint">Общая шкала 0–100%, порог — 90%</p>
+              <p className="text-xs text-faint">Общая шкала от 0 до 100%, порог 90%</p>
             </div>
           </div>
           <button
