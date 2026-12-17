@@ -228,9 +228,7 @@ describe('ExternalPluginMount', () => {
     // В тестовой среде import() клиентского бандла завершается ошибкой — ждём её появления
     await screen.findByText(/Ошибка загрузки модуля плагина/);
 
-    // Хост-элемент плагина — пустой div внутри обёртки ExternalPluginMount
-    const wrapper = container.querySelector('.space-y-3')!;
-    const hostDiv = Array.from(wrapper.children).find((el) => el.tagName === 'DIV' && !el.className) as HTMLDivElement;
+    const hostDiv = container.querySelector<HTMLDivElement>('.runtime-view')!;
     expect(hostDiv).toBeTruthy();
     hostDiv.innerHTML = '<span data-testid="marker">marker</span>';
 

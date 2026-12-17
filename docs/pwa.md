@@ -54,7 +54,7 @@
 
 ## Иконки
 
-Все иконки рисуются из одного описания скриптом `client/scripts/make-icons.cjs` (кольцо панели и три ноды-спутника; maskable-вариант вписан в
+Все иконки рисуются из одного описания скриптом `client/scripts/make-icons.cjs` (пересекающиеся орбиты и центральная сфера; maskable-вариант вписан в
 безопасную зону 80%). Перерисовать: `NODE_PATH=$(npm root -g) node client/scripts/make-icons.cjs` (нужен Playwright с Chromium), затем закоммитить PNG.
 Цвет фона иконок, `theme_color` манифеста, `<meta name="theme-color">` и токен `--color-page` совпадают — это проверяет `pwa.test.ts`.
 

@@ -21,9 +21,9 @@ const contrast = (a: string, b: string) => {
   return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05);
 };
 
-describe('контраст темы «Сводка»', () => {
+describe('контраст темы Orbital Glass', () => {
   it('второстепенный текст и подписи — не меньше 4.5:1 на карточках и вторичных фонах', () => {
-    for (const text of ['ink', 'muted', 'faint']) {
+    for (const text of ['ink', 'muted', 'faint', 'brand', 'cyan']) {
       for (const surface of ['page', 'card', 'soft', 'soft-2']) {
         expect(contrast(text, surface), `${text} на ${surface}`).toBeGreaterThanOrEqual(4.5);
       }

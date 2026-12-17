@@ -118,17 +118,18 @@ export const Navbar: React.FC<NavbarProps> = ({
     setMenuOpen(false);
   };
   const header = (
-    <header className="sticky top-0 z-30 bg-page border-b border-line pt-safe">
+    <header className="orbital-nav sticky top-0 z-30 border-b border-line pt-safe">
       <div className="max-w-[1440px] mx-auto px-4 sm:px-6 h-16 lg:h-18 flex items-center gap-2 lg:gap-5">
         <button data-guest-ok onClick={() => selectCore(readOnly || isOperator ? 'servers' : 'overview')}
           aria-label="Dementia" className="flex items-center gap-2 text-xl font-semibold tracking-tight min-h-10">
-          <BrandMark className="size-7" /><span className="hidden lg:inline">Dementia</span>
+          <BrandMark className="size-9" />
+          <span className="hidden lg:inline text-base tracking-widest uppercase">Dementia<span className="hidden xl:inline text-brand"> // Panel</span></span>
         </button>
         <nav aria-label="Разделы панели" className="hidden lg:flex items-center gap-1">
           {primary.map(({ id, label }) => (
             <button key={id} data-guest-ok onClick={() => selectCore(id)}
               aria-label={label} aria-current={activeTab === id || (id === 'plugins' && activePlugin) ? 'page' : undefined}
-              className="flex items-center gap-2 text-sm font-medium text-muted hover:text-ink rounded-lg px-4 h-10 aria-[current=page]:bg-brand-soft aria-[current=page]:text-brand">
+              className="flex items-center gap-2 text-sm font-medium text-muted hover:text-ink rounded-lg px-4 h-10 aria-[current=page]:text-ink">
               {id === 'plugins' ? 'Плагины' : label}
               {id === 'plugins' && pluginUpdatesCount > 0 &&
                 <span className="bg-info-soft text-info font-mono tabular-nums text-xs rounded-full px-1.5">{pluginUpdatesCount}</span>}
@@ -336,7 +337,7 @@ export const Navbar: React.FC<NavbarProps> = ({
 
   if (children !== undefined) {
     return (
-      <div className="min-h-dvh bg-page text-ink flex flex-col font-sans">
+      <div className="orbital-shell min-h-dvh bg-page text-ink flex flex-col font-sans">
         <div className="flex-1 min-w-0 flex flex-col pb-[calc(3.75rem+env(safe-area-inset-bottom))] lg:pb-0">
           {header}
           {children}

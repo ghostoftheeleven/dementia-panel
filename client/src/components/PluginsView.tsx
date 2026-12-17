@@ -611,244 +611,252 @@ export const PluginsView: React.FC<PluginsViewProps> = ({ readOnly = false, work
 
   // ===== Главная страница «Плагины» (Каталог / Репозитории) =====
   return (
-    <div className="space-y-5">
+    <div className="module-library">
       {tab === 'catalog' && workspaces.length > 0 && onOpenPlugin && (
-        <section aria-label="Установленные плагины">
-          <h1 className="font-serif text-3xl tracking-tight mb-4">Мои плагины</h1>
-          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+        <section aria-label="Установленные плагины" className="module-shelf">
+          <div className="module-art" aria-hidden="true" />
+          <h1 className="chrome-title text-3xl mb-3">Мои плагины</h1>
+          <div className="module-launchers">
             {workspaces.map(plugin => {
               const Icon = getPluginIcon(plugin);
-              return <button key={plugin.id} type="button" data-guest-ok onClick={() => onOpenPlugin(plugin.id)}
-                className="flex items-center gap-3 rounded-2xl bg-card border border-line p-4 text-left hover:border-brand btn-press min-w-0">
-                <Icon className="size-5 shrink-0 text-brand" />
-                <span className="font-medium truncate">{plugin.name}</span>
+              return <button key={plugin.id} type="button" aria-label={plugin.name} data-guest-ok onClick={() => onOpenPlugin(plugin.id)}
+                className="flex items-center gap-3 rounded-xl px-2 py-3 text-left hover:bg-brand-soft btn-press min-w-0">
+                <span data-plugin={plugin.id} className="plugin-glyph size-10 shrink-0 rounded-xl grid place-items-center">
+                  <Icon className="size-5" />
+                </span>
+                <span className="min-w-0">
+                  <span className="block font-semibold truncate">{plugin.name}</span>
+                  <span className="block text-xs text-muted truncate mt-1">{plugin.short_description}</span>
+                </span>
                 <ExternalLink size={15} className="ml-auto shrink-0 text-muted" />
               </button>;
             })}
           </div>
         </section>
       )}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="inline-flex rounded-lg bg-card border border-line p-0.5" role="tablist" aria-label="Разделы плагинов" data-guest-ok>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={tab === 'catalog'}
-            onClick={() => setTab('catalog')}
-            className={`px-3 py-1.5 rounded-md text-xs font-medium transition ${
-              tab === 'catalog' ? 'bg-soft-2 text-ink' : 'text-muted hover:text-ink'
-            }`}
-          >
-            Каталог ({catalog.length})
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={tab === 'repos'}
-            onClick={() => setTab('repos')}
-            className={`px-3 py-1.5 rounded-md text-xs font-medium transition ${
-              tab === 'repos' ? 'bg-soft-2 text-ink' : 'text-muted hover:text-ink'
-            }`}
-          >
-            Репозитории ({repos.length})
-          </button>
+      <div className="min-w-0 flex-1 space-y-5">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="inline-flex rounded-lg bg-card border border-line p-0.5" role="tablist" aria-label="Разделы плагинов" data-guest-ok>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={tab === 'catalog'}
+              onClick={() => setTab('catalog')}
+              className={`px-3 py-1.5 rounded-md text-xs font-medium transition ${
+                tab === 'catalog' ? 'bg-soft-2 text-ink' : 'text-muted hover:text-ink'
+              }`}
+            >
+              Каталог ({catalog.length})
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={tab === 'repos'}
+              onClick={() => setTab('repos')}
+              className={`px-3 py-1.5 rounded-md text-xs font-medium transition ${
+                tab === 'repos' ? 'bg-soft-2 text-ink' : 'text-muted hover:text-ink'
+              }`}
+            >
+              Репозитории ({repos.length})
+            </button>
+          </div>
+
+          {tab === 'catalog' && (
+            <div className="flex items-center gap-2 flex-wrap">
+              {!readOnly && updatablePlugins.length >= 2 && (
+                <button
+                  type="button"
+                  disabled={updateProgress !== null || busyId !== null}
+                  onClick={handleUpdateAll}
+                  className="inline-flex items-center gap-1.5 bg-brand text-on-accent font-semibold text-xs px-3.5 py-2 rounded-lg btn-press disabled:opacity-50"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${updateProgress ? 'animate-spin' : ''}`} />
+                  <span>
+                    {updateProgress
+                      ? `Обновление ${updateProgress.done}/${updateProgress.total}…`
+                      : `Обновить все (${updatablePlugins.length})`}
+                  </span>
+                </button>
+              )}
+              <div className="relative">
+                <Search className="w-3.5 h-3.5 text-faint absolute left-3 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                  placeholder="Поиск плагинов…"
+                  data-guest-ok
+                  className="bg-paper border border-line rounded-lg pl-8 pr-3 py-1.5 text-xs text-ink placeholder-faint w-48 sm:w-56"
+                />
+              </div>
+              <div className="inline-flex rounded-lg bg-card border border-line p-0.5 overflow-x-auto max-w-full" data-guest-ok>
+                {(['all', 'vpn', 'service', 'network', 'utility'] as const).map((cat) => (
+                  <button
+                    key={cat}
+                    type="button"
+                    onClick={() => setCategory(cat)}
+                    className={`px-2.5 py-1 rounded-md text-xs transition shrink-0 ${
+                      category === cat ? 'bg-soft-2 text-ink font-medium' : 'text-muted hover:text-ink'
+                    }`}
+                  >
+                    {CATEGORY_LABELS[cat]}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
         </div>
 
-        {tab === 'catalog' && (
-          <div className="flex items-center gap-2 flex-wrap">
-            {!readOnly && updatablePlugins.length >= 2 && (
-              <button
-                type="button"
-                disabled={updateProgress !== null || busyId !== null}
-                onClick={handleUpdateAll}
-                className="inline-flex items-center gap-1.5 bg-brand text-on-accent font-semibold text-xs px-3.5 py-2 rounded-lg btn-press disabled:opacity-50"
-              >
-                <RefreshCw className={`w-3.5 h-3.5 ${updateProgress ? 'animate-spin' : ''}`} />
-                <span>
-                  {updateProgress
-                    ? `Обновление ${updateProgress.done}/${updateProgress.total}…`
-                    : `Обновить все (${updatablePlugins.length})`}
-                </span>
-              </button>
-            )}
-            <div className="relative">
-              <Search className="w-3.5 h-3.5 text-faint absolute left-3 top-1/2 -translate-y-1/2" />
-              <input
-                type="text"
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                placeholder="Поиск плагинов…"
-                data-guest-ok
-                className="bg-paper border border-line rounded-lg pl-8 pr-3 py-1.5 text-xs text-ink placeholder-faint w-48 sm:w-56"
-              />
+        {tab === 'catalog' ? (
+          filtered.length === 0 ? (
+            <div className="bg-card border border-line rounded-2xl p-8 text-center text-xs text-faint">
+              Плагины по выбранному фильтру не найдены.
             </div>
-            <div className="inline-flex rounded-lg bg-card border border-line p-0.5 overflow-x-auto max-w-full" data-guest-ok>
-              {(['all', 'vpn', 'service', 'network', 'utility'] as const).map((cat) => (
+          ) : (
+            <div className="flex flex-col gap-2" role="list" aria-label="Каталог плагинов">
+              {filtered.map((p) => (
                 <button
-                  key={cat}
+                  key={p.id}
                   type="button"
-                  onClick={() => setCategory(cat)}
-                  className={`px-2.5 py-1 rounded-md text-xs transition shrink-0 ${
-                    category === cat ? 'bg-soft-2 text-ink font-medium' : 'text-muted hover:text-ink'
-                  }`}
+                  role="listitem"
+                  data-guest-ok
+                  onClick={() => openDetails(p.id)}
+                  className="group text-left bg-card border border-line hover:border-brand rounded-xl p-4 flex flex-col xl:flex-row xl:items-center justify-between gap-3 transition cursor-pointer"
                 >
-                  {CATEGORY_LABELS[cat]}
+                  <div className="space-y-2 min-w-0 flex-1">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <Puzzle className="w-4 h-4 text-muted shrink-0" />
+                        <span className="text-sm font-semibold text-ink truncate">{p.name}</span>
+                      </div>
+                      <span className="shrink-0 text-right">
+                        <span className="block text-xs font-mono text-faint">v{p.version}</span>
+                        {p.kind === 'runtime' && (
+                          <span className="block text-xs font-mono text-info mt-0.5">{sdkBadge(p)}</span>
+                        )}
+                      </span>
+                    </div>
+                    <p className="text-xs text-muted leading-relaxed line-clamp-2">{p.short_description}</p>
+                    {isSdk5RuntimePlugin(p) && (
+                      <div className="flex flex-wrap gap-1 pt-0.5">
+                        {permissionLabels(p).length > 0 ? (
+                          <>
+                            {permissionLabels(p).slice(0, 2).map((label) => (
+                              <span key={label} className="px-2 py-0.5 rounded-full bg-info-soft text-info text-xs">
+                                {label}
+                              </span>
+                            ))}
+                            {permissionLabels(p).length > 2 && (
+                              <span className="px-2 py-0.5 rounded-full bg-soft text-muted text-xs">
+                                +{permissionLabels(p).length - 2}
+                              </span>
+                            )}
+                          </>
+                        ) : (
+                          <span className="px-2 py-0.5 rounded-full bg-soft text-muted text-xs">Без дополнительных разрешений SDK</span>
+                        )}
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="pt-2.5 border-t border-line/70 flex items-center justify-between gap-2 text-xs xl:border-t-0 xl:border-l xl:pl-4 xl:py-2 xl:flex-col xl:w-36 xl:*:max-w-full">
+                    <span className="text-faint truncate">
+                      {p.repo_builtin ? 'Официальный' : p.repo_name}
+                    </span>
+                    {p.update_available ? (
+                      <span className="px-2 py-0.5 rounded-full bg-warn-soft text-warn font-medium shrink-0">
+                        Обновление
+                      </span>
+                    ) : p.installed ? (
+                      <span className="inline-flex items-center gap-1 text-ok font-medium shrink-0">
+                        <Check className="w-3 h-3" />
+                        Установлен
+                      </span>
+                    ) : (
+                      <span className="text-muted group-hover:text-ink transition shrink-0">Открыть →</span>
+                    )}
+                  </div>
                 </button>
+              ))}
+            </div>
+          )
+        ) : (
+          <div className="space-y-4">
+            {!readOnly && (
+              <form onSubmit={handleAddRepo} className="bg-card border border-line rounded-2xl p-4 sm:p-5 space-y-3">
+                <div>
+                  <h3 className="text-sm font-semibold text-ink">Добавить сторонний репозиторий</h3>
+                  <p className="text-xs text-muted mt-0.5">
+                    Укажите прямую ссылку на файл <span className="font-mono text-ink">catalog.json</span> (например, с GitHub Raw).
+                  </p>
+                </div>
+                <div className="flex flex-col sm:flex-row gap-2">
+                  <input
+                    type="url"
+                    required
+                    value={repoUrl}
+                    onChange={(e) => setRepoUrl(e.target.value)}
+                    placeholder="https://raw.githubusercontent.com/user/repo/main/catalog.json"
+                    className="flex-1 bg-paper border border-line rounded-lg px-3 py-2 text-xs font-mono text-ink placeholder-faint"
+                  />
+                  <button
+                    type="submit"
+                    disabled={addingRepo}
+                    className="inline-flex items-center justify-center gap-1.5 bg-brand text-on-accent font-semibold text-xs px-4 py-2 rounded-lg btn-press disabled:opacity-50 shrink-0"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>{addingRepo ? 'Загрузка…' : 'Добавить'}</span>
+                  </button>
+                </div>
+              </form>
+            )}
+
+            <div className="space-y-2.5">
+              {repos.map((r) => (
+                <div key={r.id} className="bg-card border border-line rounded-2xl p-4 flex flex-wrap items-start justify-between gap-3">
+                  <div className="space-y-1 min-w-0">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span className="text-sm font-semibold text-ink">{r.name}</span>
+                      {r.builtin && (
+                        <span className="text-xs px-2 py-0.5 rounded-full bg-ok-soft text-ok">Официальный</span>
+                      )}
+                      <span className="text-xs font-mono text-faint">{r.plugin_count} плаг.</span>
+                    </div>
+                    {r.description && <p className="text-xs text-muted">{r.description}</p>}
+                    {r.url && <p className="text-xs font-mono text-faint break-all">{r.url}</p>}
+                    {r.last_error && <p className="text-xs text-bad">Ошибка обновления: {r.last_error}</p>}
+                  </div>
+
+                  {!readOnly && (
+                    <div className="flex items-center gap-2 shrink-0">
+                      <button
+                        type="button"
+                        disabled={busyId === r.id}
+                        onClick={() => handleSyncRepo(r)}
+                        className="inline-flex items-center gap-1.5 bg-soft hover:bg-soft-2 border border-line text-ink text-xs px-3 py-1.5 rounded-lg transition disabled:opacity-50"
+                      >
+                        <RefreshCw className={`w-3.5 h-3.5 ${busyId === r.id ? 'animate-spin' : ''}`} />
+                        <span>Обновить</span>
+                      </button>
+                      {!r.builtin && (
+                        <button
+                          type="button"
+                          disabled={busyId === r.id}
+                          onClick={() => handleDeleteRepo(r)}
+                          aria-label={`Удалить репозиторий ${r.name}`}
+                          className="p-1.5 text-muted hover:text-bad bg-soft hover:bg-bad-soft border border-line rounded-lg transition disabled:opacity-50"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      )}
+                    </div>
+                  )}
+                </div>
               ))}
             </div>
           </div>
         )}
       </div>
-
-      {tab === 'catalog' ? (
-        filtered.length === 0 ? (
-          <div className="bg-card border border-line rounded-2xl p-8 text-center text-xs text-faint">
-            Плагины по выбранному фильтру не найдены.
-          </div>
-        ) : (
-          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4" role="list" aria-label="Каталог плагинов">
-            {filtered.map((p) => (
-              <button
-                key={p.id}
-                type="button"
-                role="listitem"
-                data-guest-ok
-                onClick={() => openDetails(p.id)}
-                className="group text-left bg-card border border-line hover:border-muted/50 rounded-2xl p-4 flex flex-col justify-between gap-3.5 transition cursor-pointer"
-              >
-                <div className="space-y-2">
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="flex items-center gap-2 min-w-0">
-                      <Puzzle className="w-4 h-4 text-muted shrink-0" />
-                      <span className="text-sm font-semibold text-ink truncate">{p.name}</span>
-                    </div>
-                    <span className="shrink-0 text-right">
-                      <span className="block text-xs font-mono text-faint">v{p.version}</span>
-                      {p.kind === 'runtime' && (
-                        <span className="block text-xs font-mono text-info mt-0.5">{sdkBadge(p)}</span>
-                      )}
-                    </span>
-                  </div>
-                  <p className="text-xs text-muted leading-relaxed line-clamp-2">{p.short_description}</p>
-                  {isSdk5RuntimePlugin(p) && (
-                    <div className="flex flex-wrap gap-1 pt-0.5">
-                      {permissionLabels(p).length > 0 ? (
-                        <>
-                          {permissionLabels(p).slice(0, 2).map((label) => (
-                            <span key={label} className="px-2 py-0.5 rounded-full bg-info-soft text-info text-xs">
-                              {label}
-                            </span>
-                          ))}
-                          {permissionLabels(p).length > 2 && (
-                            <span className="px-2 py-0.5 rounded-full bg-soft text-muted text-xs">
-                              +{permissionLabels(p).length - 2}
-                            </span>
-                          )}
-                        </>
-                      ) : (
-                        <span className="px-2 py-0.5 rounded-full bg-soft text-muted text-xs">Без дополнительных разрешений SDK</span>
-                      )}
-                    </div>
-                  )}
-                </div>
-
-                <div className="pt-2.5 border-t border-line/70 flex items-center justify-between gap-2 text-xs">
-                  <span className="text-faint truncate">
-                    {p.repo_builtin ? 'Официальный' : p.repo_name}
-                  </span>
-                  {p.update_available ? (
-                    <span className="px-2 py-0.5 rounded-full bg-warn-soft text-warn font-medium shrink-0">
-                      Обновление
-                    </span>
-                  ) : p.installed ? (
-                    <span className="inline-flex items-center gap-1 text-ok font-medium shrink-0">
-                      <Check className="w-3 h-3" />
-                      Установлен
-                    </span>
-                  ) : (
-                    <span className="text-muted group-hover:text-ink transition shrink-0">Открыть →</span>
-                  )}
-                </div>
-              </button>
-            ))}
-          </div>
-        )
-      ) : (
-        <div className="space-y-4">
-          {!readOnly && (
-            <form onSubmit={handleAddRepo} className="bg-card border border-line rounded-2xl p-4 sm:p-5 space-y-3">
-              <div>
-                <h3 className="text-sm font-semibold text-ink">Добавить сторонний репозиторий</h3>
-                <p className="text-xs text-muted mt-0.5">
-                  Укажите прямую ссылку на файл <span className="font-mono text-ink">catalog.json</span> (например, с GitHub Raw).
-                </p>
-              </div>
-              <div className="flex flex-col sm:flex-row gap-2">
-                <input
-                  type="url"
-                  required
-                  value={repoUrl}
-                  onChange={(e) => setRepoUrl(e.target.value)}
-                  placeholder="https://raw.githubusercontent.com/user/repo/main/catalog.json"
-                  className="flex-1 bg-paper border border-line rounded-lg px-3 py-2 text-xs font-mono text-ink placeholder-faint"
-                />
-                <button
-                  type="submit"
-                  disabled={addingRepo}
-                  className="inline-flex items-center justify-center gap-1.5 bg-brand text-on-accent font-semibold text-xs px-4 py-2 rounded-lg btn-press disabled:opacity-50 shrink-0"
-                >
-                  <Plus className="w-3.5 h-3.5" />
-                  <span>{addingRepo ? 'Загрузка…' : 'Добавить'}</span>
-                </button>
-              </div>
-            </form>
-          )}
-
-          <div className="space-y-2.5">
-            {repos.map((r) => (
-              <div key={r.id} className="bg-card border border-line rounded-2xl p-4 flex flex-wrap items-start justify-between gap-3">
-                <div className="space-y-1 min-w-0">
-                  <div className="flex items-center gap-2 flex-wrap">
-                    <span className="text-sm font-semibold text-ink">{r.name}</span>
-                    {r.builtin && (
-                      <span className="text-xs px-2 py-0.5 rounded-full bg-ok-soft text-ok">Официальный</span>
-                    )}
-                    <span className="text-xs font-mono text-faint">{r.plugin_count} плаг.</span>
-                  </div>
-                  {r.description && <p className="text-xs text-muted">{r.description}</p>}
-                  {r.url && <p className="text-xs font-mono text-faint break-all">{r.url}</p>}
-                  {r.last_error && <p className="text-xs text-bad">Ошибка обновления: {r.last_error}</p>}
-                </div>
-
-                {!readOnly && (
-                  <div className="flex items-center gap-2 shrink-0">
-                    <button
-                      type="button"
-                      disabled={busyId === r.id}
-                      onClick={() => handleSyncRepo(r)}
-                      className="inline-flex items-center gap-1.5 bg-soft hover:bg-soft-2 border border-line text-ink text-xs px-3 py-1.5 rounded-lg transition disabled:opacity-50"
-                    >
-                      <RefreshCw className={`w-3.5 h-3.5 ${busyId === r.id ? 'animate-spin' : ''}`} />
-                      <span>Обновить</span>
-                    </button>
-                    {!r.builtin && (
-                      <button
-                        type="button"
-                        disabled={busyId === r.id}
-                        onClick={() => handleDeleteRepo(r)}
-                        aria-label={`Удалить репозиторий ${r.name}`}
-                        className="p-1.5 text-muted hover:text-bad bg-soft hover:bg-bad-soft border border-line rounded-lg transition disabled:opacity-50"
-                      >
-                        <Trash2 className="w-4 h-4" />
-                      </button>
-                    )}
-                  </div>
-                )}
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
     </div>
   );
 };

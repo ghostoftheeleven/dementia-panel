@@ -1,11 +1,9 @@
 import React from 'react';
 
-/** Логотип панели: минималистичный знак (оформление «Сводка») */
 export const BrandMark: React.FC<{ className?: string }> = ({ className = 'w-8 h-8' }) => (
-  <span
-    className={`${className} shrink-0 rounded-lg bg-brand text-on-accent relative inline-flex items-center justify-center`}
-    aria-hidden="true"
-  >
-    <span className="w-[46%] h-[46%] rounded-full border-[2.5px] border-current" />
-  </span>
+  <svg className={`${className} shrink-0`} aria-hidden="true" viewBox="-256 -256 512 512" fill="none" strokeWidth="26">
+    <ellipse rx="212" ry="76" className="stroke-cyan" transform="rotate(-18)" />
+    <ellipse rx="212" ry="76" className="stroke-brand" transform="rotate(-62)" />
+    <circle r="38" className="fill-ink" />
+  </svg>
 );

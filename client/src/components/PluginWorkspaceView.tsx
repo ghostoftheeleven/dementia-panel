@@ -546,7 +546,7 @@ const ExternalPluginMount: React.FC<{
           Ошибка загрузки модуля плагина: {error}
         </div>
       )}
-      <div ref={hostRef} />
+      <div className="runtime-view" ref={hostRef} />
     </div>
   );
 };
@@ -604,17 +604,18 @@ export const PluginWorkspaceView: React.FC<PluginWorkspaceViewProps> = ({
   };
 
   return (
-    <div className="space-y-5">
+    <div className="module-workspace">
       {/* Заголовок и собственное меню плагина */}
-      <div className="bg-card border border-line rounded-2xl p-4 sm:p-5 space-y-4">
+      <div className="module-shelf space-y-4">
+        <div className="module-art" aria-hidden="true" />
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="flex items-start gap-3 min-w-0">
-            <div className="w-9 h-9 rounded-xl bg-soft border border-line flex items-center justify-center shrink-0">
-              {React.createElement(getPluginIcon(plugin), { className: 'w-4 h-4 text-ink' })}
+            <div data-plugin={plugin.id} className="plugin-glyph size-12 rounded-xl flex items-center justify-center shrink-0">
+              {React.createElement(getPluginIcon(plugin), { className: 'size-6' })}
             </div>
             <div className="min-w-0">
               <div className="flex items-center gap-2 flex-wrap">
-                <h2 className="text-base font-semibold text-ink tracking-tight">{plugin.name}</h2>
+                <h2 className="chrome-title text-2xl wrap-anywhere">{plugin.name}</h2>
                 <span className="text-xs font-mono px-2 py-0.5 rounded bg-soft text-muted">
                   v{plugin.installed_version || plugin.version}
                 </span>
@@ -638,7 +639,7 @@ export const PluginWorkspaceView: React.FC<PluginWorkspaceViewProps> = ({
           <nav
             aria-label={`Меню плагина ${plugin.name}`}
             data-guest-ok
-            className="flex items-center gap-1.5 overflow-x-auto pt-3 border-t border-line -mx-1 px-1"
+            className="flex items-center gap-1.5 flex-wrap lg:flex-col lg:items-stretch pt-3 border-t border-line"
           >
             {menu.map(({ id, label, icon: Icon }) => {
               const active = currentSection === id;
@@ -650,9 +651,9 @@ export const PluginWorkspaceView: React.FC<PluginWorkspaceViewProps> = ({
                   data-guest-ok
                   onClick={() => onSelectSection(id)}
                   aria-current={active ? 'page' : undefined}
-                  className={`shrink-0 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs transition ${
+                  className={`max-w-full inline-flex items-center gap-1.5 px-3 min-h-10 rounded-lg text-xs wrap-anywhere transition ${
                     active
-                      ? 'bg-soft-2 text-ink font-medium border border-line'
+                      ? 'bg-brand-soft text-brand font-medium border border-brand/40'
                       : 'text-muted hover:text-ink hover:bg-soft/60 border border-transparent'
                   }`}
                 >
@@ -666,52 +667,54 @@ export const PluginWorkspaceView: React.FC<PluginWorkspaceViewProps> = ({
         )}
       </div>
 
-      {/* Содержимое выбранной функции плагина */}
-      {subscriptionPane && (
-        <React.Suspense fallback={<div className="py-16 text-center text-xs text-faint">Загрузка раздела…</div>}>
-          {subscriptionPane}
-        </React.Suspense>
-      )}
-      <React.Suspense fallback={<div className="py-16 text-center text-xs text-faint">Загрузка раздела…</div>}>
-        {subscriptionActive ? null : externalWorkspace ? (
-          <ExternalPluginMount
-            plugin={plugin}
-            servers={servers}
-            readOnly={readOnly}
-            onOpenServer={onOpenServer}
-            onInstallServer={onInstallServer}
-            onEditParams={onEditParams}
-            onChanged={onChanged}
-            section={currentSection}
-            onNavigateSection={onSelectSection}
-          />
-        ) : currentSection === 'subscribers' ? (
-          <SubscribersList
-            subscribers={subscribers}
-            onAddSubscriber={onAddSubscriber}
-            onEditSubscriber={onEditSubscriber}
-            onShowSubscription={onShowSubscription}
-            onSubscriberUpdated={onSubscriberUpdated}
-            onSubscriberDeleted={onSubscriberDeleted}
-          />
-        ) : currentSection === 'bridges' ? (
-          <BridgesView servers={servers} onSubscriptionUrlChange={onSubscriptionUrlChange} />
-        ) : currentSection === 'partners' ? (
-          <PartnersView servers={servers} publicUrl={publicUrl} onChanged={onChanged} />
-        ) : currentSection === 'updates' ? (
-          <NodeUpdatesCard onChanged={onChanged} />
-        ) : externalNodesSection ? (
-          <div className="bg-card border border-line rounded-2xl p-8 text-center text-xs text-muted">
-            Клиентский модуль плагина не загружен. Обновите или переустановите плагин в каталоге плагинов, чтобы открыть раздел нод.
-          </div>
-        ) : plugin.kind === 'docker-service' ? (
-          <DockerPluginInstances plugin={plugin} servers={servers} readOnly={readOnly} onOpenServer={onOpenServer} />
-        ) : (
-          <div className="bg-card border border-line rounded-2xl p-6 text-xs text-muted">
-            У этого плагина нет дополнительных разделов интерфейса.
-          </div>
+      <div className="module-content min-w-0 flex-1 space-y-4">
+        {/* Содержимое выбранной функции плагина */}
+        {subscriptionPane && (
+          <React.Suspense fallback={<div className="py-16 text-center text-xs text-faint">Загрузка раздела…</div>}>
+            {subscriptionPane}
+          </React.Suspense>
         )}
-      </React.Suspense>
+        <React.Suspense fallback={<div className="py-16 text-center text-xs text-faint">Загрузка раздела…</div>}>
+          {subscriptionActive ? null : externalWorkspace ? (
+            <ExternalPluginMount
+              plugin={plugin}
+              servers={servers}
+              readOnly={readOnly}
+              onOpenServer={onOpenServer}
+              onInstallServer={onInstallServer}
+              onEditParams={onEditParams}
+              onChanged={onChanged}
+              section={currentSection}
+              onNavigateSection={onSelectSection}
+            />
+          ) : currentSection === 'subscribers' ? (
+            <SubscribersList
+              subscribers={subscribers}
+              onAddSubscriber={onAddSubscriber}
+              onEditSubscriber={onEditSubscriber}
+              onShowSubscription={onShowSubscription}
+              onSubscriberUpdated={onSubscriberUpdated}
+              onSubscriberDeleted={onSubscriberDeleted}
+            />
+          ) : currentSection === 'bridges' ? (
+            <BridgesView servers={servers} onSubscriptionUrlChange={onSubscriptionUrlChange} />
+          ) : currentSection === 'partners' ? (
+            <PartnersView servers={servers} publicUrl={publicUrl} onChanged={onChanged} />
+          ) : currentSection === 'updates' ? (
+            <NodeUpdatesCard onChanged={onChanged} />
+          ) : externalNodesSection ? (
+            <div className="bg-card border border-line rounded-2xl p-8 text-center text-xs text-muted">
+              Клиентский модуль плагина не загружен. Обновите или переустановите плагин в каталоге плагинов, чтобы открыть раздел нод.
+            </div>
+          ) : plugin.kind === 'docker-service' ? (
+            <DockerPluginInstances plugin={plugin} servers={servers} readOnly={readOnly} onOpenServer={onOpenServer} />
+          ) : (
+            <div className="bg-card border border-line rounded-2xl p-6 text-xs text-muted">
+              У этого плагина нет дополнительных разделов интерфейса.
+            </div>
+          )}
+        </React.Suspense>
+      </div>
     </div>
   );
 };

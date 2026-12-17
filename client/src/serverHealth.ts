@@ -36,6 +36,16 @@ export function serverReachable(server: Server): boolean {
   return indicator === 'ok' || indicator === 'warn';
 }
 
+/** Недоступные серверы могут сохранять устаревшие показания. Нулевые значения учитываются. */
+export function fleetLoad(servers: Server[]) {
+  const available = servers.filter(serverReachable);
+  const mean = (field: 'cpu_percent' | 'ram_percent') => {
+    const values = available.map(s => s.metrics?.[field]).filter((v): v is number => v != null && Number.isFinite(v));
+    return values.length ? Math.round(values.reduce((sum, n) => sum + n, 0) / values.length) : null;
+  };
+  return { online: available.length, cpu: mean('cpu_percent'), ram: mean('ram_percent') };
+}
+
 export const SERVER_INDICATOR_LABEL: Record<ServerIndicator, string> = {
   ok: 'В сети',
   warn: 'Мало места на диске',

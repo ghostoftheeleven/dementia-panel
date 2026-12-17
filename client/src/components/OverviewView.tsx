@@ -3,7 +3,7 @@ import { RefreshCw, Activity, CircleAlert, ArrowDown, ArrowUp, ArrowUpRight, Gri
 import { api } from '../api';
 import { useFavorites, usePreference } from '../hooks/usePreference';
 import { usePeriodicRead } from '../hooks/usePeriodicRead';
-import { serverIndicator, serverReachable, SERVER_INDICATOR_DOT, SERVER_INDICATOR_LABEL } from '../serverHealth';
+import { serverIndicator, fleetLoad, SERVER_INDICATOR_DOT, SERVER_INDICATOR_LABEL } from '../serverHealth';
 import type { CatalogPluginItem, Overview, Server } from '../types';
 import { formatBytes, parseServerDate } from '../utils';
 import { eventLink } from '../overview';
@@ -16,7 +16,7 @@ const headings = {
 };
 type Block = keyof typeof headings;
 const defaults = (Object.keys(headings) as Block[]).map(id => ({
-  id, wide: !['favorites', 'payments'].includes(id), hidden: ['traffic', 'favorites', 'payments', 'backups'].includes(id),
+  id, wide: !['attention', 'events', 'favorites', 'payments'].includes(id), hidden: ['traffic', 'favorites', 'payments', 'backups'].includes(id),
 }));
 const date = (value: string | null) => value ? parseServerDate(value).toLocaleString('ru-RU', { dateStyle: 'short', timeStyle: 'short' }) : 'Нет данных';
 const row = 'flex items-center justify-between py-2.5 gap-3 text-sm border-b border-line last:border-0 hover:text-info min-w-0';
@@ -121,7 +121,10 @@ function RecentEvents() {
       <span className={`grid size-9 place-items-center rounded-full shrink-0 ${e.level === 'error' ? 'bg-bad-soft text-bad' : e.level === 'warning' ? 'bg-warn-soft text-warn' : 'bg-brand-soft text-brand'}`}>
         {e.level === 'info' ? <Activity size={17} /> : <CircleAlert size={17} />}
       </span>
-      <span className="flex-1 line-clamp-2 wrap-anywhere">{e.message}</span><time className={`${muted} shrink-0`}>{date(e.created_at)}</time>
+      <span className="flex-1 min-w-0 flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between sm:gap-3">
+        <span className="line-clamp-2 wrap-anywhere">{e.message}</span>
+        <time className={`${muted} shrink-0`}>{date(e.created_at)}</time>
+      </span>
     </a>)}
     {!data?.items.length && !error && <p className={muted}>{data ? 'Пока нет событий' : 'Загрузка…'}</p>}
   </>;
@@ -147,7 +150,7 @@ export default function OverviewView({ owner, servers, plugins, onAddServer, ser
     .sort((a, b) => Number(serverIndicator(b) === 'bad') - Number(serverIndicator(a) === 'bad'));
   const updates = plugins.filter(p => p.update_available).length;
   const backup = data?.backups;
-  const online = servers.filter(serverReachable).length;
+  const { online, cpu, ram } = fleetLoad(servers);
   const monitors = data?.monitors;
   const monitorIssue = monitors && monitors.up < monitors.total;
   const backupIssue = backup?.failed || backup?.verificationFailed;
@@ -176,16 +179,11 @@ export default function OverviewView({ owner, servers, plugins, onAddServer, ser
       const pending = servers.length - online;
       const actionClass = 'inline-flex items-center gap-2 min-h-10 bg-brand text-on-accent rounded-lg btn-press font-semibold text-sm px-4';
       return <>
-        <div className="relative isolate overflow-hidden bg-card rounded-2xl p-5 sm:p-8">
-          <svg aria-hidden="true" viewBox="0 0 390 200" preserveAspectRatio="none" fill="none" stroke="currentColor"
-            className="absolute -z-10 inset-y-0 right-0 h-full w-1/2 text-brand opacity-20 sm:opacity-70">
-            {Array.from({ length: 36 }, (_, k) => <path key={k} opacity={0.25 + k * 0.013}
-              d={`M0 ${200 + k*2} C115 ${170 - k*1.6} 111 ${67 + k*4} 209 ${95 + k*3} S306 ${-47 + k*6} 410 ${34 + k*4}`} />)}
-          </svg>
-          <div className="text-xs tracking-widest uppercase text-muted">
+        <div>
+          <div className={`text-xs font-mono tracking-widest uppercase ${lead ? 'text-warn' : 'text-cyan'}`}>
             {lead ? 'Требует внимания' : !servers.length ? 'Начало работы' : pending ? 'Проверка серверов' : 'Серверы'}
           </div>
-          <h2 className="mt-2 mb-5 text-lg sm:text-2xl font-medium tracking-tight wrap-anywhere sm:max-w-[65%]">
+          <h2 className="mt-3 mb-6 text-xl sm:text-2xl font-semibold tracking-tight wrap-anywhere">
             {lead ? <>{lead.title} · {lead.reason}</> : !servers.length ? 'Подключите первый сервер'
               : pending ? `Ожидают проверки или установки: ${pending}` : 'Все серверы доступны'}
           </h2>
@@ -224,20 +222,53 @@ export default function OverviewView({ owner, servers, plugins, onAddServer, ser
       {(backup.failed || backup.verificationFailed) && <p className="text-warn">Есть ошибки — открыть настройки →</p>}
     </a>;
   };
-  return <div className="mx-auto max-w-4xl space-y-6 sm:pt-4">
-    <div>
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <time className="text-xs text-muted uppercase tracking-widest">{new Date(data ? data.hour * 3600000 : openedAt).toLocaleDateString('ru-RU', { weekday: 'long', day: 'numeric', month: 'long' })}</time>
-        <button aria-expanded={edit} onClick={() => setEdit(!edit)} className="flex gap-2 items-center min-h-10 text-muted hover:text-brand text-xs">
-          <SlidersHorizontal size={15} />{edit ? 'Готово' : 'Настроить'}
-        </button>
+  return <div className="space-y-5">
+    <section className="cluster-stage">
+      <div className="orbital-art" aria-hidden="true" />
+      <div className="cluster-copy">
+        <time className="text-xs text-cyan font-mono uppercase tracking-widest">
+          {new Date(data ? data.hour * 3600000 : openedAt).toLocaleDateString('ru-RU', { weekday: 'long', day: 'numeric', month: 'long' })}
+        </time>
+        <h1 className="chrome-title">{servers.length ? title : 'Добро пожаловать в Dementia'}</h1>
+        {!!monitors?.total && <a href="#/uptime" className="inline-flex items-center gap-2 text-sm text-muted hover:text-brand">
+          <Activity size={17} className={monitorIssue ? 'text-warn' : 'text-ok'} />
+          Мониторинг · в норме {monitors.up} из {monitors.total}
+        </a>}
+        {lead && layout.some(b => b.id === 'attention' && !b.hidden) && (
+          <a href={lead.href} className="flex items-center gap-2 text-sm text-warn hover:underline mt-2">
+            <CircleAlert size={16} className="shrink-0" />
+            <span className="truncate">{lead.title} · {lead.reason}</span>
+          </a>
+        )}
+        <a href="#/plugins" className="module-link">
+          <span className="module-art" aria-hidden="true" />
+          <span className="flex-1">
+            <strong className="text-lg">Плагины</strong>
+            <span className="block text-xs text-muted">Установлено · {plugins.length}</span>
+          </span>
+          <ArrowUpRight size={20} className="text-cyan" />
+        </a>
       </div>
-      <h1 className="font-serif text-3xl sm:text-5xl tracking-tight">
-        {servers.length ? title : 'Добро пожаловать в Dementia'}
-      </h1>
-      {!!monitors?.total && <a href="#/uptime" className="inline-flex mt-3 text-sm text-muted hover:text-brand">
-        Мониторинг · в норме {monitors.up} из {monitors.total}
+      {servers.length > 0 && <a href="#/servers" className="telemetry-pane">
+        <span className="flex justify-between items-center text-xs tracking-wider uppercase">
+          Средняя нагрузка <ArrowUpRight size={15} />
+        </span>
+        <svg aria-hidden="true" viewBox="0 0 300 56" preserveAspectRatio="none" fill="none" className="w-full h-14">
+          {Array.from({ length: 19 }, (_, i) => <path key={i} strokeWidth=".8" className={i < 9 ? 'stroke-cyan' : 'stroke-brand'}
+            opacity={0.85 - i * .025}
+            d={`M0 ${32+i} C60 ${-55+6*i} 74 ${90-4*i} 142 ${24+i} S232 ${76-i*4} 300 ${19+i}`} />)}
+        </svg>
+        <span className="flex justify-between font-mono text-sm">
+          <span>ЦП <strong className="text-cyan">{cpu == null ? '—' : `${cpu}%`}</strong></span>
+          <span>ОЗУ <strong className="text-brand">{ram == null ? '—' : `${ram}%`}</strong></span>
+        </span>
       </a>}
+    </section>
+    <div className="flex items-center justify-between gap-3 border-y border-line py-1">
+      <span className="uppercase font-mono text-xs tracking-widest text-muted">Сводка</span>
+      <button aria-expanded={edit} onClick={() => setEdit(!edit)} className="flex gap-2 items-center min-h-10 text-muted hover:text-brand text-xs">
+        <SlidersHorizontal size={15} />{edit ? 'Готово' : 'Настроить'}
+      </button>
     </div>
     {loadError}
     {edit && <section className="bg-paper rounded-xl border border-line p-4">
@@ -250,15 +281,15 @@ export default function OverviewView({ owner, servers, plugins, onAddServer, ser
         <GripVertical size={15} className="cursor-grab text-faint" />
         <label className="flex gap-2 items-center flex-1 min-w-32"><input type="checkbox" checked={!b.hidden}
           onChange={() => setLayout(layout.map(x => x === b ? { ...x, hidden: !x.hidden } : x))} />{headings[b.id]}</label>
-        <button className="min-h-10 text-muted" onClick={() => setLayout(layout.map(x => x === b ? { ...x, wide: !x.wide } : x))}>{b.wide ? 'Во всю ширину' : 'Половина'}</button>
+        <button className="min-h-10 text-muted" onClick={() => setLayout(layout.map(x => x === b ? { ...x, wide: !x.wide } : x))}>{b.wide ? 'Во всю ширину' : 'Компактно'}</button>
         <button className="size-10 grid place-items-center disabled:text-faint" aria-label={`Выше: ${headings[b.id]}`} disabled={!i} onClick={() => move(i, i - 1)}><ArrowUp size={15} /></button>
         <button className="size-10 grid place-items-center disabled:text-faint" aria-label={`Ниже: ${headings[b.id]}`} disabled={i === layout.length - 1} onClick={() => move(i, i + 1)}><ArrowDown size={15} /></button>
       </div>)}
       <button className="mt-3 text-xs text-muted" onClick={() => setLayout(defaults)}>Сбросить расположение</button>
     </section>}
-    <div className="grid gap-6 md:grid-cols-2">
-      {layout.filter(b => !b.hidden).map(b => <section key={b.id} className={`min-w-0 ${b.wide ? 'md:col-span-2' : ''} ${['widgets', 'attention', 'events'].includes(b.id) ? 'empty:hidden' : 'bg-card border border-line rounded-xl p-4 sm:p-5'}`}>
-        {!['widgets', 'attention'].includes(b.id) && <div className="flex items-center justify-between mb-2">
+    <div className="dashboard-stream">
+      {layout.filter(b => !b.hidden).map(b => <section key={b.id} data-block={b.id} className={`min-w-0 ${b.wide ? 'stream-wide' : ''} ${b.id === 'widgets' ? 'empty:hidden' : 'bg-card border border-line rounded-2xl p-4 sm:p-5'}`}>
+        {!['widgets', 'attention'].includes(b.id) && <div className="flex flex-wrap gap-x-3 items-center justify-between mb-2">
           <h2 className="font-semibold">{headings[b.id]}</h2>
           {b.id === 'events' && <a href="#/events" className="text-brand text-sm py-2">Все события →</a>}
         </div>}

@@ -1,5 +1,5 @@
 /*
- * Генерирует иконки приложения (PNG для Android/iOS и favicon.svg) из одного рисунка: кольцо панели и три ноды-спутника.
+ * Генерирует иконки приложения (PNG для Android/iOS и favicon.svg) из одного рисунка: пересекающиеся орбиты.
  * Запуск (нужен Playwright с Chromium): NODE_PATH=$(npm root -g) node client/scripts/make-icons.cjs
  * Maskable-иконка держит рисунок внутри безопасной зоны (центральные 80%), чтобы Android мог обрезать её в круг или «каплю».
  */
@@ -8,24 +8,13 @@ const path = require('node:path');
 const { chromium } = require('playwright');
 
 const OUT = path.resolve(__dirname, '../public');
-const BG = '#07060d';
-const BRAND = '#fcee0a';
-
-/** Рисунок в системе координат 512×512 */
+const BG = '#08080c';
 const art = `
-  <g stroke="#2a2446" stroke-width="3" fill="none">
-    <circle cx="256" cy="256" r="150" stroke-dasharray="3 9"/>
-  </g>
-  <g stroke="${BRAND}" stroke-opacity=".55" stroke-width="5" stroke-linecap="round">
-    <line x1="256" y1="168" x2="256" y2="112"/>
-    <line x1="332" y1="300" x2="379" y2="327"/>
-    <line x1="180" y1="300" x2="133" y2="327"/>
-  </g>
-  <circle cx="256" cy="256" r="92" fill="${BRAND}"/>
-  <circle cx="256" cy="256" r="42" fill="${BG}"/>
-  <circle cx="256" cy="94" r="22" fill="#00e5ff"/>
-  <circle cx="394" cy="336" r="22" fill="#a78bfa"/>
-  <circle cx="118" cy="336" r="22" fill="#ff9f1c"/>`;
+  <g stroke-width="26" fill="none" transform="translate(256 256)">
+    <ellipse rx="212" ry="76" stroke="#7eeaff" transform="rotate(-18)"/>
+    <ellipse rx="212" ry="76" stroke="#c7a6ff" transform="rotate(-62)"/>
+    <circle r="38" fill="#f6f6ff"/>
+  </g>`;
 
 const svg = (rounded) =>
   `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><rect width="512" height="512" rx="${rounded ? 112 : 0}" fill="${BG}"/>${art}</svg>`;

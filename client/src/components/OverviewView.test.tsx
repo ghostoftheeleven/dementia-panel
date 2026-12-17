@@ -71,3 +71,18 @@ it('объединяет повторы по объекту, запоминае�
   await waitFor(() => expect(screen.getByLabelText('Уведомления: 0 непрочитанных')).toBeInTheDocument());
   expect(localStorage.getItem('dementia.inbox.1')).not.toContain('Сообщение');
 });
+
+it('усредняет нагрузку доступных серверов по каждой метрике отдельно и ведёт в каталог', async () => {
+  const servers = [
+    { id: 1, indicator: 'ok', metrics: { cpu_percent: 0, ram_percent: 60 } },
+    { id: 2, indicator: 'ok', metrics: { cpu_percent: 40, ram_percent: null } },
+    { id: 3, indicator: 'bad', metrics: { cpu_percent: 100, ram_percent: 100 } },
+  ] as Server[];
+  render(<OverviewView {...props} servers={servers} owner="metrics" />);
+  const metrics = screen.getByRole('link', { name: /Средняя нагрузка/ });
+  expect(metrics).toHaveAttribute('href', '#/servers');
+  expect(metrics).toHaveTextContent('ЦП 20%');
+  expect(metrics).toHaveTextContent('ОЗУ 60%');
+  expect(screen.getByRole('link', { name: /Плагины/ })).toHaveAttribute('href', '#/plugins');
+  await screen.findByText('Пока нет событий');
+});

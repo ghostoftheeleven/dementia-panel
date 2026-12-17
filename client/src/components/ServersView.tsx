@@ -14,7 +14,7 @@ import { BridgeInspector, CountryInspector } from './TopologyInspectors';
 import { ProbesCard } from './ProbesCard';
 import { ProbeBadges } from './ProbeBadges';
 import { NodeCountry } from './NodeCountry';
-import { SERVER_INDICATOR_DOT, SERVER_INDICATOR_LABEL, serverIndicator, serverReachable } from '../serverHealth';
+import { SERVER_INDICATOR_DOT, SERVER_INDICATOR_LABEL, serverIndicator, fleetLoad } from '../serverHealth';
 import { countryName } from '../utils';
 import { useFeedback } from './ui/feedback-context';
 
@@ -123,7 +123,7 @@ const barTone = (pct: number | null | undefined): string => {
   if (pct === null || pct === undefined) return 'bg-faint/30';
   if (pct >= 90) return 'bg-bad';
   if (pct >= 80) return 'bg-warn';
-  return 'bg-ink/75';
+  return 'bg-cyan/80';
 };
 
 const MiniBar: React.FC<{ label: string; percent: number | null | undefined }> = ({ label, percent }) => (
@@ -536,12 +536,9 @@ export const ServersView: React.FC<ServersViewProps> = (props) => {
   );
 
   // Сводные метрики для обзора
-  const onlineCount = servers.filter(serverReachable).length;
+  const { online: onlineCount, cpu: avgCpu, ram: avgRam } = fleetLoad(servers);
   const offlineCount = servers.filter((s) => serverIndicator(s) === 'bad').length;
-  const cpuValues = servers.map((s) => s.metrics?.cpu_percent).filter((v): v is number => v !== null && v !== undefined);
-  const avgCpu = cpuValues.length > 0 ? Math.round(cpuValues.reduce((a, b) => a + b, 0) / cpuValues.length) : null;
-  const ramValues = servers.map((s) => s.metrics?.ram_percent).filter((v): v is number => v !== null && v !== undefined);
-  const avgRam = ramValues.length > 0 ? Math.round(ramValues.reduce((a, b) => a + b, 0) / ramValues.length) : null;
+  const warningCount = servers.filter((s) => serverIndicator(s) === 'warn').length;
   const maxDiskServer = servers.reduce<Server | null>((best, s) => {
     const pct = s.metrics?.disk_percent;
     if (pct === null || pct === undefined) return best;
@@ -826,17 +823,17 @@ export const ServersView: React.FC<ServersViewProps> = (props) => {
         )}
 
         {/* Компактная сводка */}
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-          <div className="bg-card border border-line rounded-2xl px-4 py-3">
+        <div className="fleet-band">
+          <div className="min-w-0 px-4 py-3">
             <div className="text-xs text-faint">Серверы в сети</div>
             <div className="flex items-baseline justify-between gap-2 mt-1">
               <span className="text-lg font-semibold font-mono text-ink">{onlineCount}/{servers.length}</span>
-              <span className={`text-xs truncate ${offlineCount > 0 ? 'text-bad' : 'text-faint'}`}>
-                {offlineCount > 0 ? `${offlineCount} сбой` : 'все в норме'}
+              <span className={`text-xs truncate ${offlineCount > 0 ? 'text-bad' : warningCount ? 'text-warn' : 'text-faint'}`}>
+                {offlineCount ? `Нет связи · ${offlineCount}` : warningCount ? `Внимание · ${warningCount}` : onlineCount === servers.length ? 'все в норме' : 'идёт проверка'}
               </span>
             </div>
           </div>
-          <div className="bg-card border border-line rounded-2xl px-4 py-3">
+          <div className="min-w-0 px-4 py-3">
             <div className="text-xs text-faint">Средний ЦП</div>
             <div className="flex items-baseline justify-between gap-2 mt-1">
               <span className={`text-lg font-semibold font-mono ${pctTone(avgCpu)}`}>
@@ -845,7 +842,7 @@ export const ServersView: React.FC<ServersViewProps> = (props) => {
               <span className="text-xs text-faint truncate">по активным</span>
             </div>
           </div>
-          <div className="bg-card border border-line rounded-2xl px-4 py-3">
+          <div className="min-w-0 px-4 py-3">
             <div className="text-xs text-faint">Средняя ОЗУ</div>
             <div className="flex items-baseline justify-between gap-2 mt-1">
               <span className={`text-lg font-semibold font-mono ${pctTone(avgRam)}`}>
@@ -854,7 +851,7 @@ export const ServersView: React.FC<ServersViewProps> = (props) => {
               <span className="text-xs text-faint truncate">по активным</span>
             </div>
           </div>
-          <div className="bg-card border border-line rounded-2xl px-4 py-3">
+          <div className="min-w-0 px-4 py-3">
             <div className="text-xs text-faint">Диск (макс.)</div>
             <div className="flex items-baseline justify-between gap-2 mt-1">
               <span className={`text-lg font-semibold font-mono ${pctTone(maxDiskServer?.metrics?.disk_percent)}`}>
@@ -871,7 +868,7 @@ export const ServersView: React.FC<ServersViewProps> = (props) => {
 
         {/* Карточки серверов */}
         {visibleServers.length > 0 ? (
-        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4" role="list" aria-label="Список серверов">
+        <div className="fleet-list" role="list" aria-label="Список серверов">
           {visibleServers.map((s) => {
             const isSelected = bulkMode && selectedIds.includes(s.id);
             const isRebooting = Boolean(rebootingIds[s.id]);
@@ -881,7 +878,7 @@ export const ServersView: React.FC<ServersViewProps> = (props) => {
               key={s.id}
               role="listitem"
               aria-label={`Сервер ${s.name}: ${statusLabel(s)}`}
-              className={`group flex flex-col bg-card border rounded-2xl transition ${
+              className={`group flex flex-col lg:flex-row lg:items-center bg-card border rounded-xl transition ${
                 isSelected ? 'border-brand bg-soft/30' : 'border-line hover:border-muted/50'
               }`}
             >
@@ -892,37 +889,38 @@ export const ServersView: React.FC<ServersViewProps> = (props) => {
               aria-label={`Сервер ${s.name}: ${statusLabel(s)}`}
               data-guest-ok
               onClick={() => (bulkMode ? toggleSelect(s.id) : onSelectServer(s.id))}
-              className="w-full flex-1 text-left p-4 pb-3 space-y-3.5 cursor-pointer rounded-t-2xl focus:outline-none focus-visible:ring-2 focus-visible:ring-brand/60"
+              className="fleet-view min-w-0 flex-1 text-left p-4 cursor-pointer rounded-xl focus:outline-none focus-visible:ring-2 focus-visible:ring-brand/60"
             >
-              <div className="flex items-start justify-between gap-2">
-                <div className="min-w-0">
-                  <div className="flex items-center gap-2">
-                    {bulkMode ? (
-                      isSelected ? <CheckSquare className="w-4 h-4 text-ink shrink-0" /> : <Square className="w-4 h-4 text-faint shrink-0" />
-                    ) : (
-                      <span aria-hidden="true" title={statusLabel(s)} className={`w-2 h-2 rounded-full shrink-0 ${statusDot(s)}`} />
-                    )}
-                    <span className="text-sm font-semibold text-ink truncate">{s.name}</span>
+              <div className="min-w-0 space-y-2">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2">
+                      {bulkMode ? (
+                        isSelected ? <CheckSquare className="w-4 h-4 text-ink shrink-0" /> : <Square className="w-4 h-4 text-faint shrink-0" />
+                      ) : (
+                        <span aria-hidden="true" title={statusLabel(s)} className={`w-2 h-2 rounded-full shrink-0 ${statusDot(s)}`} />
+                      )}
+                      <span className="text-sm font-semibold text-ink truncate">{s.name}</span>
+                    </div>
+                    <div className="text-xs font-mono text-faint mt-0.5 pl-4 truncate">{s.host}</div>
                   </div>
-                  <div className="text-xs font-mono text-faint mt-0.5 pl-4 truncate">{s.host}</div>
+                  {s.plugin_badges && s.plugin_badges.length > 0 && (
+                    <span className="shrink-0 max-w-36 truncate rounded-full bg-soft border border-line px-2 py-0.5 text-xs text-muted">
+                      {s.plugin_badges[0]}{s.plugin_badges.length > 1 ? ` +${s.plugin_badges.length - 1}` : ''}
+                    </span>
+                  )}
                 </div>
-                {s.plugin_badges && s.plugin_badges.length > 0 && (
-                  <span className="shrink-0 max-w-36 truncate rounded-full bg-soft border border-line px-2 py-0.5 text-xs text-muted">
-                    {s.plugin_badges[0]}{s.plugin_badges.length > 1 ? ` +${s.plugin_badges.length - 1}` : ''}
-                  </span>
+                {s.tags && s.tags.length > 0 && (
+                  <div className="flex flex-wrap gap-1.5">
+                    {s.tags.slice(0, 4).map((tag) => (
+                      <span key={tag} className="px-2 py-0.5 rounded-md bg-paper border border-line text-xs text-muted">
+                        {tag}
+                      </span>
+                    ))}
+                    {s.tags.length > 4 && <span className="text-xs text-faint">+{s.tags.length - 4}</span>}
+                  </div>
                 )}
               </div>
-              {s.tags && s.tags.length > 0 && (
-                <div className="flex flex-wrap gap-1.5">
-                  {s.tags.slice(0, 4).map((tag) => (
-                    <span key={tag} className="px-2 py-0.5 rounded-md bg-paper border border-line text-xs text-muted">
-                      {tag}
-                    </span>
-                  ))}
-                  {s.tags.length > 4 && <span className="text-xs text-faint">+{s.tags.length - 4}</span>}
-                </div>
-              )}
-
               {s.remote_panel_id === null ? (
                 <div className="grid grid-cols-3 gap-3">
                   <MiniBar label="ЦП" percent={s.metrics?.cpu_percent} />
@@ -940,7 +938,7 @@ export const ServersView: React.FC<ServersViewProps> = (props) => {
               )}
             </button>
 
-              <div className="mx-4 pb-3 pt-2.5 border-t border-line/70 flex items-center justify-between gap-2 text-xs">
+              <div className="mx-4 pb-3 pt-2.5 border-t border-line/70 flex flex-wrap items-center justify-between gap-2 text-xs lg:ml-0 lg:pl-4 lg:border-t-0 lg:border-l lg:w-72">
                 <div className="min-w-0 flex items-center gap-1.5 overflow-hidden">
                   {s.probes && s.probes.length > 0 ? (
                     <ProbeBadges probes={s.probes} showRtt />

@@ -84,6 +84,7 @@ describe('PluginsView', () => {
     const open = vi.fn();
     render(<FeedbackProvider><PluginsView onOpenPlugin={open} workspaces={[{ ...sdk5Plugin, installed: true }]} /></FeedbackProvider>);
     const list = await screen.findByLabelText('Установленные плагины');
+    expect(within(list).getByText(sdk5Plugin.short_description)).toBeVisible();
     fireEvent.click(within(list).getByRole('button', { name: 'Сирена' }));
     expect(open).toHaveBeenCalledWith('sirena');
     expect(within(list).queryByText('AmneziaWG')).toBeNull();
