@@ -1,5 +1,5 @@
 import { changePreview } from './changePreview';
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { X, Dna, Shuffle, Save, Info, KeyRound, ArrowUpCircle } from 'lucide-react';
 import { api } from '../api';
 import type { Server, ServerUpdate } from '../types';
@@ -117,6 +117,9 @@ const AwgParamsForm: React.FC<{ server: Server; onClose: () => void; onUpdated: 
   const [form, setForm] = useState<FormState>(() => toForm(server));
   const [loading, setLoading] = useState(false);
   const [presetDomain, setPresetDomain] = useState('');
+  // При смене пользователя App размонтирует окно: поздний ответ прежней сессии не должен обновлять данные следующего
+  const mountedRef = useRef(true);
+  useEffect(() => () => { mountedRef.current = false; }, []);
 
   const set = (key: keyof FormState) => (value: string) => setForm((prev) => ({ ...prev, [key]: value }));
 
@@ -201,6 +204,7 @@ const AwgParamsForm: React.FC<{ server: Server; onClose: () => void; onUpdated: 
     try {
       setLoading(true);
       const updated = await api.updateServer(server.id, update);
+      if (!mountedRef.current) return;
       onUpdated(updated);
       if (installed && !restart) toast('Сохранено. Нода не перезапускалась; клиентам нужно обновить подписку или конфигурацию');
       onClose();

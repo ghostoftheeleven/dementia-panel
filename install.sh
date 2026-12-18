@@ -50,6 +50,29 @@ if [ ! -e "$INSTALL_DIR" ] && [ -d "$LEGACY_DIR" ] && [ ! -L "$LEGACY_DIR" ]; th
 fi
 MIN_NODE="22.13.0"
 
+# Каталог данных панели: DEMENTIA_DATA_DIR (или прежнее DEMENSION_DATA_DIR) из server/.env, как читает server/src/config.ts.
+# Относительный путь считается от каталога панели (WorkingDirectory службы), по умолчанию — data рядом с server/.
+# Без этого резервная копия БД и откат молча работали бы с пустым data/ при вынесенном каталоге данных.
+panel_data_dir() {
+  local file value dir="$INSTALL_DIR/data"
+  for file in "$CODE_DIR/server/.env" "$INSTALL_DIR/server/.env"; do
+    [ -f "$file" ] || continue
+    value="$(sed -n 's/^[[:space:]]*\(export[[:space:]]\{1,\}\)\{0,1\}DEMEN\(TIA\|SION\)_DATA_DIR[[:space:]]*=[[:space:]]*//p' "$file" | head -n1)"
+    value="${value%$'\r'}"
+    value="${value#\"}"; value="${value%\"}"
+    value="${value#\'}"; value="${value%\'}"
+    if [ -n "$value" ]; then
+      case "$value" in
+        /*) dir="$value" ;;
+        *) dir="$INSTALL_DIR/$value" ;;
+      esac
+      break
+    fi
+  done
+  printf '%s' "$dir"
+}
+DATA_DIR="$(panel_data_dir)"
+
 echo -e "${CYAN}${BOLD}"
 echo "======================================================================"
 echo "          DEMENTIA PANEL - УСТАНОВОЧНЫЙ СКРИПТ ПАНЕЛИ                "
@@ -381,7 +404,7 @@ fi
 
 # Прежняя работающая сборка и production-зависимости сервера сохраняются до того, как npm ci/сборка
 # начнут заменять их. Снимок атомарно помечается файлом complete: обрыв копирования не выглядит годным снимком.
-RUNTIME_BACKUP_DIR="$INSTALL_DIR/data/update-runtime"
+RUNTIME_BACKUP_DIR="$DATA_DIR/update-runtime"
 # Снимок БД именно этого запуска обновления. Отметка появляется только после полного набора манифестов:
 # до этого момента БД ещё не могла быть изменена новой версией, и откат данных не нужен.
 DB_BACKUP_DIR=""
@@ -509,7 +532,7 @@ restore_quarantined_db_after_partial_write() { # после начала зам�
 }
 
 restore_db_backups() { # restore_db_backups ОТМЕТКА БАЗА... — проверенные копии одного запуска без удаления живой БД заранее
-  local stamp="$1" backup_dir="${DB_BACKUP_DIR:-$INSTALL_DIR/data/backups}" data_dir="$INSTALL_DIR/data" manifest stage live
+  local stamp="$1" backup_dir="${DB_BACKUP_DIR:-$DATA_DIR/backups}" data_dir="$DATA_DIR" manifest stage live
   local db_name file size hash extra suffix target i actual_size actual_hash name
   local files=() sizes=() hashes=() targets=() db_names=()
   shift
@@ -614,7 +637,7 @@ restore_stopped_service() {
         db_restore_ok=true
         echo -e "${GREEN}✓ БД восстановлена из проверенного снимка этого обновления.${NC}"
       else
-        echo -e "${YELLOW}Не удалось проверить или восстановить снимок БД этого обновления в ${DB_BACKUP_DIR:-$INSTALL_DIR/data/backups}.${NC}"
+        echo -e "${YELLOW}Не удалось проверить или восстановить снимок БД этого обновления в ${DB_BACKUP_DIR:-$DATA_DIR/backups}.${NC}"
       fi
     fi
     if [ "${DEMENTIA_UPDATE_MANAGED:-}" != "1" ]; then
@@ -623,7 +646,7 @@ restore_stopped_service() {
         systemctl start "$RESTORE_SERVICE" 2>/dev/null || true
       else
         echo -e "${YELLOW}Прежняя служба не запущена автоматически: новая версия могла изменить схему БД, а целый проверенный снимок недоступен.${NC}"
-        echo -e "${YELLOW}Восстановите файлы вручную из ${DB_BACKUP_DIR:-$INSTALL_DIR/data/backups} и запустите службу: systemctl start $RESTORE_SERVICE${NC}"
+        echo -e "${YELLOW}Восстановите файлы вручную из ${DB_BACKUP_DIR:-$DATA_DIR/backups} и запустите службу: systemctl start $RESTORE_SERVICE${NC}"
       fi
     fi
   fi
@@ -638,8 +661,8 @@ if [ "$RENAME_LEGACY" = true ]; then
   echo -e "${GREEN}✓ Панель перенесена в ${INSTALL_DIR} (проект переименован в Dementia; ${LEGACY_DIR} — ссылка на новый каталог).${NC}"
 fi
 if [ "$UPDATE" = true ]; then
-  if [ -f "$INSTALL_DIR/data/dementia.db" ] || [ -f "$INSTALL_DIR/data/demension.db" ]; then
-    BACKUP_DIR="$INSTALL_DIR/data/backups"
+  if [ -f "$DATA_DIR/dementia.db" ] || [ -f "$DATA_DIR/demension.db" ]; then
+    BACKUP_DIR="$DATA_DIR/backups"
     mkdir -p "$BACKUP_DIR"
     STAMP=$(date +%Y%m%d-%H%M%S)
     # Не перезаписываем предыдущий снимок и его WAL/SHM при двух обновлениях за одну секунду.
@@ -651,9 +674,9 @@ if [ "$UPDATE" = true ]; then
     DB_BACKUP_DIR="$BACKUP_DIR"
     DB_BACKUP_NAMES=()
     for db_name in dementia.db demension.db; do
-      [ -f "$INSTALL_DIR/data/$db_name" ] || continue
+      [ -f "$DATA_DIR/$db_name" ] || continue
       for suffix in "" "-wal" "-shm"; do
-        f="$INSTALL_DIR/data/$db_name$suffix"
+        f="$DATA_DIR/$db_name$suffix"
         [ -f "$f" ] || continue
         cp -a "$f" "$BACKUP_DIR/$db_name$suffix.$STAMP"
       done
@@ -716,8 +739,8 @@ npm ci --prefix server
 npm ci --prefix client
 npm run build
 
-mkdir -p "$INSTALL_DIR/data"
-chmod 700 "$INSTALL_DIR/data"
+mkdir -p "$DATA_DIR"
+chmod 700 "$DATA_DIR"
 
 # Пароль в .env не хранится: учётные данные записываются сразу в БД (только хэш).
 # Добавленные вручную переменные (DEMENTIA_SECRET_KEY, TRUST_PROXY и т.п.) сохраняются: без DEMENTIA_SECRET_KEY панель
@@ -733,6 +756,9 @@ if [ -f "$ENV_FILE" ]; then
   fi
   # Прежние имена переменных (DEMENSION_*) переводятся на новые; панель понимает и те и другие
   KEPT_ENV="$(printf '%s\n' "$KEPT_ENV" | sed -E 's/^([[:space:]]*(export[[:space:]]+)?)DEMENSION_/\1DEMENTIA_/')"
+  # systemd EnvironmentFile не понимает «export»: строка сохранялась бы, а служба её не получала
+  # (без DEMENTIA_SECRET_KEY панель не расшифрует SSH-доступы)
+  KEPT_ENV="$(printf '%s\n' "$KEPT_ENV" | sed -E 's/^[[:space:]]*export[[:space:]]+//')"
 fi
 {
   echo "PORT=${PANEL_PORT}"
@@ -880,7 +906,7 @@ if [ "$MIGRATE_MODE" = true ]; then
   run_migration_cli "${MIG_ARGS[@]}" || MIG_STATUS=$?
   if [ "$MIG_STATUS" = 3 ]; then
     # Код 3: на этом сервере уже есть панель с данными — заменяем только с подтверждения (копия сохраняется в data/backups)
-    ask MIGRATE_REPLACE "На этом сервере уже установлена панель с данными. Перенос заменит их (резервная копия — в ${INSTALL_DIR}/data/backups). Продолжить? [y/N]: " "n"
+    ask MIGRATE_REPLACE "На этом сервере уже установлена панель с данными. Перенос заменит их (резервная копия — в ${DATA_DIR}/backups). Продолжить? [y/N]: " "n"
     case "${MIGRATE_REPLACE:-n}" in
       1|y|Y|yes|д|Д)
         MIG_STATUS=0
@@ -1099,7 +1125,7 @@ else
 fi
 echo -e "Служба systemd:       ${BOLD}systemctl status dementia${NC}"
 echo -e "Новый пароль:         ${BOLD}cd ${INSTALL_DIR} && node server/dist/cli/reset-admin.js${NC}  (выдаст случайный)"
-echo -e "Директория:           ${BOLD}${INSTALL_DIR}${NC} (данные и ключ шифрования — ${INSTALL_DIR}/data, делайте его резервную копию)"
+echo -e "Директория:           ${BOLD}${INSTALL_DIR}${NC} (данные и ключ шифрования — ${DATA_DIR}, делайте его резервную копию)"
 echo -e "======================================================================"
 CREDS_PENDING=false
 if [ -n "$EXISTING_AWG" ]; then

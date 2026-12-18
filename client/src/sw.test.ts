@@ -179,6 +179,15 @@ describe('оболочка (навигация): сеть, затем запас
     expect(await response!.text()).toBe('{"error":"json"}');
     expect(allCached()).toEqual([]);
   });
+
+  it('HTML другого раздела (/status) не подменяет оболочку приложения', async () => {
+    // Публичная статус-страница Uptime отдаёт обычный HTML 200: раньше любая навигация перезаписывала кеш '/'
+    network.mockResolvedValueOnce(new Response('<html>status</html>', { status: 200, headers: { 'Content-Type': 'text/html' } }));
+    const response = await dispatch(req('/status', { mode: 'navigate' }));
+    expect(await response!.text()).toBe('<html>status</html>');
+    const cache = await caches.open('dementia-shell-v1');
+    expect(await cache.match('/')).toBeUndefined();
+  });
 });
 
 describe('файлы сборки /assets: сначала кеш', () => {

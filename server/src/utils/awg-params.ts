@@ -436,13 +436,27 @@ export function parseServerConfig(text: string): ParsedServerConfig {
     }
     const kv = /^([A-Za-z0-9]+)\s*=\s*(.*)$/.exec(line);
     if (!kv) continue;
-    if (section === 'interface') iface[kv[1].toLowerCase()] = kv[2].trim();
+    if (section === 'interface') {
+      const key = kv[1].toLowerCase();
+      const value = kv[2].trim();
+      // WireGuard допускает несколько строк Address (IPv4 и IPv6): сохраняем все, а не последнюю
+      iface[key] = key === 'address' && iface[key] ? `${iface[key]},${value}` : value;
+    }
     else if (section === 'peer' && current) current[kv[1].toLowerCase()] = kv[2].trim();
   }
 
   if (!iface.privatekey || !iface.listenport || !iface.address) {
     throw new Error('В конфигурации нет PrivateKey, ListenPort или Address');
   }
+  // NaN из Number('abc') SQLite сохранил бы как NULL: ListenPort пропал бы из серверного конфига,
+  // а Endpoint в подписках стал бы «host:null»
+  const listenPort = Number(iface.listenport);
+  if (!Number.isInteger(listenPort) || listenPort < 1 || listenPort > 65535) {
+    throw new Error('Некорректный ListenPort в конфигурации ноды');
+  }
+  // Несколько Address: для подсети нужен IPv4, даже если он записан второй строкой после IPv6
+  const addresses = iface.address.split(',').map((value) => value.trim()).filter(Boolean);
+  const address = addresses.find((value) => value.includes('.')) ?? addresses[0];
 
   const has = (k: string) => iface[k] !== undefined && iface[k] !== '';
   const hasV2 = has('s3') || has('s4') || has('headerprotectionkey') || ['h1', 'h2', 'h3', 'h4'].some((k) => iface[k]?.includes('-'));
@@ -476,8 +490,8 @@ export function parseServerConfig(text: string): ParsedServerConfig {
 
   return {
     privateKey: iface.privatekey,
-    address: iface.address.split(',')[0].trim(),
-    listenPort: Number(iface.listenport),
+    address,
+    listenPort,
     params,
     peers: peers
       .map((p: any) => ({

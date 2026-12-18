@@ -91,7 +91,11 @@ async function shell(request) {
   const cache = await caches.open(SHELL_CACHE);
   try {
     const response = await withTimeout(fetch(request), NAVIGATION_TIMEOUT_MS);
-    if (cacheable(response, { allowHtml: true }) && isHtml(response)) await cachePut(cache, '/', response.clone());
+    // Оболочку сохраняем только с корня: /status отдаёт отдельную HTML-страницу, и она не должна
+    // подменять интерфейс при обрыве связи (SPA живёт на '/', остальные разделы — hash-маршруты)
+    if (new URL(request.url).pathname === '/' && cacheable(response, { allowHtml: true }) && isHtml(response)) {
+      await cachePut(cache, '/', response.clone());
+    }
     return response;
   } catch {
     const cached = await cache.match('/');

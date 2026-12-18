@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Copy, Key, Loader2, Plus, Trash2 } from 'lucide-react';
 import type { ApiKeyInfo, ApiKeyScope } from '../types';
 import { api } from '../api';
+import { copyToClipboard } from '../utils';
 import { useFeedback } from './ui/feedback-context';
 
 const inputClass =
@@ -84,10 +85,10 @@ export const ApiKeysCard: React.FC = () => {
   };
 
   const copyKey = async (value: string) => {
-    try {
-      await navigator.clipboard.writeText(value);
+    // Общий помощник умеет и запасной путь execCommand: по http://IP Clipboard API недоступна
+    if (await copyToClipboard(value)) {
       toast('Ключ скопирован', 'success');
-    } catch {
+    } else {
       toast('Не удалось скопировать — выделите ключ вручную', 'info');
     }
   };

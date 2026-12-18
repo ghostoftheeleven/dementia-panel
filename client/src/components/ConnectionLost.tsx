@@ -5,7 +5,7 @@ import { WifiOff, RefreshCw } from 'lucide-react';
  * Экран «Нет связи с панелью»: показывается вместо формы входа, когда проверка сессии не удалась из-за сети (в приложении на телефоне это
  * обычное дело: метро, лифт, спящий режим). Токен при этом не стирается. Повторная попытка — по кнопке, при возврате сети и раз в 10 секунд.
  */
-export const ConnectionLost: React.FC<{ onRetry: () => Promise<void> | void }> = ({ onRetry }) => {
+export const ConnectionLost: React.FC<{ onRetry: () => Promise<void> | void; onLogout?: () => void }> = ({ onRetry, onLogout }) => {
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
@@ -49,6 +49,11 @@ export const ConnectionLost: React.FC<{ onRetry: () => Promise<void> | void }> =
           <RefreshCw className={`w-4 h-4 ${busy ? 'animate-spin' : ''}`} />
           Повторить
         </button>
+        {onLogout && (
+          <button type="button" onClick={onLogout} className="block mx-auto text-sm text-muted underline min-h-10">
+            Выйти и войти заново
+          </button>
+        )}
       </div>
     </div>
   );

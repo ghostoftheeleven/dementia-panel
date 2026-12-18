@@ -87,17 +87,21 @@ function Services({ data, servers, plugins }: Pick<Props, 'servers' | 'plugins'>
   const labels: Record<string, string> = { running: 'Работает', error: 'Ошибка', stopped: 'Остановлен', missing: 'Не найден', installed: 'Установлен' };
   const rows = data.services.map(item => {
     const plugin = pluginById.get(item.plugin_id);
+    // Сервис, объявленный runtime-плагином, может быть не привязан к серверу (server_id = null): ссылка на «№null» уводила бы не туда
+    const serverName = item.server_id === null ? null : hosts.get(item.server_id)?.name;
     return { id: item.server_id, name: plugin?.name ?? item.plugin_id, version: plugin?.installed_version,
-      status: labels[item.status] ?? 'Неизвестно', time: date(item.updated_at), href: `#/servers/${item.server_id}` };
+      where: serverName ?? (item.server_id === null ? 'Панель' : `№${item.server_id}`),
+      status: labels[item.status] ?? 'Неизвестно', time: date(item.updated_at),
+      href: item.server_id === null ? '#/plugins' : `#/servers/${item.server_id}` };
   });
   for (const server of servers) {
     for (const name of server.plugin_badges ?? []) {
       const plugin = plugins.find(p => p.name === name);
-      rows.push({ id: server.id, name, version: plugin?.installed_version, status: 'Отмечен плагином', time: '—',
+      rows.push({ id: server.id, name, version: plugin?.installed_version, status: 'Отмечен плагином', time: '—', where: server.name,
         href: plugin?.has_client_bundle ? `#/plugins/${plugin.id}` : `#/servers/${server.id}` });
     }
   }
-  const visible = rows.filter(s => [s.name, hosts.get(s.id)?.name, s.status].join(' ').toLowerCase().includes(query.trim().toLowerCase()));
+  const visible = rows.filter(s => [s.name, s.where, s.status].join(' ').toLowerCase().includes(query.trim().toLowerCase()));
   return <div className="space-y-4">
     <div className="flex flex-wrap gap-3 items-center">
       <Field type="search" aria-label="Поиск сервисов" placeholder="Сервис, сервер или состояние" value={query} onChange={e => setQuery(e.target.value)}
@@ -107,7 +111,7 @@ function Services({ data, servers, plugins }: Pick<Props, 'servers' | 'plugins'>
     <p className={muted}>Показано: {visible.length}. Версия относится к плагину панели. Отметка runtime-плагина не подтверждает работу контейнера.</p>
     <div className="bg-card border border-line rounded-xl px-4">
       {visible.map((s, i) => <a key={`${s.id}:${s.name}:${i}`} href={s.href} className={`${row} grid grid-cols-1 md:grid-cols-[2fr_2fr_2fr_1fr_2fr_auto]`}>
-        <strong className="truncate">{s.name}</strong><span className="truncate">{hosts.get(s.id)?.name ?? `№${s.id}`}</span>
+        <strong className="truncate">{s.name}</strong><span className="truncate">{s.where}</span>
         <span className={s.status === 'Работает' ? 'text-ok' : s.status === 'Ошибка' ? 'text-bad' : 'text-muted'}>{s.status}</span>
         <span className="text-xs font-mono">{s.version ?? '—'}</span><span className={muted}>{s.time}</span><ArrowUpRight className="hidden md:block" size={15} />
       </a>)}

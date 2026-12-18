@@ -47,6 +47,15 @@ export function readStorage<T>(key: string, fallback: T): T {
   }
 }
 
+/**
+ * Чтение сохранённого объекта: JSON.parse принимает и null, и строку, и массив, а код карты ждёт именно объект.
+ * Повреждённое значение (ручная правка, старая версия формата) не должно ронять раздел «Серверы».
+ */
+export function readObjectStorage<T extends object>(key: string, fallback: T): T {
+  const value = readStorage<unknown>(key, fallback);
+  return value && typeof value === 'object' && !Array.isArray(value) ? (value as T) : fallback;
+}
+
 export function writeStorage(key: string, value: unknown): void {
   try {
     window.localStorage.setItem(key, JSON.stringify(value));
@@ -80,11 +89,13 @@ export function screenToMap(clientX: number, clientY: number, rect: ScreenRect, 
   return { x: view.x + ((clientX - rect.left) / rect.width) * view.w, y: view.y + ((clientY - rect.top) / rect.height) * view.h };
 }
 
-export function pinchView(startView: View, startDistance: number, currentDistance: number, midpoint: Point, rect: ScreenRect, aspect: number): View {
+export function pinchView(startView: View, startDistance: number, currentDistance: number, midpoint: Point, rect: ScreenRect, aspect: number, bounds?: View): View {
   const k = startDistance / currentDistance;
-  const w = startView.w * k;
+  // Как и колесо, щипок ограничен: иначе карту можно сжать в точку или увести далеко за холст
+  const w = bounds ? clamp(startView.w * k, fitView(bounds, aspect).w * 0.12, fitView(bounds, aspect).w * 3) : startView.w * k;
+  const actual = w / startView.w;
   const focus = screenToMap(midpoint.x, midpoint.y, rect, startView);
-  return { x: focus.x - (focus.x - startView.x) * k, y: focus.y - (focus.y - startView.y) * k, w, h: w / aspect };
+  return { x: focus.x - (focus.x - startView.x) * actual, y: focus.y - (focus.y - startView.y) * actual, w, h: w / aspect };
 }
 
 export function panView(startView: View, dx: number, dy: number, rect: ScreenRect): View {

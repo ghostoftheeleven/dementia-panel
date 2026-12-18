@@ -77,6 +77,9 @@ export function isValidHost(value: unknown): value is string {
   if (typeof value !== 'string') return false;
   const host = value.trim();
   if (net.isIP(host)) return true;
+  // Строка из цифр и точек, не являющаяся IP (999.1.1.1), выглядит как домен, но команды нод
+  // (iptables, Endpoint) принимают её за адрес и падают уже после изменения правил
+  if (/^[0-9.]+$/.test(host)) return false;
   return /^(?=.{1,253}$)([a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?\.)*[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$/.test(host);
 }
 

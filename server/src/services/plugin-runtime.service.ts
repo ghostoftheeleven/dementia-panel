@@ -9,7 +9,7 @@ import { PLUGIN_PERMISSIONS, type PluginManifest, type PluginPermission, type Pl
 import type { ServerRow } from '../db/types.js';
 import { requireAuth } from '../middleware/auth.middleware.js';
 import { asyncHandler, HttpError, parseId, readBodyLimited } from '../utils/http.js';
-import { assertSafeOutboundUrl } from '../utils/outbound-fetch.js';
+import { outboundFetch } from '../utils/outbound-fetch.js';
 import { shellQuote } from '../utils/net.js';
 import { encryptSecret, decryptSecret } from './secrets.service.js';
 import { SshService, type SshCredentials } from './ssh.service.js';
@@ -552,10 +552,11 @@ function verifySha256(buf: Buffer, expectedHex: string, label: string): void {
 
 async function downloadVerifiedBundle(url: string, expectedSha256: string, label: string): Promise<Buffer> {
   const allowLoopback = process.env.VITEST === 'true' || process.env.NODE_ENV === 'test';
-  await assertSafeOutboundUrl(url, { allowHttp: allowLoopback, allowLoopback, allowPrivate: false });
+  // outboundFetch закрепляет проверенный DNS-ответ за сокетом: отдельная проверка и следующий за ней fetch
+  // оставляли окно для DNS rebinding между ними
   let response: Response;
   try {
-    response = await fetch(url, { redirect: 'error', signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) });
+    response = await outboundFetch(url, { redirect: 'error', signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) }, { allowHttp: allowLoopback, allowLoopback, allowPrivate: false });
   } catch (err) {
     throw new HttpError(502, `Не удалось скачать ${label}: ${err instanceof Error ? err.message : 'сетевая ошибка'}`);
   }

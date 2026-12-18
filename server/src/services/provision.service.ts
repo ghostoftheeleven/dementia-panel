@@ -198,6 +198,18 @@ export class ProvisionService {
     return installing.has(serverId);
   }
 
+  /**
+   * После перезапуска панели незавершённая установка не продолжается (очередь и installing живут в памяти),
+   * но строка в БД осталась бы «installing» навсегда: опрос и повторная установка отказывали бы до ручного сброса.
+   */
+  static resetInterruptedInstalls(): number {
+    const result = db.prepare(`
+      UPDATE servers SET status = 'error', last_error = 'Установка была прервана перезапуском панели. Запустите установку заново.'
+      WHERE status = 'installing'
+    `).run();
+    return Number(result.changes);
+  }
+
   /** Image maintenance shares the node queue and pauses polling during container replacement. */
   static maintainContainer<T>(serverId: number, task: () => Promise<T>): Promise<T> {
     return runExclusive(serverId, async () => {

@@ -231,6 +231,18 @@ describe('смена логина', () => {
     }
   });
 
+  it('логин оператора занят — 409 (маршрут идёт через асинхронную версию)', async () => {
+    db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('operator_username', 'operator_login')").run();
+    try {
+      const res = await changeUsername(PASSWORD, 'operator_login');
+      expect(res.status).toBe(409);
+      expect(res.body.error).toContain('занят');
+      expect(AuthService.login(USER, PASSWORD)).not.toBeNull();
+    } finally {
+      db.prepare("DELETE FROM settings WHERE key = 'operator_username'").run();
+    }
+  });
+
   it('подбор пароля через смену логина и пароля ограничен: 5 неверных за 15 минут — затем 429 даже с верным паролем', async () => {
     for (let i = 0; i < 3; i++) expect((await changeUsername('bad-password-' + i, 'new_login')).status).toBe(400);
     for (let i = 0; i < 2; i++) {

@@ -14,13 +14,33 @@ $env:Path = [Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' + $en
 $InstallDir = $args[0]
 $StateDir = $args[1]
 $Target = $args[2]
+
+# Каталог данных панели: DEMENTIA_DATA_DIR (или прежнее DEMENSION_DATA_DIR) из server\.env, как читает server/src/config.ts.
+# Относительный путь считается от каталога панели; по умолчанию data рядом с server.
+function Get-PanelDataDir {
+  $dir = Join-Path $InstallDir 'data'
+  $envFile = Join-Path $InstallDir 'server\.env'
+  if (Test-Path -LiteralPath $envFile) {
+    foreach ($line in (Get-Content -LiteralPath $envFile -Encoding UTF8)) {
+      if ($line -match '^\s*(export\s+)?DEMEN(TIA|SION)_DATA_DIR\s*=\s*(.*?)\s*$') {
+        $value = $Matches[3].Trim().Trim('"').Trim("'")
+        if ($value) {
+          if ($value -match '^([A-Za-z]:[\\/]|\\\\|/)') { $dir = $value } else { $dir = Join-Path $InstallDir $value }
+        }
+        break
+      }
+    }
+  }
+  return $dir
+}
+$DataDir = Get-PanelDataDir
 $From = $args[3]
 
 $StatusFile = Join-Path $StateDir 'status.json'
 $LogFile = Join-Path $StateDir 'update.log'
 $StartedAt = (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
 $VersionRe = '^v\d{1,4}\.\d{1,4}\.\d{1,6}$'
-$RuntimeBackupDir = Join-Path $InstallDir 'data\update-runtime'
+$RuntimeBackupDir = Join-Path $DataDir 'update-runtime'
 
 if ($Target -notmatch $VersionRe) { [Console]::Error.WriteLine("Некорректная версия: $Target"); exit 2 }
 if ($From -notmatch $VersionRe) { $From = 'unknown' }
@@ -134,7 +154,7 @@ function Restore-RuntimeBackup {
 }
 
 function Get-DbBackupEntries($name, $stamp) { # строгий разбор манифеста; возвращает массив одним объектом или $null
-  $manifest = Join-Path (Join-Path $InstallDir 'data\backups') "$name.$stamp.complete"
+  $manifest = Join-Path $DataDir 'backups' "$name.$stamp.complete"
   if (-not (Test-Path -LiteralPath $manifest -PathType Leaf)) { return $null }
   try {
     $lines = [IO.File]::ReadAllLines($manifest)
@@ -161,7 +181,7 @@ function Get-DbBackupEntries($name, $stamp) { # строгий разбор ма
         File = $file
         Size = $size
         Hash = $parts[2]
-        BackupPath = Join-Path (Join-Path $InstallDir 'data\backups') $file
+        BackupPath = Join-Path $DataDir 'backups' $file
         Suffix = $suffix
       }
     }
@@ -199,7 +219,7 @@ function Restore-DbBackup($name, $stamp) { # проверка и постано�
   if (-not (Test-DbBackup $name $stamp)) { return $false }
   $entries = Get-DbBackupEntries $name $stamp
   if ($null -eq $entries) { return $false }
-  $dataDir = Join-Path $InstallDir 'data'
+  $dataDir = $DataDir
   $stage = Join-Path $dataDir ".db-restore-new-$PID"
   $live = Join-Path $dataDir ".db-restore-live-$PID"
   Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction SilentlyContinue
@@ -271,7 +291,7 @@ if (-not $oldRev) {
 
 $dbPresentBefore = $false
 foreach ($name in @('dementia.db', 'demension.db')) {
-  if (Test-Path (Join-Path $InstallDir "data\$name") -PathType Leaf) { $dbPresentBefore = $true }
+  if (Test-Path (Join-Path $DataDir $name) -PathType Leaf) { $dbPresentBefore = $true }
 }
 
 Write-Log "--- Получение релиза $Target"
@@ -363,7 +383,7 @@ if ((Invoke-Git @('reset', '--hard', $oldRev)) -ne 0) {
 # Выбираются только наборы с полным манифестом и совпадающими SHA-256: основной файл без своего WAL — не резервная копия.
 $backupStamp = ''
 $backupName = ''
-$backupDir = Join-Path $InstallDir 'data\backups'
+$backupDir = Join-Path $DataDir 'backups'
 foreach ($name in @('dementia.db', 'demension.db')) {
   foreach ($f in (Get-ChildItem $backupDir -Filter "$name.????????-??????" -ErrorAction SilentlyContinue)) {
     $stamp = $f.Name.Substring("$name.".Length)

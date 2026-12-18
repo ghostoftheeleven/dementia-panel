@@ -113,6 +113,7 @@ describe.skipIf(!BASH)('проверенный снимок БД в install.sh',
 set -euo pipefail
 TMP_ROOT="$1"
 INSTALL_DIR="$TMP_ROOT/panel"
+DATA_DIR="$INSTALL_DIR/data"
 mkdir -p "$INSTALL_DIR/data/backups"
 printf 'main-original' > "$INSTALL_DIR/data/dementia.db"
 printf 'wal-original' > "$INSTALL_DIR/data/dementia.db-wal"
@@ -402,7 +403,8 @@ describe('зеркальный Windows-контракт install.ps1/update-panel
 
   it('содержит тот же complete-маркер снимка dist/server-node_modules и offline-откат без npm', () => {
     for (const text of [installPs1, updatePs1]) {
-      expect(text).toContain('data\\update-runtime');
+      // Каталог данных может быть вынесен (DEMENTIA_DATA_DIR), поэтому путь строится от $DataDir
+      expect(text).toContain("$RuntimeBackupDir = Join-Path $DataDir 'update-runtime'");
       expect(text).toContain('server-dist\\index.js');
       expect(text).toContain('client-dist\\index.html');
       expect(text).toContain('server-node_modules');

@@ -75,7 +75,10 @@ process.on('unhandledRejection', (reason) => {
 
 // Initialize SQLite database
 initDatabase();
-if (!MigrationService.isBackgroundPaused()) interruptSyncJobs();
+if (!MigrationService.isBackgroundPaused()) {
+  interruptSyncJobs();
+  ProvisionService.resetInterruptedInstalls();
+}
 
 // Ensure initial admin exists (пароль никогда не пишется в лог, кроме сгенерированного один раз)
 AuthService.ensureDefaultAdmin(process.env.PANEL_USER, process.env.PANEL_PASSWORD);
@@ -511,15 +514,20 @@ scheduleTimeout(providerReminderLoop, 90000);
 
 registerInterval(() => {
   if (MigrationService.isBackgroundPaused() || shuttingDown) return;
-  db.exec("DELETE FROM node_month_usage WHERE month < strftime('%Y-%m','now')");
-  cleanupFederationLimits();
-  AuthService.cleanupExpiredSessions();
-  EventService.prune();
-  loginIpLimiter.cleanup();
-  loginUserLimiter.cleanup();
-  reauthLimiter.cleanup();
-  migrationCodeLimiter.cleanup();
-  subscriptionIpLimiter.cleanup();
+  // Исключение в таймере стало бы uncaughtException и завершило панель: сбой обслуживания не должен ронять службу
+  try {
+    db.exec("DELETE FROM node_month_usage WHERE month < strftime('%Y-%m','now')");
+    cleanupFederationLimits();
+    AuthService.cleanupExpiredSessions();
+    EventService.prune();
+    loginIpLimiter.cleanup();
+    loginUserLimiter.cleanup();
+    reauthLimiter.cleanup();
+    migrationCodeLimiter.cleanup();
+    subscriptionIpLimiter.cleanup();
+  } catch (err) {
+    console.error('[MAINTENANCE] Ошибка часовой очистки:', err);
+  }
 }, 60 * 60 * 1000);
 
 // Смена публичного IP панели: раз в 10 минут (docs/security.md#panel-ip)

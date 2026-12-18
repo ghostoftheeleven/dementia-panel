@@ -2,7 +2,6 @@ import type { SecurityGroup } from './components/SecurityView';
 import { navigationFor, type NavigationPrefs } from './uiPreferences';
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { Navbar, type AppTab } from './components/Navbar';
-import { ServersView } from './components/ServersView';
 import { AddServerModal } from './components/AddServerModal';
 import { InstallLogsModal } from './components/InstallLogsModal';
 import { AwgParamsModal } from './components/AwgParamsModal';
@@ -18,7 +17,7 @@ import { useGuestLock } from './guestLock';
 import { useCommandPaletteShortcut } from './hooks/useCommandPaletteShortcut';
 import { useFeedback } from './components/ui/feedback-context';
 import type { Server, Client, Subscriber, QrCodeData, AdminUser } from './types';
-import { api, getToken } from './api';
+import { api, clearToken, getToken } from './api';
 import { usePanelData } from './hooks/usePanelData';
 import { useHashRoute } from './hooks/useHashRoute';
 import { guestCanOpenTab, operatorCanOpenTab } from './navigation';
@@ -37,6 +36,8 @@ const EventsView = React.lazy(() => import('./components/EventsView').then((m) =
 const PluginsView = React.lazy(() => import('./components/PluginsView').then((m) => ({ default: m.PluginsView })));
 const PluginWorkspaceView = React.lazy(() => import('./components/PluginWorkspaceView').then((m) => ({ default: m.PluginWorkspaceView })));
 const DocumentationView = React.lazy(() => import('./components/DocumentationView').then((m) => ({ default: m.DocumentationView })));
+// Главная вкладка серверов тоже в отдельном чанке: стартовый экран администратора — «Сводка», а карта/инспектор/формы тяжёлые
+const ServersView = React.lazy(() => import('./components/ServersView').then((m) => ({ default: m.ServersView })));
 
 type Session = { kind: 'user'; user: AdminUser } | { kind: 'lost' } | { kind: 'anonymous' };
 
@@ -132,6 +133,8 @@ export const App: React.FC = () => {
   // Выход, 401 или смена пользователя/роли: закрываем все модальные окна и стираем выбор прежней сессии
   // (QR-коды, открытые карточки клиентов и серверов не должны показаться следующему пользователю вкладки).
   const identity = user ? `${user.id}:${user.role}` : null;
+  const identityRef = useRef(identity);
+  identityRef.current = identity;
   const [navState, setNavState] = useState<{ owner: string; value: NavigationPrefs } | null>(null);
   const navigation = identity && user?.role === 'admin'
     ? (navState?.owner === identity ? navState.value : navigationFor(identity)) : undefined;
@@ -205,7 +208,12 @@ export const App: React.FC = () => {
   }
 
   if (connectionLost) {
-    return <ConnectionLost onRetry={checkAuth} />;
+    return <ConnectionLost onRetry={checkAuth} onLogout={() => {
+      // Сеть недоступна: серверный выход невозможен, но локальный токен можно стереть и вернуться к форме входа
+      clearToken();
+      setUser(null);
+      setConnectionLost(false);
+    }} />;
   }
 
   if (!user) {
@@ -236,8 +244,11 @@ export const App: React.FC = () => {
   };
 
   const handleShowQr = async (clientId: number) => {
+    // Ответ запроса, начатого под прежним пользователем, не должен открыть QR-код (с приватным ключом) следующему
+    const owner = identityRef.current;
     try {
       const data = await api.getClientQr(clientId);
+      if (identityRef.current !== owner) return;
       setQrData(data);
       setQrModalClientId(clientId);
     } catch (err: any) {

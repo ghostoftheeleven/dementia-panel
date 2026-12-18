@@ -1,5 +1,5 @@
 import { getSetting, setSetting } from '../db/index.js';
-import { HttpError } from '../utils/http.js';
+import { HttpError, readTextLimited } from '../utils/http.js';
 import { complementCidrs, isCidr6, mergeRanges, parseCidr4, type Range } from '../utils/cidr.js';
 
 /**
@@ -36,6 +36,8 @@ const COUNTRY_CODE = /^[a-z]{2}$/;
 const DOMAIN = /^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)*[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
 const GEO_SOURCE = 'https://www.ipdeny.com/ipblocks/data/aggregated';
 const MAX_GEO_LINES = 30000;
+/** Предел тела списка сетей: 30 000 строк IPv4 CIDR занимают меньше 1 МБ */
+const MAX_GEO_BYTES = 4 * 1024 * 1024;
 const GEO_TIMEOUT_MS = 20000;
 
 /** Национальный домен верхнего уровня, если он отличается от кода страны, и дополнительные домены страны */
@@ -164,7 +166,8 @@ export async function refreshCountry(country: string): Promise<number> {
   try {
     const res = await fetch(`${GEO_SOURCE}/${country}-aggregated.zone`, { signal: AbortSignal.timeout(GEO_TIMEOUT_MS) });
     if (!res.ok) throw new Error(res.status === 404 ? 'для этой страны списка нет' : `ответ ${res.status}`);
-    text = await res.text();
+    // Внешний ответ ограничен по размеру до разбора: список страны — сотни строк, гигабайтное тело не должно съесть память
+    text = await readTextLimited(res, MAX_GEO_BYTES, 'Список сетей страны');
   } catch (err: any) {
     throw new HttpError(502, `Не удалось загрузить сети страны ${country.toUpperCase()}: ${err?.message ?? 'нет связи'}`);
   }

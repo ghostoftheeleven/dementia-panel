@@ -1,7 +1,7 @@
 import dns from 'node:dns/promises';
 import http from 'node:http';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { outboundFetch } from '../src/utils/outbound-fetch.js';
+import { isLoopbackIp, isPrivateOrReservedIp, outboundFetch } from '../src/utils/outbound-fetch.js';
 
 async function startServer(handler: http.RequestListener) {
   const server = http.createServer(handler);
@@ -15,6 +15,32 @@ async function startServer(handler: http.RequestListener) {
 
 afterEach(() => {
   vi.restoreAllMocks();
+});
+
+describe('классификатор адресов', () => {
+  it('видит приватный IPv4, встроенный в IPv6-формы (совместимый, NAT64, 6to4)', () => {
+    // ::ffff:a.b.c.d
+    expect(isPrivateOrReservedIp('::ffff:169.254.169.254')).toBe(true);
+    expect(isPrivateOrReservedIp('::ffff:8.8.8.8')).toBe(false);
+    // IPv4-compatible ::a.b.c.d
+    expect(isPrivateOrReservedIp('::127.0.0.1')).toBe(true);
+    expect(isPrivateOrReservedIp('::10.0.0.1')).toBe(true);
+    // NAT64 64:ff9b::/96
+    expect(isPrivateOrReservedIp('64:ff9b::a9fe:a9fe')).toBe(true);
+    expect(isPrivateOrReservedIp('64:ff9b::8.8.8.8')).toBe(false);
+    // 6to4 2002::/16
+    expect(isPrivateOrReservedIp('2002:7f00:1::')).toBe(true);
+    expect(isPrivateOrReservedIp('2002:808:808::')).toBe(false);
+    // обычные глобальные адреса проходят
+    expect(isPrivateOrReservedIp('2606:4700::1111')).toBe(false);
+  });
+
+  it('loopback в IPv6-формах', () => {
+    expect(isLoopbackIp('::1')).toBe(true);
+    expect(isLoopbackIp('::ffff:127.0.0.1')).toBe(true);
+    expect(isLoopbackIp('::127.0.0.1')).toBe(true);
+    expect(isLoopbackIp('64:ff9b::7f00:1')).toBe(true);
+  });
 });
 
 describe('outboundFetch: pinned DNS и безопасные внешние запросы', () => {

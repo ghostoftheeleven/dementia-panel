@@ -615,6 +615,9 @@ serversRouter.put('/:id/country', (req, res) => {
 // PUT update server
 serversRouter.put('/:id', asyncHandler(async (req, res) => {
   const id = parseId(req.params.id);
+  // Пока идёт установка, строка сервера уже прочитана установщиком: смена порта дала бы deployed_port,
+  // не совпадающий с реальным пробросом Docker, и VPN пропал бы у клиентов до переустановки
+  if (ProvisionService.isInstalling(id)) throw new HttpError(409, 'Дождитесь окончания установки');
   const server = getLocalServerOr404(id);
   const body = req.body ?? {};
   const updates: Record<string, unknown> = {};

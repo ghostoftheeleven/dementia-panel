@@ -106,10 +106,13 @@ PANEL_PORT=70000 bash install.sh > /tmp/badport.out 2>&1; [ $? -ne 0 ] && echo "
 
 section "10. Обновление сохраняет добавленные вручную переменные .env и убирает пароль старых версий"
 ENVF=/opt/dementia-panel/server/.env
-printf 'TRUST_PROXY=loopback\n# комментарий администратора\nPANEL_USER=old\nPANEL_PASSWORD=OldPlainPassword-1\n' >> "$ENVF"
+# export KEY=value systemd EnvironmentFile не понимает: строка должна сохраниться уже как KEY=value
+printf 'TRUST_PROXY=loopback\nexport MY_EXPORTED=yes\n# комментарий администратора\nPANEL_USER=old\nPANEL_PASSWORD=OldPlainPassword-1\n' >> "$ENVF"
 bash install.sh > /tmp/install5.out 2>&1 || fail "обновление с дополненным .env завершилось с ошибкой"
 cat "$ENVF"
 grep_q -x 'TRUST_PROXY=loopback' "$ENVF" || fail "TRUST_PROXY потерян при обновлении"
+grep_q -x 'MY_EXPORTED=yes' "$ENVF" || fail "переменная из export-строки потеряна или export не убран"
+grep_q '^[[:space:]]*export[[:space:]]' "$ENVF" && fail "export остался в .env (systemd не применит строку)"
 grep_q -x '# комментарий администратора' "$ENVF" || fail "комментарий в .env потерян"
 grep_q 'PANEL_PASSWORD\|OldPlainPassword' "$ENVF" && fail "пароль старой версии остался в .env"
 [ "$(grep -c '^PORT=' "$ENVF")" = 1 ] || fail "PORT в .env не единственный"

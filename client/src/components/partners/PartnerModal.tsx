@@ -53,7 +53,7 @@ export const PartnerModal: React.FC<{
       <form onSubmit={handleSubmit} className="bg-card border border-line rounded-2xl w-full max-w-lg shadow-pop overflow-hidden flex flex-col max-h-[90vh]">
         <div className="flex items-center justify-between px-6 py-4 border-b border-line">
           <h2 className="text-base font-semibold text-ink">{partner ? 'Изменить доступ партнёра' : 'Выдать доступ к нодам'}</h2>
-          <button type="button" onClick={onClose} className="text-muted hover:text-ink p-1 rounded-lg hover:bg-soft border border-line">
+          <button type="button" onClick={onClose} aria-label="Закрыть" className="text-muted hover:text-ink p-1 rounded-lg hover:bg-soft border border-line">
             <X className="w-5 h-5" />
           </button>
         </div>

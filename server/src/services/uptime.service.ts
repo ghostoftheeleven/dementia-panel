@@ -363,7 +363,7 @@ function normalizeAnnouncementInput(
   return { kind, severity, title, body: bodyRaw, starts_at: startsAt, ends_at: endsAt, active: active ? 1 : 0 };
 }
 
-function inspectTlsExpiry(hostname: string, port: number, timeoutMs: number): Promise<string | null> {
+function inspectTlsExpiry(hostname: string, port: number, timeoutMs: number, address?: string): Promise<string | null> {
   return new Promise((resolve) => {
     let settled = false;
     const done = (value: string | null) => {
@@ -373,7 +373,9 @@ function inspectTlsExpiry(hostname: string, port: number, timeoutMs: number): Pr
     };
     const socket = tls.connect(
       {
-        host: hostname,
+        // Подключение идёт на уже проверенный адрес: повторное разрешение имени давало окно DNS rebinding.
+        // SNI и проверка сертификата остаются на исходном имени.
+        host: address ?? hostname,
         port,
         servername: net.isIP(hostname) ? undefined : hostname,
         rejectUnauthorized: false,
@@ -493,7 +495,9 @@ async function defaultExecuteCheck(monitor: UptimeMonitorRow): Promise<UptimeChe
       if (monitor.check_ssl && currentUrl.startsWith('https://')) {
         const parsed = new URL(currentUrl);
         const port = parsed.port ? Number(parsed.port) : 443;
-        sslExpiresAt = await inspectTlsExpiry(parsed.hostname, port, monitor.timeout_ms);
+        // Адрес проверяется тем же классификатором, что и основной запрос, и закрепляется за TLS-соединением
+        const ips = await assertSafeOutboundHost(parsed.hostname, { allowLoopback: allowPrivate, allowPrivate });
+        sslExpiresAt = await inspectTlsExpiry(parsed.hostname, port, monitor.timeout_ms, ips[0]);
       }
 
       return { status: 'up', latency_ms: latency, error: null, ssl_expires_at: sslExpiresAt };

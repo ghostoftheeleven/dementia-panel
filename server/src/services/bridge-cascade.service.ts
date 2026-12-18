@@ -300,7 +300,8 @@ export function cascadePortScript(candidates: number[]): string {
   if (!ports.length) throw new Error('Нет портов для проверки');
   return [
     'listening() {',
-    '  if command -v ss >/dev/null 2>&1; then ss -Hlnt 2>/dev/null | awk \'{print $5}\' | sed \'s/.*://\'',
+    // ss -Hlnt печатает пять колонок (State Recv-Q Send-Q Local Peer): локальный адрес — $4, $5 всегда «*» у слушающих сокетов
+    '  if command -v ss >/dev/null 2>&1; then ss -Hlnt 2>/dev/null | awk \'{print $4}\' | sed \'s/.*://\'',
     '  else',
     '    (cd /proc/net && cat tcp tcp6) 2>/dev/null |',
     '      awk \'$4 == "0A" { n = index($2, ":"); print substr($2, n + 1) }\' |',

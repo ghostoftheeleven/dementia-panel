@@ -888,7 +888,7 @@ export interface Overview {
   traffic: { hour: number; rx: number; tx: number }[];
   payments: (Pick<ProviderItem, 'name' | 'amount' | 'currency' | 'next_due' | 'days_left'> & { annual: boolean })[];
   backups: { enabled: boolean; last: string | null; verified: string | null; failed: boolean; verificationFailed: boolean };
-  services: { server_id: number; plugin_id: string; status: string; updated_at: string }[];
+  services: { server_id: number | null; plugin_id: string; status: string; updated_at: string | null }[];
 }
 export interface TelegramSettings {
   enabled: boolean;

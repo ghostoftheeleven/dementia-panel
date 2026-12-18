@@ -50,6 +50,8 @@ export const UptimeMaintenanceStatus: React.FC<UptimeMaintenanceStatusProps> = (
   const [now, setNow] = useState(() => Date.now());
 
   useEffect(() => {
+    // После конца окна обратный отсчёт не нужен: интервал на секунду не должен жить вечно
+    if (maintenancePhase(start, end, Date.now()) === 'finished') return;
     const timer = window.setInterval(() => setNow(Date.now()), 1000);
     return () => window.clearInterval(timer);
   }, [start, end]);

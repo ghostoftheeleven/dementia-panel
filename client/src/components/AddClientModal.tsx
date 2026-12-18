@@ -76,11 +76,12 @@ export const AddClientModal: React.FC<AddClientModalProps> = ({
           )}
 
           <div>
-            <label className="block text-xs font-medium text-muted mb-1">
+            <label className="block text-xs font-medium text-muted mb-1" htmlFor="client-name">
               Имя клиента / Устройства
             </label>
             <div className="relative">
               <input
+                id="client-name"
                 type="text"
                 required
                 autoFocus

@@ -33,7 +33,7 @@ import {
   orientationForSize,
   panView,
   pinchView,
-  readStorage,
+  readObjectStorage,
   ringAxes,
   screenToMap,
   STATUS_TEXT,
@@ -70,9 +70,9 @@ function usePrefersReducedMotion(): boolean {
 export const TopologyMap: React.FC<TopologyMapProps> = ({ servers, bridges, subscribers, selected, onSelect, className = '' }) => {
   const reducedMotion = usePrefersReducedMotion();
 
-  const [layers, setLayers] = useState<TopologyLayers>(() => readStorage(LAYERS_KEY, { bridges: true, countries: true }));
+  const [layers, setLayers] = useState<TopologyLayers>(() => readObjectStorage(LAYERS_KEY, { bridges: true, countries: true }));
   const [metricLayer, setMetricLayer] = useState<TopologyMetricLayer>('default');
-  const [overrides, setOverrides] = useState<NodePositionOverrides>(() => readStorage<NodePositionOverrides>(LAYOUT_KEY, {}));
+  const [overrides, setOverrides] = useState<NodePositionOverrides>(() => readObjectStorage<NodePositionOverrides>(LAYOUT_KEY, {}));
   const [hover, setHover] = useState<{ key: string; x: number; y: number } | null>(null);
   const [size, setSize] = useState({ w: 1000, h: 640 });
   const [view, setView] = useState<View | null>(null);
@@ -95,7 +95,10 @@ export const TopologyMap: React.FC<TopologyMapProps> = ({ servers, bridges, subs
   const nodes = useMemo(() => {
     return topology.nodes
       .filter((n) => (n.kind !== 'bridge' || layers.bridges) && (n.kind !== 'country' || layers.countries))
-      .map((n) => (overrides[n.key] ? { ...n, ...overrides[n.key] } : n));
+      .map((n) => {
+        const saved = overrides[n.key];
+        return saved && typeof saved === 'object' ? { ...n, ...saved } : n;
+      });
   }, [topology.nodes, overrides, layers]);
   const nodeMap = useMemo(() => new Map(nodes.map((n) => [n.key, n])), [nodes]);
   const edges = useMemo(() => topology.edges.filter((e) => nodeMap.has(e.from) && nodeMap.has(e.to)), [topology.edges, nodeMap]);
@@ -203,7 +206,7 @@ export const TopologyMap: React.FC<TopologyMapProps> = ({ servers, bridges, subs
       const [a, b] = [...pointers.current.values()];
       const distance = Math.hypot(a.x - b.x, a.y - b.y) || 1;
       const mid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
-      setView(pinchView(g.view, g.distance, distance, mid, rect, aspect));
+      setView(pinchView(g.view, g.distance, distance, mid, rect, aspect, bounds));
       return;
     }
     if (g.type === 'pinch') return;

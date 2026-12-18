@@ -59,11 +59,31 @@ function AskSecret($varName, $prompt) {
 
 # --- Константы ---
 $InstallDir = if ($env:DEMENTIA_INSTALL_DIR) { $env:DEMENTIA_INSTALL_DIR } else { "$env:SystemDrive\dementia-panel" }
+
+# Каталог данных панели: DEMENTIA_DATA_DIR (или прежнее DEMENSION_DATA_DIR) из server\.env, как читает server/src/config.ts.
+# Относительный путь считается от каталога панели; по умолчанию data рядом с server.
+function Get-PanelDataDir {
+  $dir = Join-Path $InstallDir 'data'
+  $envFile = Join-Path $InstallDir 'server\.env'
+  if (Test-Path -LiteralPath $envFile) {
+    foreach ($line in (Get-Content -LiteralPath $envFile -Encoding UTF8)) {
+      if ($line -match '^\s*(export\s+)?DEMEN(TIA|SION)_DATA_DIR\s*=\s*(.*?)\s*$') {
+        $value = $Matches[3].Trim().Trim('"').Trim("'")
+        if ($value) {
+          if ($value -match '^([A-Za-z]:[\\/]|\\\\|/)') { $dir = $value } else { $dir = Join-Path $InstallDir $value }
+        }
+        break
+      }
+    }
+  }
+  return $dir
+}
+$DataDir = Get-PanelDataDir
 $RepoUrl = 'https://github.com/ghostoftheeleven/dementia-panel.git'
 $ServiceId = 'dementia'
 $ServiceDir = Join-Path $InstallDir 'service'
 $LogDir = Join-Path $ServiceDir 'logs'
-$RuntimeBackupDir = Join-Path $InstallDir 'data\update-runtime'
+$RuntimeBackupDir = Join-Path $DataDir 'update-runtime'
 $MinNode = '22.13.0'
 $WinswSha256 = '05b82d46ad331cc16bdc00de5c6332c1ef818df8ceefcd49c726553209b3a0da'
 
@@ -141,7 +161,7 @@ function Save-RuntimeBackup {
   $previous = "$RuntimeBackupDir.previous"
   Remove-Item -LiteralPath $staging -Recurse -Force -ErrorAction SilentlyContinue
   Remove-Item -LiteralPath $previous -Recurse -Force -ErrorAction SilentlyContinue
-  New-Item -ItemType Directory -Path (Join-Path $InstallDir 'data') -Force | Out-Null
+  New-Item -ItemType Directory -Path $DataDir -Force | Out-Null
   New-Item -ItemType Directory -Path $staging -Force | Out-Null
   Copy-DirectoryTree $serverDist (Join-Path $staging 'server-dist')
   Copy-DirectoryTree $clientDist (Join-Path $staging 'client-dist')
@@ -153,7 +173,7 @@ function Save-RuntimeBackup {
 }
 
 function Get-DbBackupEntries($name, $stamp) { # строгий разбор манифеста; возвращает массив одним объектом или $null
-  $backupDir = if ($script:DbBackupDir) { $script:DbBackupDir } else { Join-Path $InstallDir 'data\backups' }
+  $backupDir = if ($script:DbBackupDir) { $script:DbBackupDir } else { Join-Path $DataDir 'backups' }
   $manifest = Join-Path $backupDir "$name.$stamp.complete"
   if (-not (Test-Path -LiteralPath $manifest -PathType Leaf)) { return $null }
   try {
@@ -238,7 +258,7 @@ function Restore-DbBackups($stamp, $names) { # проверенные копии
   }
   if ($allEntries.Count -eq 0) { return $false }
 
-  $dataDir = Join-Path $InstallDir 'data'
+  $dataDir = $DataDir
   $stage = Join-Path $dataDir ".db-restore-new-$PID"
   $live = Join-Path $dataDir ".db-restore-live-$PID"
   $quarantined = @()
@@ -702,20 +722,20 @@ if ($Update) {
     # Если рядом есть и dementia.db, и прежний demension.db, сохраняются все существующие наборы с одной отметкой времени.
     $hasDb = $false
     foreach ($dbName in @('dementia.db', 'demension.db')) {
-      if (Test-Path (Join-Path $InstallDir "data\$dbName") -PathType Leaf) { $hasDb = $true }
+      if (Test-Path (Join-Path $DataDir $dbName) -PathType Leaf) { $hasDb = $true }
     }
     if ($hasDb) {
-      $backupDir = Join-Path $InstallDir 'data\backups'
+      $backupDir = Join-Path $DataDir 'backups'
       New-Item -ItemType Directory -Path $backupDir -Force | Out-Null
       $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
       while (Get-ChildItem $backupDir -Filter "*.$stamp" -ErrorAction SilentlyContinue) { Start-Sleep 1; $stamp = Get-Date -Format 'yyyyMMdd-HHmmss' }
       $backupNames = @()
       foreach ($dbName in @('dementia.db', 'demension.db')) {
-        $dbPath = Join-Path $InstallDir "data\$dbName"
+        $dbPath = Join-Path $DataDir $dbName
         if (-not (Test-Path $dbPath -PathType Leaf)) { continue }
         $copiedBackupFiles = @()
         foreach ($suffix in @('', '-wal', '-shm')) {
-          $src = Join-Path $InstallDir "data\$dbName$suffix"
+          $src = Join-Path $DataDir "$dbName$suffix"
           $backupFile = "$dbName$suffix.$stamp"
           if (Test-Path $src -PathType Leaf) {
             Copy-Item $src (Join-Path $backupDir $backupFile) -Force
@@ -845,7 +865,7 @@ try {
 } finally {
   Pop-Location -ErrorAction SilentlyContinue
 }
-New-Item -ItemType Directory -Path (Join-Path $InstallDir 'data') -Force | Out-Null
+New-Item -ItemType Directory -Path $DataDir -Force | Out-Null
 
 # .env: пароль не хранится; вручную добавленные переменные сохраняются (кроме ключей шифрования при переносе).
 # Строки вида "export KEY=..." приводятся к "KEY=..." — Node --env-file слова export не понимает.
@@ -980,7 +1000,9 @@ function Setup-Certificate($offerKeep) {
       Write-Host '  6) Без HTTPS (включить позже в разделе «Безопасность»)'
       $choice = Ask 'CERT_CHOICE' "Выбор [$defaultChoice]: " $defaultChoice
     } else {
-      $choice = '6' # без терминала и без PANEL_CERT_MODE — без HTTPS (включается из раздела «Безопасность»)
+      # Без терминала — умолчание, как в docs/migration.md и install.sh: при переносе с годным сертификатом
+      # остаётся прежний (иначе выданные https:// ссылки подписок перестанут работать)
+      $choice = $defaultChoice
     }
     if (Cert-Attempt $choice) { return }
     if ($Interactive -and -not $env:PANEL_CERT_MODE) { Write-Warn2 'Сертификат не получен. Выберите другой способ.'; continue }
@@ -1005,7 +1027,7 @@ if ($MigrateMode) {
     $migStatus = Invoke-MigrationCli $migArgs
     if ($migStatus -eq 3) {
       # Код 3: на этом сервере уже есть панель с данными — замена только с подтверждения
-      $replace = Ask 'MIGRATE_REPLACE' "На этом сервере уже установлена панель с данными. Перенос заменит их (резервная копия — в $InstallDir\data\backups). Продолжить? [y/N]: " 'n'
+      $replace = Ask 'MIGRATE_REPLACE' "На этом сервере уже установлена панель с данными. Перенос заменит их (резервная копия — в $DataDir\backups). Продолжить? [y/N]: " 'n'
       if ($replace -in @('1', 'y', 'Y', 'yes', 'д', 'Д')) {
         $migStatus = Invoke-MigrationCli ($migArgs + '--replace')
       } else {
@@ -1215,7 +1237,7 @@ if ($MigrateMode -and -not $SetCredentials) {
 Write-Host "Служба Windows:       Get-Service dementia  (перезапуск: Restart-Service dementia)"
 Write-Host "Журналы:              $LogDir"
 Write-Host "Новый пароль:         $resetPasswordCommand"
-Write-Host "Директория:           $InstallDir (данные и ключ шифрования — $InstallDir\data, делайте его резервную копию)"
+Write-Host "Директория:           $InstallDir (данные и ключ шифрования — $DataDir, делайте его резервную копию)"
 Write-Host '======================================================================'
 $script:CredsPending = $false
 if ($MigrateMode) {

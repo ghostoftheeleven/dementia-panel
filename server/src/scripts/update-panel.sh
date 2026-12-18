@@ -44,6 +44,26 @@ echo "=== Обновление панели $FROM → $TARGET ($STARTED_AT)"
 
 git_() { git -c safe.directory="$INSTALL_DIR" -C "$INSTALL_DIR" "$@"; }
 
+# Каталог данных панели: DEMENTIA_DATA_DIR (или прежнее DEMENSION_DATA_DIR) из server/.env, как читает server/src/config.ts.
+# Относительный путь считается от каталога панели. Без этого откат БД молча «успешно» завершался бы при вынесенном каталоге.
+panel_data_dir() {
+  local value dir="$INSTALL_DIR/data"
+  if [ -f "$INSTALL_DIR/server/.env" ]; then
+    value="$(sed -n 's/^[[:space:]]*\(export[[:space:]]\{1,\}\)\{0,1\}DEMEN\(TIA\|SION\)_DATA_DIR[[:space:]]*=[[:space:]]*//p' "$INSTALL_DIR/server/.env" | head -n1)"
+    value="${value%$'\r'}"
+    value="${value#\"}"; value="${value%\"}"
+    value="${value#\'}"; value="${value%\'}"
+    if [ -n "$value" ]; then
+      case "$value" in
+        /*) dir="$value" ;;
+        *) dir="$INSTALL_DIR/$value" ;;
+      esac
+    fi
+  fi
+  printf '%s' "$dir"
+}
+DATA_DIR="$(panel_data_dir)"
+
 panel_port() { # порт из server/.env (по умолчанию 3001)
   local port
   port="$(sed -n 's/^[[:space:]]*\(export[[:space:]]\{1,\}\)\{0,1\}PORT[[:space:]]*=[[:space:]]*\([0-9]\{1,5\}\).*/\2/p' "$INSTALL_DIR/server/.env" 2>/dev/null | head -n1)"
@@ -72,7 +92,7 @@ ensure_running() { # панель не должна остаться остан�
 
 # Снимок прежней работающей сборки, который install.sh делает до npm ci/сборки. Благодаря ему откат не зависит
 # от сети: npm ci в момент отката мог бы повторить ту же ошибку, из-за которой обновление уже не установилось.
-RUNTIME_BACKUP_DIR="$INSTALL_DIR/data/update-runtime"
+RUNTIME_BACKUP_DIR="$DATA_DIR/update-runtime"
 runtime_backup_complete() {
   [ -f "$RUNTIME_BACKUP_DIR/complete" ] &&
     [ -f "$RUNTIME_BACKUP_DIR/server-dist/index.js" ] &&
@@ -159,7 +179,7 @@ restore_quarantined_db_after_partial_write() { # после начала зам�
 }
 
 restore_db_backup() { # restore_db_backup БАЗА ОТМЕТКА — проверка и постановка копии без удаления живой БД заранее
-  local db_name="$1" stamp="$2" backup_dir="$INSTALL_DIR/data/backups" data_dir="$INSTALL_DIR/data" manifest stage live
+  local db_name="$1" stamp="$2" backup_dir="$DATA_DIR/backups" data_dir="$DATA_DIR" manifest stage live
   local file size hash extra suffix target i actual_size actual_hash name
   local files=() sizes=() hashes=()
   manifest="$backup_dir/$db_name.$stamp.complete"
@@ -244,7 +264,7 @@ fi
 
 DB_PRESENT_BEFORE=false
 for name in dementia.db demension.db; do
-  if [ -f "$INSTALL_DIR/data/$name" ]; then DB_PRESENT_BEFORE=true; fi
+  if [ -f "$DATA_DIR/$name" ]; then DB_PRESENT_BEFORE=true; fi
 done
 
 echo "--- Получение релиза $TARGET"
@@ -283,7 +303,21 @@ fi
 
 echo "--- Откат на прежнюю версию ($OLD_REV)"
 write_status running "Обновление не удалось, откат на $FROM"
-systemctl stop "$(service_name)" || true
+# Живую службу оставлять нельзя: она держит открытой БД, пока ниже подменяются код и файл БД
+if ! systemctl stop "$(service_name)"; then
+  ensure_running
+  write_status failed "Не удалось остановить службу перед откатом. Обновите панель командой установки из терминала"
+  exit 1
+fi
+for _ in $(seq 1 30); do
+  systemctl is-active --quiet "$(service_name)" || break
+  sleep 1
+done
+if systemctl is-active --quiet "$(service_name)"; then
+  ensure_running
+  write_status failed "Служба не остановилась за 30 секунд, откат отменён. Обновите панель командой установки из терминала"
+  exit 1
+fi
 # reset --hard без проверки нельзя: при сбое (битый .git, блокировка) дальше восстановилась бы старая БД
 # поверх НОВОГО кода — состояние хуже исходного
 if ! git_ reset --hard "$OLD_REV"; then
@@ -297,7 +331,7 @@ fi
 # Выбираются только наборы с полным манифестом и совпадающими SHA-256: основной файл без своего WAL — не резервная копия.
 BACKUP=""
 BACKUP_NAME=""
-BACKUP_DIR="$INSTALL_DIR/data/backups"
+BACKUP_DIR="$DATA_DIR/backups"
 for name in dementia.db demension.db; do
   for f in "$BACKUP_DIR/$name".*; do
     [ -f "$f" ] || continue

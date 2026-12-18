@@ -33,7 +33,7 @@ import type {
   TelegramSettings,
   VersionInfo,
 } from '../types';
-import { API_BASE, clearToken, errorMessage, fetchWithAuth, json, request, setToken } from './client';
+import { API_BASE, clearToken, errorMessage, fetchWithAuth, json, READ_TIMEOUT_MS, request, setToken } from './client';
 
 async function downloadAuthorizedFile(path: string, filename: string, fallback: string): Promise<void> {
   const res = await fetchWithAuth(`${API_BASE}${path}`);
@@ -66,6 +66,8 @@ export const adminApi = {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ username, password, totp, recovery_code: recoveryCode }),
+      // Зависший сервер не должен оставлять форму входа в состоянии «Проверяем…» навсегда
+      signal: AbortSignal.timeout(READ_TIMEOUT_MS),
     });
     if (!res.ok) throw new Error(await errorMessage(res, 'Ошибка входа'));
     const data = await res.json();

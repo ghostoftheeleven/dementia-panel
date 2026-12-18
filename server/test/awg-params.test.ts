@@ -105,6 +105,14 @@ describe('импорт существующей установки', () => {
     expect(parseServerConfig(legacy).params.awg_version).toBe(1);
   });
 
+  it('отклоняет некорректный ListenPort и берёт IPv4 из нескольких строк Address', () => {
+    // NaN из Number('abc') SQLite сохранил бы как NULL: Endpoint в подписках стал бы «host:null»
+    expect(() => parseServerConfig(AMNEZIA_CONF.replace('ListenPort = 41582', 'ListenPort = abc'))).toThrow('ListenPort');
+    expect(() => parseServerConfig(AMNEZIA_CONF.replace('ListenPort = 41582', 'ListenPort = 70000'))).toThrow('ListenPort');
+    const dual = AMNEZIA_CONF.replace('Address = 10.8.1.0/24', 'Address = fd00::1/64\nAddress = 10.8.1.0/24');
+    expect(parseServerConfig(dual).address).toBe('10.8.1.0/24');
+  });
+
   it('разбирает вывод сканирования ноды', () => {
     const output = [
       '---CONTAINER amnezia-dns|amnezia-dns|true',

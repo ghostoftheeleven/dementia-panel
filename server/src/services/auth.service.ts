@@ -363,7 +363,8 @@ export class AuthService {
 
     return transaction(() => {
       const taken = db.prepare('SELECT 1 FROM admins WHERE username = ? AND id != ?').get(newUsername, adminId);
-      if (taken || newUsername === getSetting('guest_username')) return 'taken' as const;
+      // Логин гостя или оператора занят: иначе вход этим логином шёл бы мимо их проверки (как в синхронной версии)
+      if (taken || newUsername === getSetting('guest_username') || newUsername === getSetting('operator_username')) return 'taken' as const;
       db.prepare('UPDATE admins SET username = ? WHERE id = ?').run(newUsername, adminId);
       db.prepare('DELETE FROM sessions WHERE admin_id = ?').run(adminId);
       return { token: this.createSession(adminId, ip, userAgent), username: newUsername };

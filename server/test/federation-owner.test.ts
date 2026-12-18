@@ -79,6 +79,20 @@ describe('изоляция партнёров', () => {
     expect(db.prepare('SELECT COUNT(*) AS c FROM clients WHERE server_id = ?').get(otherNodeId)).toEqual({ c: 0 });
   });
 
+  it('после отзыва ноды партнёр не управляет оставшимися пирами на ней', async () => {
+    stubSsh();
+    const partner = await createPartner();
+    const peer = (await partner.fed('/peers', 'POST', { node_id: nodeId, public_key: newKey(), name: 'revoked' })).body.peer;
+
+    const revoke = await admin.api(`/api/partners/${partner.id}`, 'PUT', { node_ids: [] });
+    expect(revoke.status).toBe(200);
+
+    // Доступ к ноде отозван: PATCH/DELETE своих прежних пиров на ней больше не проходят (как и создание)
+    expect((await partner.fed(`/peers/${peer.id}`, 'PATCH', { name: 'renamed' })).status).toBe(404);
+    expect((await partner.fed(`/peers/${peer.id}`, 'DELETE')).status).toBe(404);
+    expect(db.prepare('SELECT name, enabled FROM clients WHERE id = ?').get(peer.id)).toEqual({ name: 'revoked', enabled: 1 });
+  });
+
   it('ответы не содержат секретов: ни приватных ключей клиентов, ни SSH, ни ключа сервера', async () => {
     stubSsh();
     const partner = await createPartner();

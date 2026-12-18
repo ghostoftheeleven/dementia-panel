@@ -176,6 +176,15 @@ describe('API', () => {
     expect(ok.body.direct.countries_status[0].networks).toBe(1);
   });
 
+  it('обновление сетей по кнопке: слишком большое тело источника отклоняется до разбора', async () => {
+    updateDirectRouting({ enabled: true, countries: ['ru'], domains: [], cidrs: [], awg: true });
+    // 4,8 МБ > предела 4 МБ: внешний ответ не должен целиком осесть в памяти до проверки MAX_GEO_LINES
+    stubZone('1.2.3.0/24\n'.repeat(400000));
+    const res = await admin.api('/api/subscription-settings/direct/refresh', 'POST', { countries: ['ru'] });
+    expect(res.status).toBe(200);
+    expect(res.body.results[0].error).toContain('слишком большой');
+  });
+
   it('требует авторизации', async () => {
     const res = await env.request('/api/subscription-settings/direct/refresh', { method: 'POST' });
     expect(res.status).toBe(401);

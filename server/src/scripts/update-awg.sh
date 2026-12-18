@@ -111,8 +111,10 @@ for _ in {1..10}; do
     fi
     # Disable the rollback only after the interface and every peer match.
     trap - EXIT HUP INT TERM
-    docker rm "$BACKUP" >/dev/null
+    # Маркер успеха печатается до уборки backup-контейнера: сбой docker rm не должен превращать
+    # состоявшееся обновление в ошибку (панель тогда показала бы сбой при рабочей ноде)
     echo '---DEMENTIA_UPDATED---'
+    docker rm "$BACKUP" >/dev/null 2>&1 || true
     exit 0
   fi
   sleep 2

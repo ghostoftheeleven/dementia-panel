@@ -94,6 +94,7 @@ function ownPeer(partner: PartnerRow, peerId: number): OwnedPeerRow {
   const client = db.prepare(`
     SELECT c.*, s.protocol FROM clients c JOIN servers s ON s.id = c.server_id
     WHERE c.id = ? AND c.partner_id = ?
+      AND EXISTS (SELECT 1 FROM partner_nodes pn WHERE pn.server_id = c.server_id AND pn.partner_id = c.partner_id)
   `).get(peerId, partner.id) as unknown as OwnedPeerRow | undefined;
   if (!client) throw new HttpError(404, 'Клиент не найден');
   if (nodeProtocol(client) === 'vless') throw new HttpError(400, 'Партнёрский доступ недоступен для VLESS');

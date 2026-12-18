@@ -760,3 +760,19 @@ describe('защита чужого контейнера при установк
     expect(deployed(ssh.calls)).toHaveLength(0);
   });
 });
+
+describe('сброс прерванной установки после перезапуска', () => {
+  it('переводит застрявший статус installing в error и не трогает остальные ноды', () => {
+    // installing в памяти живёт только у работающего процесса: после перезапуска строка в БД застряла бы навсегда
+    const interrupted = insertServer();
+    const online = insertServer();
+    db.prepare("UPDATE servers SET status = 'installing' WHERE id = ?").run(interrupted);
+    db.prepare("UPDATE servers SET status = 'online' WHERE id = ?").run(online);
+
+    expect(ProvisionService.resetInterruptedInstalls()).toBeGreaterThanOrEqual(1);
+
+    expect(getServer(interrupted).status).toBe('error');
+    expect(getServer(interrupted).last_error).toContain('перезапуском');
+    expect(getServer(online).status).toBe('online');
+  });
+});

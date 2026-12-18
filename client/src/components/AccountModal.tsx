@@ -171,8 +171,9 @@ const AccountModalBody: React.FC<Omit<AccountModalProps, 'isOpen'>> = ({ user, o
         {tab === 'password' ? (
           <form onSubmit={handlePasswordSubmit} className="p-6 space-y-4">
             <div>
-              <label className={labelClass}>Текущий пароль</label>
+              <label className={labelClass} htmlFor="account-current-password">Текущий пароль</label>
               <input
+                id="account-current-password"
                 type="password"
                 required
                 autoComplete="current-password"
@@ -183,8 +184,9 @@ const AccountModalBody: React.FC<Omit<AccountModalProps, 'isOpen'>> = ({ user, o
             </div>
 
             <div>
-              <label className={labelClass}>Новый пароль</label>
+              <label className={labelClass} htmlFor="account-new-password">Новый пароль</label>
               <input
+                id="account-new-password"
                 type="password"
                 required
                 autoComplete="new-password"
@@ -195,8 +197,9 @@ const AccountModalBody: React.FC<Omit<AccountModalProps, 'isOpen'>> = ({ user, o
             </div>
 
             <div>
-              <label className={labelClass}>Подтвердите новый пароль</label>
+              <label className={labelClass} htmlFor="account-confirm-password">Подтвердите новый пароль</label>
               <input
+                id="account-confirm-password"
                 type="password"
                 required
                 autoComplete="new-password"
@@ -226,8 +229,9 @@ const AccountModalBody: React.FC<Omit<AccountModalProps, 'isOpen'>> = ({ user, o
             </div>
 
             <div>
-              <label className={labelClass}>Новый логин</label>
+              <label className={labelClass} htmlFor="account-new-username">Новый логин</label>
               <input
+                id="account-new-username"
                 type="text"
                 required
                 maxLength={64}
@@ -240,8 +244,9 @@ const AccountModalBody: React.FC<Omit<AccountModalProps, 'isOpen'>> = ({ user, o
             </div>
 
             <div>
-              <label className={labelClass}>Текущий пароль (для подтверждения)</label>
+              <label className={labelClass} htmlFor="account-username-password">Текущий пароль (для подтверждения)</label>
               <input
+                id="account-username-password"
                 type="password"
                 required
                 autoComplete="current-password"

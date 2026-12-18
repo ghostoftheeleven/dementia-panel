@@ -1,5 +1,5 @@
 import { changePreview } from './changePreview';
-import { useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Cloud, Loader2, Search, Shuffle, X } from 'lucide-react';
 import { api } from '../api';
 import type { Server } from '../types';
@@ -53,6 +53,13 @@ export function VlessParamsModal({ server, onClose, onUpdated }: VlessParamsModa
   const [probing, setProbing] = useState(false);
   const [candidatesError, setCandidatesError] = useState<string | null>(null);
   const [candidates, setCandidates] = useState<{ domain: string; latency_ms: number | null; suitable: boolean }[] | null>(null);
+  // Пока окно открыто, App при смене пользователя размонтирует его: поздний ответ прежней сессии
+  // не должен вернуть данные (и секреты) уже следующему пользователю вкладки
+  const mountedRef = useRef(true);
+  useEffect(() => () => { mountedRef.current = false; }, []);
+  const emitUpdated = (updated: Server) => {
+    if (mountedRef.current) onUpdated(updated);
+  };
 
   const pickCandidate = (domain: string) => {
     setForm((prev) => ({
@@ -85,7 +92,7 @@ export function VlessParamsModal({ server, onClose, onUpdated }: VlessParamsModa
           .filter(key => form[key] !== toForm(current)[key]), 'При изменении параметров Xray возможен разрыв соединений. ' + warning),
       }))) return;
       const updated = await request();
-      onUpdated(updated);
+      emitUpdated(updated);
       if (randomize) setForm(toForm(updated));
       else onClose();
     } catch (err) {
@@ -125,7 +132,7 @@ export function VlessParamsModal({ server, onClose, onUpdated }: VlessParamsModa
       });
       setCurrent(updated);
       setCdn({ ...toCdnForm(updated) });
-      onUpdated(updated);
+      emitUpdated(updated);
       toast('Вход через CDN включён', 'success');
     } catch (err) {
       toast(err instanceof Error ? err.message : 'Не удалось включить вход через CDN', 'error');
@@ -143,7 +150,7 @@ export function VlessParamsModal({ server, onClose, onUpdated }: VlessParamsModa
       }))) return;
       const { warning: notice, ...updated } = await api.disableCdn(current.id);
       setCurrent(updated);
-      onUpdated(updated);
+      emitUpdated(updated);
       toast(notice ?? 'Вход через CDN выключен', notice ? 'error' : 'success');
     } catch (err) {
       toast(err instanceof Error ? err.message : 'Не удалось выключить вход через CDN', 'error');

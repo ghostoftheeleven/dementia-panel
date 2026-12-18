@@ -65,6 +65,19 @@ function mappedIpv4(parts: number[]): number[] | null {
   return [parts[6] >> 8, parts[6] & 0xff, parts[7] >> 8, parts[7] & 0xff];
 }
 
+/**
+ * IPv4, встроенный в IPv6-адрес: IPv4-compatible `::a.b.c.d`, NAT64 `64:ff9b::/96` и 6to4 `2002::/16`.
+ * На таких сетях `64:ff9b::a9fe:a9fe` действительно означает 169.254.169.254, поэтому адрес нельзя считать «обычным IPv6».
+ */
+function embeddedIpv4(parts: number[]): number[] | null {
+  if (parts.length !== 8) return null;
+  const fromTail = () => [parts[6] >> 8, parts[6] & 0xff, parts[7] >> 8, parts[7] & 0xff];
+  if (parts.slice(0, 6).every((part) => part === 0) && (parts[6] || parts[7])) return fromTail();
+  if (parts[0] === 0x0064 && parts[1] === 0xff9b && parts.slice(2, 6).every((part) => part === 0)) return fromTail();
+  if (parts[0] === 0x2002) return [parts[1] >> 8, parts[1] & 0xff, parts[2] >> 8, parts[2] & 0xff];
+  return null;
+}
+
 function ipv4Network(parts: number[], first: number, second?: number, third?: number): boolean {
   if (parts[0] !== first) return false;
   if (second !== undefined && parts[1] !== second) return false;
@@ -106,6 +119,8 @@ export function isLoopbackIp(ip: string): boolean {
   if (!parsed.ipv6) return false;
   const mapped = mappedIpv4(parsed.ipv6);
   if (mapped) return mapped[0] === 127;
+  const embedded = embeddedIpv4(parsed.ipv6);
+  if (embedded && embedded[0] === 127) return true;
   return parsed.ipv6.every((part, index) => part === (index === 7 ? 1 : 0));
 }
 
@@ -115,6 +130,8 @@ export function isPrivateOrReservedIp(ip: string): boolean {
   if (!parsed.ipv6) return false;
   const mapped = mappedIpv4(parsed.ipv6);
   if (mapped) return isPrivateIpv4(mapped);
+  const embedded = embeddedIpv4(parsed.ipv6);
+  if (embedded && isPrivateIpv4(embedded)) return true;
   const first = parsed.ipv6[0];
   return (
     parsed.ipv6.every((part) => part === 0) ||

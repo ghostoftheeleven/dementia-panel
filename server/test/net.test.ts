@@ -44,6 +44,10 @@ describe('экранирование и заголовки', () => {
     expect(isValidHost('2001:db8::1')).toBe(true);
     expect(isValidHost('host; id')).toBe(false);
     expect(isValidHost('')).toBe(false);
+    // Строка из цифр и точек, не являющаяся IP: iptables/Endpoint приняли бы её за адрес
+    expect(isValidHost('999.1.1.1')).toBe(false);
+    expect(isValidHost('192.168.100.256')).toBe(false);
+    expect(isValidHost('1.2.3')).toBe(false);
   });
 
   it('IPv6 оборачивается в скобки для Endpoint', () => {
