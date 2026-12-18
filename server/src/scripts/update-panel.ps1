@@ -154,7 +154,7 @@ function Restore-RuntimeBackup {
 }
 
 function Get-DbBackupEntries($name, $stamp) { # строгий разбор манифеста; возвращает массив одним объектом или $null
-  $manifest = Join-Path $DataDir 'backups' "$name.$stamp.complete"
+  $manifest = Join-Path (Join-Path $DataDir 'backups') "$name.$stamp.complete"
   if (-not (Test-Path -LiteralPath $manifest -PathType Leaf)) { return $null }
   try {
     $lines = [IO.File]::ReadAllLines($manifest)
@@ -181,7 +181,7 @@ function Get-DbBackupEntries($name, $stamp) { # строгий разбор ма
         File = $file
         Size = $size
         Hash = $parts[2]
-        BackupPath = Join-Path $DataDir 'backups' $file
+        BackupPath = Join-Path (Join-Path $DataDir 'backups') $file
         Suffix = $suffix
       }
     }
