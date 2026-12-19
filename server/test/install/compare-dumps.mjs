@@ -36,7 +36,11 @@ for (const [table, beforeRows] of Object.entries(before)) {
         }
       }
     }
-    for (const key of afterMap.keys()) {
+    for (const [key, row] of afterMap) {
+      // С v47 при первом запуске BackupService.syncEnvironment сохраняет отпечатки назначений.
+      // Прежние значения всегда сравниваются в цикле выше.
+      if (before.__user_version < 47 && after.__user_version >= 47
+        && /^backup_(local|webdav|s3)_destination$/.test(key) && /^[a-f0-9]{64}$/.test(row.value)) continue;
       if (!beforeMap.has(key) && !MIGRATION_SETTINGS_KEYS.has(key)) {
         problems.push(`settings: неожиданный новый ключ «${key}»`);
       }
