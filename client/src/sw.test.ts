@@ -252,10 +252,12 @@ describe('установка и обновление воркера', () => {
     await caches.open('dementia-shell-v1');
     await caches.open('dementia-assets-v1');
     await caches.open('dementia-shell-v0');
+    await caches.open('dementia-assets-v0');
+    await caches.open('other-app-v1');
     let ready: Promise<unknown> = Promise.resolve();
     listeners.activate({ waitUntil: (p: Promise<unknown>) => (ready = p) });
     await ready;
-    expect((await caches.keys()).sort()).toEqual(['dementia-assets-v1', 'dementia-shell-v1']);
+    expect((await caches.keys()).sort()).toEqual(['dementia-assets-v1', 'dementia-shell-v1', 'other-app-v1']);
     expect(self.clients.claim).toHaveBeenCalled();
   });
 });

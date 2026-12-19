@@ -1065,6 +1065,10 @@ const migrations: Array<() => void> = [
     );
     CREATE INDEX idx_tariff_trash_age ON tariff_trash(deleted_at);
   `),
+  () => {
+    addColumn('uptime_monitors', 'check_revision INTEGER NOT NULL DEFAULT 0');
+    addColumn('uptime_monitors', 'history_after_id INTEGER NOT NULL DEFAULT 0');
+  },
 ];
 
 /** Версия схемы, которую умеет эта сборка панели (число миграций) */

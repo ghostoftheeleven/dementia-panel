@@ -432,17 +432,17 @@ export const adminApi = {
   async updateBackupSettings(data: Partial<BackupSettings> & { yandex_password?: string; google_client_secret?: string; google_refresh_token?: string }): Promise<BackupSettings> {
     return (await request<{ settings: BackupSettings }>(`${API_BASE}/backups/settings`, { method: 'PUT', ...json(data) }, 'Ошибка сохранения настроек копий')).settings;
   },
-  testBackups(): Promise<{ success: boolean; message: string }> {
-    return request(`${API_BASE}/backups/test`, { method: 'POST' }, 'Ошибка проверки хранилища');
+  testBackups(revision?: string): Promise<{ success: boolean; message: string }> {
+    return request(`${API_BASE}/backups/test`, { method: 'POST', ...json({ revision }) }, 'Ошибка проверки хранилища');
   },
-  runBackup(): Promise<{ success: boolean; error?: string }> {
-    return request(`${API_BASE}/backups/run`, { method: 'POST' }, 'Ошибка создания копии');
+  runBackup(revision?: string): Promise<{ success: boolean; error?: string }> {
+    return request(`${API_BASE}/backups/run`, { method: 'POST', ...json({ revision }) }, 'Ошибка создания копии');
   },
-  verifyBackup(mirror = false): Promise<{ success: boolean; file?: string; db_version?: number; error?: string }> {
-    return request(`${API_BASE}/backups/verify`, { method: 'POST', ...json({ mirror }) }, 'Ошибка проверки копии');
+  verifyBackup(mirror = false, revision?: string): Promise<{ success: boolean; file?: string; db_version?: number; error?: string }> {
+    return request(`${API_BASE}/backups/verify`, { method: 'POST', ...json({ mirror, revision }) }, 'Ошибка проверки копии');
   },
-  getBackups(): Promise<{ backups: RemoteBackup[] }> {
-    return request(`${API_BASE}/backups`, { signal: AbortSignal.timeout(90_000) }, 'Ошибка загрузки списка копий');
+  getBackups(revision?: string): Promise<{ backups: RemoteBackup[] }> {
+    return request(`${API_BASE}/backups${revision ? '?revision=' + encodeURIComponent(revision) : ''}`, { signal: AbortSignal.timeout(90_000) }, 'Ошибка загрузки списка копий');
   },
   async downloadBackup(id: string, name: string): Promise<void> {
     const res = await fetchWithAuth(`${API_BASE}/backups/${encodeURIComponent(id)}/download`);

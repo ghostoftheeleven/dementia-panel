@@ -1001,6 +1001,7 @@ export interface BackupCheck {
 export type BackupProvider = 'yandex' | 'google' | 'local' | 'webdav' | 's3';
 
 export interface BackupSettings extends BackupVerification {
+  revision?: string;
   checks?: Partial<Record<BackupProvider, BackupCheck[]>>;
   mirror_provider?: BackupProvider;
   mirror_status?: BackupVerification;

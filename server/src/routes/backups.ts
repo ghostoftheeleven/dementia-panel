@@ -1,14 +1,19 @@
 import { Router } from 'express';
-import { db, setSetting, transaction } from '../db/index.js';
+import { db, getSetting, setSetting, transaction } from '../db/index.js';
 import { requireAuth, AuthenticatedRequest } from '../middleware/auth.middleware.js';
 import { reauthLimiter } from '../middleware/rate-limit.js';
 import { AuthService } from '../services/auth.service.js';
-import { BackupService, isBackupProvider } from '../services/backup.service.js';
+import { BackupService, isBackupProvider, type BackupProvider } from '../services/backup.service.js';
 import { encryptSecret } from '../services/secrets.service.js';
 import { asyncHandler, contentDisposition, HttpError } from '../utils/http.js';
 
 export const backupsRouter = Router();
 backupsRouter.use(requireAuth);
+backupsRouter.use((req, _res, next) => {
+  const revision = req.method === 'GET' ? req.query.revision : req.body?.revision;
+  if (revision !== undefined) BackupService.assertCurrent(revision);
+  next();
+});
 
 backupsRouter.get('/settings', (_req, res) => res.json({ settings: BackupService.settingsWithHistory() }));
 backupsRouter.put('/settings', (req, res) => {
@@ -51,12 +56,26 @@ backupsRouter.put('/settings', (req, res) => {
     if (typeof body[field] !== 'string' || body[field].length > 4096) throw new HttpError(400, 'Некорректные настройки хранилища');
     updates.push([key, secret ? encryptSecret(body[field].trim() || null) : body[field].trim() || null]);
   }
+  const previous = BackupService.getSettings();
+  const changed = new Set<BackupProvider>();
+  for (const [key, value] of updates) {
+    if (getSetting(key) === value) continue;
+    if (key.startsWith('backup_google_')) changed.add('google');
+    if (key.startsWith('backup_yandex_')) changed.add('yandex');
+  }
   transaction(() => {
     setSetting('backup_enabled', body.enabled ? '1' : '0');
     setSetting('backup_provider', body.provider);
     setSetting('backup_interval_hours', String(interval));
     setSetting('backup_retention', String(retention));
     for (const [key, value] of updates) setSetting(key, value);
+    for (const provider of changed) BackupService.resetDestination(provider);
+    const next = BackupService.getSettings();
+    const primaryChanged = previous.provider !== next.provider || changed.has(next.provider);
+    const mirrorChanged = previous.mirror !== next.mirror || previous.mirror_provider !== next.mirror_provider
+      || changed.has(next.mirror_provider);
+    if (primaryChanged || mirrorChanged) BackupService.invalidateList();
+    if (primaryChanged || (next.mirror && mirrorChanged)) BackupService.resetSchedule();
   });
   res.json({ settings: BackupService.settingsWithHistory() });
 });
@@ -75,20 +94,15 @@ backupsRouter.post('/verify', asyncHandler(async (req, res) => {
   const result = await BackupService.verifyLatest(mirror);
   res.status(result.success ? 200 : 400).json(result);
 }));
-backupsRouter.get('/', asyncHandler(async (_req, res) => res.json({ backups: await BackupService.list() })));
+backupsRouter.get('/', asyncHandler(async (_req, res) => res.json({ backups: await BackupService.listForApi() })));
 backupsRouter.get('/:id/download', asyncHandler(async (req, res) => {
-  const files = await BackupService.list();
-  const file = files.find((item) => item.id === req.params.id);
-  if (!file) throw new HttpError(404, 'Резервная копия не найдена');
-  const data = await BackupService.download(file.id);
+  const { file, data } = await BackupService.download(String(req.params.id));
   res.setHeader('content-type', 'application/octet-stream');
   res.setHeader('content-length', String(data.length));
   res.setHeader('content-disposition', contentDisposition('attachment', file.name));
   res.send(data);
 }));
 backupsRouter.delete('/:id', asyncHandler(async (req, res) => {
-  const files = await BackupService.list();
-  if (!files.some((item) => !item.legacy && item.id === req.params.id)) throw new HttpError(404, 'Резервная копия не найдена');
   await BackupService.delete(String(req.params.id));
   res.json({ success: true });
 }));

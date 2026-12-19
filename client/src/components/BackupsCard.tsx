@@ -42,11 +42,11 @@ export const BackupsCard: React.FC = () => {
   const [password, setPassword] = useState('');
   const [recoveryKey, setRecoveryKey] = useState('');
 
-  const loadFiles = async () => {
+  const loadFiles = async (revision = savedTarget?.revision) => {
     const request = ++listRequest.current;
     setListState('loading');
     try {
-      const result = await api.getBackups();
+      const result = await api.getBackups(revision);
       if (request !== listRequest.current) return;
       setFiles(result.backups);
       setListState('ready');
@@ -57,7 +57,7 @@ export const BackupsCard: React.FC = () => {
     }
   };
   useEffect(() => {
-    api.getBackupSettings().then((settings) => { setSavedTarget(settings); setForm(settings); if (!['google', 'yandex'].includes(settings.provider) || settings.yandex_password_saved || settings.google_refresh_token_saved) void loadFiles(); })
+    api.getBackupSettings().then((settings) => { setSavedTarget(settings); setForm(settings); if (!['google', 'yandex'].includes(settings.provider) || settings.yandex_password_saved || settings.google_refresh_token_saved) void loadFiles(settings.revision); })
       .catch((err) => setMessage({ ok: false, text: err.message }));
   }, []);
   if (!form) return message ? <p role="alert" className="text-bad text-sm">{message.text}</p> : null;
@@ -73,29 +73,36 @@ export const BackupsCard: React.FC = () => {
     const saved = await api.updateBackupSettings({ ...payload, ...Object.fromEntries(Object.entries(secrets).filter(([, value]) => value)) });
     setSavedTarget(saved); setForm(saved); setSecrets({ yandex_password: '', google_client_secret: '', google_refresh_token: '' });
     setFiles([]);
-    await loadFiles();
+    await loadFiles(saved.revision);
     setMessage({ ok: true, text: 'Настройки резервных копий сохранены' });
   });
 
-  const targetChanged = form.mirror_provider !== savedTarget?.mirror_provider || form.provider !== savedTarget?.provider || !!form.mirror !== !!savedTarget?.mirror;
+  const targetChanged = form.mirror_provider !== savedTarget?.mirror_provider
+    || form.provider !== savedTarget?.provider || !!form.mirror !== !!savedTarget?.mirror
+    || form.google_folder_id !== savedTarget?.google_folder_id
+    || form.google_client_id !== savedTarget?.google_client_id
+    || form.yandex_username !== savedTarget?.yandex_username
+    || Object.values(secrets).some(Boolean);
   const secondary = form.mirror_provider ?? (form.provider === 'google' ? 'yandex' : 'google');
   const mirrorName = providers[secondary];
   const verify = (mirror: boolean) => action(async () => {
     try {
-      const result = await api.verifyBackup(mirror);
+      const result = await api.verifyBackup(mirror, form.revision);
       if (!result.success) throw new Error(result.error || 'Проверка не пройдена');
       setMessage({ ok: true, text: `Копия проверена (схема v${result.db_version})` });
     } finally {
-      const { last_verified_at, last_verified_file, last_verify_error, restore_check_ms, mirror_status, checks } = await api.getBackupSettings();
+      const { revision, last_verified_at, last_verified_file, last_verify_error, restore_check_ms, mirror_status, checks } = await api.getBackupSettings();
+      if (revision !== form.revision) throw new Error('Хранилище изменилось. Перезагрузите страницу');
       setForm(current => current && { ...current, last_verified_at, last_verified_file, last_verify_error, restore_check_ms, mirror_status, checks });
     }
   });
 
   const runBackup = () => action(async () => {
-    const result = await api.runBackup();
+    const result = await api.runBackup(form.revision);
     if (!result.success) throw new Error(result.error || 'Не удалось создать копию');
     setMessage({ ok: true, warning: !!result.error, text: result.error || 'Копия создана' });
-    await Promise.all([loadFiles(), api.getBackupSettings().then(({ last_run, last_error }) => {
+    await Promise.all([loadFiles(), api.getBackupSettings().then(({ revision, last_run, last_error }) => {
+      if (revision !== form.revision) throw new Error('Хранилище изменилось');
       setForm(current => current && { ...current, last_run, last_error });
     }).catch(() => {
       setMessage({ ok: true, warning: true, text: `${result.error || 'Копия создана'}. Не удалось обновить статус` });
@@ -135,7 +142,7 @@ export const BackupsCard: React.FC = () => {
         </label>
         <p className="text-xs text-warn">{form.mirror_retention ? 'После загрузки в оба хранилища панель удалит лишние копии на зеркале. Последняя проверенная копия сохранится. Если включён GFS, его правила действуют и на зеркале.' : '0 — без ограничения. Введите от 1 до 100 для автоматической очистки.'}</p>
       </div>}
-      {targetChanged && <p className="text-xs text-warn">Сохраните выбор хранилищ перед проверкой и созданием копии.</p>}
+      {targetChanged && <p className="text-xs text-warn">Сохраните изменения хранилища перед проверкой и созданием копии.</p>}
       <div className="grid md:grid-cols-3 gap-3">
         <select aria-label="Хранилище" value={form.provider} onChange={e => {
           const provider = e.target.value as BackupProvider;
@@ -156,9 +163,9 @@ export const BackupsCard: React.FC = () => {
         <input aria-label="Токен обновления OAuth" type="password" placeholder="Токен обновления OAuth" value={secrets.google_refresh_token} onChange={(e) => setSecrets({ ...secrets, google_refresh_token: e.target.value })} className={input} />
         <input aria-label="ID папки Google" placeholder="ID папки (необязательно)" value={form.google_folder_id} onChange={(e) => setForm({ ...form, google_folder_id: e.target.value })} className={input} />
       </div>}
-      {form.last_run && <p className="text-xs text-muted">Последняя загрузка · {new Date(form.last_run).toLocaleString('ru-RU')}</p>}
+      {!targetChanged && form.last_run && <p className="text-xs text-muted">Последняя загрузка · {new Date(form.last_run).toLocaleString('ru-RU')}</p>}
       <p className="text-xs text-muted">Проверка включает пробное восстановление во временный каталог. Рабочие данные остаются на месте.</p>
-      {form.last_error && form.last_error !== message?.text && <div className="text-xs text-bad">Последняя ошибка: {form.last_error}</div>}
+      {!targetChanged && form.last_error && form.last_error !== message?.text && <div className="text-xs text-bad">Последняя ошибка: {form.last_error}</div>}
       {!targetChanged && <Verification status={form} />}
       {form.mirror && !targetChanged && <div className="border-l border-line pl-3 space-y-2">
         <p className="text-sm text-ink">Зеркало · {mirrorName}</p>
@@ -166,7 +173,7 @@ export const BackupsCard: React.FC = () => {
         <button disabled={busy} onClick={() => verify(true)} className="min-h-10 px-4 rounded-lg btn-press bg-paper text-ink text-sm">Проверить копию на зеркале</button>
       </div>}
       <div className="flex flex-wrap justify-end gap-2">
-        <button disabled={busy || targetChanged} onClick={() => action(async () => { const result = await api.testBackups(); setMessage({ ok: result.success, text: result.message }); })} className="px-4 py-2 rounded-lg btn-press bg-paper text-ink text-sm">Проверить подключение</button>
+        <button disabled={busy || targetChanged} onClick={() => action(async () => { const result = await api.testBackups(form.revision); setMessage({ ok: result.success, text: result.message }); })} className="px-4 py-2 rounded-lg btn-press bg-paper text-ink text-sm">Проверить подключение</button>
         <button disabled={busy || targetChanged} onClick={() => verify(false)} className="flex items-center gap-2 px-4 py-2 rounded-lg btn-press bg-paper text-ink text-sm"><ShieldCheck className="w-4 h-4" />Проверить копию</button>
         <button disabled={busy || targetChanged} onClick={runBackup} className="flex items-center gap-2 px-4 py-2 rounded-lg btn-press bg-paper text-ink text-sm"><Play className="w-4 h-4" />Создать сейчас</button>
         <button disabled={busy} onClick={save} className="flex items-center gap-2 px-4 py-2 rounded-lg btn-press bg-brand text-on-accent text-sm font-bold">{busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}Сохранить</button>
@@ -194,6 +201,10 @@ export const BackupsCard: React.FC = () => {
       </details>}
 
       <div className="border-t border-line pt-4 space-y-2">
+        {savedTarget && <p className="text-xs text-muted break-all">Сохранённое хранилище · {providers[savedTarget.provider]}
+          {savedTarget.provider === 'google' && savedTarget.google_folder_id && ` · ${savedTarget.google_folder_id}`}
+          {savedTarget.provider === 'yandex' && savedTarget.yandex_username && ` · ${savedTarget.yandex_username}`}
+        </p>}
         <div className="flex items-center justify-between"><h4 className="text-sm font-semibold text-ink">Сохранённые копии</h4><button onClick={() => void loadFiles()} className="text-xs text-muted hover:text-ink">Обновить</button></div>
         {listState === 'loading' && <p role="status" className="text-xs text-muted">Загрузка списка…</p>}
         {listState === 'error' && <p role="alert" className="text-xs text-bad">Не удалось обновить список: {listError}</p>}
@@ -202,10 +213,10 @@ export const BackupsCard: React.FC = () => {
           <div key={file.id} className="flex items-center gap-3 bg-paper rounded-xl px-3 py-2 text-xs">
             <span className="flex-1 truncate text-ink">{file.name}</span>
             <span className="text-muted">{Math.ceil(file.size / 1024)} КБ</span>
-            <button title="Скачать" aria-label={`Скачать копию ${file.name}`} onClick={() => action(() => api.downloadBackup(file.id, file.name))} className="p-1.5 rounded-lg text-info hover:bg-soft transition">
+            <button disabled={busy || targetChanged} title="Скачать" aria-label={`Скачать копию ${file.name}`} onClick={() => action(() => api.downloadBackup(file.id, file.name))} className="p-1.5 rounded-lg text-info hover:bg-soft transition">
               <CloudDownload className="w-4 h-4" />
             </button>
-            {!file.legacy && <button disabled={busy} title="Удалить" aria-label={`Удалить копию ${file.name}`} onClick={() => void removeFile(file)} className="p-1.5 rounded-lg text-bad hover:bg-bad-soft transition">
+            {!file.legacy && <button disabled={busy || targetChanged} title="Удалить" aria-label={`Удалить копию ${file.name}`} onClick={() => void removeFile(file)} className="p-1.5 rounded-lg text-bad hover:bg-bad-soft transition">
               <Trash2 className="w-4 h-4" />
             </button>}
           </div>

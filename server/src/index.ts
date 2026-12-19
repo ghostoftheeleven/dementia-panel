@@ -76,6 +76,7 @@ process.on('unhandledRejection', (reason) => {
 // Initialize SQLite database
 initDatabase();
 if (!MigrationService.isBackgroundPaused()) {
+  BackupService.syncEnvironment();
   interruptSyncJobs();
   ProvisionService.resetInterruptedInstalls();
 }

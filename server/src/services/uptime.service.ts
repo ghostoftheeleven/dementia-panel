@@ -28,6 +28,8 @@ export interface UptimeMonitorRow {
   maintenance_start: string | null;
   maintenance_end: string | null;
   recheck_due: number;
+  check_revision: number;
+  history_after_id: number;
   id: number;
   name: string;
   component_group: string | null;
@@ -546,18 +548,18 @@ function enrichMonitor(row: UptimeMonitorRow): UptimeMonitorView {
            AVG(status='up') FILTER (WHERE checked_at >= $week) AS week,
            AVG(status='up') AS month,
            AVG(latency_ms) FILTER (WHERE checked_at >= $day AND status='up') AS latency
-    FROM uptime_checks WHERE monitor_id=$id AND checked_at >= $month
-  `).get({ $id: row.id, $day: cutoff(1), $week: cutoff(7), $month: cutoff(30) }) as Record<string, number | null>;
+    FROM uptime_checks WHERE monitor_id=$id AND id > $after AND checked_at >= $month
+  `).get({ $id: row.id, $after: row.history_after_id, $day: cutoff(1), $week: cutoff(7), $month: cutoff(30) }) as Record<string, number | null>;
   const pct = (fraction: number | null) => fraction === null ? null : Math.round(fraction * 10000) / 100;
   const recent = db
     .prepare(
       `SELECT status, latency_ms, checked_at
        FROM uptime_checks
-       WHERE monitor_id = ?
+       WHERE monitor_id = ? AND id > ?
        ORDER BY id DESC
        LIMIT 30`,
     )
-    .all(row.id) as Array<{ status: 'up' | 'down'; latency_ms: number | null; checked_at: string }>;
+    .all(row.id, row.history_after_id) as Array<{ status: 'up' | 'down'; latency_ms: number | null; checked_at: string }>;
 
   // Скрываем устаревший срок SSL у записей, где проверка SSL отключена, монитор на паузе или тип не HTTP
   const sslVisible = row.type === 'http' && row.check_ssl === 1 && row.enabled === 1;
@@ -599,7 +601,7 @@ function monitorInMaintenance(monitor: UptimeMonitorRow, nowMs: number): boolean
   return Number.isFinite(start) && Number.isFinite(end) && start <= nowMs && end > nowMs;
 }
 
-function dailyHistory(monitorId: number, nowMs = Date.now()): PublicDailyHistoryItem[] {
+function dailyHistory(monitorId: number, afterId: number, nowMs = Date.now()): PublicDailyHistoryItem[] {
   const today = new Date(nowMs);
   today.setUTCHours(0, 0, 0, 0);
   const firstMs = today.getTime() - 29 * DAY_MS;
@@ -609,9 +611,9 @@ function dailyHistory(monitorId: number, nowMs = Date.now()): PublicDailyHistory
            COUNT(*) AS checks,
            SUM(CASE WHEN status = 'down' THEN 1 ELSE 0 END) AS down_checks
     FROM uptime_checks
-    WHERE monitor_id = ? AND substr(checked_at, 1, 10) >= ?
+    WHERE monitor_id = ? AND id > ? AND substr(checked_at, 1, 10) >= ?
     GROUP BY substr(checked_at, 1, 10)
-  `).all(monitorId, firstDate) as Array<{ date: string; checks: number; down_checks: number | null }>;
+  `).all(monitorId, afterId, firstDate) as Array<{ date: string; checks: number; down_checks: number | null }>;
   const byDate = new Map(rows.map((row) => [row.date, row]));
 
   return Array.from({ length: 30 }, (_, index) => {
@@ -781,9 +783,14 @@ export class UptimeService {
       );
       const updated = this.getOr404(id);
       saveRevision(existing, actor, updated);
-      if (!sameCheckDefinition(existing, updated)) {
+      const changed = !sameCheckDefinition(existing, updated);
+      if (changed || existing.enabled !== updated.enabled) {
+        db.prepare('UPDATE uptime_monitors SET check_revision=check_revision+1 WHERE id=?').run(id);
+      }
+      if (changed) {
         closeIncident(id, 'changed');
         db.prepare(`UPDATE uptime_monitors SET status='pending',last_checked_at=NULL,last_error=NULL,
+          history_after_id=(SELECT COALESCE(MAX(id),0) FROM uptime_checks),
           last_latency_ms=NULL,fail_count=0,maintenance_start=NULL,maintenance_end=NULL,recheck_due=0 WHERE id=?`).run(id);
       }
     });
@@ -852,11 +859,11 @@ export class UptimeService {
   }
 
   static getChecks(id: number, limit = 100): UptimeCheckRow[] {
-    this.getOr404(id);
+    const monitor = this.getOr404(id);
     const safeLimit = Math.max(1, Math.min(500, Math.floor(limit)));
     return db
-      .prepare('SELECT * FROM uptime_checks WHERE monitor_id = ? ORDER BY id DESC LIMIT ?')
-      .all(id, safeLimit) as unknown as UptimeCheckRow[];
+      .prepare('SELECT * FROM uptime_checks WHERE monitor_id = ? AND id > ? ORDER BY id DESC LIMIT ?')
+      .all(id, monitor.history_after_id, safeLimit) as unknown as UptimeCheckRow[];
   }
 
   static async checkOne(id: number, manual = false): Promise<UptimeMonitorView> {
@@ -865,12 +872,13 @@ export class UptimeService {
 
   private static async performCheck(id: number, manual: boolean): Promise<UptimeMonitorView> {
     const monitor = this.getOr404(id);
+    if (!manual && !monitor.enabled) return enrichMonitor(monitor);
     const startedAt = new Date().toISOString();
     const outcome = await this.executor(monitor);
     // Пока шла проверка, монитор могли изменить или удалить — перечитываем актуальную строку
     const fresh = db.prepare('SELECT * FROM uptime_monitors WHERE id = ?').get(id) as unknown as UptimeMonitorRow | undefined;
     if (!fresh) throw new HttpError(404, 'Проверка мониторинга не найдена');
-    if (!sameCheckDefinition(monitor, fresh)) return enrichMonitor(fresh);
+    if (monitor.check_revision !== fresh.check_revision || !sameCheckDefinition(monitor, fresh)) return enrichMonitor(fresh);
     const nowIso = new Date().toISOString();
 
     const expired = !!fresh.maintenance_end && fresh.maintenance_end <= nowIso;
@@ -990,7 +998,7 @@ export class UptimeService {
       recent_checks: m.recent_checks,
       group: m.component_group ?? null,
       in_maintenance: monitorInMaintenance(m, nowMs),
-      daily_history: dailyHistory(m.id, nowMs),
+      daily_history: dailyHistory(m.id, m.history_after_id, nowMs),
     }));
 
     const grouped = new Map<string, PublicMonitorStatus[]>();

@@ -43,7 +43,9 @@ self.addEventListener('activate', (event) => {
   event.waitUntil(
     caches
       .keys()
-      .then((names) => Promise.all(names.filter((name) => name !== SHELL_CACHE && name !== ASSET_CACHE).map((name) => caches.delete(name))))
+      .then((names) => Promise.all(names
+        .filter((name) => /^dementia-(shell|assets)-v\d+$/.test(name) && name !== SHELL_CACHE && name !== ASSET_CACHE)
+        .map((name) => caches.delete(name))))
       .then(() => self.clients.claim())
   );
 });

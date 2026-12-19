@@ -798,4 +798,47 @@ describe('Встроенный Uptime-мониторинг', () => {
     UptimeService.remove(m.id);
   });
 
+
+  it('пауза и быстрое возобновление отменяют начатый опрос', async () => {
+    const m = UptimeService.create({ name: 'Пауза', type: 'dns', target: 'example.com', notify_telegram: true });
+    const notify = vi.spyOn(TelegramService, 'notify').mockResolvedValue(undefined);
+    try {
+      for (const resume of [true, false]) {
+        UptimeService.executor = async () => {
+          UptimeService.update(m.id, { enabled: false });
+          if (resume) UptimeService.update(m.id, { enabled: true });
+          return { status: 'down', error: null, latency_ms: 10 };
+        };
+        expect((await UptimeService.checkOne(m.id)).status).toBe('pending');
+        expect(UptimeService.getChecks(m.id)).toHaveLength(0);
+        expect(notify).not.toHaveBeenCalled();
+      }
+    } finally {
+      notify.mockRestore();
+      UptimeService.remove(m.id);
+    }
+  });
+
+  it('после смены цели статистика начинается заново, старые записи остаются в БД', () => {
+    const m = UptimeService.create({ name: 'Новая цель', type: 'dns', target: 'example.com' });
+    const previous = UptimeService.getSettings();
+    try {
+      UptimeService.saveSettings({ status_page_enabled: true });
+      const now = new Date().toISOString();
+      insertUptimeCheck(m.id, 'down', now);
+      expect(UptimeService.update(m.id, { name: 'DNS' }).uptime_24h).toBe(0);
+      expect(UptimeService.update(m.id, { target: 'example.org' })).toMatchObject({
+        uptime_24h: null, uptime_7d: null, uptime_30d: null, recent_checks: [],
+      });
+      expect(UptimeService.getChecks(m.id)).toHaveLength(0);
+      insertUptimeCheck(m.id, 'up', now);
+      const current = UptimeService.getPublicStatus()!.monitors.find(row => row.id === m.id)!;
+      expect(current.uptime_24h).toBe(100);
+      expect(current.daily_history.reduce((n, d) => n + d.checks, 0)).toBe(1);
+      expect(db.prepare('SELECT id FROM uptime_checks WHERE monitor_id=?').all(m.id)).toHaveLength(2);
+    } finally {
+      UptimeService.saveSettings(previous);
+      UptimeService.remove(m.id);
+    }
+  });
 });

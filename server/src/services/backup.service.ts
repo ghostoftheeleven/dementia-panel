@@ -2,6 +2,9 @@ import { S3BackupStorage } from './s3-backup-storage.js';
 import { LocalBackupStorage } from './local-backup-storage.js';
 import { beginBackupOperation } from './backup-operations.js';
 import { checkRestore } from './restore-check.js';
+import { panelEnv } from '../utils/env.js';
+import { dataDir } from '../config.js';
+import { HttpError } from '../utils/http.js';
 import crypto from 'node:crypto';
 import { getSetting, setSetting, transaction } from '../db/index.js';
 import { decryptSecret, encryptSecret } from './secrets.service.js';
@@ -149,8 +152,46 @@ export class BackupService {
     };
   }
 
+  // Старый проверенный архив остаётся защищён от ротации до новой успешной проверки.
+  static resetDestination(provider: BackupProvider) {
+    const prefix = 'backup_' + provider + '_';
+    const verified = getSetting(prefix + 'last_verified_file');
+    if (verified) setSetting(prefix + 'protected_file', verified);
+    for (const field of ['last_verified_at', 'last_verified_file', 'last_verify_error', 'restore_check_ms', 'verify_retry_at']) {
+      setSetting(prefix + field, null);
+    }
+  }
+
+  static resetSchedule() {
+    setSetting('backup_last_run', null);
+    setSetting('backup_last_error', null);
+    this.clearRetryBackoff();
+  }
+
+  static syncEnvironment() {
+    const settings = this.getSettings();
+    const targets = {
+      local: [panelEnv('BACKUP_DIR') || dataDir + '/archives'],
+      webdav: [panelEnv('WEBDAV_URL'), panelEnv('WEBDAV_USER')],
+      s3: ['S3_ENDPOINT', 'S3_REGION', 'S3_BUCKET', 'S3_ACCESS_KEY'].map(key => panelEnv(key)),
+    };
+    transaction(() => {
+      for (const provider of Object.keys(targets) as Array<keyof typeof targets>) {
+        const key = 'backup_' + provider + '_destination';
+        const fingerprint = crypto.createHash('sha256').update(JSON.stringify(targets[provider])).digest('hex');
+        const previous = getSetting(key);
+        if (previous === fingerprint) continue;
+        if (previous) {
+          this.resetDestination(provider);
+          if (settings.provider === provider || (settings.mirror && settings.mirror_provider === provider)) this.resetSchedule();
+        }
+        setSetting(key, fingerprint);
+      }
+    });
+  }
+
   static settingsWithHistory() {
-    return { ...this.getSettings(), checks: { webdav: history('webdav'), s3: history('s3'), local: history('local'), google: history('google'), yandex: history('yandex') } };
+    return { ...this.getSettings(), revision: this.listRevision, checks: { webdav: history('webdav'), s3: history('s3'), local: history('local'), google: history('google'), yandex: history('yandex') } };
   }
 
   static recoveryKey(): string {
@@ -296,6 +337,7 @@ export class BackupService {
         setSetting(prefix + 'restore_check_ms', String(Math.max(1, Date.now() - start)));
         setSetting(prefix + 'last_verified_at', new Date().toISOString());
         setSetting(prefix + 'last_verified_file', latest.name);
+        setSetting(prefix + 'protected_file', null);
         setSetting(prefix + 'last_verify_error', null);
         setSetting(prefix + 'verify_retry_at', null);
       });
@@ -341,7 +383,7 @@ export class BackupService {
   static async prune(storage: BackupStorage, retention: number, gfs = false, provider = this.getSettings().provider): Promise<void> {
     const files = await ownedFiles(storage);
     // До разделения статусов провайдер не записывался. Защищаем старое имя в обоих облаках.
-    const verified = verification(provider).last_verified_file ?? getSetting('backup_last_verified_file');
+    const verified = verification(provider).last_verified_file ?? getSetting(`backup_${provider}_protected_file`) ?? getSetting('backup_last_verified_file');
     const sorted = files.sort((a, b) => this.backupTime(b) - this.backupTime(a));
     const keep = gfs ? gfsKeep(sorted.map(file => this.backupTime(file))) : new Set<number>();
     for (const file of sorted.slice(retention)) {
@@ -404,14 +446,54 @@ export class BackupService {
   }
 
   static async testStorage(): Promise<void> { await this.getStorage().test(); }
-  static async list() {
+  static async list(storage = this.getStorage()) {
     const id = getSetting('backup_instance_id');
-    return (await this.getStorage().list()).flatMap(file => {
+    return (await storage.list()).flatMap(file => {
       const match = BACKUP_FILE_NAME_PATTERN.exec(file.name);
       if (!match || (match[1] && match[1] !== id)) return [];
       return [match[1] ? file : { ...file, legacy: true }];
     });
   }
-  static async download(id: string) { return this.getStorage().download(id); }
-  static async delete(id: string) { await this.getStorage().delete(id); }
+
+  // Идентификаторы списка действуют только до смены назначения или перезапуска.
+  private static listRevision = crypto.randomUUID();
+
+  static invalidateList() {
+    this.listRevision = crypto.randomUUID();
+  }
+
+  static assertCurrent(revision: unknown) {
+    if (revision !== this.listRevision) throw new HttpError(409, 'Хранилище изменилось. Перезагрузите страницу');
+  }
+
+  static async listForApi() {
+    const revision = this.listRevision;
+    const files = await this.list();
+    this.assertCurrent(revision);
+    return files.map(file => ({ ...file, id: revision + '.' + file.id }));
+  }
+
+  private static async resolveFile(id: string) {
+    const separator = id.indexOf('.');
+    const revision = id.slice(0, separator);
+    if (separator < 0) throw new HttpError(409, 'Обновите список копий');
+    this.assertCurrent(revision);
+    const storage = this.getStorage();
+    const files = await this.list(storage);
+    this.assertCurrent(revision);
+    const file = files.find(item => item.id === id.slice(separator + 1));
+    if (!file) throw new HttpError(404, 'Резервная копия не найдена');
+    return { file, storage };
+  }
+
+  static async download(id: string) {
+    const { file, storage } = await this.resolveFile(id);
+    return { file, data: await storage.download(file.id) };
+  }
+
+  static async delete(id: string) {
+    const { file, storage } = await this.resolveFile(id);
+    if (file.legacy) throw new HttpError(404, 'Резервная копия не найдена');
+    await storage.delete(file.id);
+  }
 }

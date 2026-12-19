@@ -63,7 +63,7 @@ describe('BackupsCard', () => {
     api.getBackupSettings.mockResolvedValueOnce({ ...settings, mirror: true, mirror_status: { last_verify_error: 'Сбой зеркала' } });
     fireEvent.click(screen.getByRole('button', { name: 'Проверить копию на зеркале' }));
     expect(await screen.findByText(/Сбой зеркала/)).toBeInTheDocument();
-    expect(api.verifyBackup).toHaveBeenCalledWith(true);
+    expect(api.verifyBackup).toHaveBeenCalledWith(true, settings.revision);
     expect(screen.getByLabelText('Период, часов')).toHaveValue(8);
   });
 
@@ -154,4 +154,24 @@ describe('BackupsCard', () => {
     // Список перечитывается после удаления: первый раз при открытии карточки, второй — после удаления
     await waitFor(() => expect(api.getBackups).toHaveBeenCalledTimes(2));
   });
+});
+
+it.each([
+  ['google', 'ID папки Google'],
+  ['google', 'Client ID Google OAuth'],
+  ['google', 'Токен обновления OAuth'],
+  ['google', 'Секрет клиента OAuth'],
+  ['yandex', 'Логин Яндекс Диска'],
+  ['yandex', 'Пароль приложения'],
+])('блокирует действия до сохранения или отмены правок %s — %s', async (provider, label) => {
+  api.getBackupSettings.mockResolvedValueOnce({ ...settings, provider });
+  setup();
+  const field = await screen.findByLabelText<HTMLInputElement>(label);
+  const old = field.value;
+  fireEvent.change(field, { target: { value: 'new' } });
+  for (const name of ['Создать сейчас', 'Проверить копию', 'Проверить подключение']) {
+    expect(screen.getByRole('button', { name })).toBeDisabled();
+  }
+  fireEvent.change(field, { target: { value: old } });
+  expect(screen.getByRole('button', { name: 'Создать сейчас' })).toBeEnabled();
 });
