@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Copy, Download, Play, Puzzle, RefreshCw, RotateCcw, ScrollText, Trash2 } from 'lucide-react';
 import type { Bridge, CatalogPluginItem, Server, ServerPluginInstanceInfo, Subscriber } from '../types';
-import { getPluginIcon, getPluginMenu, type PluginSectionId } from '../plugins/menu';
+import { getPluginIcon, getPluginMenu, pluginSectionCount, type PluginSectionId } from '../plugins/menu';
 import { api } from '../api';
 import { useFeedback } from './ui/feedback-context';
 import { NodeUpdatesCard } from './NodeUpdatesCard';
@@ -590,19 +590,6 @@ export const PluginWorkspaceView: React.FC<PluginWorkspaceViewProps> = ({
     </div>
   ) : null;
 
-  const vlessServers = servers.filter((s) => s.protocol === 'vless' && s.status !== 'uninstalled');
-  const badgeFor = (id: PluginSectionId): number | null => {
-    if (id === 'subscribers' && subscribers.length > 0) return subscribers.length;
-    if (id === 'bridges' && bridges.length > 0) return bridges.length;
-    if (id === 'nodes') {
-      const count = plugin.id === 'vless-reality'
-        ? vlessServers.length
-        : servers.filter((s) => s.protocol !== 'vless' && s.status !== 'uninstalled').length;
-      return count > 0 ? count : null;
-    }
-    return null;
-  };
-
   return (
     <div className="module-workspace">
       {/* Заголовок и собственное меню плагина */}
@@ -643,7 +630,7 @@ export const PluginWorkspaceView: React.FC<PluginWorkspaceViewProps> = ({
           >
             {menu.map(({ id, label, icon: Icon }) => {
               const active = currentSection === id;
-              const badge = badgeFor(id);
+              const badge = pluginSectionCount(id, plugin.id, servers, subscribers.length, bridges.length);
               return (
                 <button
                   key={id}

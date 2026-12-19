@@ -1,4 +1,4 @@
-import { describe, it, expect, vi } from 'vitest';
+import { beforeEach, describe, it, expect, vi } from 'vitest';
 import { render, screen, fireEvent, within } from '@testing-library/react';
 import type { AdminUser, CatalogPluginItem } from '../types';
 import { Navbar } from './Navbar';
@@ -11,6 +11,8 @@ vi.mock('../api', () => ({
     updateSubscriber: vi.fn(),
   },
 }));
+
+beforeEach(() => localStorage.clear());
 
 const admin = { id: 1, username: 'demo', role: 'admin' } as AdminUser;
 const operator = { id: 0, username: 'ops', role: 'operator' } as AdminUser;
@@ -34,8 +36,8 @@ const awgPlugin: CatalogPluginItem = {
   update_available: false,
 };
 
-function setup(readOnly = false, installedCatalogPlugins: CatalogPluginItem[] = [], user: AdminUser = admin) {
-  const props = {
+function navbarProps(readOnly = false, installedCatalogPlugins: CatalogPluginItem[] = [], user: AdminUser = admin) {
+  return {
     servers: [],
     bridges: [],
     subscribers: [],
@@ -52,11 +54,59 @@ function setup(readOnly = false, installedCatalogPlugins: CatalogPluginItem[] = 
     onOpenAccount: vi.fn(),
     onLogout: vi.fn(),
   };
+}
+
+function setup(...args: Parameters<typeof navbarProps>) {
+  const props = navbarProps(...args);
   render(<Navbar {...props} />);
   return props;
 }
 
 describe('Navbar: разделение ядра панели и меню плагинов', () => {
+  it('сворачивает до иконок, запоминает выбор по профилю и сохраняет переходы', () => {
+    const props = navbarProps(false, [awgPlugin]);
+    const first = render(<Navbar {...props} />);
+    const toggle = screen.getByRole('button', { name: 'Свернуть боковое меню' });
+    expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    const nav = within(screen.getByRole('navigation', { name: 'Разделы панели' }));
+    expect(nav.getByTitle('Мониторинг')).toHaveTextContent(/^$/);
+    fireEvent.click(nav.getByRole('button', { name: 'Мониторинг' }));
+    expect(props.onSelectTab).toHaveBeenCalledWith('uptime');
+    fireEvent.click(nav.getByRole('button', { name: 'AmneziaWG' }));
+    expect(props.onSelectPlugin).toHaveBeenCalledWith('amneziawg', 'nodes');
+    fireEvent.click(screen.getByRole('button', { name: 'Меню разделов' }));
+    expect(within(screen.getByRole('dialog')).getByText('Документация')).toBeVisible();
+    fireEvent.keyDown(document, { key: 'Escape' });
+    first.unmount();
+    const other = render(<Navbar {...props} user={operator} />);
+    expect(screen.getByRole('button', { name: 'Свернуть боковое меню' })).toBeVisible();
+    other.unmount();
+    const again = render(<Navbar {...props} />);
+    fireEvent.click(within(again.container).getByRole('button', { name: 'Развернуть боковое меню' }));
+    expect(within(again.container).getByText('Мониторинг')).toBeVisible();
+  });
+
+  it('вложенный сервер открывается и остаётся выбранным после сворачивания', () => {
+    const props = navbarProps();
+    const onSelectServer = vi.fn();
+    const view = render(<Navbar {...props} selectedServerId={7} onSelectServer={onSelectServer}
+      servers={[{ id: 7, name: 'Рига', monitor_status: 'online', metrics: { disk_percent: 92 } } as any]} />);
+    const scope = within(view.container);
+    const server = scope.getByRole('button', { name: 'Рига: Мало места на диске' });
+    expect(server).toHaveAttribute('aria-current', 'page');
+    expect(server).toHaveTextContent('92%');
+    fireEvent.click(server);
+    expect(onSelectServer).toHaveBeenCalledWith(7);
+    fireEvent.click(scope.getByRole('button', { name: 'Свернуть боковое меню' }));
+    expect(scope.queryByText('Рига', { selector: 'span' })).toBeNull();
+    const servers = scope.getByRole('button', { name: 'Серверы' });
+    expect(servers).toHaveAttribute('aria-current', 'page');
+    fireEvent.click(servers);
+    expect(onSelectServer).toHaveBeenLastCalledWith(null);
+  });
+
   it('кнопка меню открывает панель только с разделами ядра; функции плагинов не мешаются в ядро', () => {
     const props = setup(false, [awgPlugin]);
     const toggle = screen.getByRole('button', { name: 'Меню разделов' });
@@ -130,6 +180,10 @@ describe('Navbar: разделение ядра панели и меню пла�
   it('оператору видны только разрешённые разделы и Сирена, без добавления ноды и учётной записи', () => {
     const sirena = { ...awgPlugin, id: 'sirena', name: 'Сирена', kind: 'runtime' as const };
     setup(false, [awgPlugin, sirena], operator);
+    const sidebar = within(screen.getByRole('complementary'));
+    expect(sidebar.queryByRole('button', { name: 'Безопасность' })).toBeNull();
+    expect(sidebar.queryByRole('button', { name: 'AmneziaWG' })).toBeNull();
+    expect(sidebar.getByRole('button', { name: 'Сирена' })).toBeEnabled();
     fireEvent.click(screen.getByRole('button', { name: 'Меню разделов' }));
     const drawer = screen.getByRole('dialog', { name: 'Меню разделов' });
     const nav = within(drawer).getByRole('navigation', { name: 'Разделы панели (меню)' });
@@ -211,7 +265,10 @@ describe('Navbar: разделение ядра панели и меню пла�
       />,
     );
 
-    expect(screen.queryByText('Пользователи и подписки')).toBeNull();
+    const sidebar = within(screen.getByRole('complementary', { name: 'Боковое меню' }));
+    expect(sidebar.getByRole('button', { name: 'Пользователи и подписки' })).toHaveAttribute('aria-current', 'page');
+    fireEvent.click(sidebar.getByRole('button', { name: 'Мосты' }));
+    expect(onSelectPlugin).toHaveBeenCalledWith(id, 'bridges');
     fireEvent.click(screen.getByRole('button', { name: 'Добавить: Пользователь' }));
     expect(onAddSubscriber).toHaveBeenCalled();
   });
@@ -232,7 +289,10 @@ describe('Navbar: разделение ядра панели и меню пла�
       />,
     );
     const top = screen.getByRole('navigation', { name: 'Разделы панели' });
-    expect(within(top).getAllByRole('button').map(b => b.textContent)).toEqual(['Сводка', 'Серверы', 'Мониторинг', 'Плагины']);
+    expect(within(top).getAllByRole('button').map(b => b.textContent)).toEqual([
+      'Сводка', 'Серверы', 'Мои сервисы', 'Мониторинг', 'Провайдеры', 'Каталог плагинов',
+      'Операции', 'События', 'Безопасность', 'Документация',
+    ]);
     expect(screen.getByRole('button', { name: 'Каталог плагинов' })).toBeInTheDocument();
     expect(screen.queryByLabelText('Установленные плагины')).toBeNull();
     expect(screen.queryByRole('button', { name: 'Мосты' })).toBeNull();

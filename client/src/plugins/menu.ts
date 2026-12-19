@@ -1,5 +1,10 @@
 import {
   Activity,
+  Clipboard,
+  Gauge,
+  Mail,
+  ShieldCheck,
+  Siren,
   Box,
   Database,
   Globe,
@@ -18,7 +23,7 @@ import {
   Zap,
 } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
-import type { CatalogPluginItem } from '../types';
+import type { CatalogPluginItem, Server } from '../types';
 
 /** Встроенные разделы известны ядру; runtime-плагины могут объявлять собственные строковые id через registerMenu */
 export type PluginSectionId = string;
@@ -120,9 +125,22 @@ export function getPluginIcon(plugin: Pick<CatalogPluginItem, 'id' | 'kind' | 'c
   if (plugin.id === 'amneziawg') return Shield;
   if (plugin.id === 'vless-reality') return Zap;
   if (plugin.id === 'midnight-protocol') return ScanSearch;
+  if (plugin.id === 'sirena') return Siren;
+  if (plugin.id === 'stalwart-mail') return Mail;
+  if (plugin.id === 'adguard-home') return ShieldCheck;
+  if (plugin.id === 'librespeed') return Gauge;
+  if (plugin.id === 'privatebin') return Clipboard;
+  if (plugin.id === 'caddy-manager') return Globe;
   if (plugin.kind === 'docker-service') return Box;
   if (plugin.category === 'vpn') return Shield;
   if (plugin.category === 'service') return Monitor;
   if (plugin.category === 'network') return Waypoints;
   return Puzzle;
+}
+
+export function pluginSectionCount(id: PluginSectionId, pluginId: string, servers: Server[], subscribers: number, bridges: number) {
+  if (id === 'subscribers') return subscribers || null;
+  if (id === 'bridges') return bridges || null;
+  if (id !== 'nodes') return null;
+  return servers.filter(s => s.status !== 'uninstalled' && (s.protocol === 'vless') === (pluginId === 'vless-reality')).length || null;
 }

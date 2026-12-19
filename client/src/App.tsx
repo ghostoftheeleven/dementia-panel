@@ -299,6 +299,8 @@ export const App: React.FC = () => {
   return (
     <Navbar
       servers={servers}
+      subscriberCount={subscribers.length}
+      bridgeCount={bridges.length}
       user={user}
       readOnly={isGuest}
       navigation={navigation}

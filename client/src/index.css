@@ -362,6 +362,12 @@ html, body { overflow-x: clip; }
 /* Списки установок в уже опубликованных ESM-модулях используют responsive-утилиты.
    Подчиняем их ширине рабочей области, не меняя сетки форм внутри карточек. */
 @layer utilities {
+  @media (min-width: 64rem) {
+    /* В развёрнутом меню разделы плагина уже видны слева. */
+    .panel-sidebar[data-expanded="true"] + div .module-workspace { flex-direction: column; align-items: stretch; }
+    .panel-sidebar[data-expanded="true"] + div .module-workspace > .module-shelf { width: 100%; padding: 0; }
+    .panel-sidebar[data-expanded="true"] + div .module-workspace > .module-shelf > nav { display: none; }
+  }
   .runtime-view .grid:is([role="list"], :has(> section.bg-card), :has(> .bg-card details[data-panel])) {
     grid-template-columns: minmax(0, 1fr);
   }

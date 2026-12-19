@@ -12,6 +12,7 @@ import {
 import type { Server, AdminUser, CatalogPluginItem } from '../types';
 import { CORE_TABS, GUEST_CORE_TABS, OPERATOR_CORE_TABS, type AppTab, type CoreTabId } from '../navigation';
 import { defaultPluginSection, getPluginIcon, getPluginMenu, type PluginSectionId } from '../plugins/menu';
+import { DesktopSidebar } from './DesktopSidebar';
 import { PanelVersion } from './PanelVersion';
 import { BrandMark } from './BrandMark';
 import { InstallAppButton } from './InstallAppButton';
@@ -26,6 +27,8 @@ export type LiveMode = 'ws' | 'poll';
 
 interface NavbarProps {
   servers: Server[];
+  subscriberCount?: number;
+  bridgeCount?: number;
   user: AdminUser | null;
   /** Гостевой режим: без кнопок добавления, учётной записи и разделов настройки */
   readOnly?: boolean;
@@ -55,6 +58,8 @@ const serverStatusLabel = (server: Server): string => SERVER_INDICATOR_LABEL[ser
 
 export const Navbar: React.FC<NavbarProps> = ({
   servers,
+  subscriberCount = 0,
+  bridgeCount = 0,
   user,
   readOnly = false,
   navigation,
@@ -111,39 +116,40 @@ export const Navbar: React.FC<NavbarProps> = ({
 
   const liveTitle = live === 'ws' ? 'Статусы приходят по WebSocket мгновенно' : 'Статусы обновляются опросом раз в 15 секунд';
 
-  const primary = coreTabs.filter(t => ['overview', 'servers', 'uptime', 'plugins'].includes(t.id));
   const selectCore = (id: CoreTabId) => {
     onSelectTab(id);
     if (id === 'servers') onSelectServer?.(null);
     setMenuOpen(false);
   };
+  const sidebar = user && (
+    <DesktopSidebar key={`${user.id}:${user.role}`} user={user} readOnly={readOnly} tabs={coreTabs} activeTab={activeTab}
+      servers={servers} onlineCount={onlineCount} selectedServerId={selectedServer?.id ?? null}
+      plugins={visibleCatalogPlugins} updates={pluginUpdatesCount} activePluginId={activePlugin?.id ?? null}
+      activeSection={currentPluginSectionItem?.id} subscriberCount={subscriberCount} bridgeCount={bridgeCount}
+      selectCore={selectCore} selectServer={id => { onSelectTab('servers'); onSelectServer?.(id); }}
+      selectPlugin={onSelectPlugin} onSearch={onOpenCommandPalette} onAccount={onOpenAccount} onLogout={onLogout} />
+  );
+
   const header = (
     <header className="bg-page sticky top-0 z-30 border-b border-line pt-safe">
-      <div className="max-w-[1440px] mx-auto px-4 sm:px-6 h-16 lg:h-18 flex items-center gap-2 lg:gap-5">
+      <div className="max-w-[1440px] mx-auto px-4 sm:px-6 h-16 lg:h-14 flex items-center gap-2">
         <button data-guest-ok onClick={() => selectCore(readOnly || isOperator ? 'servers' : 'overview')}
-          aria-label="Dementia" className="flex items-center gap-2 text-xl font-semibold tracking-tight min-h-10">
+          aria-label="Dementia" className="lg:hidden grid size-10 shrink-0 place-items-center">
           <BrandMark className="size-9" />
-          <span className="hidden lg:inline text-base tracking-tight">Dementia<span className="hidden xl:inline text-brand"> Panel</span></span>
         </button>
-        <nav aria-label="Разделы панели" className="hidden lg:flex items-center gap-1">
-          {primary.map(({ id, label }) => (
-            <button key={id} data-guest-ok onClick={() => selectCore(id)}
-              aria-label={label} aria-current={activeTab === id || (id === 'plugins' && activePlugin) ? 'page' : undefined}
-              className="flex items-center gap-2 text-sm font-medium text-muted hover:text-ink rounded-lg px-4 h-10 aria-[current=page]:text-ink aria-[current=page]:bg-soft-2">
-              {id === 'plugins' ? 'Плагины' : label}
-              {id === 'plugins' && pluginUpdatesCount > 0 &&
-                <span className="bg-info-soft text-info font-mono tabular-nums text-xs rounded-full px-1.5">{pluginUpdatesCount}</span>}
-            </button>
-          ))}
-        </nav>
-        <div className="lg:hidden min-w-0 text-sm font-semibold truncate">
+        {selectedServer && <button data-guest-ok onClick={() => selectCore('servers')}
+          className="hidden lg:block text-sm text-muted hover:text-ink">Серверы /</button>}
+        <div className="min-w-0 text-sm font-semibold truncate">
           {selectedServer?.name ?? activePlugin?.name ?? currentCore.label}
         </div>
+        {activePlugin && currentPluginSectionItem && activePluginMenu.length > 1 &&
+          <span className="hidden lg:block text-sm text-muted truncate">/ {currentPluginSectionItem.label}</span>}
+        {!activePlugin && !selectedServer && servers.length > 0 &&
+          <span className="hidden lg:block text-xs font-mono text-faint">{onlineCount}/{servers.length} нод</span>}
         <div className="ml-auto flex items-center gap-1 sm:gap-2 shrink-0">
-          {onOpenCommandPalette && <button data-guest-ok aria-label="Быстрый переход" title="Быстрый переход (Ctrl+K)"
-            onClick={onOpenCommandPalette} className="hidden lg:grid size-10 place-items-center text-muted hover:text-brand">
-            <Command size={18} />
-          </button>}
+          <span className="hidden lg:flex items-center gap-1.5 text-xs font-mono text-ok" title={liveTitle}>
+            <span className="size-1.5 rounded-full bg-ok" />{live === 'ws' ? 'live' : '15с'}
+          </span>
           {user?.role === 'admin' && !readOnly && children !== undefined && <Inbox key={user.id} owner={String(user.id)} />}
           {user && readOnly && (
             <span title="Гостевой доступ: только просмотр" className="flex items-center gap-1.5 px-2.5 py-1.5 text-info bg-info-soft rounded-lg text-xs font-medium">
@@ -163,14 +169,11 @@ export const Navbar: React.FC<NavbarProps> = ({
             </button>
           )}
           {user && <button data-guest-ok onClick={() => setMenuOpen(true)} aria-expanded={menuOpen}
-            aria-label="Меню разделов" className="grid place-items-center size-10 rounded-lg border border-line hover:bg-soft">
+            aria-label="Меню разделов" className="lg:hidden grid place-items-center size-10 rounded-lg border border-line hover:bg-soft">
             <Menu size={19} />
           </button>}
         </div>
       </div>
-      {!primary.some(t => t.id === activeTab) && !['docs', 'providers', 'events'].includes(activeTab) && !activePlugin && (
-        <h1 className="hidden lg:block mx-auto max-w-[1440px] px-6 pb-4 text-2xl tracking-tight">{currentCore.label}</h1>
-      )}
     </header>
   );
 
@@ -336,7 +339,8 @@ export const Navbar: React.FC<NavbarProps> = ({
 
   if (children !== undefined) {
     return (
-      <div className="min-h-dvh bg-page text-ink flex flex-col font-sans">
+      <div className="min-h-dvh bg-page text-ink flex flex-col lg:flex-row font-sans">
+        {sidebar}
         <div className="flex-1 min-w-0 flex flex-col pb-[calc(3.75rem+env(safe-area-inset-bottom))] lg:pb-0">
           {header}
           {children}
@@ -359,6 +363,7 @@ export const Navbar: React.FC<NavbarProps> = ({
 
   return (
     <>
+      {sidebar}
       {header}
       {drawer}
     </>
