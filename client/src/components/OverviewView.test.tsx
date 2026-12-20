@@ -87,3 +87,18 @@ it('усредняет нагрузку доступных серверов по
   expect(screen.getByRole('link', { name: /Плагины/ })).toHaveAttribute('href', '#/plugins');
   await screen.findByText('Пока нет событий');
 });
+
+it('для VPN показывает обе линии, различает нулевой трафик и время до начала учёта', async () => {
+  const plugins = [{ id: 'amneziawg', name: 'AmneziaWG' }] as import('../types').CatalogPluginItem[];
+  vi.mocked(api.getOverview).mockResolvedValue({ ...data, since: (data.hour - 2) * 3600,
+    traffic: [{ hour: data.hour, rx: 1024, tx: 2048 }] });
+  const { container } = render(<OverviewView {...props} plugins={plugins} owner="vpn" />);
+  expect(await screen.findByText('↓ Получено 2 KB')).toBeVisible();
+  expect(screen.getByText('↑ Отдано 1 KB')).toBeVisible();
+  expect(container.querySelectorAll('[data-block="traffic"] linearGradient')).toHaveLength(2);
+  expect(screen.getByRole('link', { name: /AmneziaWG/ })).toHaveAttribute('href', '#/plugins/amneziawg');
+  fireEvent.focus(screen.getAllByRole('button', { name: /нет замеров/ })[0]);
+  expect(screen.getByText('Нет замеров', { selector: 'strong' })).toBeVisible();
+  fireEvent.focus(screen.getAllByRole('button', { name: /UTC: 0 / })[0]);
+  expect(screen.queryByText('Нет замеров', { selector: 'strong' })).toBeNull();
+});

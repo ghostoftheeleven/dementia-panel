@@ -39,7 +39,7 @@ export class TelegramService {
     const token = rawToken ? normalizeBotToken(rawToken) : '';
     const chatId = settings?.chat_id !== undefined ? normalizeChatId(settings.chat_id) : (getSetting('telegram_chat_id') ?? '');
     if (!token || !chatId) return { success: false, message: 'Укажите токен бота и ID чата' };
-    return this.send(token, chatId, 'Dementia Panel: проверка уведомлений');
+    return this.send(token, chatId, 'Velafall Panel: проверка уведомлений');
   }
 
   static async detectChatId(botToken?: string): Promise<{ success: boolean; chat_id?: string; name?: string; message: string }> {

@@ -48,10 +48,12 @@ describe('страница подписки: кнопки приложений',
     expect(SUBSCRIPTION_PAGE_SCRIPT).not.toMatch(/fetch|XMLHttpRequest|WebSocket/);
   });
 
-  it('рендерит встроенный SVG QR-код и счётчик оставшихся дней в стиле Obsidian Linear', () => {
+  it('рендерит встроенный SVG QR-код и счётчик оставшихся дней в стиле Velafall', () => {
     const futureExpire = Math.floor(Date.now() / 1000) + 5 * 86400;
     const html = page({ expire: futureExpire, qrSvg: '<svg viewBox="0 0 10 10"></svg>' });
-    expect(html).toContain('#09090b');
+    expect(html).toContain('--page: #0c1017');
+    expect(html).toContain('--brand: #51e2c1');
+    expect(html).toContain('Velafall Panel');
     expect(html).toContain('QR-код для телефона');
     expect(html).toContain('<svg viewBox="0 0 10 10"></svg>');
     expect(html).toContain('осталось 5 дн.');

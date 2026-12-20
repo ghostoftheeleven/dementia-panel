@@ -385,7 +385,7 @@ export const ServersView: React.FC<ServersViewProps> = (props) => {
         onClick={() => onSelectServer(null)}
         className={`shrink-0 px-3 py-1.5 rounded-lg text-xs font-medium border transition ${
           activeServer === null
-            ? 'bg-soft-2 border-line text-ink'
+            ? 'bg-brand-soft border-brand/40 text-brand'
             : 'bg-card border-line text-muted hover:text-ink'
         }`}
       >
@@ -403,7 +403,7 @@ export const ServersView: React.FC<ServersViewProps> = (props) => {
             onClick={() => onSelectServer(s.id)}
             className={`shrink-0 flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs border transition ${
               isCurrent
-                ? 'bg-soft-2 border-line text-ink font-medium'
+                ? 'bg-brand-soft border-brand/40 text-brand font-medium'
                 : 'bg-card border-line text-muted hover:text-ink'
             }`}
           >
@@ -528,7 +528,7 @@ export const ServersView: React.FC<ServersViewProps> = (props) => {
           onClick={() => changeMode(id)}
           aria-pressed={mode === id}
           className={`flex items-center justify-center gap-1.5 sm:px-3 min-h-10 rounded-md text-xs font-medium transition ${
-            mode === id ? 'bg-soft-2 text-ink' : 'text-muted hover:text-ink'
+            mode === id ? 'bg-brand-soft text-brand' : 'text-muted hover:text-ink'
           }`}
         >
           <Icon className="hidden sm:block w-3.5 h-3.5" />
@@ -769,7 +769,7 @@ export const ServersView: React.FC<ServersViewProps> = (props) => {
                     aria-pressed={active}
                     onClick={() => setStatusFilter(id)}
                     className={`inline-flex items-center justify-between gap-1.5 px-3 min-h-10 rounded-lg text-xs border transition ${
-                      active ? 'bg-soft-2 border-line text-ink font-medium' : 'bg-paper border-line text-muted hover:text-ink'
+                      active ? 'bg-brand-soft border-brand/40 text-brand font-medium' : 'bg-paper border-line text-muted hover:text-ink'
                     }`}
                   >
                     <span>{label}</span>
@@ -814,7 +814,7 @@ export const ServersView: React.FC<ServersViewProps> = (props) => {
                     type="button"
                     onClick={() => setTagFilter(null)}
                     className={`px-2.5 py-1 rounded-lg text-xs border transition ${
-                      tagFilter === null ? 'bg-soft-2 border-line text-ink font-medium' : 'bg-paper border-line text-muted hover:text-ink'
+                      tagFilter === null ? 'bg-brand-soft border-brand/40 text-brand font-medium' : 'bg-paper border-line text-muted hover:text-ink'
                     }`}
                   >
                     Все теги
@@ -827,7 +827,7 @@ export const ServersView: React.FC<ServersViewProps> = (props) => {
                         type="button"
                         onClick={() => setTagFilter(active ? null : tag)}
                         className={`px-2.5 py-1 rounded-lg text-xs border transition ${
-                          active ? 'bg-soft-2 border-line text-ink font-medium' : 'bg-paper border-line text-muted hover:text-ink'
+                          active ? 'bg-brand-soft border-brand/40 text-brand font-medium' : 'bg-paper border-line text-muted hover:text-ink'
                         }`}
                       >
                         {tag}

@@ -1,9 +1,9 @@
-import React from 'react';
+import { rays } from '../assets/velafall.json';
 
-export const BrandMark: React.FC<{ className?: string }> = ({ className = 'w-8 h-8' }) => (
-  <svg className={`${className} shrink-0`} aria-hidden="true" viewBox="-256 -256 512 512" fill="none" strokeWidth="26">
-    <ellipse rx="212" ry="76" className="stroke-cyan" transform="rotate(-18)" />
-    <ellipse rx="212" ry="76" className="stroke-brand" transform="rotate(-62)" />
-    <circle r="38" className="fill-ink" />
-  </svg>
-);
+export function BrandMark({ className = 'size-8' }: { className?: string }) {
+  return (
+    <svg className={`${className} shrink-0 fill-brand`} aria-hidden="true" viewBox="0 0 32 32">
+      <path d={rays} fillRule="nonzero" />
+    </svg>
+  );
+}

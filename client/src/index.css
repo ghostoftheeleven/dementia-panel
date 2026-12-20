@@ -1,17 +1,12 @@
-/* Hallmark · scope: app · theme: Obsidian Linear (by request) · redesign: full · genre: modern-minimal · built: the project · signature: live fleet health */
-/* Critique: lead with unavailable hosts, keep diagnostics ahead of destructive actions and use measured values only. */
 @import "tailwindcss";
 
-/*
- * Оформление Obsidian Linear: тёмный ультра-минимализм — глубокий нейтральный графит, тонкие 1px разделители,
- * чистый светлый акцент (токен brand) для главного действия и выбора, спокойные статусы (ok — изумрудный,
- * warn — янтарный, bad — коралловый, info — голубой, violet — мосты). Без фоновой сетки, скосов и HUD-уголков.
- * Основной и заголовочный шрифт — Onest, данные и числа — JetBrains Mono (tabular-nums).
- * Цвета интерфейса — только семантические токены ниже (bg-card, text-muted, border-line, bg-brand text-on-accent…),
- * а не палитра Tailwind: так тема меняется в одном месте. Текст на яркой заливке — text-on-accent.
- * Шрифты и флаги лежат локально — CSP панели запрещает внешние ресурсы (server/src/middleware/security-headers.ts).
- */
+/* Сборка панели не имеет доступа к исходникам внешних client.mjs.
+   Включаем утилиты опубликованных модулей, отсутствующие в JSX ядра. */
+@source inline("h-9 w-9 min-h-8 min-h-9 mt-2.5 opacity-70 tracking-wide uppercase sm:w-52 lg:items-start lg:justify-between xl:col-span-2 xl:col-span-3 xl:grid-cols-5");
+@source inline("file:bg-soft file:border file:border-line file:font-semibold file:mr-3 file:px-3 file:py-1.5 file:rounded-lg file:text-ink file:text-xs");
 
+/* Velafall · Vector. Цвета и размеры общие для панели и загружаемых модулей.
+   Шрифты поставляются в сборке, внешние источники запрещены CSP. */
 /* Флаги стран: в Windows нет эмодзи-флагов. Шрифт Twemoji Country Flags (графика Twemoji — CC-BY 4.0,
    сборка — country-flag-emoji-polyfill, MIT) подменяет только символы региональных индикаторов. */
 @font-face {
@@ -26,47 +21,47 @@
   --font-display: 'Twemoji Country Flags', Onest, system-ui, -apple-system, 'Segoe UI', sans-serif;
   --font-mono: 'Twemoji Country Flags', 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 
-  /* Поверхности и текст — нейтральный графит */
-  --color-page: #09090b;      /* фон страницы */
-  --color-paper: #0d0d10;     /* сайдбар, поля ввода и вложенные блоки */
-  --color-card: #111114;      /* плитки, карточки, модальные окна */
-  --color-soft: #18181c;      /* вторичные кнопки, выделение, активный пункт */
-  --color-soft-2: #222228;    /* наведение на soft */
-  --color-line: #232329;      /* тонкие рамки и разделители */
-  --color-ink: #f4f4f5;       /* основной текст */
-  --color-muted: #a1a1aa;     /* второстепенный текст */
-  --color-faint: #9999a3;     /* подписи, плейсхолдеры (WCAG AA >= 4.5:1 на всех поверхностях) */
-  --color-on-accent: #09090b; /* текст на светлой/яркой заливке */
+  /* Поверхности и текст — синий графит */
+  --color-page: #0c1017;      /* фон страницы */
+  --color-paper: #101620;     /* сайдбар, поля ввода и вложенные блоки */
+  --color-card: #141b25;      /* плитки, карточки, модальные окна */
+  --color-soft: #1b2431;      /* вторичные кнопки, выделение, активный пункт */
+  --color-soft-2: #243144;    /* наведение на soft */
+  --color-line: #2a3647;      /* тонкие рамки и разделители */
+  --color-ink: #f3f6fb;       /* основной текст */
+  --color-muted: #abb9cb;     /* второстепенный текст */
+  --color-faint: #9eafc5;     /* подписи, плейсхолдеры (WCAG AA >= 4.5:1 на всех поверхностях) */
+  --color-on-accent: #0c1017; /* текст на светлой/яркой заливке */
 
   /* Акценты — сдержанные, без кислоты */
-  --color-brand: #f4f4f5;     /* основное действие, выбранный элемент (чистый светлый) */
+  --color-brand: #51e2c1;     /* основное действие, выбранный элемент (мята) */
   --color-cyan: #93c5fd;
-  --color-field-edge: #72727e;
-  --color-selection: rgb(244 244 245 / 0.18);
+  --color-field-edge: #7588a3;
+  --color-selection: rgb(81 226 193 / 0.22);
   --color-pink: #f43f5e;
-  --color-blue: #60a5fa;
-  --color-violet: #a78bfa;    /* мосты */
+  --color-blue: #79b8ff;
+  --color-violet: #ad97ff;    /* мосты */
   --color-orange: #f59e0b;    /* внимание */
-  --color-danger: #f87171;
+  --color-danger: #ff8585;
 
   /* Тексты статусов (спокойные, читаемые на тёмном) и полупрозрачные подложки */
-  --color-ok: #34d399;
+  --color-ok: #52dfaf;
   --color-ok-soft: rgb(52 211 153 / 0.12);
-  --color-bad: #f87171;
+  --color-bad: #ff8585;
   --color-bad-soft: rgb(248 113 113 / 0.12);
-  --color-warn: #fbbf24;
+  --color-warn: #ffb95e;
   --color-warn-soft: rgb(251 191 36 / 0.12);
-  --color-info: #60a5fa;
+  --color-info: #79b8ff;
   --color-info-soft: rgb(96 165 250 / 0.12);
-  --color-accent: #a78bfa;
+  --color-accent: #ad97ff;
   --color-accent-soft: rgb(167 139 250 / 0.12);
-  --color-brand-soft: rgb(244 244 245 / 0.08);
+  --color-brand-soft: rgb(81 226 193 / 0.11);
 
   --shadow-pop: 0 20px 50px -20px rgb(0 0 0 / 0.75);
 
-  --radius-lg: 0.5rem;
-  --radius-xl: 0.625rem;
-  --radius-2xl: 0.75rem;
+  --radius-lg: 0.625rem;
+  --radius-xl: 0.875rem;
+  --radius-2xl: 1.0625rem;
 }
 
 :root {
@@ -129,7 +124,7 @@ body {
   h2,
   h3 {
     font-family: var(--font-display);
-    letter-spacing: -0.02em;
+    letter-spacing: -0.03em;
     overflow-wrap: break-word;
     min-width: 0;
     text-wrap: balance;
@@ -322,19 +317,22 @@ html, body { overflow-x: clip; }
     border: 1px solid var(--color-field-edge);
     border-radius: var(--radius-lg);
   }
-  .plugin-glyph { color: var(--color-ink); background: var(--color-soft); }
+  .plugin-glyph { color: var(--color-brand); background: color-mix(in srgb, currentColor 12%, transparent); }
+  .plugin-glyph:is([data-plugin="vless-reality"],[data-plugin="stalwart-mail"]) { color: var(--color-violet); }
+  .plugin-glyph[data-plugin="sirena"] { color: var(--color-bad); }
   .plugin-glyph:is([data-plugin="caddy-manager"],[data-plugin="rustdesk"]) { color: var(--color-info); }
-  .plugin-glyph:is([data-plugin="sirena"],[data-plugin="midnight-protocol"]) { color: var(--color-warn); }
-  .plugin-glyph:is([data-plugin="adguard-home"],[data-plugin="amneziawg"]) { color: var(--color-ok); }
+  .plugin-glyph[data-plugin="midnight-protocol"] { color: var(--color-warn); }
+  .plugin-glyph[data-plugin="adguard-home"] { color: var(--color-ok); }
   .dashboard-stream { display: flex; flex-wrap: wrap; gap: 1.125rem; align-items: start; }
   .dashboard-stream > section { flex: 1 1 21rem; }
   .dashboard-stream > [data-block="events"] { flex-grow: 2; flex-basis: 52%; }
   .dashboard-stream > section.stream-wide { flex-basis: 100%; }
   .module-library, .module-workspace { display: flex; gap: 1.5rem; align-items: start; }
-  .module-shelf { padding: 1rem; width: clamp(17rem, 26%, 21rem); flex: none; }
-  .module-launchers { display: flex; flex-direction: column; }
+  .module-shelf { background: var(--color-card); border: 1px solid var(--color-line); border-radius: var(--radius-2xl); padding: 1rem; width: clamp(17rem, 26%, 21rem); flex: none; }
+  .module-launchers { display: flex; flex-direction: column; gap: .25rem; }
   .module-content { width: 100%; }
-  .module-content section.bg-card { border-radius: var(--radius-xl); }
+  .module-workspace { flex-direction: column; align-items: stretch; }
+  .module-workspace .module-shelf { width: 100%; }
   .module-content details[data-panel] { background-color: var(--color-page); }
   .fleet-list { display: flex; flex-direction: column; gap: .625rem; }
   .fleet-view { display: flex; flex-direction: column; gap: .875rem; }
@@ -362,10 +360,17 @@ html, body { overflow-x: clip; }
 /* Списки установок в уже опубликованных ESM-модулях используют responsive-утилиты.
    Подчиняем их ширине рабочей области, не меняя сетки форм внутри карточек. */
 @layer utilities {
+  .panel-sidebar nav button[aria-current] {
+    color: var(--color-brand);
+    background: var(--color-brand-soft);
+  }
+  .panel-sidebar[data-expanded=false] nav button[aria-current] {
+    background: var(--color-brand);
+    color: var(--color-on-accent);
+  }
+
   @media (min-width: 64rem) {
     /* В развёрнутом меню разделы плагина уже видны слева. */
-    .panel-sidebar[data-expanded="true"] + div .module-workspace { flex-direction: column; align-items: stretch; }
-    .panel-sidebar[data-expanded="true"] + div .module-workspace > .module-shelf { width: 100%; padding: 0; }
     .panel-sidebar[data-expanded="true"] + div .module-workspace > .module-shelf > nav { display: none; }
   }
   .runtime-view .grid:is([role="list"], :has(> section.bg-card), :has(> .bg-card details[data-panel])) {
@@ -404,4 +409,83 @@ button:disabled { cursor: not-allowed; }
     scroll-behavior: auto !important;
   }
   .btn-press:active { transform: none !important; }
+}
+
+/* Низкий приоритет сохраняет размеры составных полей, виджетов и компактных фильтров. */
+@layer base {
+  :where(button, input, select, textarea, summary, a) {
+    transition: background-color .15s, border-color .15s, color .15s;
+  }
+  :where(input:not([type]), input:is([type=text],[type=search],[type=email],[type=url],[type=password],[type=number],[type=tel],[type=date],[type=time],[type=datetime-local]), textarea, select) {
+    min-width: 0;
+    max-width: 100%;
+    border: 1px solid var(--color-field-edge);
+    border-radius: var(--radius-lg);
+    background-color: var(--color-paper);
+    color: var(--color-ink);
+    font-size: .875rem;
+    padding: .55rem .75rem;
+  }
+  :where(select, input[type=date], input[type=datetime-local], input[type=time]) { cursor: pointer; }
+  option, optgroup { background: var(--color-card); color: var(--color-ink); }
+  :where(input, textarea)::placeholder { color: var(--color-faint); }
+  :where(input, textarea, select):disabled { opacity: .65; cursor: not-allowed; }
+  :where(input, textarea, select)[aria-invalid=true] { border-color: var(--color-bad); }
+  input:is([type=checkbox],[type=radio],[type=range]), progress { accent-color: var(--color-brand); }
+  input:is([type=checkbox],[type=radio]) { width: 1rem; height: 1rem; flex-shrink: 0; cursor: pointer; }
+  input[type=file] { max-width: 100%; color: var(--color-muted); font-size: .875rem; }
+  input::file-selector-button, kbd {
+    border: 1px solid var(--color-line);
+    background: var(--color-soft);
+    color: var(--color-ink);
+    border-radius: var(--radius-md);
+    padding: .2rem .45rem;
+  }
+  input::file-selector-button { padding: .55rem .75rem; margin-right: .75rem; cursor: pointer; }
+  :where(table) { text-align: left; font-size: .875rem; font-variant-numeric: tabular-nums; }
+  :where(thead) { background: var(--color-paper); color: var(--color-muted); }
+  :where(th, td) { padding: .75rem 1rem; }
+  :where(th) { font-size: .75rem; font-weight: 500; }
+  :where(tbody tr + tr) { border-top: 1px solid var(--color-line); }
+  :where(tbody tr:hover) { background-color: var(--color-soft); }
+  :where(summary)::marker { color: var(--color-brand); }
+  :where(pre) { overflow: auto; max-width: 100%; color: var(--color-ink); background: var(--color-paper); border-radius: var(--radius-lg); padding: .875rem; font-size: .8125rem; }
+  :where(button:not([class]), .runtime-view button[class=""]) {
+    min-height: 2.5rem;
+    padding: .5rem .875rem;
+    background: var(--color-soft);
+    border: 1px solid var(--color-line);
+    border-radius: var(--radius-lg);
+    font-size: .875rem;
+  }
+}
+
+@layer components {
+  .signin {
+    background-image: radial-gradient(ellipse at 50% 25%, var(--color-brand-soft), transparent 55%);
+  }
+  .panel-sidebar[data-expanded=false] nav > div + div {
+    border-top: 1px solid var(--color-line);
+    padding-top: .75rem;
+    margin-top: .75rem;
+  }
+  .catalog-grid { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%, 21rem),1fr)); gap: 1rem; }
+  .module-content details[data-panel] {
+    border: 1px solid var(--color-line);
+    border-radius: var(--radius-lg);
+    padding: .75rem;
+    min-width: 0;
+  }
+  .module-content details[data-panel] > summary { padding-block: 0; display: list-item; align-content: center; }
+  .runtime-view :where(summary:hover, details[open] > summary) { color: var(--color-brand); }
+  .runtime-view :where(a[href]:not([class])) { color: var(--color-brand); text-underline-offset: .2em; text-decoration: underline; }
+  :where([role=dialog]) > .bg-card { box-shadow: var(--shadow-pop); }
+}
+
+.overview-grid { display: grid; gap: 1.25rem; grid-template-columns: minmax(0, 1fr); }
+.fleet-load { display: grid; gap: 1rem; align-items: center; grid-template-columns: 41% 1fr; }
+.fleet-load > h2 { grid-column: 1 / -1; }
+@media (min-width: 56rem) {
+  .overview-grid { grid-template-columns: minmax(0, 2.25fr) minmax(19rem, 1fr); }
+  .fleet-load { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto 1fr auto; }
 }

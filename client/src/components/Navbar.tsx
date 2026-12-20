@@ -108,7 +108,7 @@ export const Navbar: React.FC<NavbarProps> = ({
 
   const [menuOpen, setMenuOpen] = useState(false);
 
-  const addAction = !readOnly && !isOperator && activeTab === 'servers'
+  const addAction = !readOnly && !isOperator && (activeTab === 'servers' || (activeTab === 'overview' && servers.length > 0))
     ? { label: 'Сервер', onClick: onAddServer }
     : !readOnly && !isOperator && (activePlugin?.id === 'amneziawg' || activePlugin?.id === 'vless-reality') && currentPluginSectionItem?.id === 'subscribers'
       ? { label: 'Пользователь', onClick: onAddSubscriber }
@@ -132,11 +132,12 @@ export const Navbar: React.FC<NavbarProps> = ({
 
   const header = (
     <header className="bg-page sticky top-0 z-30 border-b border-line pt-safe">
-      <div className="max-w-[1440px] mx-auto px-4 sm:px-6 h-16 lg:h-14 flex items-center gap-2">
+      <div className="max-w-[1440px] mx-auto px-4 sm:px-6 h-16 flex items-center gap-2">
         <button data-guest-ok onClick={() => selectCore(readOnly || isOperator ? 'servers' : 'overview')}
-          aria-label="Dementia" className="lg:hidden grid size-10 shrink-0 place-items-center">
+          aria-label="Velafall" className="lg:hidden grid size-10 shrink-0 place-items-center">
           <BrandMark className="size-9" />
         </button>
+        <span className="hidden lg:flex items-center gap-3 text-lg font-semibold tracking-tight">Velafall <span className="text-muted font-normal">/</span></span>
         {selectedServer && <button data-guest-ok onClick={() => selectCore('servers')}
           className="hidden lg:block text-sm text-muted hover:text-ink">Серверы /</button>}
         <div className="min-w-0 text-sm font-semibold truncate">
@@ -184,7 +185,7 @@ export const Navbar: React.FC<NavbarProps> = ({
           <BrandMark className="w-7 h-7" />
           <div className="min-w-0 flex-1">
             <div className="font-display font-semibold text-sm text-ink leading-none">
-              Dementia
+              Velafall
             </div>
             <PanelVersion canUpdate={!readOnly && !isOperator} />
           </div>
@@ -348,7 +349,7 @@ export const Navbar: React.FC<NavbarProps> = ({
         <nav aria-label="Быстрые разделы" className="lg:hidden fixed inset-x-0 bottom-0 z-30 flex border-t border-line bg-paper pb-[env(safe-area-inset-bottom)] text-xs">
           {shortcuts.flatMap(id => coreTabs.filter(tab => tab.id === id))
             .map(({ id, label, icon: Icon }) => <button key={id} data-guest-ok aria-current={activeTab === id ? 'page' : undefined}
-              className="min-w-0 flex-1 flex flex-col gap-1 items-center justify-center min-h-14 text-muted aria-[current=page]:text-ink aria-[current=page]:bg-soft-2"
+              className="min-w-0 flex-1 flex flex-col gap-1 items-center justify-center min-h-14 text-muted aria-[current=page]:text-brand aria-[current=page]:bg-brand-soft"
               onClick={() => selectCore(id)}>
               <Icon size={17} /><span className="max-w-full truncate">{id === 'plugins' ? 'Плагины' : label}</span>
             </button>)}

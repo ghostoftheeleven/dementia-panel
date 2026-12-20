@@ -1,6 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
-  Puzzle,
   ArrowLeft,
   Check,
   Download,
@@ -389,7 +388,10 @@ export const PluginsView: React.FC<PluginsViewProps> = ({ readOnly = false, work
           <div className="flex flex-wrap items-start justify-between gap-4">
             <div className="space-y-1.5 min-w-0">
               <div className="flex items-center gap-2.5 flex-wrap">
-                <h2 className="text-xl font-semibold text-ink tracking-tight">{selected.name}</h2>
+                <span className="plugin-glyph grid size-11 shrink-0 place-items-center rounded-xl" data-plugin={selected.id}>
+                  {React.createElement(getPluginIcon(selected), { size: 23 })}
+                </span>
+                <h2 className="text-xl font-semibold text-ink tracking-tight wrap-anywhere">{selected.name}</h2>
                 <span className="text-xs font-mono px-2 py-0.5 rounded bg-soft text-muted">
                   v{selected.version}
                 </span>
@@ -643,7 +645,7 @@ export const PluginsView: React.FC<PluginsViewProps> = ({ readOnly = false, work
               aria-selected={tab === 'catalog'}
               onClick={() => setTab('catalog')}
               className={`px-3 py-1.5 rounded-md text-xs font-medium transition ${
-                tab === 'catalog' ? 'bg-soft-2 text-ink' : 'text-muted hover:text-ink'
+                tab === 'catalog' ? 'bg-brand-soft text-brand' : 'text-muted hover:text-ink'
               }`}
             >
               Каталог ({catalog.length})
@@ -654,7 +656,7 @@ export const PluginsView: React.FC<PluginsViewProps> = ({ readOnly = false, work
               aria-selected={tab === 'repos'}
               onClick={() => setTab('repos')}
               className={`px-3 py-1.5 rounded-md text-xs font-medium transition ${
-                tab === 'repos' ? 'bg-soft-2 text-ink' : 'text-muted hover:text-ink'
+                tab === 'repos' ? 'bg-brand-soft text-brand' : 'text-muted hover:text-ink'
               }`}
             >
               Репозитории ({repos.length})
@@ -696,7 +698,7 @@ export const PluginsView: React.FC<PluginsViewProps> = ({ readOnly = false, work
                     type="button"
                     onClick={() => setCategory(cat)}
                     className={`px-2.5 py-1 rounded-md text-xs transition shrink-0 ${
-                      category === cat ? 'bg-soft-2 text-ink font-medium' : 'text-muted hover:text-ink'
+                      category === cat ? 'bg-brand-soft text-brand font-medium' : 'text-muted hover:text-ink'
                     }`}
                   >
                     {CATEGORY_LABELS[cat]}
@@ -713,7 +715,7 @@ export const PluginsView: React.FC<PluginsViewProps> = ({ readOnly = false, work
               Плагины по выбранному фильтру не найдены.
             </div>
           ) : (
-            <div className="flex flex-col gap-2" role="list" aria-label="Каталог плагинов">
+            <div className="catalog-grid" role="list" aria-label="Каталог плагинов">
               {filtered.map((p) => (
                 <button
                   key={p.id}
@@ -721,13 +723,13 @@ export const PluginsView: React.FC<PluginsViewProps> = ({ readOnly = false, work
                   role="listitem"
                   data-guest-ok
                   onClick={() => openDetails(p.id)}
-                  className="group text-left bg-card border border-line hover:border-brand rounded-xl p-4 min-w-0 flex flex-col xl:flex-row xl:items-center justify-between gap-3 transition cursor-pointer"
+                  className="group text-left bg-card border border-line hover:border-brand rounded-2xl p-5 min-w-0 flex flex-col justify-between gap-4 transition cursor-pointer"
                 >
                   <div className="space-y-2 min-w-0 flex-1">
                     <div className="flex items-start justify-between gap-2">
                       <div className="flex items-center gap-2 min-w-0">
-                        <Puzzle className="w-4 h-4 text-muted shrink-0" />
-                        <span className="text-sm font-semibold text-ink truncate">{p.name}</span>
+                        <span data-plugin={p.id} className="plugin-glyph grid size-10 rounded-lg place-items-center shrink-0">{React.createElement(getPluginIcon(p), { size: 20 })}</span>
+                        <span className="text-base font-semibold text-ink wrap-anywhere">{p.name}</span>
                       </div>
                       <span className="shrink-0 text-right">
                         <span className="block text-xs font-mono text-faint">v{p.version}</span>
@@ -744,7 +746,7 @@ export const PluginsView: React.FC<PluginsViewProps> = ({ readOnly = false, work
                     )}
                   </div>
 
-                  <div className="pt-2.5 border-t border-line/70 flex items-center justify-between gap-2 text-xs xl:border-t-0 xl:border-l xl:pl-4 xl:py-2 xl:flex-col xl:w-36 xl:shrink-0 xl:*:max-w-full">
+                  <div className="pt-2.5 border-t border-line/70 flex items-center justify-between gap-2 text-xs flex-wrap">
                     <span className="text-faint truncate">
                       {p.repo_builtin ? 'Официальный' : p.repo_name}
                     </span>

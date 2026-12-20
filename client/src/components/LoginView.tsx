@@ -43,13 +43,13 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSuccess }) => {
   };
 
   return (
-    <div className="min-h-dvh bg-page flex flex-col lg:flex-row items-center justify-center p-4 gap-5 lg:gap-10">
-      <div className="w-full max-w-sm bg-card border border-line rounded-2xl p-5 sm:p-7 relative overflow-hidden">
+    <div className="signin min-h-dvh bg-page flex flex-col lg:flex-row items-center justify-center p-4 gap-5 lg:gap-10">
+      <div className="w-full max-w-sm shadow-pop bg-card border border-line rounded-2xl p-5 sm:p-7 relative overflow-hidden">
         {/* Логотип */}
         <div className="flex flex-col items-center text-center mb-7">
-          <BrandMark className="w-11 h-11" />
-          <h1 className="mt-4 text-2xl font-semibold">Dementia Panel</h1>
-          <p className="text-xs text-muted mt-1">Управление серверами и плагинами</p>
+          <BrandMark className="size-14" />
+          <h1 className="mt-3 text-3xl font-semibold tracking-tight">Velafall</h1>
+          <p className="text-sm text-muted mt-1">Управление серверами и плагинами</p>
         </div>
 
         {/* Form */}

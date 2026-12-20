@@ -1,3 +1,4 @@
+import { MetricCurve } from './ui/MetricCurve';
 import React, { useEffect, useState } from 'react';
 import { Activity } from 'lucide-react';
 import type { MetricsRange, ResourceForecastItem, Server, ServerMetricsPoint, ServerResourceForecast } from '../types';
@@ -26,7 +27,7 @@ function barTone(percent: number | null): string {
   if (percent === null) return 'bg-faint/40';
   if (percent >= 90) return 'bg-bad';
   if (percent >= 80) return 'bg-warn';
-  return 'bg-ink/75';
+  return 'bg-brand';
 }
 
 function textTone(percent: number | null): string {
@@ -69,19 +70,15 @@ function forecastText(label: string, item: ResourceForecastItem): string {
   return `Прогноз ${label}: 90% через ~${Math.max(0, Math.round(item.days_to_90 ?? 0))} д${slope}`;
 }
 
-function buildPolyline(points: ServerMetricsPoint[], getter: (p: ServerMetricsPoint) => number | null): string {
-  if (points.length < 2) return '';
-  const innerW = CHART_W - PAD_X * 2;
-  const innerH = CHART_H - PAD_Y * 2;
-  const coords: string[] = [];
-  points.forEach((p, idx) => {
-    const val = getter(p);
-    if (val === null) return;
-    const x = PAD_X + (idx / (points.length - 1)) * innerW;
-    const y = PAD_Y + (1 - Math.min(100, Math.max(0, val)) / 100) * innerH;
-    coords.push(`${x.toFixed(1)},${y.toFixed(1)}`);
+function coordinates(points: ServerMetricsPoint[], getter: (p: ServerMetricsPoint) => number | null) {
+  return points.map((point, index) => {
+    const value = getter(point);
+    if (value == null) return null;
+    return {
+      x: PAD_X + index / Math.max(1, points.length - 1) * (CHART_W - PAD_X * 2),
+      y: PAD_Y + (1 - Math.min(100, Math.max(0, value)) / 100) * (CHART_H - PAD_Y * 2),
+    };
   });
-  return coords.join(' ');
 }
 
 const ResourceBar: React.FC<{ label: string; percent: number | null; detail: string }> = ({ label, percent, detail }) => (
@@ -200,9 +197,9 @@ export const NodeResources: React.FC<NodeResourcesProps> = ({ server }) => {
     }
   }
 
-  const cpuLine = buildPolyline(points, (p) => p.cpu_percent);
-  const ramLine = buildPolyline(points, (p) => p.ram_percent);
-  const diskLine = buildPolyline(points, (p) => p.disk_percent);
+  const cpuLine = coordinates(points, (p) => p.cpu_percent);
+  const ramLine = coordinates(points, (p) => p.ram_percent);
+  const diskLine = coordinates(points, (p) => p.disk_percent);
   const thresholdY = PAD_Y + (1 - 0.9) * (CHART_H - PAD_Y * 2);
 
   const handlePointer = (e: React.MouseEvent<SVGSVGElement>) => {
@@ -237,8 +234,8 @@ export const NodeResources: React.FC<NodeResourcesProps> = ({ server }) => {
               type="button"
               onClick={() => setRange(r.id)}
               aria-pressed={range === r.id}
-              className={`px-2 py-0.5 text-xs rounded font-mono transition ${
-                range === r.id ? 'bg-soft-2 text-ink font-medium' : 'text-faint hover:text-ink'
+              className={`px-2 min-h-10 sm:min-h-8 text-xs rounded font-mono transition ${
+                range === r.id ? 'bg-brand-soft text-brand font-medium' : 'text-faint hover:text-ink'
               }`}
             >
               {r.label}
@@ -267,7 +264,7 @@ export const NodeResources: React.FC<NodeResourcesProps> = ({ server }) => {
               <svg
                 viewBox={`0 0 ${CHART_W} ${CHART_H}`}
                 preserveAspectRatio="none"
-                className="w-full h-24 block select-none"
+                className="w-full h-36 block select-none"
                 role="img"
                 aria-label="График загрузки ЦП, ОЗУ и диска"
                 onMouseMove={handlePointer}
@@ -286,16 +283,9 @@ export const NodeResources: React.FC<NodeResourcesProps> = ({ server }) => {
                   strokeWidth="1"
                 />
 
-                {diskLine && (
-                  <polyline vectorEffect="non-scaling-stroke" fill="none" stroke="var(--color-ok)" strokeWidth="1.5" strokeLinejoin="round" strokeLinecap="round" points={diskLine} />
-                )}
-                {ramLine && (
-                  <polyline vectorEffect="non-scaling-stroke" fill="none" stroke="var(--color-violet)" strokeWidth="1.5" strokeLinejoin="round" strokeLinecap="round" points={ramLine} />
-                )}
-                {cpuLine && (
-                  <polyline vectorEffect="non-scaling-stroke" fill="none" stroke="var(--color-info)" strokeWidth="1.6" strokeLinejoin="round" strokeLinecap="round" points={cpuLine} />
-                )}
-
+                <MetricCurve points={diskLine} color="var(--color-warn)" baseline={CHART_H - PAD_Y} />
+                <MetricCurve points={ramLine} color="var(--color-violet)" baseline={CHART_H - PAD_Y} />
+                <MetricCurve points={cpuLine} color="var(--color-brand)" baseline={CHART_H - PAD_Y} />
                 {safeHover !== null && (
                   <line vectorEffect="non-scaling-stroke"
                     x1={PAD_X + (safeHover / (points.length - 1)) * (CHART_W - PAD_X * 2)}
@@ -312,13 +302,13 @@ export const NodeResources: React.FC<NodeResourcesProps> = ({ server }) => {
               <div className="flex items-center justify-between text-xs text-faint font-mono">
                 <div className="flex items-center gap-3">
                   <span className="inline-flex items-center gap-1.5">
-                    <span className="w-2 h-0.5 rounded-full bg-info" />ЦП
+                    <span className="w-2 h-0.5 rounded-full bg-brand" />ЦП
                   </span>
                   <span className="inline-flex items-center gap-1.5">
                     <span className="w-2 h-0.5 rounded-full bg-violet" />ОЗУ
                   </span>
                   <span className="inline-flex items-center gap-1.5">
-                    <span className="w-2 h-0.5 rounded-full bg-ok" />Диск
+                    <span className="w-2 h-0.5 rounded-full bg-warn" />Диск
                   </span>
                 </div>
                 <span>

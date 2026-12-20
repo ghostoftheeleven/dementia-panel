@@ -21,7 +21,7 @@ const contrast = (a: string, b: string) => {
   return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05);
 };
 
-describe('контраст темы Obsidian Linear', () => {
+describe('контраст темы Velafall', () => {
   it('контур поля различим на всех поверхностях', () => {
     for (const surface of ['page', 'paper', 'card', 'soft', 'soft-2']) {
       expect(contrast('field-edge', surface), surface).toBeGreaterThanOrEqual(3);

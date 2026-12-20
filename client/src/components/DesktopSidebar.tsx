@@ -32,7 +32,7 @@ interface SidebarProps {
   onLogout: () => void;
 }
 
-const itemStyle = 'relative flex w-full items-center gap-2.5 rounded-lg text-left text-sm text-muted hover:bg-soft hover:text-ink aria-[current]:bg-soft-2 aria-[current]:text-ink';
+const itemStyle = 'relative flex w-full items-center gap-2.5 rounded-lg text-left text-sm text-muted hover:bg-soft hover:text-ink';
 const iconStyle = 'grid size-10 shrink-0 place-items-center rounded-lg text-muted hover:bg-soft hover:text-ink';
 const nested = 'ml-3.5 pl-2.5 my-1 border-l border-line space-y-0.5';
 
@@ -61,7 +61,7 @@ export function DesktopSidebar({
   selectPlugin, onSearch, onAccount, onLogout,
 }: SidebarProps) {
   const [compact, setCompact] = usePreference(
-    `dementia.sidebar.${user.id}:${user.role}`, false, value => typeof value === 'boolean',
+    `dementia.sidebar.${user.id}:${user.role}`, true, value => typeof value === 'boolean',
   );
   const admin = user.role === 'admin' && !readOnly;
   const toggleLabel = compact ? 'Развернуть боковое меню' : 'Свернуть боковое меню';
@@ -71,7 +71,7 @@ export function DesktopSidebar({
     { badge, update, parent }: { badge?: number; update?: boolean; parent?: boolean } = {}) {
     const title = update && badge ? `${label} — доступно обновлений: ${badge}` : label;
     return <button onClick={action} aria-label={label} title={title} aria-current={active ? (parent ? 'true' : 'page') : undefined}
-      className={`${itemStyle} ${compact ? 'h-10 justify-center' : 'px-2.5 py-1.5'}`}>
+      className={`${itemStyle} ${compact ? 'h-11 justify-center' : 'px-2.5 py-1.5'}`}>
       <Icon className={compact ? 'size-5' : 'size-4 shrink-0'} />
       {!compact && <span className="truncate">{label}</span>}
       {!!badge && (!compact || update) && <span className={`text-xs font-mono tabular-nums ${compact ? 'absolute -right-1 top-0' : 'ml-auto'} ${update ? 'rounded-md px-1.5 bg-info-soft text-info' : 'text-faint'}`}>{badge}</span>}
@@ -96,11 +96,11 @@ export function DesktopSidebar({
   }
 
   return <aside aria-label="Боковое меню" data-expanded={!compact}
-    className={`panel-sidebar hidden lg:flex shrink-0 flex-col bg-paper border-r border-line h-dvh sticky top-0 select-none ${compact ? 'w-16' : 'w-60'}`}>
-    <div className="px-3 pt-2 pb-1">
-      <div className="flex items-center justify-between">
-        {!compact && <button aria-label="Dementia" className="flex items-center gap-2 text-sm font-semibold"
-          onClick={() => selectCore(admin ? 'overview' : 'servers')}><BrandMark className="size-7" />Dementia</button>}
+    className={`panel-sidebar hidden lg:flex shrink-0 flex-col bg-paper border-r border-line h-dvh sticky top-0 select-none ${compact ? 'w-[4.75rem]' : 'w-60'}`}>
+    <div className={compact ? 'px-3 pt-3 pb-1 flex flex-col items-center' : 'px-3 pt-2 pb-1'}>
+      <div className={compact ? 'flex flex-col items-center gap-1' : 'flex items-center justify-between'}>
+        <button aria-label="Velafall" title="Velafall" className="flex min-h-10 items-center justify-center gap-2 text-lg font-semibold"
+          onClick={() => selectCore(admin ? 'overview' : 'servers')}><BrandMark />{!compact && 'Velafall'}</button>
         <button aria-label={toggleLabel} title={toggleLabel} aria-expanded={!compact} aria-controls="desktop-navigation"
           onClick={() => setCompact(value => !value)} className={iconStyle}><Toggle size={18} /></button>
       </div>
@@ -142,7 +142,7 @@ export function DesktopSidebar({
         <div className="bg-card border border-line rounded-lg px-2.5 py-1.5">Плагины<div className="text-ink font-mono">{plugins.length}</div></div>
       </div>}
       {!compact && <InstallAppButton wide />}
-      <div className={compact ? 'space-y-1' : 'flex items-center gap-1.5'}>
+      <div className={compact ? 'flex flex-col items-center gap-1' : 'flex items-center gap-1.5'}>
         {admin && <button onClick={onAccount} aria-label={`Учётная запись «${user.username}»`} title={`Учётная запись «${user.username}»`}
           className={compact ? iconStyle : `${itemStyle} px-2.5 py-2 min-w-0 border border-line`}>
           <KeyRound size={16} className="shrink-0" />{!compact && <span className="truncate text-xs font-mono">{user.username}</span>}

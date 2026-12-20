@@ -39,9 +39,9 @@ const METRICS: Record<CompareMetric, {
 };
 
 const LINE_COLORS = [
-  'var(--color-info)',
+  'var(--color-brand)',
   'var(--color-violet)',
-  'var(--color-ok)',
+  'var(--color-info)',
   'var(--color-warn)',
   'var(--color-bad)',
   'var(--color-ink)',
@@ -237,7 +237,7 @@ export const ServerMetricsCompareModal: React.FC<ServerMetricsCompareModalProps>
                   aria-pressed={metric === id}
                   onClick={() => setMetric(id)}
                   className={`px-3 py-1.5 text-xs rounded-md transition ${
-                    metric === id ? 'bg-soft-2 text-ink font-medium' : 'text-muted hover:text-ink'
+                    metric === id ? 'bg-brand-soft text-brand font-medium' : 'text-muted hover:text-ink'
                   }`}
                 >
                   {METRICS[id].label}
@@ -252,7 +252,7 @@ export const ServerMetricsCompareModal: React.FC<ServerMetricsCompareModalProps>
                   aria-pressed={range === item.id}
                   onClick={() => setRange(item.id)}
                   className={`px-2.5 py-1.5 text-xs rounded-md font-mono transition shrink-0 ${
-                    range === item.id ? 'bg-soft-2 text-ink font-medium' : 'text-muted hover:text-ink'
+                    range === item.id ? 'bg-brand-soft text-brand font-medium' : 'text-muted hover:text-ink'
                   }`}
                 >
                   {item.label}

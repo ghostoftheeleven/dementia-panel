@@ -49,13 +49,14 @@ export function freshMetrics(server: Server, now: number) {
 export function fleetLoad(servers: Server[], now = Date.now()) {
   const available = servers.filter(serverReachable);
   const samples = available.map(s => freshMetrics(s, now));
-  const mean = (field: 'cpu_percent' | 'ram_percent') => {
+  const mean = (field: 'cpu_percent' | 'ram_percent' | 'disk_percent') => {
     const values = samples.map(point => point?.[field]).filter((v): v is number => v != null && Number.isFinite(v));
     return { count: values.length, value: values.length ? Math.round(values.reduce((sum, n) => sum + n, 0) / values.length) : null };
   };
   const cpu = mean('cpu_percent');
   const ram = mean('ram_percent');
-  return { online: available.length, cpu: cpu.value, ram: ram.value, cpuCount: cpu.count, ramCount: ram.count };
+  const disk = mean('disk_percent');
+  return { online: available.length, disk: disk.value, diskCount: disk.count, cpu: cpu.value, ram: ram.value, cpuCount: cpu.count, ramCount: ram.count };
 }
 
 export const SERVER_INDICATOR_LABEL: Record<ServerIndicator, string> = {

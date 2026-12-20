@@ -17,7 +17,9 @@ const pngSize = (rel: string) => {
 
 describe('манифест и мета-теги', () => {
   it('содержит то, без чего Chrome не предложит установку', () => {
-    expect(manifest).toMatchObject({ name: 'Dementia Panel', start_url: '/', scope: '/', display: 'standalone', lang: 'ru' });
+    expect(manifest).toMatchObject({ name: 'Velafall Panel', start_url: '/', scope: '/', display: 'standalone', lang: 'ru' });
+    expect(manifest.short_name).toBe('Velafall');
+    expect(html).toContain('<title>Velafall Panel</title>');
     expect(manifest.short_name.length).toBeLessThanOrEqual(12);
     expect(manifest.icons.some((i: { sizes: string; purpose: string }) => i.sizes === '192x192' && i.purpose === 'any')).toBe(true);
     expect(manifest.icons.some((i: { sizes: string; purpose: string }) => i.sizes === '512x512' && i.purpose === 'any')).toBe(true);

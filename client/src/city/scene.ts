@@ -17,9 +17,9 @@ export function readCityColors(el: Element = document.documentElement): CityColo
   const css = getComputedStyle(el);
   const v = (name: string, fallback: string) => css.getPropertyValue(`--color-${name}`).trim() || fallback;
   return {
-    page: v('page', '#09090b'), line: v('line', '#232329'), ink: v('ink', '#f4f4f5'), brand: v('brand', '#f4f4f5'),
-    ok: v('ok', '#34d399'), warn: v('warn', '#fbbf24'), bad: v('bad', '#f87171'), idle: v('faint', '#71717a'),
-    violet: v('violet', '#a78bfa'), info: v('info', '#60a5fa'),
+    page: v('page', '#0c1017'), line: v('line', '#2a3647'), ink: v('ink', '#f3f6fb'), brand: v('brand', '#51e2c1'),
+    ok: v('ok', '#52dfaf'), warn: v('warn', '#ffb95e'), bad: v('bad', '#ff8585'), idle: v('faint', '#9eafc5'),
+    violet: v('violet', '#ad97ff'), info: v('info', '#79b8ff'),
   };
 }
 

@@ -110,7 +110,7 @@ export const ModalShell: React.FC<ModalShellProps> = ({ label, onClose, elevated
       aria-label={label}
       tabIndex={-1}
       onClick={variant === 'drawer' ? (e) => { if (e.target === e.currentTarget) onCloseRef.current(); } : undefined}
-      className={`fixed inset-0 ${elevated ? 'z-[60]' : 'z-50'} flex ${variant === 'drawer' ? 'items-stretch justify-start' : 'items-center justify-center p-4'} bg-black/70 animate-in fade-in duration-200 outline-none`}
+      className={`fixed inset-0 ${elevated ? 'z-[60]' : 'z-50'} flex ${variant === 'drawer' ? 'items-stretch justify-start' : 'items-center justify-center p-4'} bg-page/80 backdrop-blur-sm animate-in fade-in duration-200 outline-none`}
     >
       {children}
     </div>,

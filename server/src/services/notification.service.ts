@@ -161,8 +161,8 @@ export class NotificationService {
     return this.sendWebhook(url, secret, {
       source: 'panel',
       level: 'info',
-      title: 'Dementia Panel',
-      message: 'Dementia Panel: проверка webhook-уведомлений',
+      title: 'Velafall Panel',
+      message: 'Velafall Panel: проверка webhook-уведомлений',
       timestamp: new Date().toISOString(),
     });
   }

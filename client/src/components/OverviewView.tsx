@@ -4,10 +4,13 @@ import { RefreshCw, Activity, CircleAlert, ArrowDown, ArrowUp, ArrowUpRight, Gri
 import { api } from '../api';
 import { useFavorites, usePreference } from '../hooks/usePreference';
 import { usePeriodicRead } from '../hooks/usePeriodicRead';
-import { serverIndicator, fleetLoad, SERVER_INDICATOR_DOT, SERVER_INDICATOR_LABEL } from '../serverHealth';
+import { serverIndicator, serverReachable, freshMetrics, SERVER_INDICATOR_DOT, SERVER_INDICATOR_LABEL } from '../serverHealth';
 import type { CatalogPluginItem, Overview, Server } from '../types';
 import { formatBytes, parseServerDate } from '../utils';
 import { eventLink } from '../overview';
+import { MetricCurve } from './ui/MetricCurve';
+import { FleetLoad } from './FleetLoad';
+import { getPluginIcon } from '../plugins/menu';
 import { Field, StatusBadge } from './ui/Controls';
 import { PluginWidgetsRow } from './ServersView';
 
@@ -17,8 +20,9 @@ const headings = {
   favorites: 'Избранные серверы', payments: 'Ближайшие платежи', backups: 'Резервные копии', traffic: 'Трафик VPN',
 };
 type Block = keyof typeof headings;
-const defaults = (Object.keys(headings) as Block[]).map(id => ({
-  id, wide: !['attention', 'events', 'favorites', 'payments'].includes(id), hidden: ['traffic', 'favorites', 'payments', 'backups'].includes(id),
+const order: Block[] = ['traffic', 'attention', 'events', 'widgets', 'favorites', 'payments', 'backups'];
+const defaults = order.map(id => ({
+  id, wide: id === 'widgets' || id === 'backups', hidden: ['favorites', 'payments', 'backups'].includes(id),
 }));
 const date = (value: string | null) => value ? parseServerDate(value).toLocaleString('ru-RU', { dateStyle: 'short', timeStyle: 'short' }) : 'Нет данных';
 const row = 'flex items-center justify-between py-2.5 gap-3 text-sm border-b border-line last:border-0 hover:text-info min-w-0';
@@ -44,7 +48,10 @@ function Traffic({ data }: { data: Overview }) {
   const [days, setDays] = useState(1);
   const [focus, setFocus] = useState<number>();
   const bins = trafficSeries(data, days);
-  const peak = Math.max(1, ...bins.map(b => b.rx + b.tx));
+  const peak = Math.max(1, ...bins.map(b => Math.max(b.rx, b.tx)));
+  const series = (field: 'rx' | 'tx') => bins.map((b, i) => b.tracked ? {
+    x: (i + .5) * 720 / bins.length, y: 180 - b[field] * 176 / peak,
+  } : null);
   const selected = bins.find(b => b.hour === focus);
   const sample = selected ?? bins.reduce((s, b) => ({ rx: s.rx + b.rx, tx: s.tx + b.tx }), { rx: 0, tx: 0 });
   const label = (hour: number) => new Date(hour * 3600000).toLocaleString('ru-RU',
@@ -57,25 +64,30 @@ function Traffic({ data }: { data: Overview }) {
       </div>
       <div className="flex gap-1 bg-paper p-1 rounded-lg border border-line">
         {[1, 7, 30].map(d => <button key={d} aria-pressed={d === days}
-          className="min-h-9 px-3 rounded-md text-xs text-muted aria-pressed:text-ink aria-pressed:bg-soft-2"
+          className="min-h-10 px-3 rounded-md text-xs text-muted aria-pressed:text-brand aria-pressed:bg-brand-soft"
           onClick={() => { setDays(d); setFocus(undefined); }}>{d === 1 ? '24 ч' : `${d} дн.`}</button>)}
       </div>
     </div>
     <div className={`flex flex-wrap gap-4 text-xs font-mono mt-2 ${selected && !selected.tracked ? 'invisible' : ''}`}>
-      <span className="text-info">↑ Отдано {formatBytes(sample.rx)}</span><span className="text-ok">↓ Получено {formatBytes(sample.tx)}</span>
+      <span className="text-brand">↓ Получено {formatBytes(sample.tx)}</span>
+      <span className="text-violet">↑ Отдано {formatBytes(sample.rx)}</span>
     </div>
-    <div className="flex h-32 gap-1 mt-4 items-end border-b border-line" onMouseLeave={() => setFocus(undefined)}>
-      {bins.map(b => <button key={b.hour} className="h-full flex-1 min-w-0 flex flex-col justify-end hover:bg-soft focus-visible:outline-info"
+    <div className="relative h-44 mt-5 flex" onMouseLeave={() => setFocus(undefined)}>
+      <svg viewBox="0 0 720 184" className="absolute inset-0 w-full h-full pointer-events-none" preserveAspectRatio="none" aria-hidden="true">
+        {[4, 48, 92, 136, 180].map(y => <path key={y} d={`M0 ${y}h720`} stroke="var(--color-line)" strokeDasharray="4 5" />)}
+        <MetricCurve points={series('tx')} color="var(--color-brand)" baseline={180} />
+        <MetricCurve points={series('rx')} color="var(--color-violet)" baseline={180} />
+      </svg>
+      {bins.map(b => <button key={b.hour} className="relative flex-1 min-w-0 hover:bg-brand-soft focus-visible:outline-brand"
         onMouseEnter={() => setFocus(b.hour)} onFocus={() => setFocus(b.hour)} onBlur={() => setFocus(undefined)}
-        onClick={e => e.currentTarget.focus()}
+        onClick={e => { e.currentTarget.focus(); setFocus(b.hour); }}
         aria-label={`${label(b.hour)} UTC: ${b.tracked ? formatBytes(b.rx + b.tx) : 'нет замеров'}`}>
-        {b.tracked && (b.rx + b.tx ? <>
-          <span className="bg-info w-full" style={{ height: `${100 * b.rx / peak}%` }} />
-          <span className="bg-ok w-full" style={{ height: `${100 * b.tx / peak}%` }} />
-        </> : <span className="h-0.5 w-full bg-faint" />)}
+        {focus === b.hour && <span className="absolute inset-y-0 left-1/2 w-px bg-muted" />}
       </button>)}
     </div>
-    <div className="flex justify-between text-xs text-faint font-mono mt-2"><span>{label(bins[0].hour)}</span><span>UTC</span><span>{label(bins[bins.length - 1].hour)}</span></div>
+    <div className="flex justify-between text-xs text-muted font-mono mt-2">
+      <span>{label(bins[0].hour)}</span><span>{label(bins[Math.floor(bins.length / 2)].hour)} UTC</span><span>{label(bins[bins.length - 1].hour)}</span>
+    </div>
     <p className={`${muted} mt-3`}>Учёт с {date(new Date(data.since * 1000).toISOString())}. При отсутствии трафика или свежего опроса прироста не будет.</p>
   </div>;
 }
@@ -141,9 +153,13 @@ export default function OverviewView({ onBackups, owner, servers, plugins, onAdd
   const [favorites] = useFavorites(owner);
   const now = useMetricTime();
   const [edit, setEdit] = useState(false);
-  const [layout, setLayout] = usePreference(`dementia.dashboard.${owner}`, defaults, blocks =>
+  const [saved, setLayout] = usePreference<typeof defaults | null>(`dementia.dashboard.${owner}`, null, blocks =>
     Array.isArray(blocks) && blocks.length === defaults.length && new Set(blocks.map(b => b.id)).size === defaults.length &&
     blocks.every(b => Object.hasOwn(headings, b.id) && typeof b.wide === 'boolean' && typeof b.hidden === 'boolean'));
+  const hasVpn = plugins.some(plugin => ['amneziawg', 'vless-reality'].includes(plugin.id));
+  const layout = saved ?? defaults.map(b => b.id === 'traffic' ? { ...b, hidden: !hasVpn } : b);
+  const visible = layout.filter(b => !b.hidden);
+  const showGraph = servers.length > 0 && visible[0]?.id === 'traffic' && !visible[0].wide;
   const move = (from: number, to: number) => {
     if (!layout[from] || !layout[to]) return;
     const next = [...layout];
@@ -157,7 +173,7 @@ export default function OverviewView({ onBackups, owner, servers, plugins, onAdd
   const offlineCount = attention.filter(s => serverIndicator(s) === 'bad').length;
   const updates = plugins.filter(p => p.update_available).length;
   const backup = data?.backups;
-  const { online, cpu, ram, cpuCount, ramCount } = fleetLoad(servers, now);
+  const online = servers.filter(serverReachable).length;
   const monitors = data?.monitors;
   const monitorIssue = monitors && monitors.up < monitors.total;
   const backupIssue = backup?.failed || backup?.verificationFailed;
@@ -228,10 +244,28 @@ export default function OverviewView({ onBackups, owner, servers, plugins, onAdd
       {(backup.failed || backup.verificationFailed) && <p className="text-warn">Открыть настройки и проверить ошибки</p>}
     </a>;
   };
+  const serverList = <section className="bg-card border border-line rounded-2xl p-5 min-w-0">
+    <h2 className="flex justify-between items-center font-semibold text-lg mb-2">
+      Серверы <a href="#/servers" className="text-sm font-medium text-brand">Все серверы ({servers.length})</a>
+    </h2>
+    {servers.slice(0, 6).map(server => {
+      const state = serverIndicator(server);
+      const cpu = freshMetrics(server, now)?.cpu_percent;
+      return <a key={server.id} href={`#/servers/${server.id}`} className={row}>
+        <span className="flex-1 truncate font-medium">{server.name}<span className="block text-xs font-mono text-muted truncate">{server.host}</span></span>
+        <StatusBadge tone={state === 'bad' || state === 'ok' || state === 'warn' ? state : 'neutral'}>{SERVER_INDICATOR_LABEL[state]}</StatusBadge>
+        <span className="hidden sm:flex items-center gap-2 w-1/4 text-xs font-mono text-muted">
+          ЦП <span className="rounded-full bg-line h-1 flex-1 overflow-hidden">
+            {cpu != null && <span className="block h-full bg-brand" style={{ width: `${cpu}%` }} />}
+          </span>{cpu == null ? '—' : `${Math.round(cpu)}%`}
+        </span>
+      </a>;
+    })}
+  </section>;
   return <div className="space-y-5">
     <section aria-label="Обзор сети" className="space-y-4">
       <div className="flex items-center justify-between flex-wrap gap-2">
-        <h1 className="text-2xl sm:text-3xl font-semibold">{servers.length ? title : 'Добро пожаловать в Dementia'}</h1>
+        <h1 className="text-2xl sm:text-3xl font-semibold">{servers.length ? title : 'Добро пожаловать в Velafall'}</h1>
         <time className="text-sm text-muted">
           {new Date(data ? data.hour * 3600000 : now).toLocaleDateString('ru-RU', { weekday: 'long', day: 'numeric', month: 'long' })}
         </time>
@@ -243,32 +277,35 @@ export default function OverviewView({ onBackups, owner, servers, plugins, onAdd
           {offlineCount > 1 && ` и ещё с ${offlineCount - 1}`}</span>
         <ArrowUpRight size={16} className="ml-auto shrink-0" />
       </a>}
-      {servers.length > 0 && <div className="grid gap-x-6 sm:grid-cols-2 lg:grid-cols-3">
-        {servers.slice(0, 6).map(server => {
-          const state = serverIndicator(server);
-          return <a key={server.id} href={`#/servers/${server.id}`} className="flex min-w-0 items-center gap-3 border-b border-line py-2 hover:text-info">
-            <span className="flex-1 truncate text-sm font-medium">{server.name}<span className="block text-xs font-mono text-muted truncate">{server.host}</span></span>
-            <StatusBadge tone={state === 'bad' || state === 'ok' || state === 'warn' ? state : 'neutral'}>{SERVER_INDICATOR_LABEL[state]}</StatusBadge>
-          </a>;
-        })}
+      {servers.length > 0 && <div className="overview-grid">
+        {showGraph ? <section data-block="traffic" className="min-w-0 rounded-2xl bg-card border border-line p-5">
+          <h2 className="text-lg font-semibold mb-2">{headings.traffic}</h2>
+          {renderBlock('traffic')}
+        </section> : serverList}
+        <FleetLoad servers={servers} now={now} />
       </div>}
-      <div className="flex items-center flex-wrap gap-x-6 gap-y-3 text-sm text-muted">
-        {servers.length > 0 && <a href="#/servers" className="inline-flex items-center gap-2 flex-wrap hover:text-ink">
-          <Activity size={16} /> Средняя нагрузка
-          {cpu == null && ram == null ? <span>Нет замеров</span> : <>
-            {cpu != null && <span className="font-mono text-ink">ЦП {cpu}% <span className="text-muted text-xs">({cpuCount}/{servers.length})</span></span>}
-            {ram != null && <span className="font-mono text-ink">ОЗУ {ram}% <span className="text-muted text-xs">({ramCount}/{servers.length})</span></span>}
-          </>}
-          <ArrowUpRight size={15} />
-        </a>}
-        {servers.length > 6 && <a className="hover:text-ink" href="#/servers">Все серверы ({servers.length})</a>}
-        {!!monitors?.total && <a href="#/uptime" className={monitorIssue ? 'text-warn' : 'hover:text-ink'}>
-          Мониторинг: в норме {monitors.up} из {monitors.total}
-        </a>}
-        <a href="#/plugins" className="inline-flex items-center gap-2 hover:text-ink">
-          Плагины: установлено {plugins.length} <ArrowUpRight size={15} />
-        </a>
+      <div className={showGraph ? 'overview-grid' : ''}>
+        {showGraph && serverList}
+        <section className="min-w-0 bg-card border border-line rounded-2xl p-5">
+          <h2 className="flex items-center justify-between font-semibold text-lg mb-2">
+            Плагины <a href="#/plugins" className="text-brand text-sm font-medium" aria-label="Плагины: открыть каталог">Каталог</a>
+          </h2>
+          {!plugins.length && <p className={muted}>В каталоге можно подключить дополнительные сервисы.</p>}
+          <div className={showGraph ? '' : 'grid gap-x-6 sm:grid-cols-2 xl:grid-cols-3'}>
+            {plugins.map(plugin => {
+              const Icon = getPluginIcon(plugin);
+              return <a key={plugin.id} href={`#/plugins/${plugin.id}`} className={row}>
+                <span data-plugin={plugin.id} className="plugin-glyph size-10 shrink-0 rounded-lg grid place-items-center"><Icon size={20} /></span>
+                <span className="flex-1 truncate">{plugin.name}<span className="block text-muted text-xs truncate">{plugin.short_description}</span></span>
+                <ArrowUpRight size={16} className="shrink-0 text-muted" />
+              </a>;
+            })}
+          </div>
+        </section>
       </div>
+      {!!monitors?.total && <a href="#/uptime" className={`inline-block text-sm ${monitorIssue ? 'text-warn' : 'text-muted hover:text-ink'}`}>
+        Мониторинг: в норме {monitors.up} из {monitors.total}
+      </a>}
     </section>
     <div className="flex items-center justify-between gap-3 border-t border-line pt-3">
       <h2 className="font-semibold">Сводка</h2>
@@ -291,10 +328,10 @@ export default function OverviewView({ onBackups, owner, servers, plugins, onAdd
         <button className="size-10 grid place-items-center disabled:text-faint" aria-label={`Выше: ${headings[b.id]}`} disabled={!i} onClick={() => move(i, i - 1)}><ArrowUp size={15} /></button>
         <button className="size-10 grid place-items-center disabled:text-faint" aria-label={`Ниже: ${headings[b.id]}`} disabled={i === layout.length - 1} onClick={() => move(i, i + 1)}><ArrowDown size={15} /></button>
       </div>)}
-      <button className="mt-3 text-xs text-muted" onClick={() => setLayout(defaults)}>Сбросить расположение</button>
+      <button className="mt-3 text-xs text-muted" onClick={() => setLayout(null)}>Сбросить расположение</button>
     </section>}
     <div className="dashboard-stream">
-      {layout.filter(b => !b.hidden).map(b => <section key={b.id} data-block={b.id} className={`min-w-0 ${b.wide ? 'stream-wide' : ''} ${b.id === 'widgets' ? 'empty:hidden' : 'bg-card border border-line rounded-2xl p-4 sm:p-5'}`}>
+      {visible.slice(showGraph ? 1 : 0).map(b => <section key={b.id} data-block={b.id} className={`min-w-0 ${b.wide ? 'stream-wide' : ''} ${b.id === 'widgets' ? 'empty:hidden' : 'bg-card border border-line rounded-2xl p-4 sm:p-5'}`}>
         {!['widgets', 'attention'].includes(b.id) && <div className="flex flex-wrap gap-x-3 items-center justify-between mb-2">
           <h2 className="font-semibold">{headings[b.id]}</h2>
           {b.id === 'events' && <a href="#/events" className="text-brand text-sm py-2">Все события</a>}

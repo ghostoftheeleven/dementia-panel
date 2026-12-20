@@ -2,7 +2,7 @@ import { useId, type ComponentProps } from 'react';
 
 const tones = {
   primary: 'bg-brand text-on-accent',
-  secondary: 'bg-soft text-ink hover:bg-soft-2',
+  secondary: 'border border-line bg-soft text-ink hover:bg-soft-2 hover:border-muted',
   quiet: 'text-muted hover:text-ink hover:bg-soft',
   danger: 'bg-bad-soft text-bad hover:bg-bad hover:text-on-accent',
 };

@@ -86,18 +86,18 @@ export function renderSubscriptionPage(page: SubscriptionPage): string {
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="robots" content="noindex, nofollow">
-  <meta name="theme-color" content="#09090b">
-  <title>${title} · Dementia Panel</title>
+  <meta name="theme-color" content="#0c1017">
+  <title>${title} · Velafall Panel</title>
   <style>
-    :root { color-scheme: dark; --page: #09090b; --paper: #0d0d10; --card: #111114; --line: #232329; --ink: #fafafa; --muted: #a1a1aa;
-      --faint: #71717a; --brand: #fafafa; --on-accent: #09090b; --ok: #34d399; --warn: #fbbf24; --bad: #f87171;
+    :root { color-scheme: dark; --page: #0c1017; --paper: #101620; --card: #141b25; --line: #2a3647; --ink: #fafafa; --muted: #abb9cb;
+      --faint: #9eafc5; --brand: #51e2c1; --on-accent: #0c1017; --ok: #52dfaf; --warn: #ffb95e; --bad: #ff8585;
       --mono: ui-monospace, "JetBrains Mono", Consolas, monospace; }
     * { box-sizing: border-box; }
     body { margin: 0; color: var(--ink); font: 15px/1.55 system-ui, -apple-system, sans-serif; background: var(--page); }
     .shell { width: min(860px, calc(100% - 32px)); margin-inline: auto; }
     header, footer { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px 20px; padding: 18px 0; }
     header { border-bottom: 1px solid var(--line); }
-    .brand-title { font-weight: 600; letter-spacing: -.01em; font-size: 14px; }
+    .brand-title { color: var(--brand); font-weight: 700; letter-spacing: -.01em; font-size: 14px; }
     .label { color: var(--faint); font: 12px/1.4 var(--mono); letter-spacing: .08em; text-transform: uppercase; }
     h1 { margin: 8px 0 6px; font-size: clamp(1.6rem, 5vw, 2.25rem); line-height: 1.15; letter-spacing: -.03em; overflow-wrap: anywhere; }
     h2 { margin: 0 0 12px; font-size: 1rem; font-weight: 600; letter-spacing: -.01em; }
@@ -143,7 +143,7 @@ export function renderSubscriptionPage(page: SubscriptionPage): string {
   </style>
 </head>
 <body>
-  <header class="shell"><span class="brand-title">Dementia Panel</span><span class="label">Подписка</span></header>
+  <header class="shell"><span class="brand-title">Velafall Panel</span><span class="label">Подписка</span></header>
   <main class="shell">
     <section class="card" aria-labelledby="profile-title">
       <div class="hero-top">
@@ -177,7 +177,7 @@ export function renderSubscriptionPage(page: SubscriptionPage): string {
       <div class="formats">${formats}</div>
     </section>
   </main>
-  <footer class="shell label"><span>Dementia Panel</span><span>Личная ссылка — не передавайте её другим</span></footer>
+  <footer class="shell label"><span>Velafall Panel</span><span>Личная ссылка — не передавайте её другим</span></footer>
   <script src="/sub/page.js"></script>
 </body>
 </html>`;

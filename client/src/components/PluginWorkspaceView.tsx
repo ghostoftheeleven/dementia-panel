@@ -626,7 +626,7 @@ export const PluginWorkspaceView: React.FC<PluginWorkspaceViewProps> = ({
           <nav
             aria-label={`Меню плагина ${plugin.name}`}
             data-guest-ok
-            className="flex items-center gap-1.5 flex-wrap lg:flex-col lg:items-stretch pt-3 border-t border-line"
+            className="flex items-center gap-1.5 flex-wrap pt-3 border-t border-line"
           >
             {menu.map(({ id, label, icon: Icon }) => {
               const active = currentSection === id;
@@ -644,7 +644,7 @@ export const PluginWorkspaceView: React.FC<PluginWorkspaceViewProps> = ({
                       : 'text-muted hover:text-ink hover:bg-soft/60 border border-transparent'
                   }`}
                 >
-                  <Icon className={`w-3.5 h-3.5 ${active ? 'text-ink' : 'text-faint'}`} />
+                  <Icon className={`w-3.5 h-3.5 ${active ? 'text-brand' : 'text-faint'}`} />
                   <span>{label}</span>
                   {badge !== null && <span className="font-mono text-faint ml-0.5">{badge}</span>}
                 </button>

@@ -53,5 +53,14 @@ it('считает охват по каждой метрике, пропуска
     point('2026-12-17 11:54:59', 100, 100),
     point('2026-12-17 12:00:00', 100, 100, 'bad'),
   ], Date.parse('2026-12-17T12:00:00Z'));
-  expect(result).toEqual({ online: 3, cpu: 30, ram: 30, cpuCount: 2, ramCount: 1 });
+  expect(result).toEqual({ online: 3, disk: null, diskCount: 0, cpu: 30, ram: 30, cpuCount: 2, ramCount: 1 });
+});
+
+it('кольцо диска учитывает только свежие доступные замеры, включая ноль', () => {
+  const result = fleetLoad([
+    server({ indicator: 'ok', metrics: { disk_percent: 0 } as Server['metrics'] }),
+    server({ indicator: 'warn', metrics: { disk_percent: 92 } as Server['metrics'] }),
+    server({ indicator: 'bad', metrics: { disk_percent: 66 } as Server['metrics'] }),
+  ]);
+  expect(result).toMatchObject({ disk: 46, diskCount: 2 });
 });

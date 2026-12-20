@@ -188,18 +188,18 @@ export function renderPublicStatusHtml(status: PublicStatus): string {
 <style>
 :root {
   color-scheme: dark;
-  --page: #09090b;
-  --card: #111114;
-  --card-soft: #17171b;
-  --line: #232329;
-  --ink: #f4f4f5;
-  --muted: #a1a1aa;
-  --faint: #71717a;
-  --ok: #34d399;
+  --page: #0c1017;
+  --card: #141b25;
+  --card-soft: #1b2431;
+  --line: #2a3647;
+  --ink: #f3f6fb;
+  --muted: #abb9cb;
+  --faint: #9eafc5;
+  --ok: #52dfaf;
   --bad: #fb7185;
-  --warn: #fbbf24;
-  --info: #60a5fa;
-  --violet: #a78bfa;
+  --warn: #ffb95e;
+  --info: #79b8ff;
+  --violet: #ad97ff;
 }
 * { box-sizing: border-box; }
 html { background: var(--page); }
@@ -253,7 +253,7 @@ h1 { margin-bottom: 0; font-size: clamp(28px, 5vw, 42px); line-height: 1.1; lett
 .history span.good { background: var(--ok); opacity: .78; }
 .history span.warn { background: var(--warn); opacity: .82; }
 .history span.bad { background: var(--bad); opacity: .86; }
-.history span.empty { background: #232329; opacity: .55; }
+.history span.empty { background: #2a3647; opacity: .55; }
 .history-labels { display: flex; justify-content: space-between; color: var(--faint); font-size: 11px; margin-top: 5px; }
 .metrics { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin: 14px 0 0; }
 .metrics div { border-top: 1px solid var(--line); padding-top: 9px; }

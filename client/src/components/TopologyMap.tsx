@@ -566,7 +566,7 @@ export const TopologyMap: React.FC<TopologyMapProps> = ({ servers, bridges, subs
               type="button"
               onClick={() => setMetricLayer(item.id)}
               aria-pressed={metricLayer === item.id}
-              className={`px-2 py-0.5 rounded text-xs transition ${metricLayer === item.id ? 'bg-soft-2 text-ink font-medium' : 'text-faint hover:text-ink'}`}
+              className={`px-2 py-0.5 rounded text-xs transition ${metricLayer === item.id ? 'bg-brand-soft text-brand font-medium' : 'text-faint hover:text-ink'}`}
             >
               {item.label}
             </button>

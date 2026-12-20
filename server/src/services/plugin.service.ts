@@ -700,7 +700,7 @@ export class PluginService {
       if (manifest.min_panel_version && isPanelVersionBelow(manifest.min_panel_version)) {
         throw new HttpError(
           409,
-          `Плагин «${item.name}» требует Dementia Panel версии не ниже v${manifest.min_panel_version} (установлена ${PANEL_VERSION}). Обновите панель.`,
+          `Плагин «${item.name}» требует Velafall Panel версии не ниже v${manifest.min_panel_version} (установлена ${PANEL_VERSION}). Обновите панель.`,
         );
       }
 

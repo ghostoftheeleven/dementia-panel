@@ -73,7 +73,7 @@ describe('OpenAPI и диагностический экспорт', () => {
     expect(res.status).toBe(200);
     expect(res.headers.get('x-api-version')).toBe('1');
     expect(res.body.openapi).toBe('3.1.0');
-    expect(res.body.info.title).toBe('Dementia Panel API');
+    expect(res.body.info.title).toBe('Velafall Panel API');
     expect(res.body.components.securitySchemes.bearerAuth).toEqual({ type: 'http', scheme: 'bearer' });
 
     for (const path of [

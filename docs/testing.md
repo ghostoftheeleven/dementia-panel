@@ -1,5 +1,7 @@
 # Тесты
 
+Оформление Velafall проверяют `theme.test.ts`, `pwa.test.ts`, `Navbar.test.tsx` и `subscription-page.test.ts`. Пропуски и одиночные замеры проверяет `MetricCurve.test.tsx`, охват нагрузки — `serverHealth.test.ts`, направления трафика и настройку блоков — `OverviewView.test.tsx`.
+
 Локально используйте версию Node.js из `.nvmrc`, как в CI. Для клиента Vitest ограничен двумя воркерами, ожидание асинхронного UI в Testing Library — 5 с. Тесты с большим списком серверов и затратными операциями 2FA имеют отдельные лимиты времени.
 
 Cloudflare: `cloudflare-panel.test.ts` — реальные API/БД/файлы TLS с подменой Cloudflare и ACME; сохранённый токен, защита адресов VPN,

@@ -82,10 +82,10 @@ export function buildOpenApiSpec(panelVersion: string): OpenApiSpec {
   return {
     openapi: '3.1.0',
     info: {
-      title: 'Dementia Panel API',
+      title: 'Velafall Panel API',
       version: panelVersion,
       description:
-        'HTTP API панели Dementia Panel: управление VPN-нодами, подписчиками, мостами, мониторингом, резервными копиями и плагинами. Авторизация — заголовок Authorization: Bearer <токен>.',
+        'HTTP API панели Velafall Panel: управление VPN-нодами, подписчиками, мостами, мониторингом, резервными копиями и плагинами. Авторизация — заголовок Authorization: Bearer <токен>.',
     },
     components: {
       securitySchemes: {
