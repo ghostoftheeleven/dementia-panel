@@ -234,7 +234,7 @@ async function main(): Promise<void> {
       const { MigrationService } = await import('../services/migration.service.js');
       initDatabase();
       MigrationService.cancel();
-      console.log('Состояние переноса сброшено: панель работает в обычном режиме. Перезапустите службу: systemctl restart dementia');
+      console.log('Состояние переноса сброшено: панель работает в обычном режиме. Перезапустите службу: systemctl restart velafall');
       break;
     }
     default:

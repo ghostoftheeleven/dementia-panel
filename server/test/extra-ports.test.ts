@@ -138,7 +138,7 @@ describe('API запасных портов', () => {
     expect(res.status).toBe(200);
     expect(res.body).toMatchObject({ extra_ports: [443, 5353], extra_ports_active: [443, 5353] });
     expect(ssh.calls).toHaveLength(1);
-    expect(ssh.calls[0].command).toContain('systemctl enable dementia-ports.service');
+    expect(ssh.calls[0].command).toContain('systemctl enable velafall-ports.service');
 
     const sub = await (await env.request(`/sub/${subscriber.token}?format=json`)).json();
     expect(sub.servers.map((s: any) => s.name)).toEqual(['Берлин', 'Берлин · порт 443', 'Берлин · порт 5353']);

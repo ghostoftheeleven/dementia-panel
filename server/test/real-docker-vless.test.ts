@@ -89,7 +89,7 @@ describe.skipIf(!dockerNodeAvailable)('Нода VLESS на реальном Dock
 
   beforeAll(async () => {
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'dementia-docker-vless-'));
-    process.env.DEMENTIA_DATA_DIR = tmpDir;
+    process.env.VELAFALL_DATA_DIR = tmpDir;
     const dbModule = await import('../src/db/index.js');
     dbModule.initDatabase();
     await (await import('./helpers/vless-runtime.js')).installOfficialVlessRuntime();

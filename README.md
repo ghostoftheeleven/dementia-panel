@@ -1,6 +1,6 @@
 # Velafall Panel
 
-С v0.3.38 интерфейс Dementia Panel называется **Velafall**. Установленные панели обновляются обычным способом. Служба `dementia`, каталог `/opt/dementia-panel`, переменные `DEMENTIA_*` и адреса репозиториев остаются прежними.
+С v0.3.39 установщики автоматически переводят Dementia и Demension на Velafall. Обновляйте работающую панель через интерфейс или обычной командой установки. Служба называется `velafall`, база — `data/velafall.db`, переменные — `VELAFALL_*`. На Linux прежний каталог остаётся ссылкой на `/opt/velafall-panel`. На Windows существующий каталог сохраняется. [Подробности обновления](docs/releases.md).
 
 На компьютере кнопка под знаком Velafall разворачивает меню. Чтобы перейти к новой стандартной сводке со старой персональной раскладки, откройте «Настроить» → «Сбросить расположение». Сброс заменяет порядок, ширину и видимость блоков только для текущего профиля.
 
@@ -14,24 +14,24 @@
 Поддерживаются **Ubuntu**, **Debian** и **AlmaLinux** (`x86_64` для панели; для VLESS Reality и мостов также поддерживаются **ARM64**-ноды). Node.js и зависимости установятся автоматически.
 
 ```bash
-curl -sSL https://raw.githubusercontent.com/ghostoftheeleven/dementia-panel/main/install.sh | sudo bash
+curl -sSL https://raw.githubusercontent.com/ghostoftheeleven/velafall-panel/main/install.sh | sudo bash
 ```
 
 **Windows** (Windows 10/11 или Server 2016+, x64; PowerShell от имени администратора — см. [docs/windows.md](docs/windows.md)):
 
 ```powershell
-Invoke-WebRequest -UseBasicParsing https://raw.githubusercontent.com/ghostoftheeleven/dementia-panel/main/install.ps1 -OutFile "$env:TEMP\dementia-install.ps1"
-powershell -NoProfile -ExecutionPolicy Bypass -File "$env:TEMP\dementia-install.ps1"
+Invoke-WebRequest -UseBasicParsing https://raw.githubusercontent.com/ghostoftheeleven/velafall-panel/main/install.ps1 -OutFile "$env:TEMP\velafall-install.ps1"
+powershell -NoProfile -ExecutionPolicy Bypass -File "$env:TEMP\velafall-install.ps1"
 ```
 
 **Что сделает установщик:**
-1. Установит Node.js 22 LTS, соберёт панель и создаст службу `systemd` (`dementia.service` на Linux или WinSW-службу на Windows).
+1. Установит Node.js 22 LTS, соберёт панель и создаст службу `systemd` (`velafall.service` на Linux или WinSW-службу на Windows).
 2. Спросит порт (по умолчанию `3001`) и откроет его в фаерволе, если он активен.
 3. Сгенерирует случайные **логин и пароль администратора** и выведет их в консоль **один раз** — сохраните их.
 
 > **Автоматическая установка без вопросов:**
 > ```bash
-> curl -sSL https://raw.githubusercontent.com/ghostoftheeleven/dementia-panel/main/install.sh | sudo PANEL_PORT=3001 bash
+> curl -sSL https://raw.githubusercontent.com/ghostoftheeleven/velafall-panel/main/install.sh | sudo PANEL_PORT=3001 bash
 > ```
 > Свои учётные данные можно передать через `PANEL_USER` и `PANEL_PASSWORD`.
 
@@ -62,7 +62,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "$env:TEMP\dementia-install.
   - Перенос панели на другой сервер одной командой с заморозкой прежней панели.
   - PWA (установка панели как приложения на Android / iOS).
 
-### Официальный каталог плагинов ([dementia-plugins](https://github.com/ghostoftheeleven/dementia-plugins))
+### Официальный каталог плагинов ([velafall-plugins](https://github.com/ghostoftheeleven/velafall-plugins))
 Все 8 официальных runtime-плагинов переведены на **Plugin SDK v5** с минимальными разрешениями и дашборд-виджетами:
 - **AmneziaWG** — VPN-ноды AmneziaWG 1.x / 3.x, полная обфускация, запасные UDP-порты, импорт `vpn://`, автообновляемые подписки (Incy, Hiddify / sing-box, mihomo) с веб-страницей и QR-кодом, мосты-ретрансляторы и партнёрский доступ.
 - **VLESS Reality** — VPN-ноды Xray VLESS + Reality (TCP / XHTTP, вход через Cloudflare CDN), подбор и мониторинг здоровья Reality SNI, поддержка **amd64 и arm64**.
@@ -85,12 +85,12 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "$env:TEMP\dementia-install.
 ### Полезные команды на сервере
 
 ```bash
-systemctl status dementia      # Статус панели
-systemctl restart dementia     # Перезапуск
-journalctl -u dementia -f      # Логи в реальном времени
+systemctl status velafall      # Статус панели
+systemctl restart velafall     # Перезапуск
+journalctl -u velafall -f      # Логи в реальном времени
 
 # Сбросить пароль администратора (выдаст новый случайный один раз):
-cd /opt/dementia-panel && node server/dist/cli/reset-admin.js
+cd /opt/velafall-panel && node server/dist/cli/reset-admin.js
 ```
 
 > ⚠️ Секреты (SSH-доступы, токены) зашифрованы мастер-ключом `data/secret.key`. При ручном бэкапе сохраняйте весь каталог `data/`.
@@ -102,8 +102,8 @@ cd /opt/dementia-panel && node server/dist/cli/reset-admin.js
 Локальный запуск для разработки: используйте `nvm install && nvm use` из корня проекта (версия CI указана в `.nvmrc`). Для тестов клиента нужны Node.js `^22.22.2 || ^24.15.0 || >=26.0.0`. Минимум для запуска собранного сервера — 22.13.0.
 
 ```bash
-git clone https://github.com/ghostoftheeleven/dementia-panel.git
-cd dementia-panel
+git clone https://github.com/ghostoftheeleven/velafall-panel.git
+cd velafall-panel
 npm install --prefix server && npm install --prefix client
 npm run dev:server   # Бэкенд :3001
 npm run dev:client   # Фронтенд :3000

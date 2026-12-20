@@ -380,8 +380,8 @@ describe('Plugin SDK v6: история версий и откат', () => {
       res.end(codeFor(match[1]));
       return true;
     });
-    const previous = process.env.DEMENTIA_OFFICIAL_PLUGINS_URL;
-    process.env.DEMENTIA_OFFICIAL_PLUGINS_URL = remote.url;
+    const previous = process.env.VELAFALL_OFFICIAL_PLUGINS_URL;
+    process.env.VELAFALL_OFFICIAL_PLUGINS_URL = remote.url;
 
     try {
       expect((await admin.api('/api/plugins/repos/official/sync', 'POST')).status).toBe(200);
@@ -416,8 +416,8 @@ describe('Plugin SDK v6: история версий и откат', () => {
       expect(capped.body.map((row: { version: string }) => row.version)).toEqual(['6.0.0', '5.0.0', '4.0.0', '3.0.0', '2.0.0']);
       expect((await admin.api('/api/plugins/sdk6-history/rollback', 'POST', { version: '1.0.0' })).status).toBe(404);
     } finally {
-      if (previous === undefined) delete process.env.DEMENTIA_OFFICIAL_PLUGINS_URL;
-      else process.env.DEMENTIA_OFFICIAL_PLUGINS_URL = previous;
+      if (previous === undefined) delete process.env.VELAFALL_OFFICIAL_PLUGINS_URL;
+      else process.env.VELAFALL_OFFICIAL_PLUGINS_URL = previous;
       await remote.close();
     }
   });

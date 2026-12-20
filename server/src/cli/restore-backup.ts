@@ -1,3 +1,4 @@
+import { panelEnv } from '../utils/env.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -52,20 +53,20 @@ async function main(): Promise<void> {
   loadPanelDotEnv();
   const [file, keyArg] = process.argv.slice(2);
   if (!file) {
-    throw new Error('Использование: node server/dist/cli/restore-backup.js <архив> [ключ|-] (ключ лучше передать через DEMENTIA_RECOVERY_KEY или stdin)');
+    throw new Error('Использование: node server/dist/cli/restore-backup.js <архив> [ключ|-] (ключ лучше передать через VELAFALL_RECOVERY_KEY или stdin)');
   }
 
   let encodedKey: string;
   if (keyArg && keyArg !== '-') {
-    console.error('Предупреждение: ключ восстановления в аргументе командной строки может остаться в истории shell и списке процессов; безопаснее использовать DEMENTIA_RECOVERY_KEY или stdin.');
+    console.error('Предупреждение: ключ восстановления в аргументе командной строки может остаться в истории shell и списке процессов; безопаснее использовать VELAFALL_RECOVERY_KEY или stdin.');
     encodedKey = keyArg;
   } else if (keyArg === '-') {
     encodedKey = readStdinText();
   } else {
-    encodedKey = process.env.DEMENTIA_RECOVERY_KEY ?? readStdinText();
+    encodedKey = panelEnv('RECOVERY_KEY') ?? readStdinText();
   }
   if (!encodedKey.trim()) {
-    throw new Error('Передайте ключ восстановления через DEMENTIA_RECOVERY_KEY или stdin (либо вторым аргументом для совместимости)');
+    throw new Error('Передайте ключ восстановления через VELAFALL_RECOVERY_KEY или stdin (либо вторым аргументом для совместимости)');
   }
 
   const key = decodeRecoveryKey(encodedKey);

@@ -29,11 +29,11 @@ function Assert-True($cond, $msg) { if ($cond) { Ok $msg } else { Fail $msg } }
 
 $SrcDir = $PSScriptRoot
 for ($i = 0; $i -lt 3; $i++) { $SrcDir = Split-Path $SrcDir -Parent } # server/test/install -> корень репозитория
-$InstallDir = "$env:SystemDrive\Dementia Panel CI"
-$env:DEMENTIA_INSTALL_DIR = $InstallDir
+$InstallDir = "$env:SystemDrive\Velafall Panel CI"
+$env:VELAFALL_INSTALL_DIR = $InstallDir
 
 function Print-ServiceLogs {
-  foreach ($f in @("$InstallDir\service\logs\dementia.err.log", "$InstallDir\service\logs\dementia.out.log", "$InstallDir\service\logs\dementia.wrapper.log")) {
+  foreach ($f in @("$InstallDir\service\logs\velafall.err.log", "$InstallDir\service\logs\velafall.out.log", "$InstallDir\service\logs\velafall.wrapper.log")) {
     if (Test-Path $f) {
       Write-Host "--- $f (последние 40 строк)"
       Get-Content $f -Encoding UTF8 -Tail 40 -ErrorAction SilentlyContinue | ForEach-Object { Write-Host $_ }
@@ -98,13 +98,13 @@ foreach ($e in $saErr) { Write-Host "  $($e.ScriptName):$($e.Line) $($e.Message)
 
 # Копия исходников вне репозитория: install.ps1 копирует её в каталог панели
 Section 'Подготовка копии исходников'
-$Work = "$env:TEMP\dementia-win-test"
+$Work = "$env:TEMP\velafall-win-test"
 if (Test-Path $Work) { Remove-Item $Work -Recurse -Force }
 New-Item -ItemType Directory $Work -Force | Out-Null
 robocopy $SrcDir $Work /E /XD node_modules data service .git /NFL /NDL /NJH /NJS | Out-Null
 if ($LASTEXITCODE -ge 8) { Write-Host 'robocopy исходников не удался'; exit 1 }
 
-$env:DEMENTIA_FORCE_BOOTSTRAP = '1'
+$env:VELAFALL_FORCE_BOOTSTRAP = '1'
 $env:PANEL_NONINTERACTIVE = '1'
 $env:PANEL_PORT = '3001'
 
@@ -126,16 +126,16 @@ $env:PANEL_CERT_IP = '127.0.0.1'
 Push-Location $Work
 $out = Run-Install 'fresh'
 Pop-Location
-Remove-Item Env:DEMENTIA_FORCE_BOOTSTRAP
-$portableNodeDir = Join-Path $env:ProgramFiles 'Dementia Panel Runtime\nodejs'
+Remove-Item Env:VELAFALL_FORCE_BOOTSTRAP
+$portableNodeDir = Join-Path $env:ProgramFiles 'Velafall Panel Runtime\nodejs'
 $env:Path = "$portableNodeDir;$env:ProgramFiles\MinGit\cmd;$env:Path"
 
 if ($out -match 'Логин администратора: (\S+)') { $adminUser = $Matches[1] } else { $adminUser = $null }
 if ($out -match 'Пароль администратора: (\S+)') { $adminPass = $Matches[1] } else { $adminPass = $null }
 Assert-True ($null -ne $adminUser) 'логин администратора показан в выводе'
 Assert-True ($null -ne $adminPass) 'пароль администратора показан в выводе'
-Assert-True ((Get-Service dementia -ErrorAction SilentlyContinue).Status -eq 'Running') 'служба dementia запущена'
-$serviceConfig = [xml][IO.File]::ReadAllText("$InstallDir\service\dementia.xml")
+Assert-True ((Get-Service velafall -ErrorAction SilentlyContinue).Status -eq 'Running') 'служба velafall запущена'
+$serviceConfig = [xml][IO.File]::ReadAllText("$InstallDir\service\velafall.xml")
 Assert-True ($serviceConfig.service.executable -eq (Join-Path $portableNodeDir 'node.exe')) 'WinSW использует портативный Node.js'
 Assert-True ($serviceConfig.service.arguments -eq '--env-file=server\.env server\dist\index.js') 'WinSW передаёт Node.js путь к панели и .env'
 
@@ -186,9 +186,9 @@ $token2 = Invoke-PanelLogin 'https://127.0.0.1:3001' $adminUser $adminPass -Skip
 Assert-True ($null -ne $token2) 'прежние учётные данные работают после обновления'
 $envContent2 = [IO.File]::ReadAllText("$InstallDir\server\.env")
 Assert-True ($envContent2 -match 'MY_CUSTOM=1') 'MY_CUSTOM=1 сохранилась в .env'
-$backups = Get-ChildItem "$InstallDir\data\backups\dementia.db.????????-??????" -ErrorAction SilentlyContinue
+$backups = Get-ChildItem "$InstallDir\data\backups\velafall.db.????????-??????" -ErrorAction SilentlyContinue
 Assert-True ($backups.Count -gt 0) 'создана резервная копия БД перед обновлением'
-$backupManifests = Get-ChildItem "$InstallDir\data\backups\dementia.db.????????-??????.complete" -ErrorAction SilentlyContinue
+$backupManifests = Get-ChildItem "$InstallDir\data\backups\velafall.db.????????-??????.complete" -ErrorAction SilentlyContinue
 Assert-True ($backupManifests.Count -gt 0) 'у резервной копии БД есть complete-манифест'
 Assert-True (-not (Test-Path "$InstallDir\data\update-runtime")) 'снимок прежней сборки удалён после успешного ручного обновления'
 
@@ -199,7 +199,7 @@ $prepareBody = @{ password = $adminPass } | ConvertTo-Json
 $prepare = Invoke-RestMethod -Uri 'https://127.0.0.1:3001/api/migration/prepare' -Method Post -Headers @{ Authorization = "Bearer $token2" } -Body $prepareBody -ContentType 'application/json' -TimeoutSec 15
 $migCode = $prepare.code
 Assert-True ($null -ne $migCode) 'код переноса получен'
-$migFile = "$env:TEMP\dementia-migration.dpm"
+$migFile = "$env:TEMP\velafall-migration.dpm"
 Invoke-WebRequest -UseBasicParsing -Uri 'https://127.0.0.1:3001/api/migration/download' -Headers @{ Authorization = "Bearer $token2" } -OutFile $migFile -TimeoutSec 30
 Assert-True ((Get-Item $migFile).Length -gt 1000) 'архив переноса скачан'
 
@@ -209,10 +209,10 @@ if ($token2) {
 }
 
 # «Новый сервер»: служба и каталог убираются
-& "$InstallDir\service\dementia.exe" stop 2>$null | Out-Null
-& "$InstallDir\service\dementia.exe" uninstall 2>$null | Out-Null
+& "$InstallDir\service\velafall.exe" stop 2>$null | Out-Null
+& "$InstallDir\service\velafall.exe" uninstall 2>$null | Out-Null
 Start-Sleep 2
-$aside = "$env:TEMP\dementia-panel-aside"
+$aside = "$env:TEMP\velafall-panel-aside"
 if (Test-Path $aside) { Remove-Item $aside -Recurse -Force }
 Move-Item $InstallDir $aside
 
@@ -239,12 +239,12 @@ if (-not $token3) { Print-ServiceLogs }
 Section 'update-panel.ps1: успешное обновление и откат'
 # Голый репозиторий как «GitHub»: установленная копия — не клон, поэтому превращаем её в клон рабочей копии
 $gitExe = (Get-Command git.exe).Source
-$bare = "$env:TEMP\dementia-bare.git"
+$bare = "$env:TEMP\velafall-bare.git"
 if (Test-Path $bare) { Remove-Item $bare -Recurse -Force }
 & $gitExe init --bare $bare 2>&1 | Out-Null
 
 # Рабочая копия с историей: клон из исходного репозитория теста
-$scratch = "$env:TEMP\dementia-scratch"
+$scratch = "$env:TEMP\velafall-scratch"
 if (Test-Path $scratch) { Remove-Item $scratch -Recurse -Force }
 & $gitExe clone $SrcDir $scratch 2>&1 | Out-Null
 Push-Location $scratch
@@ -334,8 +334,46 @@ if ($status2.state -ne 'success') { Write-Host ((Get-Content "$stateDir\update.l
 $installedVersion2 = (& node.exe -p "require('$($InstallDir -replace '\\','/')/package.json').version")
 Assert-True ($installedVersion2 -eq '9.9.11') "версия после успешного обновления 9.9.11 (есть: $installedVersion2)"
 
+# Проверяем реальную версию, в которой updater всё ещё ждёт Get-Service dementia.
+Section 'Обновление WinSW через скрипт v0.3.38'
+& "$InstallDir\service\velafall.exe" stop | Out-Null
+& "$InstallDir\service\velafall.exe" uninstall | Out-Null
+$InstallDir = "$env:SystemDrive\Legacy Panel CI"
+$env:DEMENTIA_INSTALL_DIR = $InstallDir
+Remove-Item Env:VELAFALL_INSTALL_DIR
+$env:PANEL_CERT_MODE = 'none'
+$env:PANEL_USER = 'legacy.admin'
+$env:PANEL_PASSWORD = 'WindowsTestPass-123'
+$Work = "$env:TEMP\legacy-source"
+& $gitExe clone -q -b v0.3.38 $SrcDir $Work
+if ($LASTEXITCODE -ne 0) { throw 'Нет тега v0.3.38' }
+Push-Location $Work
+$null = Run-Install 'v0.3.38'
+Pop-Location
+Remove-Item Env:PANEL_USER
+Remove-Item Env:PANEL_PASSWORD
+[IO.File]::AppendAllText("$InstallDir\server\.env", "DEMENTIA_UPDATE_CHECK=0`n", (New-Object Text.UTF8Encoding $false))
+robocopy "$Work\.git" "$InstallDir\.git" /E /NFL /NDL /NJH /NJS | Out-Null
+& $gitExe -c "safe.directory=$($InstallDir -replace '\\','/')" -C $InstallDir remote set-url origin $bare
+$stateDir = "$InstallDir\data\update"
+New-Item -ItemType Directory $stateDir -Force | Out-Null
+Copy-Item "$Work\server\src\scripts\update-panel.ps1" "$stateDir\update-panel.ps1"
+& powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$stateDir\update-panel.ps1" $InstallDir $stateDir 'v9.9.9' 'v0.3.38'
+if ($LASTEXITCODE -ne 0) {
+  Get-Content "$stateDir\update.log" -Encoding UTF8 -Tail 40
+  throw 'Не удалось обновить v0.3.38'
+}
+for ($i = 0; $i -lt 90; $i++) {
+  if (-not (Get-Service dementia -ErrorAction SilentlyContinue) -and (Get-Service velafall).Status -eq 'Running') { break }
+  Start-Sleep 1
+}
+Assert-True ($i -lt 90) 'После подтверждения v0.3.38 осталась одна служба velafall'
+Assert-True (Test-Path "$InstallDir\data\velafall.db") 'БД v0.3.38 переименована'
+Assert-True ([IO.File]::ReadAllText("$InstallDir\server\.env") -match 'VELAFALL_UPDATE_CHECK=0') 'Переменные переименованы'
+Assert-True ($null -ne (Invoke-PanelLogin 'http://127.0.0.1:3001' 'legacy.admin' 'WindowsTestPass-123')) 'Сохранён вход после переименования'
+
 # ============ Итог ============
-Remove-Item Env:DEMENTIA_FORCE_BOOTSTRAP -ErrorAction SilentlyContinue
+Remove-Item Env:VELAFALL_FORCE_BOOTSTRAP -ErrorAction SilentlyContinue
 Remove-Item Env:PANEL_NONINTERACTIVE -ErrorAction SilentlyContinue
 Remove-Item Env:PANEL_PORT -ErrorAction SilentlyContinue
 Remove-Item Env:PANEL_CERT_MODE -ErrorAction SilentlyContinue

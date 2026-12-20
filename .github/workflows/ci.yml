@@ -64,6 +64,14 @@ jobs:
   # Сбой установки блокирует CI и автоматический релиз.
   install:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        from: [v0.1.0, v0.3.38]
+    env:
+      UPGRADE_FROM_TAG: ${{ matrix.from }}
+      SKIP_INSTALL: ${{ matrix.from == 'v0.3.38' && '1' || '0' }}
+      SKIP_MIGRATION: ${{ matrix.from == 'v0.3.38' && '1' || '0' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -85,15 +93,15 @@ jobs:
           fetch-depth: 0
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ${{ runner.temp }}/dementia-npm/_cacache
-          key: dementia-npm-ci-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('server/package-lock.json', 'client/package-lock.json') }}
+          path: ${{ runner.temp }}/velafall-npm/_cacache
+          key: velafall-npm-ci-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('server/package-lock.json', 'client/package-lock.json') }}
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: '~/Documents/WindowsPowerShell/Modules/PSScriptAnalyzer/1.24.0'
           key: windows-psscriptanalyzer-1.24.0-v1
       - shell: powershell
         env:
-          npm_config_cache: ${{ runner.temp }}/dementia-npm
+          npm_config_cache: ${{ runner.temp }}/velafall-npm
         run: |
           powershell.exe -NoProfile -ExecutionPolicy Bypass -File ./server/test/install/windows.ps1
           $windowsTestExitCode = $LASTEXITCODE

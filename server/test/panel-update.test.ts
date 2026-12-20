@@ -73,7 +73,7 @@ describe('обновление панели из интерфейса (/api/vers
   afterEach(() => {
     Object.defineProperty(process, 'platform', { value: realPlatform });
     vi.restoreAllMocks();
-    delete process.env.DEMENTIA_SELF_UPDATE;
+    delete process.env.VELAFALL_SELF_UPDATE;
   });
 
   it('только для администратора', async () => {
@@ -100,9 +100,9 @@ describe('обновление панели из интерфейса (/api/vers
     }
   });
 
-  it('DEMENTIA_SELF_UPDATE=0 отключает обновление из панели', () => {
-    process.env.DEMENTIA_SELF_UPDATE = '0';
-    expect(UpdateService.environmentProblem()).toMatch(/DEMENTIA_SELF_UPDATE=0/);
+  it('VELAFALL_SELF_UPDATE=0 отключает обновление из панели', () => {
+    process.env.VELAFALL_SELF_UPDATE = '0';
+    expect(UpdateService.environmentProblem()).toMatch(/VELAFALL_SELF_UPDATE=0/);
   });
 
   it('запускает обновление до последнего релиза отдельной службой и показывает, что оно идёт', async () => {
@@ -153,14 +153,14 @@ describe('обновление панели из интерфейса (/api/vers
   it('проверка обновлений отключена — обновление из панели не запускается', async () => {
     vi.spyOn(UpdateService, 'environmentProblem').mockReturnValue(null);
     const launch = vi.spyOn(UpdateService, 'launch').mockResolvedValue();
-    process.env.DEMENTIA_UPDATE_CHECK = '0';
+    process.env.VELAFALL_UPDATE_CHECK = '0';
     try {
       const res = await admin.api('/api/version/update', 'POST', { version: newer });
       expect(res.status).toBe(409);
-      expect(res.body.error).toContain('DEMENTIA_UPDATE_CHECK=0');
+      expect(res.body.error).toContain('VELAFALL_UPDATE_CHECK=0');
       expect(launch).not.toHaveBeenCalled();
     } finally {
-      delete process.env.DEMENTIA_UPDATE_CHECK;
+      delete process.env.VELAFALL_UPDATE_CHECK;
     }
   });
 
@@ -232,15 +232,15 @@ describe('обновление панели на Windows (win32)', () => {
   afterEach(() => {
     Object.defineProperty(process, 'platform', { value: realPlatform });
     vi.restoreAllMocks();
-    delete process.env.DEMENTIA_SERVICE;
+    delete process.env.VELAFALL_SERVICE;
   });
 
-  it('без DEMENTIA_SERVICE=winsw обновление недоступно с объяснением про PowerShell', () => {
+  it('без VELAFALL_SERVICE=winsw обновление недоступно с объяснением про PowerShell', () => {
     expect(UpdateService.environmentProblem()).toContain('Панель запущена не службой Windows (install.ps1)');
   });
 
   it('признаки установки install.ps1 на месте — обновление доступно', () => {
-    process.env.DEMENTIA_SERVICE = 'winsw';
+    process.env.VELAFALL_SERVICE = 'winsw';
     const whitelisted = new Set([
       path.join(installDir, '.git'),
       path.join(installDir, 'install.ps1'),
@@ -255,7 +255,7 @@ describe('обновление панели на Windows (win32)', () => {
     expect(UpdateService.environmentProblem()).toBeNull();
   });
 
-  it('launch регистрирует запланированную задачу DementiaPanelUpdate через powershell.exe', async () => {
+  it('launch регистрирует запланированную задачу VelafallPanelUpdate через powershell.exe', async () => {
     const calls: any[] = [];
     vi.mocked(execFile).mockImplementation((...args: any[]) => {
       calls.push(args);
@@ -272,7 +272,7 @@ describe('обновление панели на Windows (win32)', () => {
     expect(argv[4]).toBe('-EncodedCommand');
     const script = Buffer.from(argv[5], 'base64').toString('utf16le');
     expect(script).toContain('Register-ScheduledTask');
-    expect(script).toContain("'DementiaPanelUpdate'");
+    expect(script).toContain("'VelafallPanelUpdate'");
     expect(script).toContain('S-1-5-18');
     expect(script).toContain('update-panel.ps1');
     expect(script).toContain('v9.9.9');
@@ -285,7 +285,7 @@ describe('обновление панели на Windows (win32)', () => {
   });
 
   it('запущенная задача прошлого обновления — start() отвечает 409', async () => {
-    process.env.DEMENTIA_SERVICE = 'winsw';
+    process.env.VELAFALL_SERVICE = 'winsw';
     vi.mocked(execFile).mockImplementation((...args: any[]) => {
       const argv = args[1] as string[];
       const cb = args[args.length - 1];

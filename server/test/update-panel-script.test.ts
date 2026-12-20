@@ -24,10 +24,10 @@ set -e
 [ -f "$STUB_DIR/early-fail" ] && { echo "нет сети"; exit 1; }
 git -c safe.directory="$PWD" fetch --no-tags origin "+refs/tags/$PANEL_UPDATE_REF:refs/tags/$PANEL_UPDATE_REF"
 git -c safe.directory="$PWD" merge --ff-only "refs/tags/$PANEL_UPDATE_REF"
-systemctl stop dementia.service
+systemctl stop velafall.service
 mkdir -p data/backups
 stamp=$(date +%Y%m%d-%H%M%S)
-for db in dementia.db demension.db; do
+for db in velafall.db demension.db; do
   [ -f "data/$db" ] || continue
   manifest="data/backups/$db.$stamp.complete"
   printf 'dementia-db-backup-v1\\n' > "$manifest.tmp"
@@ -63,17 +63,17 @@ if [ ! -f "$STUB_DIR/no-runtime-backup" ]; then
   if [ -f "$STUB_DIR/incomplete-runtime-backup" ]; then rm -f data/update-runtime/complete; fi
 fi
 # Новая версия при запуске переименовывает файл БД версий до v0.1.4
-if [ -f data/demension.db ]; then mv data/demension.db data/dementia.db; fi
-echo "migrated by $PANEL_UPDATE_REF" > data/dementia.db
-if [ -f data/dementia.db-wal ]; then echo "migrated wal by $PANEL_UPDATE_REF" > data/dementia.db-wal; fi
+if [ -f data/demension.db ]; then mv data/demension.db data/velafall.db; fi
+echo "migrated by $PANEL_UPDATE_REF" > data/velafall.db
+if [ -f data/velafall.db-wal ]; then echo "migrated wal by $PANEL_UPDATE_REF" > data/velafall.db-wal; fi
 if [ -f "$STUB_DIR/install-fail" ]; then
   # npm ci и сборка могли уйти в офлайн уже после удаления прежних node_modules/dist.
   rm -rf server/dist client/dist server/node_modules
   printf '\\033[0;31mсборка не удалась\\033[0m\\n'
-  if [ -f "$STUB_DIR/restart-after-failure" ]; then systemctl start dementia.service; fi
+  if [ -f "$STUB_DIR/restart-after-failure" ]; then systemctl start velafall.service; fi
   exit 1
 fi
-systemctl restart dementia.service
+systemctl restart velafall.service
 `;
 
 const STUBS: Record<string, string> = {
@@ -100,7 +100,7 @@ const git = (cwd: string, ...args: string[]) =>
 
 describe.skipIf(!BASH)('проверенный снимок БД в install.sh', () => {
   it('восстанавливает все файлы БД одного запуска и отклоняет повреждённый снимок', () => {
-    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'dementia-install-db-rollback-'));
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'velafall-install-db-rollback-'));
     try {
       const installSh = fs.readFileSync(path.resolve(__dirname, '../../install.sh'), 'utf-8');
       const functionsStart = installSh.indexOf('write_db_backup_manifest()');
@@ -115,34 +115,34 @@ TMP_ROOT="$1"
 INSTALL_DIR="$TMP_ROOT/panel"
 DATA_DIR="$INSTALL_DIR/data"
 mkdir -p "$INSTALL_DIR/data/backups"
-printf 'main-original' > "$INSTALL_DIR/data/dementia.db"
-printf 'wal-original' > "$INSTALL_DIR/data/dementia.db-wal"
+printf 'main-original' > "$INSTALL_DIR/data/velafall.db"
+printf 'wal-original' > "$INSTALL_DIR/data/velafall.db-wal"
 printf 'legacy-original' > "$INSTALL_DIR/data/demension.db"
 . "$TMP_ROOT/dbfuncs.sh"
 STAMP=20261216-010203
-for db in dementia.db demension.db; do
+for db in velafall.db demension.db; do
   for suffix in "" "-wal" "-shm"; do
     [ -f "$INSTALL_DIR/data/$db$suffix" ] || continue
     cp -a "$INSTALL_DIR/data/$db$suffix" "$INSTALL_DIR/data/backups/$db$suffix.$STAMP"
   done
   write_db_backup_manifest "$INSTALL_DIR/data/backups" "$db" "$STAMP"
 done
-printf 'main-migrated' > "$INSTALL_DIR/data/dementia.db"
-printf 'wal-migrated' > "$INSTALL_DIR/data/dementia.db-wal"
-printf 'shm-migrated' > "$INSTALL_DIR/data/dementia.db-shm"
+printf 'main-migrated' > "$INSTALL_DIR/data/velafall.db"
+printf 'wal-migrated' > "$INSTALL_DIR/data/velafall.db-wal"
+printf 'shm-migrated' > "$INSTALL_DIR/data/velafall.db-shm"
 printf 'legacy-migrated' > "$INSTALL_DIR/data/demension.db"
-restore_db_backups "$STAMP" dementia.db demension.db
-[ "$(cat "$INSTALL_DIR/data/dementia.db")" = main-original ]
-[ "$(cat "$INSTALL_DIR/data/dementia.db-wal")" = wal-original ]
-[ ! -e "$INSTALL_DIR/data/dementia.db-shm" ]
+restore_db_backups "$STAMP" velafall.db demension.db
+[ "$(cat "$INSTALL_DIR/data/velafall.db")" = main-original ]
+[ "$(cat "$INSTALL_DIR/data/velafall.db-wal")" = wal-original ]
+[ ! -e "$INSTALL_DIR/data/velafall.db-shm" ]
 [ "$(cat "$INSTALL_DIR/data/demension.db")" = legacy-original ]
-printf 'corrupt' >> "$INSTALL_DIR/data/backups/dementia.db.$STAMP"
-printf 'live-after-corrupt' > "$INSTALL_DIR/data/dementia.db"
-if restore_db_backups "$STAMP" dementia.db demension.db; then
+printf 'corrupt' >> "$INSTALL_DIR/data/backups/velafall.db.$STAMP"
+printf 'live-after-corrupt' > "$INSTALL_DIR/data/velafall.db"
+if restore_db_backups "$STAMP" velafall.db demension.db; then
   echo 'повреждённый снимок принят' >&2
   exit 1
 fi
-[ "$(cat "$INSTALL_DIR/data/dementia.db")" = live-after-corrupt ]
+[ "$(cat "$INSTALL_DIR/data/velafall.db")" = live-after-corrupt ]
 `);
       const r = spawnSync(BASH, [harness, slash(tmp)], { encoding: 'utf-8' });
       expect(r.stderr + r.stdout).toBe('');
@@ -162,7 +162,7 @@ describe.skipIf(!BASH)('скрипт обновления панели (update-p
   const rev: Record<string, string> = {};
 
   beforeAll(() => {
-    root = fs.mkdtempSync(path.join(os.tmpdir(), 'dementia-update-'));
+    root = fs.mkdtempSync(path.join(os.tmpdir(), 'velafall-update-'));
     origin = path.join(root, 'origin.git');
     const seed = path.join(root, 'seed');
     git(root, 'init', '-q', '--bare', '-b', 'main', origin);
@@ -170,7 +170,7 @@ describe.skipIf(!BASH)('скрипт обновления панели (update-p
     fs.writeFileSync(path.join(seed, '.gitignore'), 'data/\nserver/.env\n');
     fs.writeFileSync(path.join(seed, 'install.sh'), FAKE_INSTALL);
     for (const version of ['1.0.0', '1.1.0']) {
-      fs.writeFileSync(path.join(seed, 'package.json'), JSON.stringify({ name: 'dementia-panel', version }) + '\n');
+      fs.writeFileSync(path.join(seed, 'package.json'), JSON.stringify({ name: 'velafall-panel', version }) + '\n');
       git(seed, 'add', '-A');
       git(seed, 'commit', '-q', '-m', `release ${version}`);
       git(seed, 'tag', `v${version}`);
@@ -188,7 +188,7 @@ describe.skipIf(!BASH)('скрипт обновления панели (update-p
     git(installDir, 'reset', '-q', '--hard', 'v1.0.0'); // установлена прежняя версия
     fs.mkdirSync(path.join(installDir, 'data'), { recursive: true });
     fs.mkdirSync(path.join(installDir, 'server'), { recursive: true });
-    fs.writeFileSync(path.join(installDir, 'data', 'dementia.db'), 'ORIGINAL\n');
+    fs.writeFileSync(path.join(installDir, 'data', 'velafall.db'), 'ORIGINAL\n');
     fs.writeFileSync(path.join(installDir, 'server', '.env'), 'PORT=3999\nNODE_ENV=production\n');
     fs.mkdirSync(path.join(installDir, 'server', 'dist'), { recursive: true });
     fs.writeFileSync(path.join(installDir, 'server', 'dist', 'index.js'), 'OLD_SERVER_DIST\n');
@@ -216,8 +216,8 @@ describe.skipIf(!BASH)('скрипт обновления панели (update-p
       log: read(path.join(stateDir, 'update.log')),
       calls: read(path.join(stubDir, 'calls.log')),
       head: git(installDir, 'rev-parse', 'HEAD'),
-      db: read(path.join(installDir, 'data', 'dementia.db')),
-      wal: read(path.join(installDir, 'data', 'dementia.db-wal')),
+      db: read(path.join(installDir, 'data', 'velafall.db')),
+      wal: read(path.join(installDir, 'data', 'velafall.db-wal')),
       legacyDb: read(path.join(installDir, 'data', 'demension.db')),
       serverDist: read(path.join(installDir, 'server', 'dist', 'index.js')),
       clientDist: read(path.join(installDir, 'client', 'dist', 'index.html')),
@@ -243,7 +243,7 @@ describe.skipIf(!BASH)('скрипт обновления панели (update-p
   });
 
   it('сбой после смены кода — offline-откат: прежний коммит, проверенная БД с WAL, прежние dist и production-зависимости', () => {
-    fs.writeFileSync(path.join(installDir, 'data', 'dementia.db-wal'), 'ORIGINAL_WAL\n');
+    fs.writeFileSync(path.join(installDir, 'data', 'velafall.db-wal'), 'ORIGINAL_WAL\n');
     fs.writeFileSync(path.join(stubDir, 'install-fail'), '');
     const r = update('v1.1.0');
     expect(r.code).toBe(1);
@@ -275,7 +275,7 @@ describe.skipIf(!BASH)('скрипт обновления панели (update-p
     expect(r.status.message).toContain('откат не удались');
     expect(r.head).toBe(rev['v1.0.0']);
     expect(r.calls).toContain('npm ci --prefix server');
-    expect(r.calls).toContain('systemctl start dementia.service');
+    expect(r.calls).toContain('systemctl start velafall.service');
     expect(r.up).toBe(true);
   }, ROLLBACK_TIMEOUT_MS);
 
@@ -302,7 +302,7 @@ describe.skipIf(!BASH)('скрипт обновления панели (update-p
     expect(r.status).toMatchObject({ state: 'rolled_back', from: 'v1.0.0', to: 'v1.1.0' });
     expect(r.head).toBe(rev['v1.0.0']);
     expect(r.db).toBe('ORIGINAL\n');
-    expect(r.calls).toContain('systemctl start dementia.service');
+    expect(r.calls).toContain('systemctl start velafall.service');
     expect(r.up).toBe(true);
   });
 
@@ -338,7 +338,7 @@ describe.skipIf(!BASH)('скрипт обновления панели (update-p
     expect(r.status.state).toBe('failed');
     expect(r.head).toBe(rev['v1.0.0']);
     expect(r.db).toBe('migrated by v1.1.0\n'); // изменённая живая БД осталась на месте, а не заменена неполной копией
-    expect(fs.existsSync(path.join(installDir, 'data', 'dementia.db'))).toBe(true);
+    expect(fs.existsSync(path.join(installDir, 'data', 'velafall.db'))).toBe(true);
     expect(r.log).toContain('Полная проверенная резервная копия БД');
     expect(r.up).toBe(true);
   }, ROLLBACK_TIMEOUT_MS);
@@ -353,23 +353,23 @@ describe.skipIf(!BASH)('скрипт обновления панели (update-p
     expect(r.status.state).toBe('failed');
     expect(r.head).toBe(rev['v1.0.0']);
     expect(r.db).toBe('migrated by v1.1.0\n');
-    expect(fs.existsSync(path.join(installDir, 'data', 'dementia.db'))).toBe(true);
+    expect(fs.existsSync(path.join(installDir, 'data', 'velafall.db'))).toBe(true);
     expect(r.log).toContain('Полная проверенная резервная копия БД');
   }, ROLLBACK_TIMEOUT_MS);
 
   it('откат с версии, где БД ещё называлась demension.db: восстанавливается файл с прежним именем', () => {
     // Установлена версия до переименования проекта (Demension): её БД — demension.db
-    fs.renameSync(path.join(installDir, 'data', 'dementia.db'), path.join(installDir, 'data', 'demension.db'));
+    fs.renameSync(path.join(installDir, 'data', 'velafall.db'), path.join(installDir, 'data', 'demension.db'));
     fs.writeFileSync(path.join(stubDir, 'install-fail'), '');
     const r = update('v1.1.0');
     expect(r.status.state).toBe('rolled_back');
     expect(r.legacyDb).toBe('ORIGINAL\n');
-    expect(fs.existsSync(path.join(installDir, 'data', 'dementia.db'))).toBe(false);
+    expect(fs.existsSync(path.join(installDir, 'data', 'velafall.db'))).toBe(false);
     expect(r.log).toContain('БД восстановлена из проверенной резервной копии demension.db.');
   }, ROLLBACK_TIMEOUT_MS);
 
   it('успешное обновление с версии, где БД называлась demension.db', () => {
-    fs.renameSync(path.join(installDir, 'data', 'dementia.db'), path.join(installDir, 'data', 'demension.db'));
+    fs.renameSync(path.join(installDir, 'data', 'velafall.db'), path.join(installDir, 'data', 'demension.db'));
     const r = update('v1.1.0');
     expect(r.status.state).toBe('success');
     expect(r.db).toBe('migrated by v1.1.0\n');
@@ -396,14 +396,14 @@ describe('зеркальный Windows-контракт install.ps1/update-panel
       expect(text).toContain('SHA256');
     }
     expect(installPs1).toContain('Move-Item -LiteralPath $manifestTmp -Destination $manifest -Force');
-    expect(installPs1).toContain('DEMENTIA_UPDATE_MANAGED');
+    expect(installPs1).toContain('VELAFALL_UPDATE_MANAGED');
     expect(updatePs1).toContain('Restore-DbBackup');
     expect(updatePs1).toContain('живая БД сохранена без замены');
   });
 
   it('содержит тот же complete-маркер снимка dist/server-node_modules и offline-откат без npm', () => {
     for (const text of [installPs1, updatePs1]) {
-      // Каталог данных может быть вынесен (DEMENTIA_DATA_DIR), поэтому путь строится от $DataDir
+      // Каталог данных может быть вынесен (VELAFALL_DATA_DIR), поэтому путь строится от $DataDir
       expect(text).toContain("$RuntimeBackupDir = Join-Path $DataDir 'update-runtime'");
       expect(text).toContain('server-dist\\index.js');
       expect(text).toContain('client-dist\\index.html');
@@ -425,13 +425,13 @@ describe('зеркальный Windows-контракт install.ps1/update-panel
     expect(installPs1).toContain('Прежняя служба не запущена автоматически');
   });
 
-  it('install.ps1 сохраняет dementia.db и demension.db одним набором, без выхода после первой БД', () => {
+  it('install.ps1 сохраняет velafall.db и demension.db одним набором, без выхода после первой БД', () => {
     const start = installPs1.indexOf('$backupNames = @()');
     const end = installPs1.indexOf('# Только теперь снимок считается снимком этого запуска', start);
     expect(start).toBeGreaterThanOrEqual(0);
     expect(end).toBeGreaterThan(start);
     const backupLoop = installPs1.slice(start, end);
-    expect(backupLoop).toContain("foreach ($dbName in @('dementia.db', 'demension.db'))");
+    expect(backupLoop).toContain("foreach ($dbName in @('velafall.db', 'dementia.db', 'demension.db'))");
     expect(backupLoop).toContain('$backupNames += $dbName');
     expect(backupLoop).not.toMatch(/^\s*break\s*$/m);
   });

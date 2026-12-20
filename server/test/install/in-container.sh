@@ -15,7 +15,7 @@ CODE=$?
 tail -5 /tmp/busy.out
 [ "$CODE" -ne 0 ] || fail "установка при занятом порту завершилась успехом"
 grep_q "уже занят" /tmp/busy.out || fail "нет сообщения о занятом порте"
-[ ! -d /opt/dementia-panel ] || fail "каталог установки создан, хотя порт занят"
+[ ! -d /opt/velafall-panel ] || fail "каталог установки создан, хотя порт занят"
 pkill -f "nc -l -p 3099" || true
 
 section "2. Первая установка без каких-либо переменных (порт по умолчанию 3001)"
@@ -54,13 +54,13 @@ API_VERSION=$(curl -s "$LOCAL_URL/api/version" -H "Authorization: Bearer $TOKEN"
 [ "$API_VERSION" = "$EXPECTED" ] || fail "API вернул версию «$API_VERSION»"
 
 section "4. Безопасность установки"
-stat -c '%a %U %n' /opt/dementia-panel/server/.env /opt/dementia-panel/data
-grep_q "$PASS" /opt/dementia-panel/server/.env && fail "пароль записан в .env"
-grep -rq "$PASS" /opt/dementia-panel/data 2>/dev/null && fail "пароль в открытом виде найден в data/"
-grep_q "$PASS" /var/log/dementia.log 2>/dev/null && fail "пароль попал в журнал службы"
-cat /opt/dementia-panel/server/.env
-cat /etc/systemd/system/dementia.service | sed -n 1,20p
-grep -c "dementia" /var/log/systemctl-shim.log | sed 's/^/вызовов systemctl: /'
+stat -c '%a %U %n' /opt/velafall-panel/server/.env /opt/velafall-panel/data
+grep_q "$PASS" /opt/velafall-panel/server/.env && fail "пароль записан в .env"
+grep -rq "$PASS" /opt/velafall-panel/data 2>/dev/null && fail "пароль в открытом виде найден в data/"
+grep_q "$PASS" /var/log/velafall.log 2>/dev/null && fail "пароль попал в журнал службы"
+cat /opt/velafall-panel/server/.env
+cat /etc/systemd/system/velafall.service | sed -n 1,20p
+grep -c "velafall" /var/log/systemctl-shim.log | sed 's/^/вызовов systemctl: /'
 
 section "5. Обновление поверх установленной панели: учётные данные не меняются"
 bash install.sh > /tmp/install2.out 2>&1
@@ -93,7 +93,7 @@ STATUS=$(curl -s -o /dev/null -w '%{http_code}' -X POST "$LOCAL_URL/api/auth/log
 [ "$STATUS" = "200" ] || fail "заданные логин/пароль не подходят"
 
 section "8. CLI сброса пароля: без параметров выдаёт случайный пароль, логин сохраняется"
-CLI=$(cd /opt/dementia-panel && node server/dist/cli/reset-admin.js)
+CLI=$(cd /opt/velafall-panel && node server/dist/cli/reset-admin.js)
 echo "$CLI"
 NEWPASS=$(echo "$CLI" | sed -n 's/^Новый пароль: //p' | tr -d '[:space:]')
 STATUS=$(curl -s -o /dev/null -w '%{http_code}' -X POST "$LOCAL_URL/api/auth/login" -H 'Content-Type: application/json' -d "{\"username\":\"my.login\",\"password\":\"$NEWPASS\"}")
@@ -105,7 +105,7 @@ PANEL_USER='bad user!' PANEL_PASSWORD='LongEnough-123' bash install.sh > /tmp/ba
 PANEL_PORT=70000 bash install.sh > /tmp/badport.out 2>&1; [ $? -ne 0 ] && echo "OK: некорректный порт отклонён" || fail "некорректный порт принят"
 
 section "10. Обновление сохраняет добавленные вручную переменные .env и убирает пароль старых версий"
-ENVF=/opt/dementia-panel/server/.env
+ENVF=/opt/velafall-panel/server/.env
 # export KEY=value systemd EnvironmentFile не понимает: строка должна сохраниться уже как KEY=value
 printf 'TRUST_PROXY=loopback\nexport MY_EXPORTED=yes\n# комментарий администратора\nPANEL_USER=old\nPANEL_PASSWORD=OldPlainPassword-1\n' >> "$ENVF"
 bash install.sh > /tmp/install5.out 2>&1 || fail "обновление с дополненным .env завершилось с ошибкой"
@@ -119,24 +119,24 @@ grep_q 'PANEL_PASSWORD\|OldPlainPassword' "$ENVF" && fail "пароль стар
 [ "$(stat -c '%a' "$ENVF")" = 600 ] || fail "права .env не 600"
 
 section "11. Обновление из git: код скачивается, пока панель работает"
-# /opt/dementia-panel скопирован из /work и принадлежит не root: доверие к нему install.sh задаёт сам (safe.directory),
+# /opt/velafall-panel скопирован из /work и принадлежит не root: доверие к нему install.sh задаёт сам (safe.directory),
 # тестовой обвязке — через G; удалённый репозиторий /tmp/origin создаётся root
 git config --global user.email test@example.com && git config --global user.name test
-G() { git -c safe.directory=/opt/dementia-panel "$@"; }
+G() { git -c safe.directory=/opt/velafall-panel "$@"; }
 rm -rf /tmp/origin && mkdir /tmp/origin && cp -r /work/. /tmp/origin/
 git -C /tmp/origin init -q -b main && git -C /tmp/origin add -A && git -C /tmp/origin commit -qm base
-G -C /opt/dementia-panel init -q -b main
-G -C /opt/dementia-panel remote add origin /tmp/origin
-G -C /opt/dementia-panel fetch -q origin && G -C /opt/dementia-panel reset -q origin/main
+G -C /opt/velafall-panel init -q -b main
+G -C /opt/velafall-panel remote add origin /tmp/origin
+G -C /opt/velafall-panel fetch -q origin && G -C /opt/velafall-panel reset -q origin/main
 echo marker > /tmp/origin/UPDATE_MARKER && git -C /tmp/origin add -A && git -C /tmp/origin commit -qm update
 bash install.sh > /tmp/install6.out 2>&1
 CODE=$?
 sed 's/\x1b\[[0-9;]*m//g' /tmp/install6.out | grep -E "Обновление|УСПЕХ|ERROR" || true
 [ "$CODE" -eq 0 ] || fail "обновление из git завершилось с ошибкой"
-[ -f /opt/dementia-panel/UPDATE_MARKER ] || fail "git pull не выполнен"
+[ -f /opt/velafall-panel/UPDATE_MARKER ] || fail "git pull не выполнен"
 
 section "12. Ошибка git pull: панель не останавливается"
-G -C /opt/dementia-panel remote set-url origin /nonexistent
+G -C /opt/velafall-panel remote set-url origin /nonexistent
 : > /var/log/systemctl-shim.log
 bash install.sh > /tmp/install7.out 2>&1
 CODE=$?
@@ -149,9 +149,9 @@ curl -fsS --max-time 5 http://127.0.0.1:3001/api/health >/dev/null || fail "па
 section "13. Сбой npm после остановки службы: прежние dist и production-зависимости восстановлены без отката вручную"
 # Обновление уже скачано (локальный origin доступен), но npm падает до сборки. install.sh обязан вернуть снимок
 # прежней работающей сборки и поднять службу, а не оставить частично удалённые node_modules/dist.
-G -C /opt/dementia-panel remote set-url origin /tmp/origin
-DIST_HASH_BEFORE=$(sha256sum /opt/dementia-panel/server/dist/index.js | awk '{print $1}')
-DEP_HASH_BEFORE=$(sha256sum /opt/dementia-panel/server/node_modules/express/package.json | awk '{print $1}')
+G -C /opt/velafall-panel remote set-url origin /tmp/origin
+DIST_HASH_BEFORE=$(sha256sum /opt/velafall-panel/server/dist/index.js | awk '{print $1}')
+DEP_HASH_BEFORE=$(sha256sum /opt/velafall-panel/server/node_modules/express/package.json | awk '{print $1}')
 mkdir -p /tmp/npmfailbin
 cat > /tmp/npmfailbin/npm <<'SHIM'
 #!/bin/bash
@@ -168,8 +168,8 @@ rm -rf /tmp/npmfailbin
 sed 's/\x1b\[[0-9;]*m//g' /tmp/install-npmfail.out | tail -12
 [ "$CODE" -ne 0 ] || fail "принудительный сбой npm не вернул ошибку установки"
 grep_q 'восстанавливаю прежнюю сборку панели' /tmp/install-npmfail.out || fail "install.sh не восстановил снимок прежней сборки"
-[ "$(sha256sum /opt/dementia-panel/server/dist/index.js | awk '{print $1}')" = "$DIST_HASH_BEFORE" ] || fail "server/dist после сбоя npm не совпадает с прежним"
-[ "$(sha256sum /opt/dementia-panel/server/node_modules/express/package.json | awk '{print $1}')" = "$DEP_HASH_BEFORE" ] || fail "production-зависимости после сбоя npm не совпадают с прежними"
+[ "$(sha256sum /opt/velafall-panel/server/dist/index.js | awk '{print $1}')" = "$DIST_HASH_BEFORE" ] || fail "server/dist после сбоя npm не совпадает с прежним"
+[ "$(sha256sum /opt/velafall-panel/server/node_modules/express/package.json | awk '{print $1}')" = "$DEP_HASH_BEFORE" ] || fail "production-зависимости после сбоя npm не совпадают с прежними"
 for _ in 1 2 3 4 5 6 7 8 9 10; do
   curl -fsS --max-time 2 http://127.0.0.1:3001/api/health >/dev/null 2>&1 && break
   sleep 1

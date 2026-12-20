@@ -52,7 +52,7 @@ describe.skipIf(!available)('Заглушка и мост на реальных 
 
   beforeAll(async () => {
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'dementia-docker-bridge-'));
-    process.env.DEMENTIA_DATA_DIR = tmpDir;
+    process.env.VELAFALL_DATA_DIR = tmpDir;
     const dbModule = await import('../src/db/index.js');
     dbModule.initDatabase();
     const helpers = await import('./helpers/db.js');

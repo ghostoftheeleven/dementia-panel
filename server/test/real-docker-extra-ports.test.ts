@@ -45,7 +45,7 @@ describe.skipIf(!available)('Запасные порты на реальной �
 
   beforeAll(async () => {
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'dementia-docker-ports-'));
-    process.env.DEMENTIA_DATA_DIR = tmpDir;
+    process.env.VELAFALL_DATA_DIR = tmpDir;
     const dbModule = await import('../src/db/index.js');
     dbModule.initDatabase();
     await (await import('./helpers/awg-runtime.js')).installOfficialAwgRuntime();

@@ -310,8 +310,8 @@ describe('Plugin SDK v5: виджеты и загрузка', () => {
     });
     await new Promise<void>((resolve) => srv.listen(0, '127.0.0.1', resolve));
     const addr = srv.address() as { port: number };
-    const previous = process.env.DEMENTIA_OFFICIAL_PLUGINS_URL;
-    process.env.DEMENTIA_OFFICIAL_PLUGINS_URL = `http://127.0.0.1:${addr.port}/catalog.json`;
+    const previous = process.env.VELAFALL_OFFICIAL_PLUGINS_URL;
+    process.env.VELAFALL_OFFICIAL_PLUGINS_URL = `http://127.0.0.1:${addr.port}/catalog.json`;
 
     try {
       expect((await admin.api('/api/plugins/repos/official/sync', 'POST')).status).toBe(200);
@@ -333,8 +333,8 @@ describe('Plugin SDK v5: виджеты и загрузка', () => {
       expect(item?.installed_sdk_version).toBe(5);
       expect(item?.installed_permissions).toEqual(['db', 'scheduler', 'lifecycle']);
     } finally {
-      if (previous === undefined) delete process.env.DEMENTIA_OFFICIAL_PLUGINS_URL;
-      else process.env.DEMENTIA_OFFICIAL_PLUGINS_URL = previous;
+      if (previous === undefined) delete process.env.VELAFALL_OFFICIAL_PLUGINS_URL;
+      else process.env.VELAFALL_OFFICIAL_PLUGINS_URL = previous;
       await new Promise<void>((resolve) => srv.close(() => resolve()));
       delete (globalThis as Record<string, unknown>)[key];
     }

@@ -398,8 +398,8 @@ esac`);
       run(cascadeFirewallScript(8443, name, dir, units)); // повтор не дублирует правило
       expect(rules()).toEqual(['-p tcp --dport 8443 -m comment --comment dementia-cascade -j ACCEPT']);
       expect(fs.readFileSync(path.join(dir, name, 'port'), 'utf8').trim()).toBe('8443');
-      expect(fs.readFileSync(path.join(units, 'dementia-cascade-ports.service'), 'utf8')).toContain(`ExecStart=/bin/sh ${dir}/open-ports.sh`);
-      expect(fs.readFileSync(path.join(root, 'systemctl.log'), 'utf8')).toContain('enable dementia-cascade-ports.service');
+      expect(fs.readFileSync(path.join(units, 'velafall-cascade-ports.service'), 'utf8')).toContain(`ExecStart=/bin/sh ${dir}/open-ports.sh`);
+      expect(fs.readFileSync(path.join(root, 'systemctl.log'), 'utf8')).toContain('enable velafall-cascade-ports.service');
 
       fs.writeFileSync(state, ''); // «перезагрузка»: правила потеряны, служба применяет сохранённые порты
       run(`sh ${dir}/open-ports.sh`);

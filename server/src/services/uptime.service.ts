@@ -1,3 +1,4 @@
+import { panelEnv } from '../utils/env.js';
 import { openIncident, closeIncident } from './incident.service.js';
 import dns from 'node:dns/promises';
 import net from 'node:net';
@@ -439,7 +440,7 @@ async function readTextLimited(res: Response, maxBytes: number): Promise<string>
 
 async function defaultExecuteCheck(monitor: UptimeMonitorRow): Promise<UptimeCheckOutcome> {
   const started = Date.now();
-  const allowPrivate = process.env.VITEST === 'true' || process.env.NODE_ENV === 'test' || process.env.DEMENTIA_UPTIME_ALLOW_PRIVATE === '1';
+  const allowPrivate = process.env.VITEST === 'true' || process.env.NODE_ENV === 'test' || panelEnv('UPTIME_ALLOW_PRIVATE') === '1';
   try {
     if (monitor.type === 'http') {
       let currentUrl = monitor.target;

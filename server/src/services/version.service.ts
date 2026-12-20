@@ -5,12 +5,12 @@ import { panelEnv } from '../utils/env.js';
 import { readJsonLimited } from '../utils/http.js';
 
 /** Репозиторий, в котором публикуются релизы панели */
-export const RELEASES_REPO = 'ghostoftheeleven/dementia-panel';
+export const RELEASES_REPO = 'ghostoftheeleven/velafall-panel';
 const RELEASES_URL = `https://github.com/${RELEASES_REPO}/releases`;
 const LATEST_RELEASE_API = `https://api.github.com/repos/${RELEASES_REPO}/releases/latest`;
 /** Запасной путь, если API отказал (лимит 60 запросов в час на адрес, сбой): страница перенаправляет на тег последнего релиза */
 const LATEST_RELEASE_PAGE = `${RELEASES_URL}/latest`;
-const LATEST_TAG_LOCATION = /^https:\/\/github\.com\/ghostoftheeleven\/dementia-panel\/releases\/tag\/(v\d{1,4}\.\d{1,4}\.\d{1,6})$/;
+const LATEST_TAG_LOCATION = /^https:\/\/github\.com\/ghostoftheeleven\/velafall-panel\/releases\/tag\/(v\d{1,4}\.\d{1,4}\.\d{1,6})$/;
 
 /** Как долго помнится ответ GitHub (без токена API разрешает 60 запросов в час с одного адреса) */
 const CHECK_TTL_MS = 6 * 60 * 60 * 1000;
@@ -37,7 +37,7 @@ function readPanelVersion(): string {
   for (const candidate of candidates) {
     try {
       const pkg = JSON.parse(fs.readFileSync(candidate, 'utf-8'));
-      if ((pkg?.name === 'dementia-panel' || pkg?.name === 'demension-panel') && typeof pkg.version === 'string' && VERSION_RE.test(pkg.version)) {
+      if ((pkg?.name === 'velafall-panel' || pkg?.name === 'dementia-panel' || pkg?.name === 'demension-panel') && typeof pkg.version === 'string' && VERSION_RE.test(pkg.version)) {
         return `v${pkg.version.replace(/^v/, '')}`;
       }
     } catch {
@@ -110,7 +110,7 @@ interface CheckState {
 let state: CheckState | null = null;
 let inflight: Promise<void> | null = null;
 
-/** Проверку обновлений можно отключить: DEMENTIA_UPDATE_CHECK=0 (панель тогда не обращается к GitHub) */
+/** Проверку обновлений можно отключить: VELAFALL_UPDATE_CHECK=0 (панель тогда не обращается к GitHub) */
 function checkEnabled(): boolean {
   return panelEnv('UPDATE_CHECK') !== '0';
 }
@@ -128,7 +128,7 @@ async function latestFromPage(): Promise<LatestRelease> {
   const res = await fetch(LATEST_RELEASE_PAGE, {
     method: 'HEAD',
     redirect: 'manual',
-    headers: { 'User-Agent': `dementia-panel/${PANEL_VERSION}` },
+    headers: { 'User-Agent': `velafall-panel/${PANEL_VERSION}` },
     signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
   });
   const latest = res.status >= 300 && res.status < 400 ? parseLatestRedirect(res.headers.get('location')) : null;
@@ -142,7 +142,7 @@ async function checkLatest(): Promise<void> {
   let apiError: string;
   try {
     const res = await fetch(LATEST_RELEASE_API, {
-      headers: { Accept: 'application/vnd.github+json', 'User-Agent': `dementia-panel/${PANEL_VERSION}` },
+      headers: { Accept: 'application/vnd.github+json', 'User-Agent': `velafall-panel/${PANEL_VERSION}` },
       signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     });
     if (res.status === 404) {

@@ -741,7 +741,7 @@ export function getUsedPortsForServer(server: ServerRow, excludePluginId?: strin
 }
 
 /**
- * Runtime-движок загружаемых ESM-плагинов Dementia Panel:
+ * Runtime-движок загружаемых ESM-плагинов Velafall Panel:
  * - скачивает `server.mjs` и `client.mjs` из официального репозитория в `data/plugins/<id>/<version>/`;
  * - проверяет SHA-256 при скачивании и перед каждым запуском;
  * - горячо монтирует Express-роуты плагина на `/api/p/<pluginId>` без перезапуска панели;

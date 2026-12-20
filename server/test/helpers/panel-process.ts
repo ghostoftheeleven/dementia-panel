@@ -64,7 +64,7 @@ export async function startPanel(extraEnv: Record<string, string> = {}): Promise
   let output = '';
   const child = spawn(process.execPath, ['--import', 'tsx', 'src/index.ts'], {
     cwd: SERVER_DIR,
-    env: { ...process.env, DEMENTIA_DATA_DIR: dataDir, PORT: String(port), PANEL_USER, PANEL_PASSWORD, ALLOW_INSECURE_FEDERATION: '', ...extraEnv },
+    env: { ...process.env, VELAFALL_DATA_DIR: dataDir, PORT: String(port), PANEL_USER, PANEL_PASSWORD, ALLOW_INSECURE_FEDERATION: '', ...extraEnv },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   child.stdout!.on('data', (chunk) => (output += chunk));

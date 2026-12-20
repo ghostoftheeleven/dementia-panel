@@ -34,7 +34,7 @@ afterEach(async () => {
   db.prepare('DELETE FROM plugin_repos WHERE builtin = 0').run();
   db.prepare("UPDATE plugin_repos SET cached_catalog = NULL, last_error = NULL WHERE id = 'official'").run();
   db.prepare("DELETE FROM settings WHERE key IN ('broken_update_disposed', 'transition_disposed', 'atomic_old_disposed', 'atomic_new_disposed')").run();
-  delete process.env.DEMENTIA_OFFICIAL_PLUGINS_URL;
+  delete process.env.VELAFALL_OFFICIAL_PLUGINS_URL;
 });
 
 function sha256(text: string): string {
@@ -155,7 +155,7 @@ describe('Регрессии обновления runtime-плагинов', () 
     };
     const clientV2 = `export function mount(el) { el.textContent = 'transition-client-v2'; }\n`;
     const remote = await startRuntimeCatalog(state);
-    process.env.DEMENTIA_OFFICIAL_PLUGINS_URL = remote.url;
+    process.env.VELAFALL_OFFICIAL_PLUGINS_URL = remote.url;
 
     try {
       expect((await admin.api('/api/plugins/repos/official/sync', 'POST')).status).toBe(200);
@@ -231,7 +231,7 @@ describe('Регрессии обновления runtime-плагинов', () 
       clientCode: `export function mount(el) { el.textContent = 'broken-update-client'; }\n`,
     };
     const remote = await startRuntimeCatalog(state);
-    process.env.DEMENTIA_OFFICIAL_PLUGINS_URL = remote.url;
+    process.env.VELAFALL_OFFICIAL_PLUGINS_URL = remote.url;
 
     try {
       expect((await admin.api('/api/plugins/repos/official/sync', 'POST')).status).toBe(200);
@@ -268,7 +268,7 @@ describe('Регрессии обновления runtime-плагинов', () 
       clientCode: `export function mount(el) { el.textContent = 'atomic-client-v1'; }\n`,
     };
     const remote = await startRuntimeCatalog(state);
-    process.env.DEMENTIA_OFFICIAL_PLUGINS_URL = remote.url;
+    process.env.VELAFALL_OFFICIAL_PLUGINS_URL = remote.url;
 
     try {
       expect((await admin.api('/api/plugins/repos/official/sync', 'POST')).status).toBe(200);

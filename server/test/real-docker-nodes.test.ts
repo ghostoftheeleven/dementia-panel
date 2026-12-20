@@ -40,7 +40,7 @@ describe.skipIf(!isDockerRunning)('Real Docker VPS Node E2E Integration Suite', 
   beforeAll(async () => {
     tmpDir = path.join(os.tmpdir(), `dementia-docker-test-${Date.now()}`);
     fs.mkdirSync(tmpDir, { recursive: true });
-    process.env.DEMENTIA_DATA_DIR = tmpDir;
+    process.env.VELAFALL_DATA_DIR = tmpDir;
 
     const dbModule = await import('../src/db/index.js');
     db = dbModule.db;

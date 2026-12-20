@@ -43,7 +43,7 @@ server/            Node.js 22.13+ / Express 5 / TypeScript, SQLite через no
   src/utils/         чистые функции (сети, параметры AWG, ключи Amnezia, HTTP-утилиты)
   src/scripts/deploy-bridge.sh  установка моста (iptables DNAT, без Docker; тоже через stdin)
   src/scripts/update-panel.sh  обновление панели из интерфейса (systemd-run → install.sh релиза, откат при сбое)
-  src/scripts/update-panel.ps1  то же на Windows (запланированная задача DementiaPanelUpdate → install.ps1 релиза)
+  src/scripts/update-panel.ps1  то же на Windows (запланированная задача VelafallPanelUpdate → install.ps1 релиза)
   src/cli/reset-admin.ts     сброс логина/пароля администратора
   src/cli/migration.ts       перенос панели на другой сервер (его вызывает install.sh)
   src/middleware/    авторизация, ограничение частоты, заголовки безопасности (CSP), единый обработчик ошибок
@@ -128,7 +128,7 @@ CI на `main`. Подробно — [docs/releases.md](docs/releases.md).
    `server_private_key`, `preshared_key`; `serializeClient` — `client_private_key`. Приватный ключ клиента попадает
    только в `.conf`/QR/подписку.
 2. **SSH-пароли/ключи и токен Cloudflare хранятся зашифрованными** (`encryptSecret`/`decryptSecret`, ключ
-   `data/secret.key` или `DEMENTIA_SECRET_KEY`). Никогда не пишите их в БД напрямую и не логируйте.
+   `data/secret.key` или `VELAFALL_SECRET_KEY`). Никогда не пишите их в БД напрямую и не логируйте.
 3. **Токены сессий и партнёров хранятся только как SHA-256.** Сам токен показывается один раз.
 4. **Токен авторизации — только в заголовке `Authorization: Bearer`.** Не принимайте его из query-string; скачивание
    конфигов идёт через `fetch` + Blob. WebSocket авторизуется первым сообщением `{type:'auth', token}`.
@@ -197,7 +197,7 @@ CI на `main`. Подробно — [docs/releases.md](docs/releases.md).
     Откат — к заведомо работающим на ноде значениям (`ProvisionService.appliedBaselineOf`), а не к «прежним» значениям запроса: правки,
     пришедшие до применения, объединяются. Новый путь, меняющий порт/параметры, вызывает `noteAppliedBaseline(server)` до записи.
     `install.sh` скачивает обновление до остановки службы и сохраняет добавленные вручную переменные `server/.env`
-    (в т.ч. `DEMENTIA_SECRET_KEY` — без него не расшифровать SSH-доступы).
+    (в т.ч. `VELAFALL_SECRET_KEY` — без него не расшифровать SSH-доступы).
 
 ### Перенос панели, проверка из стран, учётная запись
 29. **Архив переноса** (`utils/migration-archive.ts`) восстанавливает только файлы из белого списка `ARCHIVE_FILES`; **код переноса не хранится и не
@@ -220,10 +220,10 @@ CI на `main`. Подробно — [docs/releases.md](docs/releases.md).
 35. **Интерфейс не загружает ничего извне** (CSP: `default-src 'self'`, security-headers.ts): шрифты и прочие файлы лежат в сборке
     (`@fontsource/*`, `client/src/assets`), а `assetsInlineLimit: 0` в vite.config.ts не даёт встроить их как `data:` — такие шрифты CSP
     блокирует. CI проверяет CSS сборки.
-36. **Проект переименован Demension → Dementia (v0.1.4), уже установленные панели должны продолжить работать.** `install.sh`
-    переносит `/opt/demension-panel` в `/opt/dementia-panel` (старый путь — ссылка), служба `dementia.service` с псевдонимом
-    `demension.service`, `DEMENSION_*` в `.env` → `DEMENTIA_*`. Код читает переменные через `panelEnv()` (utils/env.ts, оба имени),
-    `config.ts` подхватывает `data/demension.db` (`adoptLegacyDatabase`), клиент — прежний ключ токена. **Не переименовывать:**
+36. **Переименование Demension → Dementia (v0.1.4) → Velafall (v0.3.39).** На Linux сохраняйте ссылку из старого каталога
+    и псевдонимы `dementia.service`, `demension.service`. На Windows старый updater проверяет `Get-Service dementia` до записи success.
+    Приоритет в `panelEnv()`, установщиках и скриптах отката одинаковый — `VELAFALL_*`, `DEMENTIA_*`, `DEMENSION_*`.
+    `adoptLegacyDatabase` переносит `dementia.db` и `demension.db` вместе с журналами в `velafall.db`. **Не переименовывать:**
     имя БД и соль KDF в архиве переноса (`ARCHIVE_DB_ENTRY`, migration-archive.ts — архивы старых панелей), `managed_by = 'demension'`
     (значение в БД, задано старой миграцией), метку `/opt/amnezia/awg/demension.env` на нодах (её читает start.sh работающих контейнеров).
 

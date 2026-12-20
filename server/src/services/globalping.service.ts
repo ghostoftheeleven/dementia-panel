@@ -36,7 +36,7 @@ async function api(path: string, init?: { method: string; body: unknown }): Prom
     method: init?.method ?? 'GET',
     headers: {
       Accept: 'application/json',
-      'User-Agent': `dementia-panel/${PANEL_VERSION}`,
+      'User-Agent': `velafall-panel/${PANEL_VERSION}`,
       ...(init ? { 'Content-Type': 'application/json' } : {}),
     },
     body: init ? JSON.stringify(init.body) : undefined,

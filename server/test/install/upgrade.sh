@@ -17,6 +17,7 @@ apt-get install -y -qq git curl ca-certificates >/dev/null 2>&1
 git config --global --add safe.directory /src
 git config --global --add safe.directory /src/.git
 if ! git -c safe.directory=/src -C /src rev-parse -q --verify "refs/tags/$FROM_TAG" >/dev/null 2>&1; then
+  if [ "$FROM_TAG" = v0.3.38 ]; then echo "Нет тега $FROM_TAG"; exit 1; fi
   echo "ПРОПУСК: в репозитории нет тега $FROM_TAG (для проверки нужна история с тегами: git fetch --tags)"
   exit 0
 fi
@@ -31,6 +32,40 @@ cd /old-src && PANEL_USER=upgrade.admin PANEL_PASSWORD="$PASSWORD" bash install.
   exit 1
 }
 echo "установлена версия $OLD_VERSION"
+if [ "$FROM_TAG" = v0.3.38 ]; then
+  section "Переименование через установленный update-panel.sh из $FROM_TAG"
+  old=/opt/dementia-panel
+  new=/opt/velafall-panel
+  printf 'DEMENTIA_SELF_UPDATE=1\nDEMENSION_SELF_UPDATE=0\nDEMENTIA_UPDATE_CHECK=0\n' >> "$old/server/.env"
+  token=$(curl -fsS -X POST http://127.0.0.1:3001/api/auth/login -H 'Content-Type: application/json' -d "{\"username\":\"upgrade.admin\",\"password\":\"$PASSWORD\"}" | node -p "JSON.parse(require('fs').readFileSync(0,'utf8')).token") || exit 1
+  curl -fsS -X POST http://127.0.0.1:3001/api/servers -H "Authorization: Bearer $token" -H 'Content-Type: application/json' -d '{"name":"Migration","host":"203.0.113.77","ssh_user":"root","ssh_password":"migration-test"}' >/dev/null || exit 1
+  key=$(cat "$old/data/secret.key") || exit 1
+  G -C "$old" init -q -b main &&
+    G -C "$old" fetch -q /src "refs/tags/$FROM_TAG" &&
+    G -C "$old" reset -q --mixed FETCH_HEAD &&
+    G -C /work init -q -b main &&
+    G -C /work fetch -q "$old" main &&
+    G -C /work reset -q --mixed FETCH_HEAD &&
+    G -C /work add -A &&
+    G -C /work commit -qm 'Velafall' &&
+    G -C /work tag v9.8.7 &&
+    G -C "$old" remote add origin /work || exit 1
+  git config --global --add safe.directory /work/.git
+  git config --global --add safe.directory /work
+  bash "$old/server/dist/scripts/update-panel.sh" "$old" "$old/data/update" v9.8.7 "$FROM_TAG" || {
+    tail -35 "$old/data/update/update.log"
+    exit 1
+  }
+  [ "$(readlink "$old")" = "$new" ] || fail "нет ссылки прежнего каталога"
+  [ -f "$new/data/velafall.db" ] && [ ! -e "$new/data/dementia.db" ] || fail "БД не перенесена"
+  [ "$(cat "$new/data/secret.key")" = "$key" ] || fail "ключ изменился"
+  grep_q -x 'VELAFALL_SELF_UPDATE=1' "$new/server/.env" || fail "приоритет переменных"
+  grep_q -x 'VELAFALL_UPDATE_CHECK=0' "$new/server/.env" || fail "потеряна настройка"
+  if grep_q -E '^(DEMENTIA|DEMENSION)_' "$new/server/.env"; then fail "остались старые переменные"; fi
+  grep_q '"state":"success"' "$new/data/update/status.json" || fail "updater не подтвердил успех"
+  curl -fsS -H "Authorization: Bearer $token" http://127.0.0.1:3001/api/auth/me >/dev/null || fail "сессия потеряна"
+  exit "$FAILED"
+fi
 printf 'TRUST_PROXY=loopback\n# добавлено администратором\nDEMENSION_SELF_UPDATE=1\n' >> /opt/demension-panel/server/.env
 
 section "U2. Данные, HTTPS и сессия на старой версии"
@@ -90,12 +125,12 @@ bash install.sh > /tmp/update.out 2>&1
 CODE=$?
 STRIP < /tmp/update.out | tail -22
 [ "$CODE" -eq 0 ] || fail "обновление завершилось с ошибкой ($CODE)"
-[ "$(G -C /opt/dementia-panel rev-parse HEAD)" = "$EXPECTED_HEAD" ] || fail "Git-код старой установки не обновился до ожидаемого коммита"
+[ "$(G -C /opt/velafall-panel rev-parse HEAD)" = "$EXPECTED_HEAD" ] || fail "Git-код старой установки не обновился до ожидаемого коммита"
 STRIP < /tmp/update.out | grep_q "не менялись" || fail "установщик не сообщил, что логин и пароль не менялись"
 NEW_VERSION=$(node -p "require('/work/package.json').version")
 
 section "U4. Данные после обновления"
-node /harness/dump-db.mjs /opt/dementia-panel/data/dementia.db > /tmp/after.json
+node /harness/dump-db.mjs /opt/velafall-panel/data/velafall.db > /tmp/after.json
 node /harness/compare-dumps.mjs /tmp/before.json /tmp/after.json || fail "данные изменились при обновлении"
 node -e "
 const after = JSON.parse(require('fs').readFileSync('/tmp/after.json','utf8'));
@@ -104,9 +139,9 @@ if (after.__user_version <= before.__user_version) { console.error('версия
 if (!after.probe_results) { console.error('нет таблицы probe_results'); process.exit(1); }
 if (!after.servers[0] || after.servers[0].probe_port !== null) { console.error('probe_port не добавлен'); process.exit(1); }
 " || fail "схема БД не обновлена"
-[ "$(sha256sum /opt/dementia-panel/data/ssl/privkey.pem | cut -d' ' -f1)" = "$CERT_BEFORE" ] || fail "сертификат TLS изменился"
-[ "$(cat /opt/dementia-panel/data/secret.key)" = "$KEY_BEFORE" ] || fail "ключ шифрования изменился"
-BACKUPS=/opt/dementia-panel/data/backups
+[ "$(sha256sum /opt/velafall-panel/data/ssl/privkey.pem | cut -d' ' -f1)" = "$CERT_BEFORE" ] || fail "сертификат TLS изменился"
+[ "$(cat /opt/velafall-panel/data/secret.key)" = "$KEY_BEFORE" ] || fail "ключ шифрования изменился"
+BACKUPS=/opt/velafall-panel/data/backups
 copies=("$BACKUPS"/{dementia,demension}.db.????????-??????)
 [ "${#copies[@]}" -eq 5 ] || fail "после обновления должно остаться пять копий БД"
 find "$BACKUPS" -maxdepth 1 -name 'demension.db.*' ! -name '*.20000101-*' | grep_q . || fail "резервная копия БД перед обновлением не создана"
@@ -120,14 +155,14 @@ done
 [ -f "$BACKUPS/pre-migration-fixture/dementia.db" ] || fail "удалена резервная копия переноса"
 find "$BACKUPS" -maxdepth 1 -name 'demension.db.[0-9]*.complete' | grep_q . || fail "у резервной копии БД нет complete-манифеста"
 # Переименование проекта: каталог, служба, файл БД и переменные .env переехали, старые имена остались ссылками
-[ -d /opt/dementia-panel ] && [ ! -L /opt/dementia-panel ] || fail "панель не перенесена в /opt/dementia-panel"
-[ "$(readlink /opt/demension-panel)" = /opt/dementia-panel ] || fail "/opt/demension-panel не стал ссылкой на новый каталог"
-[ -f /etc/systemd/system/dementia.service ] || fail "нет службы dementia.service"
-grep_q -x 'Alias=demension.service' /etc/systemd/system/dementia.service || fail "у службы нет псевдонима demension.service"
+[ -d /opt/velafall-panel ] && [ ! -L /opt/velafall-panel ] || fail "панель не перенесена в /opt/velafall-panel"
+[ "$(readlink /opt/demension-panel)" = /opt/velafall-panel ] || fail "/opt/demension-panel не стал ссылкой на новый каталог"
+[ -f /etc/systemd/system/velafall.service ] || fail "нет службы velafall.service"
+grep_q -x 'Alias=dementia.service demension.service' /etc/systemd/system/velafall.service || fail "у службы нет псевдонима demension.service"
 [ ! -f /etc/systemd/system/demension.service ] || fail "осталась служба прежнего имени"
-[ -f /opt/dementia-panel/data/dementia.db ] && [ ! -e /opt/dementia-panel/data/demension.db ] || fail "файл БД не переименован в dementia.db"
-grep_q -x 'DEMENTIA_SELF_UPDATE=1' /opt/dementia-panel/server/.env || fail "переменная DEMENSION_* не переименована в .env"
-ENVF=/opt/dementia-panel/server/.env
+[ -f /opt/velafall-panel/data/velafall.db ] && [ ! -e /opt/velafall-panel/data/demension.db ] || fail "файл БД не переименован в velafall.db"
+grep_q -x 'VELAFALL_SELF_UPDATE=1' /opt/velafall-panel/server/.env || fail "переменная DEMENSION_* не переименована в .env"
+ENVF=/opt/velafall-panel/server/.env
 grep_q -x 'TRUST_PROXY=loopback' "$ENVF" || fail "переменная .env потеряна при обновлении"
 [ "$(stat -c '%a' "$ENVF")" = 600 ] || fail "права .env не 600"
 
@@ -154,7 +189,7 @@ echo "подписка без нод пуста: [$SUBLINK]"
 
 section "U6. Обновление из панели (update-panel.sh + настоящий install.sh) до тега релиза и откат неудачного релиза"
 # Добавляем релизы новее текущего в локальный origin, созданный в U3.
-PANEL=/opt/dementia-panel
+PANEL=/opt/velafall-panel
 CUR="v$NEW_VERSION"
 NEXT="v$(node -p "const v=require('$PANEL/package.json').version.split('.'); v[2]=+v[2]+1; v.join('.')")"
 BROKEN="v$(node -p "const v=require('$PANEL/package.json').version.split('.'); v[2]=+v[2]+2; v.join('.')")"
@@ -166,7 +201,7 @@ echo "const broken: number = 'не число';" >> /next/server/src/index.ts   
 G -C /next commit -qam "release $BROKEN" && G -C /next tag "$BROKEN"
 G -C /next push -q origin main --tags
 
-node /harness/dump-db.mjs "$PANEL/data/dementia.db" > /tmp/before6.json
+node /harness/dump-db.mjs "$PANEL/data/velafall.db" > /tmp/before6.json
 bash "$PANEL/server/dist/scripts/update-panel.sh" "$PANEL" "$PANEL/data/update" "$NEXT" "$CUR"
 CODE=$?
 STRIP < "$PANEL/data/update/update.log" | tail -12
@@ -177,7 +212,7 @@ VERSION=$(api GET /api/version | node -p "JSON.parse(require('fs').readFileSync(
 [ "$VERSION" = "$NEXT" ] || fail "после обновления из панели версия $VERSION, ожидалась $NEXT"
 [ "$(curl -sk -o /dev/null -w '%{http_code}' "$LOCAL/api/auth/me" -H "Authorization: Bearer $TOKEN")" = 200 ] || fail "сессия не пережила обновление из панели"
 [ "$(api GET /api/version/update | node -p "JSON.parse(require('fs').readFileSync(0,'utf8')).state")" = success ] || fail "API не показывает результат обновления"
-node /harness/dump-db.mjs "$PANEL/data/dementia.db" > /tmp/after6.json
+node /harness/dump-db.mjs "$PANEL/data/velafall.db" > /tmp/after6.json
 node /harness/compare-dumps.mjs /tmp/before6.json /tmp/after6.json sessions || fail "данные изменились при обновлении из панели"
 grep_q -x 'TRUST_PROXY=loopback' "$PANEL/server/.env" || fail "переменная .env потеряна при обновлении из панели"
 [ ! -e "$PANEL/data/update-runtime" ] || fail "снимок прежней сборки не удалён после успешного обновления"
@@ -191,7 +226,7 @@ grep_q '"state":"rolled_back"' "$PANEL/data/update/status.json" || fail "пос�
 VERSION=$(api GET /api/version | node -p "JSON.parse(require('fs').readFileSync(0,'utf8')).current")
 [ "$VERSION" = "$NEXT" ] || fail "после отката версия $VERSION, ожидалась $NEXT"
 [ "$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:3001/sub/$SUB_TOKEN")" = 200 ] || fail "подписка не работает после отката"
-node /harness/dump-db.mjs "$PANEL/data/dementia.db" > /tmp/after6b.json
+node /harness/dump-db.mjs "$PANEL/data/velafall.db" > /tmp/after6b.json
 node /harness/compare-dumps.mjs /tmp/before6.json /tmp/after6b.json sessions || fail "данные изменились после отката"
 grep_q 'Прежние dist и production-зависимости восстановлены из снимка без обращения в сеть' "$PANEL/data/update/update.log" ||
   fail "откат не использовал сохранённую прежнюю сборку (offline rollback)"

@@ -151,7 +151,7 @@ type ProbeServerProjection = Pick<ServerRow, 'id' | 'name' | 'host' | 'status' |
 
 async function providerFetch(path: string): Promise<unknown> {
   const res = await fetch(`${API_BASE}${path}`, {
-    headers: { Accept: 'application/json', 'User-Agent': `dementia-panel/${PANEL_VERSION}` },
+    headers: { Accept: 'application/json', 'User-Agent': `velafall-panel/${PANEL_VERSION}` },
     signal: AbortSignal.timeout(15000),
   });
   if (!res.ok) throw new Error(`check-host.net ответил HTTP ${res.status}`);

@@ -413,7 +413,7 @@ export class AuthService {
   static generateTotpSecret(username: string): { secret: string; uri: string } {
     const secretBytes = crypto.randomBytes(20);
     const secret = this.base32Encode(secretBytes);
-    const uri = `otpauth://totp/Dementia%20Panel:${encodeURIComponent(username)}?secret=${secret}&issuer=Dementia%20Panel`;
+    const uri = `otpauth://totp/Velafall%20Panel:${encodeURIComponent(username)}?secret=${secret}&issuer=Velafall%20Panel`;
     return { secret, uri };
   }
 

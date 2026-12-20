@@ -82,15 +82,15 @@ describe('AuthService (async scrypt)', () => {
 });
 
 describe('SecretsService: проверка длины data/secret.key', () => {
-  const prevDir = process.env.DEMENTIA_DATA_DIR;
-  const prevKey = process.env.DEMENTIA_SECRET_KEY;
+  const prevDir = process.env.VELAFALL_DATA_DIR;
+  const prevKey = process.env.VELAFALL_SECRET_KEY;
   let tmpDir = '';
 
   afterAll(() => {
-    if (prevDir === undefined) delete process.env.DEMENTIA_DATA_DIR;
-    else process.env.DEMENTIA_DATA_DIR = prevDir;
-    if (prevKey === undefined) delete process.env.DEMENTIA_SECRET_KEY;
-    else process.env.DEMENTIA_SECRET_KEY = prevKey;
+    if (prevDir === undefined) delete process.env.VELAFALL_DATA_DIR;
+    else process.env.VELAFALL_DATA_DIR = prevDir;
+    if (prevKey === undefined) delete process.env.VELAFALL_SECRET_KEY;
+    else process.env.VELAFALL_SECRET_KEY = prevKey;
     if (tmpDir) fs.rmSync(tmpDir, { recursive: true, force: true });
     vi.resetModules();
   });
@@ -98,8 +98,8 @@ describe('SecretsService: проверка длины data/secret.key', () => {
   it('отклоняет повреждённый data/secret.key неверной длины', async () => {
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'dementia-secret-check-'));
     fs.writeFileSync(path.join(tmpDir, 'secret.key'), Buffer.from('too-short').toString('base64'));
-    process.env.DEMENTIA_DATA_DIR = tmpDir;
-    delete process.env.DEMENTIA_SECRET_KEY;
+    process.env.VELAFALL_DATA_DIR = tmpDir;
+    delete process.env.VELAFALL_SECRET_KEY;
     vi.resetModules();
 
     const secrets = await import('../src/services/secrets.service.js');

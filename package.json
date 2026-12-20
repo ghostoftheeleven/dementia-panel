@@ -1,6 +1,6 @@
 {
-  "name": "dementia-panel",
-  "version": "0.3.38",
+  "name": "velafall-panel",
+  "version": "0.3.39",
   "description": "Agentless self-hosted Linux server, VPN (AmneziaWG/VLESS), SIEM and plugin management panel",
   "private": true,
   "scripts": {

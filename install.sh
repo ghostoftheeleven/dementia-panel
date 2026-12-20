@@ -2,7 +2,7 @@
 set -euo pipefail
 
 # ==============================================================================
-# Dementia Panel - Automated Server Deployment Script
+# Velafall Panel - Automated Server Deployment Script
 #
 # Интерактивно:      curl -sSL .../install.sh | sudo bash
 # Без вопросов:      curl -sSL .../install.sh | sudo PANEL_PORT=3001 bash
@@ -20,8 +20,8 @@ set -euo pipefail
 # Логин и пароль администратора, ноды, клиенты и подписки переезжают без изменений.
 #
 # До v0.1.4 проект назывался Demension: /opt/demension-panel и служба demension.service. Обновление переносит такую
-# установку в /opt/dementia-panel (на прежнем месте остаётся символическая ссылка), служба становится dementia.service
-# с псевдонимом demension.service, переменные DEMENSION_* в server/.env — DEMENTIA_* (старые имена панель тоже читает).
+# установку в /opt/velafall-panel (на прежнем месте остаётся символическая ссылка), служба становится velafall.service
+# с псевдонимом demension.service, переменные DEMENSION_* в server/.env — VELAFALL_* (старые имена панель тоже читает).
 #
 # Обновление из интерфейса панели (docs/releases.md): server/src/scripts/update-panel.sh запускает install.sh нового релиза без
 # терминала с PANEL_UPDATE_REF=vX.Y.Z — обновление до этого тега вместо головы main. Поддержку этой переменной не удалять.
@@ -35,29 +35,46 @@ YELLOW='\033[1;33m'
 BOLD='\033[1m'
 NC='\033[0m' # No Color
 
-INSTALL_DIR="/opt/dementia-panel"
-REPO_URL="https://github.com/ghostoftheeleven/dementia-panel.git"
-SERVICE="dementia.service"
-# Прежнее имя проекта (до v0.1.4)
+INSTALL_DIR="/opt/velafall-panel"
+REPO_URL="https://github.com/ghostoftheeleven/velafall-panel.git"
+SERVICE="velafall.service"
+# Обновление из интерфейса запускает скрипт предыдущего релиза.
+VELAFALL_UPDATE_MANAGED="${VELAFALL_UPDATE_MANAGED:-${DEMENTIA_UPDATE_MANAGED:-}}"
 LEGACY_DIR="/opt/demension-panel"
 LEGACY_SERVICE="demension.service"
+if { [ -d /opt/dementia-panel ] && [ ! -L /opt/dementia-panel ]; } ||
+   { [ -f /etc/systemd/system/dementia.service ] && [ ! -L /etc/systemd/system/dementia.service ]; }; then
+  LEGACY_DIR=/opt/dementia-panel
+  LEGACY_SERVICE=dementia.service
+fi
 # Код прежней установки обновляется на месте, а после остановки службы каталог переносится в INSTALL_DIR
 CODE_DIR="$INSTALL_DIR"
 RENAME_LEGACY=false
+if [ -d "$INSTALL_DIR/server" ] && [ -d "$LEGACY_DIR/server" ] && [ ! -L "$LEGACY_DIR" ]; then
+  echo "Обнаружены две установки панели. Проверьте $INSTALL_DIR и $LEGACY_DIR перед обновлением."
+  exit 1
+fi
 if [ ! -e "$INSTALL_DIR" ] && [ -d "$LEGACY_DIR" ] && [ ! -L "$LEGACY_DIR" ]; then
   CODE_DIR="$LEGACY_DIR"
   RENAME_LEGACY=true
 fi
 MIN_NODE="22.13.0"
 
-# Каталог данных панели: DEMENTIA_DATA_DIR (или прежнее DEMENSION_DATA_DIR) из server/.env, как читает server/src/config.ts.
+# Каталог данных панели: VELAFALL_DATA_DIR (или прежнее DEMENSION_DATA_DIR) из server/.env, как читает server/src/config.ts.
 # Относительный путь считается от каталога панели (WorkingDirectory службы), по умолчанию — data рядом с server/.
 # Без этого резервная копия БД и откат молча работали бы с пустым data/ при вынесенном каталоге данных.
 panel_data_dir() {
   local file value dir="$INSTALL_DIR/data"
   for file in "$CODE_DIR/server/.env" "$INSTALL_DIR/server/.env"; do
     [ -f "$file" ] || continue
-    value="$(sed -n 's/^[[:space:]]*\(export[[:space:]]\{1,\}\)\{0,1\}DEMEN\(TIA\|SION\)_DATA_DIR[[:space:]]*=[[:space:]]*//p' "$file" | head -n1)"
+    value="$(awk '
+      { sub(/^[[:space:]]*(export[[:space:]]+)?/, "") }
+      /^(VELAFALL|DEMENTIA|DEMENSION)_DATA_DIR[[:space:]]*=/ {
+        rank = /^VELAFALL_/ ? 3 : /^DEMENTIA_/ ? 2 : 1
+        if (rank >= best) { best = rank; sub(/^[^=]*=[[:space:]]*/, ""); value = $0 }
+      }
+      END { print value }
+    ' "$file")"
     value="${value%$'\r'}"
     value="${value#\"}"; value="${value%\"}"
     value="${value#\'}"; value="${value%\'}"
@@ -75,7 +92,7 @@ DATA_DIR="$(panel_data_dir)"
 
 echo -e "${CYAN}${BOLD}"
 echo "======================================================================"
-echo "          DEMENTIA PANEL - УСТАНОВОЧНЫЙ СКРИПТ ПАНЕЛИ                "
+echo "          VELAFALL PANEL - УСТАНОВОЧНЫЙ СКРИПТ ПАНЕЛИ                "
 echo "        Управление инфраструктурой серверов AmneziaWG                 "
 echo "======================================================================"
 echo -e "${NC}"
@@ -354,7 +371,7 @@ echo -e "\n${CYAN}[3/7] Развертывание кодовой базы в ${
 if [ -d "$CODE_DIR/.git" ]; then
   echo "Обновление существующей установки..."
   # GitHub перенаправляет прежние расположения репозитория, но в origin храним канонический адрес
-  if git -c safe.directory="$CODE_DIR" -C "$CODE_DIR" remote get-url origin 2>/dev/null | grep -qE '(team-ph4r0s/dementia[-]panel|ghostoftheeleven/demension-panel)'; then
+  if git -c safe.directory="$CODE_DIR" -C "$CODE_DIR" remote get-url origin 2>/dev/null | grep -qE '(team-ph4r0s/dementia[-]panel|ghostoftheeleven/(dementia|demension)-panel)'; then
     git -c safe.directory="$CODE_DIR" -C "$CODE_DIR" remote set-url origin "$REPO_URL" || true
   fi
   # safe.directory: каталог мог быть скопирован из клона обычного пользователя, а установщик работает от root.
@@ -378,7 +395,7 @@ if [ -d "$CODE_DIR/.git" ]; then
 fi
 
 RESTORE_SERVICE="$SERVICE"
-if [ "$RENAME_LEGACY" = true ]; then
+if [ "$UPDATE" = true ]; then
   if ! systemctl list-unit-files --no-legend "$SERVICE" 2>/dev/null | grep -Fq "$SERVICE" && [ ! -f "/etc/systemd/system/$SERVICE" ]; then
     if systemctl list-unit-files --no-legend "$LEGACY_SERVICE" 2>/dev/null | grep -Fq "$LEGACY_SERVICE" || [ -f "/etc/systemd/system/$LEGACY_SERVICE" ]; then
       RESTORE_SERVICE="$LEGACY_SERVICE"
@@ -584,7 +601,7 @@ restore_db_backups() { # restore_db_backups ОТМЕТКА БАЗА... — пр�
   done
 
   # Живые файлы не удаляются, а перемещаются в карантин: даже сбой на середине замены не оставляет нас без БД.
-  for name in dementia.db demension.db; do
+  for name in velafall.db dementia.db demension.db; do
     for suffix in "" "-wal" "-shm"; do
       if [ -e "$data_dir/$name$suffix" ] || [ -L "$data_dir/$name$suffix" ]; then
         if ! mv "$data_dir/$name$suffix" "$live/$name$suffix"; then
@@ -627,11 +644,12 @@ restore_stopped_service() {
     local db_restore_ok=true
     echo -e "${YELLOW}Установка прервана — восстанавливаю прежнюю сборку панели...${NC}"
     systemctl stop "$RESTORE_SERVICE" 2>/dev/null || true
+    if [ -n "${SAVED_ENV:-}" ] && [ -f "$SAVED_ENV" ]; then mv -f "$SAVED_ENV" "$INSTALL_DIR/server/.env"; fi
     if runtime_backup_complete; then
       restore_runtime_backup || echo -e "${YELLOW}Не удалось полностью восстановить прежнюю сборку из снимка.${NC}"
     fi
     # Управляемое обновление откатывает update-panel.sh сам после возврата ненулевого кода — здесь БД не трогаем.
-    if [ "${DEMENTIA_UPDATE_MANAGED:-}" != "1" ] && [ -n "${DB_BACKUP_STAMP:-}" ]; then
+    if [ "${VELAFALL_UPDATE_MANAGED:-}" != "1" ] && [ -n "${DB_BACKUP_STAMP:-}" ]; then
       db_restore_ok=false
       if [ "${#DB_BACKUP_NAMES[@]}" -gt 0 ] && restore_db_backups "$DB_BACKUP_STAMP" "${DB_BACKUP_NAMES[@]}"; then
         db_restore_ok=true
@@ -640,7 +658,7 @@ restore_stopped_service() {
         echo -e "${YELLOW}Не удалось проверить или восстановить снимок БД этого обновления в ${DB_BACKUP_DIR:-$DATA_DIR/backups}.${NC}"
       fi
     fi
-    if [ "${DEMENTIA_UPDATE_MANAGED:-}" != "1" ]; then
+    if [ "${VELAFALL_UPDATE_MANAGED:-}" != "1" ]; then
       if [ "$db_restore_ok" = true ]; then
         echo -e "${YELLOW}Поднимаю остановленную службу панели обратно...${NC}"
         systemctl start "$RESTORE_SERVICE" 2>/dev/null || true
@@ -658,22 +676,23 @@ if [ "$RENAME_LEGACY" = true ]; then
   # процесс обновления из интерфейса прежней версии)
   mv "$LEGACY_DIR" "$INSTALL_DIR"
   ln -s "$INSTALL_DIR" "$LEGACY_DIR"
-  echo -e "${GREEN}✓ Панель перенесена в ${INSTALL_DIR} (проект переименован в Dementia; ${LEGACY_DIR} — ссылка на новый каталог).${NC}"
+  echo -e "${GREEN}✓ Панель перенесена в ${INSTALL_DIR} (проект переименован в Velafall; ${LEGACY_DIR} — ссылка на новый каталог).${NC}"
 fi
 if [ "$UPDATE" = true ]; then
-  if [ -f "$DATA_DIR/dementia.db" ] || [ -f "$DATA_DIR/demension.db" ]; then
+  if [ -f "$DATA_DIR/dementia.db" ] || [ -f "$DATA_DIR/velafall.db" ] || [ -f "$DATA_DIR/demension.db" ]; then
     BACKUP_DIR="$DATA_DIR/backups"
     mkdir -p "$BACKUP_DIR"
     STAMP=$(date +%Y%m%d-%H%M%S)
     # Не перезаписываем предыдущий снимок и его WAL/SHM при двух обновлениях за одну секунду.
     while compgen -G "$BACKUP_DIR/dementia.db*.$STAMP" >/dev/null ||
+          compgen -G "$BACKUP_DIR/velafall.db*.$STAMP" >/dev/null ||
           compgen -G "$BACKUP_DIR/demension.db*.$STAMP" >/dev/null; do
       sleep 1
       STAMP=$(date +%Y%m%d-%H%M%S)
     done
     DB_BACKUP_DIR="$BACKUP_DIR"
     DB_BACKUP_NAMES=()
-    for db_name in dementia.db demension.db; do
+    for db_name in velafall.db dementia.db demension.db; do
       [ -f "$DATA_DIR/$db_name" ] || continue
       for suffix in "" "-wal" "-shm"; do
         f="$DATA_DIR/$db_name$suffix"
@@ -691,10 +710,10 @@ if [ "$UPDATE" = true ]; then
     # Считаем только основные файлы копий обоих имён БД, WAL и SHM удаляем вместе с ними.
     # Каталоги резервных копий переноса и файлы других форматов остаются нетронутыми.
     mapfile -t db_backups < <(
-      for f in "$BACKUP_DIR"/{dementia,demension}.db.*; do
+      for f in "$BACKUP_DIR"/{velafall,dementia,demension}.db.*; do
         [ -f "$f" ] || continue
         name="${f##*/}"
-        if [[ "$name" =~ ^(dementia|demension)\.db\.([0-9]{8}-[0-9]{6})$ ]]; then
+        if [[ "$name" =~ ^(velafall|dementia|demension)\.db\.([0-9]{8}-[0-9]{6})$ ]]; then
           printf '%s %s\n' "${BASH_REMATCH[2]}" "${name%%.*}"
         fi
       done | LC_ALL=C sort -r
@@ -703,7 +722,7 @@ if [ "$UPDATE" = true ]; then
       read -r stamp db_prefix <<< "$entry"
       rm -f -- "$BACKUP_DIR/$db_prefix.db.$stamp" "$BACKUP_DIR/$db_prefix.db-wal.$stamp" "$BACKUP_DIR/$db_prefix.db-shm.$stamp" "$BACKUP_DIR/$db_prefix.db.$stamp.complete"
     done
-    echo -e "${GREEN}✓ Резервная копия БД: ${BACKUP_DIR}/dementia.db.${STAMP}${NC}"
+    echo -e "${GREEN}✓ Резервная копия БД: ${BACKUP_DIR}/${DB_BACKUP_NAMES[0]}.${STAMP}${NC}"
   fi
   save_runtime_backup
 fi
@@ -743,21 +762,34 @@ mkdir -p "$DATA_DIR"
 chmod 700 "$DATA_DIR"
 
 # Пароль в .env не хранится: учётные данные записываются сразу в БД (только хэш).
-# Добавленные вручную переменные (DEMENTIA_SECRET_KEY, TRUST_PROXY и т.п.) сохраняются: без DEMENTIA_SECRET_KEY панель
+# Добавленные вручную переменные (VELAFALL_SECRET_KEY, TRUST_PROXY и т.п.) сохраняются: без VELAFALL_SECRET_KEY панель
 # не расшифровала бы SSH-доступы к нодам. PANEL_USER/PANEL_PASSWORD от старых версий установщика удаляются.
 umask 077
 ENV_FILE="$INSTALL_DIR/server/.env"
 KEPT_ENV=""
 if [ -f "$ENV_FILE" ]; then
+  SAVED_ENV="$(mktemp "$INSTALL_DIR/server/.env.XXXXXXXX")"
+  cp "$ENV_FILE" "$SAVED_ENV"
   KEPT_ENV="$(grep -Ev '^[[:space:]]*(export[[:space:]]+)?(PORT|NODE_ENV|PANEL_USER|PANEL_PASSWORD)[[:space:]]*=' "$ENV_FILE" || true)"
   if [ "$MIGRATE_MODE" = true ]; then
     # Ключ шифрования приезжает вместе с данными прежней панели (data/secret.key); другой ключ в .env сломал бы расшифровку SSH-доступов
-    KEPT_ENV="$(printf '%s\n' "$KEPT_ENV" | grep -Ev '^[[:space:]]*(export[[:space:]]+)?DEMEN(TIA|SION)_SECRET_KEY[[:space:]]*=' || true)"
+    KEPT_ENV="$(printf '%s\n' "$KEPT_ENV" | grep -Ev '^[[:space:]]*(export[[:space:]]+)?(VELAFALL|DEMENTIA|DEMENSION)_SECRET_KEY[[:space:]]*=' || true)"
   fi
-  # Прежние имена переменных (DEMENSION_*) переводятся на новые; панель понимает и те и другие
-  KEPT_ENV="$(printf '%s\n' "$KEPT_ENV" | sed -E 's/^([[:space:]]*(export[[:space:]]+)?)DEMENSION_/\1DEMENTIA_/')"
+  # При совпадении имён приоритет такой же, как в panelEnv.
+  KEPT_ENV="$(printf '%s\n' "$KEPT_ENV" | awk '
+    /^[[:space:]]*(export[[:space:]]+)?(VELAFALL|DEMENTIA|DEMENSION)_[a-zA-Z0-9_]+[[:space:]]*=/ {
+      sub(/^[[:space:]]*(export[[:space:]]+)?/, "")
+      rank = /^VELAFALL_/ ? 3 : /^DEMENTIA_/ ? 2 : 1
+      sub(/^[A-Z]+_/, "VELAFALL_")
+      key = $0; sub(/[[:space:]]*=.*/, "", key)
+      if (rank >= best[key]) { best[key] = rank; values[key] = $0 }
+      next
+    }
+    { print }
+    END { for (key in values) print values[key] }
+  ')"
   # systemd EnvironmentFile не понимает «export»: строка сохранялась бы, а служба её не получала
-  # (без DEMENTIA_SECRET_KEY панель не расшифрует SSH-доступы)
+  # (без VELAFALL_SECRET_KEY панель не расшифрует SSH-доступы)
   KEPT_ENV="$(printf '%s\n' "$KEPT_ENV" | sed -E 's/^[[:space:]]*export[[:space:]]+//')"
 fi
 {
@@ -914,14 +946,14 @@ if [ "$MIGRATE_MODE" = true ]; then
         ;;
       *)
         echo -e "${RED}Перенос отменён: данные установленной панели не менялись.${NC}"
-        if [ "$UPDATE" = true ]; then echo -e "Панель на этом сервере остановлена на время установки: systemctl start dementia"; fi
+        if [ "$UPDATE" = true ]; then echo -e "Панель на этом сервере остановлена на время установки: systemctl start velafall"; fi
         exit 1
         ;;
     esac
   fi
   if [ "$MIG_STATUS" != 0 ]; then
     echo -e "${RED}[ERROR] Перенос данных не выполнен. На прежней панели ничего не изменилось: при необходимости отмените перенос в разделе «Безопасность».${NC}"
-    if [ "$UPDATE" = true ]; then echo -e "Установленная на этом сервере панель остановлена и не менялась: systemctl start dementia"; fi
+    if [ "$UPDATE" = true ]; then echo -e "Установленная на этом сервере панель остановлена и не менялась: systemctl start velafall"; fi
     exit 1
   fi
   OLD_ADMIN="$(mig_value old_admin)"
@@ -960,9 +992,9 @@ if [ -f "/etc/systemd/system/$LEGACY_SERVICE" ] && [ ! -L "/etc/systemd/system/$
   rm -f "/etc/systemd/system/$LEGACY_SERVICE"
 fi
 
-cat > /etc/systemd/system/dementia.service <<EOF
+cat > /etc/systemd/system/velafall.service <<EOF
 [Unit]
-Description=Dementia Panel - AmneziaWG Management Server
+Description=Velafall Panel - AmneziaWG Management Server
 After=network-online.target
 Wants=network-online.target
 
@@ -982,16 +1014,16 @@ RestrictRealtime=true
 
 [Install]
 WantedBy=multi-user.target
-Alias=demension.service
+Alias=dementia.service demension.service
 EOF
-chmod 644 /etc/systemd/system/dementia.service
+chmod 644 /etc/systemd/system/velafall.service
 
 systemctl daemon-reload
-# С этого места при аварийном восстановлении запускается уже созданная dementia.service;
+# С этого места при аварийном восстановлении запускается уже созданная velafall.service;
 # до создания unit-файла на установках прежнего имени ловушка возвращала demension.service.
 RESTORE_SERVICE="$SERVICE"
-systemctl enable dementia.service
-systemctl restart dementia.service
+systemctl enable velafall.service
+systemctl restart velafall.service
 
 # 7. Firewall Configuration
 echo -e "\n${CYAN}[6/7] Настройка сетевого экрана (Firewall)...${NC}"
@@ -1064,14 +1096,15 @@ for _ in $(seq 1 30); do
 done
 if [ "$PANEL_UP" != true ]; then
   echo -e "${RED}[ERROR] Панель не отвечает на порту ${PANEL_PORT}. Последние строки журнала:${NC}"
-  journalctl -u dementia.service -n 40 --no-pager 2>/dev/null || true
-  echo -e "Повторить запуск: systemctl restart dementia; журнал: journalctl -u dementia -f"
+  journalctl -u velafall.service -n 40 --no-pager 2>/dev/null || true
+  echo -e "Повторить запуск: systemctl restart velafall; журнал: journalctl -u velafall -f"
   exit 1
 fi
 echo -e "${GREEN}✓ Панель запущена.${NC}"
 # При ручном обновлении снимок прежней сборки больше не нужен. При управляемом обновлении его удаляет
 # update-panel.sh только после собственной проверки /api/health — иначе откату пришлось бы идти в сеть.
-if [ "$UPDATE" = true ] && [ "${DEMENTIA_UPDATE_MANAGED:-}" != "1" ]; then
+if [ -n "${SAVED_ENV:-}" ]; then rm -f "$SAVED_ENV"; fi
+if [ "$UPDATE" = true ] && [ "${VELAFALL_UPDATE_MANAGED:-}" != "1" ]; then
   rm -rf "$RUNTIME_BACKUP_DIR"
 fi
 
@@ -1089,7 +1122,7 @@ if [ "$MIGRATE_MODE" = true ]; then
     if run_migration_cli "${FINISH_ARGS[@]}"; then
       OLD_PANEL_FROZEN=true
     else
-      echo -e "${YELLOW}Не удалось уведомить прежнюю панель. Остановите её вручную (systemctl disable --now dementia, на версиях до v0.1.4 — demension) или отмените перенос в её разделе «Безопасность».${NC}"
+      echo -e "${YELLOW}Не удалось уведомить прежнюю панель. Остановите её вручную (systemctl disable --now velafall, прежние службы — dementia или demension) или отмените перенос в её разделе «Безопасность».${NC}"
     fi
   fi
 fi
@@ -1104,7 +1137,7 @@ echo -e "\n${GREEN}${BOLD}======================================================
 if [ "$MIGRATE_MODE" = true ]; then
   echo -e "${GREEN}${BOLD}🎉 УСПЕХ: панель перенесена на этот сервер и запущена!${NC}"
 else
-  echo -e "${GREEN}${BOLD}🎉 УСПЕХ: Dementia Panel установлена и запущена!${NC}"
+  echo -e "${GREEN}${BOLD}🎉 УСПЕХ: Velafall Panel установлена и запущена!${NC}"
 fi
 echo -e "${GREEN}${BOLD}======================================================================${NC}"
 echo -e "Адрес панели:         ${BOLD}${CYAN}${PANEL_ADDRESS}${NC}"
@@ -1123,7 +1156,7 @@ elif [ "$SET_CREDENTIALS" = true ]; then
 else
   echo -e "Логин и пароль:       не менялись (прежние)"
 fi
-echo -e "Служба systemd:       ${BOLD}systemctl status dementia${NC}"
+echo -e "Служба systemd:       ${BOLD}systemctl status velafall${NC}"
 echo -e "Новый пароль:         ${BOLD}cd ${INSTALL_DIR} && node server/dist/cli/reset-admin.js${NC}  (выдаст случайный)"
 echo -e "Директория:           ${BOLD}${INSTALL_DIR}${NC} (данные и ключ шифрования — ${DATA_DIR}, делайте его резервную копию)"
 echo -e "======================================================================"
@@ -1141,7 +1174,7 @@ if [ "$MIGRATE_MODE" = true ]; then
     echo "  • Прежняя панель заморожена; её ссылки подписок перенаправляются на новый адрес, пока она включена."
     echo "    Не выключайте её, если домен или порт панели изменились, пока пользователи не получат новые ссылки."
   else
-    echo "  • Прежняя панель ещё не отключена: остановите её (systemctl disable --now dementia, на версиях до v0.1.4 — demension) — две панели не должны управлять одними нодами."
+    echo "  • Прежняя панель ещё не отключена: остановите её (systemctl disable --now velafall, прежние службы — dementia или demension) — две панели не должны управлять одними нодами."
   fi
   echo "  • Если домен панели остался прежним, переключите его запись A на IP этого сервера (${SERVER_IP}): ссылки подписок продолжат работать."
   echo "  • Партнёры, подключённые к вашим нодам, и панели, к которым подключены вы, должны обновить адрес, если он изменился."

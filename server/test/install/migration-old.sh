@@ -28,9 +28,9 @@ api PUT /api/settings '{"public_url":"http://mig-old:3001"}' > /dev/null
 PREPARED=$(api POST /api/migration/prepare "{\"password\":\"$PASSWORD\"}")
 node -p "JSON.parse(process.argv[1]).code" "$PREPARED" > /tmp/migration-code
 [ -s /tmp/migration-code ] || { echo "ТЕСТ ПРОВАЛЕН: код переноса не выдан: $PREPARED"; exit 1; }
-cat /opt/dementia-panel/data/secret.key > /tmp/old-secret-key
+cat /opt/velafall-panel/data/secret.key > /tmp/old-secret-key
 # Ключ подписи запросов переноса — для проверки скачивания архива файлом (подпись считается в migration-new.sh)
-(cd /opt/dementia-panel/server && node --input-type=module -e "import { deriveMigrationKeys } from './dist/utils/migration-archive.js'; console.log(deriveMigrationKeys(process.argv[1]).signKey.toString('hex'))" "$(cat /tmp/migration-code)") > /tmp/migration-signkey
+(cd /opt/velafall-panel/server && node --input-type=module -e "import { deriveMigrationKeys } from './dist/utils/migration-archive.js'; console.log(deriveMigrationKeys(process.argv[1]).signKey.toString('hex'))" "$(cat /tmp/migration-code)") > /tmp/migration-signkey
 
 touch /tmp/old-ready
 echo "прежняя панель готова к переносу"

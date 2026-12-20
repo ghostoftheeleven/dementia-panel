@@ -8,7 +8,7 @@ import { PanelUpdateModal } from './PanelUpdateModal';
 const POLL_MS = 60 * 60 * 1000;
 
 function describe(info: VersionInfo): string {
-  if (!info.check_enabled) return 'Проверка обновлений отключена (DEMENTIA_UPDATE_CHECK=0)';
+  if (!info.check_enabled) return 'Проверка обновлений отключена (VELAFALL_UPDATE_CHECK=0)';
   const checked = info.checked_at ? `Проверено: ${new Date(info.checked_at).toLocaleString('ru-RU')}` : '';
   if (info.error && !info.latest) return [info.error, checked].filter(Boolean).join('\n');
   const latest = info.latest ? `Последняя версия на GitHub: ${info.latest}` : '';

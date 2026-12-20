@@ -1,6 +1,8 @@
 # База данных
 
-SQLite (`node:sqlite`, Node ≥ 22.13), файл `data/dementia.db`, режим WAL, `foreign_keys = ON`, `busy_timeout = 5000`.
+С v0.3.39 первый запуск до открытия SQLite переносит `dementia.db` или `demension.db` вместе с `-wal` и `-shm`. Если после отката рядом лежит новая база, она сохраняется в `backups`. Миграция 49 обновляет адрес встроенного каталога. Закреплённые манифесты и сторонние источники остаются прежними.
+
+SQLite (`node:sqlite`, Node ≥ 22.13), файл `data/velafall.db`, режим WAL, `foreign_keys = ON`, `busy_timeout = 5000`.
 
 ## Миграции
 
@@ -75,7 +77,7 @@ SQLite (`node:sqlite`, Node ≥ 22.13), файл `data/dementia.db`, режим 
 | `last_error`, `fail_count`, `last_seen` | Состояние опроса развёрнутого VPN/lifecycle-статуса; 3 неудачи подряд → `offline`. `last_seen` обновляется и успешным базовым мониторингом хоста |
 | `monitor_status`, `monitor_fail_count`, `monitor_error` | Базовая связность хоста по SSH/системным метрикам, независимо от установленных плагинов: `pending`/`online`/`offline`/`error`; 3 неудачи подряд → `offline`. По ним вычисляется цветовой `indicator` в API |
 | `container_name`, `iface`, `conf_path`, `awg_tool` | Где AmneziaWG на ноде (`amnezia-awg`/`awg0`/`/opt/amnezia/awg/awg0.conf`/`awg` у панели) |
-| `managed_by` | `dementia` — контейнер панели, `amnezia` — контейнер приложения Amnezia, `partner` — нода партнёра |
+| `managed_by` | `demension` — контейнер панели, `amnezia` — контейнер приложения Amnezia, `partner` — нода партнёра |
 | `sub_name`, `sub_order` | Отображаемое имя и порядок в подписке |
 | `country` | Двухбуквенный код страны для размещения ноды на глобусе, NULL — без геопривязки. У нод партнёров метка хранится локально |
 | `remote_panel_id`, `remote_node_id` | Нода партнёрской панели (без SSH); каскадное удаление с `remote_panels` |

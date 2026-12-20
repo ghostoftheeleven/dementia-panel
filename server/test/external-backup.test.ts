@@ -11,11 +11,11 @@ afterEach(() => {
 });
 
 it('WebDAV использует только выделенный HTTPS-каталог и не следует редиректам', async () => {
-  vi.stubEnv('DEMENTIA_WEBDAV_USER', 'user');
-  vi.stubEnv('DEMENTIA_WEBDAV_PASSWORD', 'test');
-  vi.stubEnv('DEMENTIA_WEBDAV_URL', 'http://dav.example');
+  vi.stubEnv('VELAFALL_WEBDAV_USER', 'user');
+  vi.stubEnv('VELAFALL_WEBDAV_PASSWORD', 'test');
+  vi.stubEnv('VELAFALL_WEBDAV_URL', 'http://dav.example');
   expect(() => new WebDavStorage()).toThrow('WebDAV');
-  vi.stubEnv('DEMENTIA_WEBDAV_URL', 'https://dav.example/base/');
+  vi.stubEnv('VELAFALL_WEBDAV_URL', 'https://dav.example/base/');
   const xml = ['/base/dementia-panel/', '/other/', 'https://bad.example/base/dementia-panel/', '/base/dementia-panel/sub/']
     .map(path => `<d:response><d:href>${path}${name}</d:href></d:response>`).join('');
   const mock = vi.fn().mockResolvedValueOnce(new Response(xml, { status: 207 }));
@@ -30,12 +30,12 @@ it('WebDAV использует только выделенный HTTPS-ката
 });
 
 it('S3 ограничивает ключи, читает все страницы и отклоняет повтор курсора', async () => {
-  vi.stubEnv('DEMENTIA_S3_ACCESS_KEY', 'sample');
-  vi.stubEnv('DEMENTIA_S3_SECRET_KEY', 'test');
-  vi.stubEnv('DEMENTIA_S3_BUCKET', 'panel');
-  vi.stubEnv('DEMENTIA_S3_ENDPOINT', 'http://s3.example');
+  vi.stubEnv('VELAFALL_S3_ACCESS_KEY', 'sample');
+  vi.stubEnv('VELAFALL_S3_SECRET_KEY', 'test');
+  vi.stubEnv('VELAFALL_S3_BUCKET', 'panel');
+  vi.stubEnv('VELAFALL_S3_ENDPOINT', 'http://s3.example');
   expect(() => new S3BackupStorage()).toThrow('S3');
-  vi.stubEnv('DEMENTIA_S3_ENDPOINT', 'https://s3.example');
+  vi.stubEnv('VELAFALL_S3_ENDPOINT', 'https://s3.example');
   const storage = new S3BackupStorage();
   const next = { IsTruncated: true, NextContinuationToken: 'next', Contents: [{ Key: 'other/' + name }] };
   const send = vi.spyOn(S3Client.prototype, 'send').mockResolvedValueOnce(next)

@@ -15,7 +15,7 @@ export DEBIAN_FRONTEND=noninteractive
 umask 077
 
 BRIDGE_DIR="/etc/dementia-bridge"
-UNIT="/etc/systemd/system/dementia-bridge.service"
+UNIT="/etc/systemd/system/velafall-bridge.service"
 
 echo "[1/4] Проверка окружения..."
 if [ "$EUID" -ne 0 ]; then
@@ -167,7 +167,7 @@ echo "[4/4] Автозапуск правил после перезагрузк�
 if command -v systemctl >/dev/null 2>&1; then
   cat > "$UNIT" <<EOF
 [Unit]
-Description=Dementia Panel bridge forwarding rules
+Description=Velafall Panel bridge forwarding rules
 After=network-online.target docker.service firewalld.service ufw.service
 Wants=network-online.target
 
@@ -183,8 +183,12 @@ ExecStart=/bin/sh -c 'for i in 1 2 3 4 5 6; do /bin/sh $BRIDGE_DIR/rules.sh && e
 WantedBy=multi-user.target
 EOF
   chmod 644 "$UNIT"
+  if [ -f /etc/systemd/system/dementia-bridge.service ]; then
+    systemctl disable dementia-bridge.service
+    rm -f /etc/systemd/system/dementia-bridge.service
+  fi
   systemctl daemon-reload
-  systemctl enable dementia-bridge.service >/dev/null 2>&1
+  systemctl enable velafall-bridge.service >/dev/null 2>&1
 else
   echo "Предупреждение: systemd не найден — после перезагрузки правила восстановит панель при очередном опросе"
 fi

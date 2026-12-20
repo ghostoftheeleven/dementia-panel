@@ -115,7 +115,7 @@ describe.skipIf(!available)('XHTTP Reality на двух реальных SSH-х
 
   beforeAll(async () => {
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'dementia-docker-cascade-'));
-    process.env.DEMENTIA_DATA_DIR = tmpDir;
+    process.env.VELAFALL_DATA_DIR = tmpDir;
     const { db, initDatabase } = await import('../src/db/index.js');
     initDatabase();
     await (await import('./helpers/vless-runtime.js')).installOfficialVlessRuntime();

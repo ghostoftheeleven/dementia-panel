@@ -1,9 +1,9 @@
 ﻿# ==============================================================================
-# Dementia Panel - установка на Windows (Windows PowerShell 5.1+)
+# Velafall Panel - установка на Windows (Windows PowerShell 5.1+)
 #
 # Интерактивно (PowerShell от администратора):
-#   Invoke-WebRequest -UseBasicParsing https://raw.githubusercontent.com/ghostoftheeleven/dementia-panel/main/install.ps1 -OutFile "$env:TEMP\dementia-install.ps1"
-#   powershell -NoProfile -ExecutionPolicy Bypass -File "$env:TEMP\dementia-install.ps1"
+#   Invoke-WebRequest -UseBasicParsing https://raw.githubusercontent.com/ghostoftheeleven/velafall-panel/main/install.ps1 -OutFile "$env:TEMP\velafall-install.ps1"
+#   powershell -NoProfile -ExecutionPolicy Bypass -File "$env:TEMP\velafall-install.ps1"
 # Локально из клона репозитория:
 #   .\install.ps1
 # Запуск конвейером `irm ... | iex` НЕ поддерживается: PowerShell 5.1 читает файл без BOM как ANSI
@@ -12,7 +12,7 @@
 # Без вопросов — переменные окружения (как в install.sh): PANEL_PORT, PANEL_USER, PANEL_PASSWORD,
 # PANEL_RESET_CREDENTIALS, PANEL_UPDATE_REF, MIGRATE, MIGRATE_FROM, MIGRATE_FILE, MIGRATION_CODE,
 # MIGRATE_REPLACE, PANEL_CERT_MODE (cf|http|ip|custom|none|keep), PANEL_DOMAIN, PANEL_EMAIL, CF_API_TOKEN,
-# PANEL_CERT_FILE, PANEL_KEY_FILE, PANEL_CERT_IP, DEMENTIA_INSTALL_DIR, PANEL_NONINTERACTIVE=1.
+# PANEL_CERT_FILE, PANEL_KEY_FILE, PANEL_CERT_IP, VELAFALL_INSTALL_DIR, PANEL_NONINTERACTIVE=1.
 #
 # Логин и пароль администратора при первой установке генерируются случайно и показываются в конце ОДИН РАЗ.
 # Перенос панели — как в install.sh (docs/migration.md).
@@ -58,29 +58,47 @@ function AskSecret($varName, $prompt) {
 }
 
 # --- Константы ---
-$InstallDir = if ($env:DEMENTIA_INSTALL_DIR) { $env:DEMENTIA_INSTALL_DIR } else { "$env:SystemDrive\dementia-panel" }
+# Сохраняем каталог работающей установки, в том числе при запуске из старого планировщика.
+foreach ($suffix in @('INSTALL_DIR','UPDATE_MANAGED','FORCE_BOOTSTRAP','SKIP_NODE_UPDATE')) {
+  foreach ($prefix in @('DEMENTIA','DEMENSION')) {
+    if (-not (Test-Path "Env:VELAFALL_$suffix") -and (Test-Path "Env:${prefix}_$suffix")) {
+      Set-Item "Env:VELAFALL_$suffix" (Get-Item "Env:${prefix}_$suffix").Value
+    }
+  }
+}
+$InstallDir = if ($env:VELAFALL_INSTALL_DIR) { $env:VELAFALL_INSTALL_DIR } elseif (Test-Path "$env:SystemDrive\dementia-panel\server\.env") { "$env:SystemDrive\dementia-panel" } else { "$env:SystemDrive\velafall-panel" }
 
-# Каталог данных панели: DEMENTIA_DATA_DIR (или прежнее DEMENSION_DATA_DIR) из server\.env, как читает server/src/config.ts.
+# Каталог данных панели: VELAFALL_DATA_DIR (или прежнее DEMENSION_DATA_DIR) из server\.env, как читает server/src/config.ts.
 # Относительный путь считается от каталога панели; по умолчанию data рядом с server.
 function Get-PanelDataDir {
   $dir = Join-Path $InstallDir 'data'
   $envFile = Join-Path $InstallDir 'server\.env'
   if (Test-Path -LiteralPath $envFile) {
+    $best = 0
     foreach ($line in (Get-Content -LiteralPath $envFile -Encoding UTF8)) {
-      if ($line -match '^\s*(export\s+)?DEMEN(TIA|SION)_DATA_DIR\s*=\s*(.*?)\s*$') {
+      if ($line -match '^\s*(export\s+)?(VELAFALL|DEMENTIA|DEMENSION)_DATA_DIR\s*=\s*(.*?)\s*$') {
+        $rank = @{ VELAFALL=3; DEMENTIA=2; DEMENSION=1 }[$Matches[2]]
+        if ($rank -lt $best) { continue }
+        $best = $rank
+        $dir = Join-Path $InstallDir 'data'
         $value = $Matches[3].Trim().Trim('"').Trim("'")
         if ($value) {
           if ($value -match '^([A-Za-z]:[\\/]|\\\\|/)') { $dir = $value } else { $dir = Join-Path $InstallDir $value }
         }
-        break
       }
     }
   }
   return $dir
 }
 $DataDir = Get-PanelDataDir
-$RepoUrl = 'https://github.com/ghostoftheeleven/dementia-panel.git'
-$ServiceId = 'dementia'
+$RepoUrl = 'https://github.com/ghostoftheeleven/velafall-panel.git'
+$LegacyService = Get-Service dementia -ErrorAction SilentlyContinue
+if ($LegacyService -and -not (Test-Path -LiteralPath "$InstallDir\service\dementia.xml")) {
+  throw "Служба dementia установлена в другом каталоге. Укажите его через VELAFALL_INSTALL_DIR."
+}
+$ServiceId = if ($LegacyService) { 'dementia' } else { 'velafall' }
+$script:SavedEnv = $null
+$DeferredRename = $LegacyService -and $env:DEMENTIA_UPDATE_MANAGED -eq '1'
 $ServiceDir = Join-Path $InstallDir 'service'
 $LogDir = Join-Path $ServiceDir 'logs'
 $RuntimeBackupDir = Join-Path $DataDir 'update-runtime'
@@ -88,7 +106,7 @@ $MinNode = '22.13.0'
 $WinswSha256 = '05b82d46ad331cc16bdc00de5c6332c1ef818df8ceefcd49c726553209b3a0da'
 
 Write-Info '======================================================================'
-Write-Info '          DEMENTIA PANEL - УСТАНОВОЧНЫЙ СКРИПТ ПАНЕЛИ (Windows)       '
+Write-Info '          VELAFALL PANEL - УСТАНОВОЧНЫЙ СКРИПТ ПАНЕЛИ (Windows)       '
 Write-Info '======================================================================'
 
 $script:CredsPending = $false
@@ -280,7 +298,7 @@ function Restore-DbBackups($stamp, $names) { # проверенные копии
     }
 
     # Живые файлы не удаляются, а перемещаются в карантин: даже сбой на середине замены не оставляет нас без БД.
-    foreach ($dbFile in @('dementia.db', 'demension.db')) {
+    foreach ($dbFile in @('velafall.db', 'dementia.db', 'demension.db')) {
       foreach ($suffix in @('', '-wal', '-shm')) {
         $fileName = "$dbFile$suffix"
         $source = Join-Path $dataDir $fileName
@@ -339,13 +357,22 @@ function Restore-StoppedService {
   # Если снимок БД этого запуска уже создан, новая версия могла успеть выполнить миграции схемы даже за один
   # короткий запуск. Поэтому перед возвратом прежней службы БД восстанавливается из проверенного снимка.
   if ($script:ServiceStopped -and -not $script:PanelUp) {
+    $script:ServiceStopped = $false
+    if ($null -ne $script:SavedEnv) { [IO.File]::WriteAllBytes($envFile, $script:SavedEnv) }
+    if ($LegacyService -and $ServiceId -eq 'velafall') {
+      if (Get-Service velafall -ErrorAction SilentlyContinue) {
+        Stop-Service velafall -ErrorAction Stop
+        & sc.exe delete velafall | Out-Null
+      }
+      $script:ServiceId = 'dementia'
+    }
     $dbRestoreOk = $true
     Write-Warn2 'Установка прервана — восстанавливаю прежнюю сборку панели...'
     if (Test-RuntimeBackupComplete) {
       if (-not (Restore-RuntimeBackup)) { Write-Warn2 'Не удалось полностью восстановить прежнюю сборку из снимка.' }
     }
     # Управляемое обновление откатывает update-panel.ps1 сам после возврата ненулевого кода — здесь БД не трогаем.
-    if ($env:DEMENTIA_UPDATE_MANAGED -ne '1' -and $script:DbBackupStamp) {
+    if ($env:VELAFALL_UPDATE_MANAGED -ne '1' -and $script:DbBackupStamp) {
       $dbRestoreOk = $false
       if (Restore-DbBackups $script:DbBackupStamp $script:DbBackupNames) {
         $dbRestoreOk = $true
@@ -354,7 +381,7 @@ function Restore-StoppedService {
         Write-Warn2 "Не удалось проверить или восстановить снимок БД этого обновления в $($script:DbBackupDir). Живая БД сохранена без замены или возвращена из карантина."
       }
     }
-    if ($env:DEMENTIA_UPDATE_MANAGED -ne '1') {
+    if ($env:VELAFALL_UPDATE_MANAGED -ne '1') {
       if ($dbRestoreOk) {
         Write-Warn2 'Поднимаю остановленную службу панели обратно...'
         try { Start-Service $ServiceId -ErrorAction Stop } catch {}
@@ -379,7 +406,7 @@ function Stop-PanelService {
     }
     Start-Sleep -Milliseconds 500
   } while ($deadline.Elapsed.TotalSeconds -lt 45)
-  throw "Служба dementia не остановилась за 45 секунд (состояние: $($service.Status)). $stopError"
+  throw "Служба velafall не остановилась за 45 секунд (состояние: $($service.Status)). $stopError"
 }
 
 function Invoke-Native { # Invoke-Native файл аргументы — бросает исключение при ненулевом коде
@@ -424,9 +451,9 @@ function Detect-ServerIp {
 }
 
 function Open-FirewallPort($port) { # правило брандмауэра: без дублей — старое правило с тем же именем удаляется
-  $name = "DementiaPanel-TCP-$port"
+  $name = "VelafallPanel-TCP-$port"
   Get-NetFirewallRule -Name $name -ErrorAction SilentlyContinue | Remove-NetFirewallRule -ErrorAction SilentlyContinue
-  New-NetFirewallRule -Name $name -DisplayName "Dementia Panel TCP $port" -Direction Inbound -Protocol TCP -LocalPort $port -Action Allow -Profile Any -ErrorAction Stop | Out-Null
+  New-NetFirewallRule -Name $name -DisplayName "Velafall Panel TCP $port" -Direction Inbound -Protocol TCP -LocalPort $port -Action Allow -Profile Any -ErrorAction Stop | Out-Null
 }
 
 function Set-RestrictedAcl {
@@ -494,10 +521,10 @@ function Get-MigValue($key) { if ($script:MigOut.ContainsKey($key)) { return $sc
 # ============================ [1/7] Инструменты ============================
 Write-Info "`n[1/7] Проверка Node.js и Git..."
 
-$runtimeDir = Join-Path $env:ProgramFiles 'Dementia Panel Runtime'
+$runtimeDir = Join-Path $env:ProgramFiles 'Velafall Panel Runtime'
 $portableNodeDir = Join-Path $runtimeDir 'nodejs'
 $nodeDir = $portableNodeDir
-if (-not (Test-Path (Join-Path $portableNodeDir 'node.exe')) -and -not $env:DEMENTIA_FORCE_BOOTSTRAP) {
+if (-not (Test-Path (Join-Path $portableNodeDir 'node.exe')) -and -not $env:VELAFALL_FORCE_BOOTSTRAP) {
   $nodeCmd = Get-Command node.exe -ErrorAction SilentlyContinue
   if ($nodeCmd) { $nodeDir = Split-Path $nodeCmd.Source -Parent }
 }
@@ -556,7 +583,7 @@ $resetPasswordCommand = "Set-Location -LiteralPath '$($InstallDir.Replace("'", "
 
 $needGit = $true
 $gitCmd = Get-Command git.exe -ErrorAction SilentlyContinue
-if ($gitCmd -and -not $env:DEMENTIA_FORCE_BOOTSTRAP) { $needGit = $false }
+if ($gitCmd -and -not $env:VELAFALL_FORCE_BOOTSTRAP) { $needGit = $false }
 $MinGitDir = Join-Path $env:ProgramFiles 'MinGit'
 if ($needGit) {
   Write-Warn2 'Установка Git (MinGit, портативная сборка git-for-windows)...'
@@ -696,7 +723,7 @@ Lock-InstallAcl # до клонирования/копирования: всё �
 if (Test-Path (Join-Path $InstallDir '.git')) {
   Write-Host 'Обновление существующей установки...'
   $remote = & $GitExe '-c' "safe.directory=$($InstallDir -replace '\\','/')" '-C' $InstallDir remote get-url origin 2>$null
-  if ($remote -match 'team-ph4r0s/dementia[-]panel|ghostoftheeleven/demension-panel') {
+  if ($remote -match 'team-ph4r0s/dementia[-]panel|ghostoftheeleven/(dementia|demension)-panel') {
     Invoke-Git @('remote', 'set-url', 'origin', $RepoUrl) | Out-Null
   }
   if ($env:PANEL_UPDATE_REF) {
@@ -718,10 +745,10 @@ if ($Update) {
   try {
     Stop-PanelService
     $script:ServiceStopped = $true
-    # Резервная копия БД перед обновлением (как в install.sh): data\backups\dementia.db[-wal|-shm].stamp, не более 5 наборов.
-    # Если рядом есть и dementia.db, и прежний demension.db, сохраняются все существующие наборы с одной отметкой времени.
+    # Резервная копия БД перед обновлением (как в install.sh): data\backups\velafall.db[-wal|-shm].stamp, не более 5 наборов.
+    # Если рядом есть и velafall.db, и прежний demension.db, сохраняются все существующие наборы с одной отметкой времени.
     $hasDb = $false
-    foreach ($dbName in @('dementia.db', 'demension.db')) {
+    foreach ($dbName in @('velafall.db', 'dementia.db', 'demension.db')) {
       if (Test-Path (Join-Path $DataDir $dbName) -PathType Leaf) { $hasDb = $true }
     }
     if ($hasDb) {
@@ -730,7 +757,7 @@ if ($Update) {
       $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
       while (Get-ChildItem $backupDir -Filter "*.$stamp" -ErrorAction SilentlyContinue) { Start-Sleep 1; $stamp = Get-Date -Format 'yyyyMMdd-HHmmss' }
       $backupNames = @()
-      foreach ($dbName in @('dementia.db', 'demension.db')) {
+      foreach ($dbName in @('velafall.db', 'dementia.db', 'demension.db')) {
         $dbPath = Join-Path $DataDir $dbName
         if (-not (Test-Path $dbPath -PathType Leaf)) { continue }
         $copiedBackupFiles = @()
@@ -763,10 +790,10 @@ if ($Update) {
       }
       # Храним только 5 новейших наборов (WAL/SHM и манифест удаляются вместе с основным файлом)
       $sets = Get-ChildItem $backupDir -Filter '*.db.????????-??????' -ErrorAction SilentlyContinue |
-        Where-Object { $_.Name -match '^(dementia|demension)\.db\.(\d{8}-\d{6})$' } |
+        Where-Object { $_.Name -match '^(velafall|dementia|demension)\.db\.(\d{8}-\d{6})$' } |
         Sort-Object { $_.Name.Substring($_.Name.Length - 15) } -Descending
       $sets | Select-Object -Skip 5 | ForEach-Object {
-        $m = [regex]::Match($_.Name, '^(dementia|demension)\.db\.(\d{8}-\d{6})$')
+        $m = [regex]::Match($_.Name, '^(velafall|dementia|demension)\.db\.(\d{8}-\d{6})$')
         Remove-Item (Join-Path $backupDir "$($m.Groups[1].Value).db.$($m.Groups[2].Value)") -Force -ErrorAction SilentlyContinue
         Remove-Item (Join-Path $backupDir "$($m.Groups[1].Value).db-wal.$($m.Groups[2].Value)") -Force -ErrorAction SilentlyContinue
         Remove-Item (Join-Path $backupDir "$($m.Groups[1].Value).db-shm.$($m.Groups[2].Value)") -Force -ErrorAction SilentlyContinue
@@ -805,7 +832,7 @@ if (-not (Test-Path (Join-Path $InstallDir '.git'))) {
 Lock-InstallAcl
 
 # Обновление portable Node.js 22 LTS при обновлении панели (после остановки службы, когда node.exe уже не занят)
-if ($Update -and (Test-Path (Join-Path $portableNodeDir 'node.exe')) -and ($nodeDir -eq $portableNodeDir) -and -not $env:DEMENTIA_SKIP_NODE_UPDATE) {
+if ($Update -and (Test-Path (Join-Path $portableNodeDir 'node.exe')) -and ($nodeDir -eq $portableNodeDir) -and -not $env:VELAFALL_SKIP_NODE_UPDATE) {
   try {
     $currentNodeVer = ((& $NodeExe -v) -replace '^v', '').Trim()
     $nodeIdx = (Invoke-WebRequest -UseBasicParsing -Uri 'https://nodejs.org/dist/index.json' -TimeoutSec 20).Content | ConvertFrom-Json
@@ -870,17 +897,28 @@ New-Item -ItemType Directory -Path $DataDir -Force | Out-Null
 # .env: пароль не хранится; вручную добавленные переменные сохраняются (кроме ключей шифрования при переносе).
 # Строки вида "export KEY=..." приводятся к "KEY=..." — Node --env-file слова export не понимает.
 $kept = @()
+$rankByKey = @{}
+$panelVars = @{}
 if (Test-Path $envFile) {
+  $script:SavedEnv = [IO.File]::ReadAllBytes($envFile)
   foreach ($line in (Get-Content $envFile -Encoding UTF8)) {
     $stripped = $line -replace '^\s*export\s+', ''
-    $stripped = $stripped -replace '^(\s*)DEMENSION_', '${1}DEMENTIA_'
+    if ($stripped -match '^\s*(VELAFALL|DEMENTIA|DEMENSION)_([a-zA-Z0-9_]+)\s*=') {
+      $key = $Matches[2]
+      if ($MigrateMode -and $key -eq 'SECRET_KEY') { continue }
+      $rank = @{ VELAFALL=3; DEMENTIA=2; DEMENSION=1 }[$Matches[1]]
+      if ($rank -ge $rankByKey[$key]) {
+        $rankByKey[$key] = $rank
+        $panelVars[$key] = $stripped -replace '^\s*[A-Z]+_', 'VELAFALL_'
+      }
+      continue
+    }
     if ($stripped -match '^\s*(PORT|NODE_ENV|PANEL_USER|PANEL_PASSWORD)\s*=') { continue }
-    if ($MigrateMode -and $stripped -match '^\s*DEMEN(TIA|SION)_SECRET_KEY\s*=') { continue }
     if ($line.Trim() -eq '') { continue }
     $kept += $stripped
   }
 }
-$envLines = @("PORT=$PanelPort", 'NODE_ENV=production') + $kept
+$envLines = @("PORT=$PanelPort", 'NODE_ENV=production') + $kept + @($panelVars.Values)
 # Node --env-file читает UTF-8 без BOM; BOM в начале файла попал бы в имя первой переменной
 [IO.File]::WriteAllText($envFile, ($envLines -join "`n") + "`n", (New-Object Text.UTF8Encoding $false))
 
@@ -1032,13 +1070,13 @@ if ($MigrateMode) {
         $migStatus = Invoke-MigrationCli ($migArgs + '--replace')
       } else {
         Write-Err 'Перенос отменён: данные установленной панели не менялись.'
-        if ($Update) { Write-Host 'Панель на этом сервере остановлена на время установки: Start-Service dementia' }
+        if ($Update) { Write-Host 'Панель на этом сервере остановлена на время установки: Start-Service velafall' }
         exit 1
       }
     }
     if ($migStatus -ne 0) {
       Write-Err 'Перенос данных не выполнен. На прежней панели ничего не изменилось: при необходимости отмените перенос в разделе «Безопасность».'
-      if ($Update) { Write-Host 'Установленная на этом сервере панель остановлена и не менялась: Start-Service dementia' }
+      if ($Update) { Write-Host 'Установленная на этом сервере панель остановлена и не менялась: Start-Service velafall' }
       exit 1
     }
   } finally {
@@ -1086,7 +1124,8 @@ if ($SetCredentials) {
 Write-Info "`n[5/7] Создание и запуск службы Windows..."
 New-Item -ItemType Directory -Path $ServiceDir -Force | Out-Null
 New-Item -ItemType Directory -Path $LogDir -Force | Out-Null
-$winswExe = Join-Path $ServiceDir 'dementia.exe'
+$ServiceId = 'velafall'
+$winswExe = Join-Path $ServiceDir 'velafall.exe'
 $needWinsw = $true
 if (Test-Path $winswExe) {
   if ((Get-FileHash $winswExe -Algorithm SHA256).Hash.ToLower() -eq $WinswSha256) { $needWinsw = $false }
@@ -1105,12 +1144,12 @@ function Xml-Escape($s) { return [System.Security.SecurityElement]::Escape($s) }
 $xmlLines = @(
   '<service>',
   "  <id>$ServiceId</id>",
-  '  <name>Dementia Panel</name>',
-  '  <description>Dementia Panel — управление серверами AmneziaWG и VLESS</description>',
+  '  <name>Velafall Panel</name>',
+  '  <description>Velafall Panel — управление серверами AmneziaWG и VLESS</description>',
   "  <executable>$(Xml-Escape $NodeExe)</executable>",
   '  <arguments>--env-file=server\.env server\dist\index.js</arguments>',
   "  <workingdirectory>$(Xml-Escape $InstallDir)</workingdirectory>",
-  '  <env name="DEMENTIA_SERVICE" value="winsw"/>',
+  '  <env name="VELAFALL_SERVICE" value="winsw"/>',
   '  <startmode>Automatic</startmode>',
   '  <onfailure action="restart" delay="5 sec"/>',
   '  <onfailure action="restart" delay="5 sec"/>',
@@ -1120,17 +1159,23 @@ $xmlLines = @(
   '  <log mode="roll-by-size"><sizeThreshold>10240</sizeThreshold><keepFiles>5</keepFiles></log>',
   '</service>'
 )
-[IO.File]::WriteAllText((Join-Path $ServiceDir 'dementia.xml'), ($xmlLines -join "`r`n") + "`r`n", (New-Object Text.UTF8Encoding $false))
+[IO.File]::WriteAllText((Join-Path $ServiceDir 'velafall.xml'), ($xmlLines -join "`r`n") + "`r`n", (New-Object Text.UTF8Encoding $false))
 
 $svc = Get-Service $ServiceId -ErrorAction SilentlyContinue
 if (-not $svc) {
   & $winswExe install
-  if ($LASTEXITCODE -ne 0) { Write-Err 'Не удалось установить службу dementia (WinSW).'; Restore-StoppedService; Print-PendingCredentials; exit 1 }
+  if ($LASTEXITCODE -ne 0) { Write-Err 'Не удалось установить службу velafall (WinSW).'; Restore-StoppedService; Print-PendingCredentials; exit 1 }
 }
 try {
-  Start-Service $ServiceId -ErrorAction Stop
+  if ($DeferredRename) {
+    # Старый updater проверяет Running именно у dementia. Одновременно работает одна служба.
+    Set-Service velafall -StartupType Manual
+    Start-Service dementia -ErrorAction Stop
+  } else {
+    Start-Service $ServiceId -ErrorAction Stop
+  }
 } catch {
-  Write-Err "Не удалось запустить службу dementia: $($_.Exception.GetBaseException().Message)"
+  Write-Err "Не удалось запустить службу velafall: $($_.Exception.GetBaseException().Message)"
   Print-PendingCredentials
   exit 1
 }
@@ -1139,6 +1184,7 @@ try {
 Write-Info "`n[6/7] Настройка сетевого экрана (Firewall)..."
 try {
   Open-FirewallPort ([int]$PanelPort)
+  if ($LegacyService) { Remove-NetFirewallRule -Name "DementiaPanel-TCP-$PanelPort" -ErrorAction SilentlyContinue }
   Write-Ok "✓ Порт $PanelPort/tcp открыт в брандмауэре Windows."
 } catch {
   Write-Warn2 "Не удалось открыть порт $PanelPort/tcp в брандмауэре — проверьте правила вручную."
@@ -1162,20 +1208,84 @@ for ($i = 0; $i -lt 30; $i++) {
 }
 if (-not $script:PanelUp) {
   Write-Err "Панель не отвечает на порту $PanelPort. Последние строки журналов:"
-  foreach ($f in @((Join-Path $LogDir 'dementia.err.log'), (Join-Path $LogDir 'dementia.out.log'))) {
+  foreach ($f in @((Join-Path $LogDir 'velafall.err.log'), (Join-Path $LogDir 'velafall.out.log'))) {
     if (Test-Path $f) {
       Write-Host "--- $f"
       Get-Content $f -Tail 40 | ForEach-Object { Write-Host $_ }
     }
   }
-  Write-Host "Повторить запуск: Restart-Service dementia; журналы: $LogDir"
+  Restore-StoppedService
+  Write-Host "Повторить запуск: Restart-Service velafall; журналы: $LogDir"
   Print-PendingCredentials
   exit 1
+}
+if ($DeferredRename) {
+  # Планировщик живёт независимо от WinSW и процесса старого установщика.
+  # Путь передаётся как данные, чтобы пробелы и кавычки не меняли команду.
+  $statusPath = Join-Path $DataDir 'update\status.json'
+  $status64 = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($statusPath))
+  $switchScript = @'
+$ErrorActionPreference = 'Stop'
+$file = [Text.Encoding]::Unicode.GetString([Convert]::FromBase64String('STATUS_PATH'))
+try {
+  for ($i = 0; $i -lt 240; $i++) {
+    Start-Sleep 1
+    try { $status = [IO.File]::ReadAllText($file) | ConvertFrom-Json } catch { continue }
+    if ($status.state -eq 'running') { continue }
+    if ($status.state -ne 'success') {
+      & sc.exe delete velafall | Out-Null
+      return
+    }
+    Stop-Service dementia
+    try {
+      Start-Service velafall
+      $healthy = $false
+      for ($j = 0; $j -lt 45; $j++) {
+        try {
+          Invoke-WebRequest -UseBasicParsing -Uri 'http://127.0.0.1:PANEL_PORT_VALUE/api/health' -TimeoutSec 2 | Out-Null
+          $healthy = $true
+          break
+        } catch { Start-Sleep 1 }
+      }
+      if (-not $healthy) { throw 'Velafall не отвечает' }
+      Set-Service dementia -StartupType Disabled
+      Set-Service velafall -StartupType Automatic
+    } catch {
+      Stop-Service velafall
+      Set-Service dementia -StartupType Automatic
+      Start-Service dementia
+      throw
+    }
+    & sc.exe delete dementia | Out-Null
+    Unregister-ScheduledTask -TaskName DementiaPanelUpdate -Confirm:$false -ErrorAction SilentlyContinue
+    return
+  }
+} finally {
+  Unregister-ScheduledTask -TaskName VelafallServiceMigration -Confirm:$false -ErrorAction SilentlyContinue
+}
+'@
+  $switchScript = $switchScript.Replace('STATUS_PATH', $status64).Replace('PANEL_PORT_VALUE', [string][int]$PanelPort)
+  $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($switchScript))
+  $action = New-ScheduledTaskAction -Execute "$PSHOME\powershell.exe" -Argument "-NoProfile -NonInteractive -EncodedCommand $encoded"
+  $principal = New-ScheduledTaskPrincipal -UserId 'S-1-5-18' -LogonType ServiceAccount -RunLevel Highest
+  $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
+  try {
+    Register-ScheduledTask -TaskName VelafallServiceMigration -Action $action -Principal $principal -Settings $settings -Force | Out-Null
+    Start-ScheduledTask -TaskName VelafallServiceMigration
+  } catch {
+    $script:PanelUp = $false
+    throw
+  }
+} elseif ($LegacyService) {
+  Set-Service dementia -StartupType Disabled
+  & sc.exe delete dementia | Out-Null
+  $LegacyService.Dispose()
+  Unregister-ScheduledTask -TaskName DementiaPanelUpdate -Confirm:$false -ErrorAction SilentlyContinue
 }
 Write-Ok '✓ Панель запущена.'
 # При ручном обновлении снимок прежней сборки больше не нужен. При управляемом обновлении его удаляет
 # update-panel.ps1 только после собственной проверки /api/health — иначе откату пришлось бы идти в сеть.
-if ($Update -and $env:DEMENTIA_UPDATE_MANAGED -ne '1') {
+if ($Update -and $env:VELAFALL_UPDATE_MANAGED -ne '1') {
   Remove-Item -LiteralPath $RuntimeBackupDir -Recurse -Force -ErrorAction SilentlyContinue
 }
 
@@ -1215,7 +1325,7 @@ Write-Ok '======================================================================
 if ($MigrateMode) {
   Write-Ok '🎉 УСПЕХ: панель перенесена на этот сервер и запущена!'
 } else {
-  Write-Ok '🎉 УСПЕХ: Dementia Panel установлена и запущена!'
+  Write-Ok '🎉 УСПЕХ: Velafall Panel установлена и запущена!'
 }
 Write-Ok '======================================================================'
 Write-Host "Адрес панели:         $panelAddress"
@@ -1234,7 +1344,7 @@ if ($MigrateMode -and -not $SetCredentials) {
 } else {
   Write-Host 'Логин и пароль:       не менялись (прежние)'
 }
-Write-Host "Служба Windows:       Get-Service dementia  (перезапуск: Restart-Service dementia)"
+Write-Host "Служба Windows:       Get-Service velafall  (перезапуск: Restart-Service velafall)"
 Write-Host "Журналы:              $LogDir"
 Write-Host "Новый пароль:         $resetPasswordCommand"
 Write-Host "Директория:           $InstallDir (данные и ключ шифрования — $DataDir, делайте его резервную копию)"

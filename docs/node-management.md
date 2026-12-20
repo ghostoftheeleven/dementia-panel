@@ -11,7 +11,7 @@
 
 С ядра панели прикладной код RustDesk полностью убран: нет `RustdeskService`, `deploy-rustdesk.sh`, встроенного UI и маршрутов
 `/api/servers/:id/rustdesk`. RustDesk Server поставляется официальным runtime-плагином `rustdesk` из репозитория
-`ghostoftheeleven/dementia-plugins` и обновляется без релиза панели. Панель только скачивает проверенные по SHA-256
+`ghostoftheeleven/velafall-plugins` и обновляется без релиза панели. Панель только скачивает проверенные по SHA-256
 `server.mjs`/`client.mjs`, монтирует API плагина на `/api/p/rustdesk` и показывает его клиентский интерфейс.
 
 Плагин использует Plugin SDK v2: резервирует порты `21115–21117`, сообщает ноды, блокирующие удаление плагина, возвращает бейдж
@@ -28,7 +28,7 @@
 
 | Тип | container_name | iface | conf_path | awg_tool | Где конфиг |
 |---|---|---|---|---|---|
-| Контейнер панели (`dementia`) | `amnezia-awg` | `awg0` | `/opt/amnezia/awg/awg0.conf` | `awg` | На хосте, смонтирован в контейнер |
+| Контейнер панели (`demension`) | `amnezia-awg` | `awg0` | `/opt/amnezia/awg/awg0.conf` | `awg` | На хосте, смонтирован в контейнер |
 | Приложение Amnezia, AWG (`amnezia`) | `amnezia-awg2` или `amnezia-awg` | `awg0` | `/opt/amnezia/awg/awg0.conf` | `awg` | Внутри контейнера |
 | Приложение Amnezia, legacy (`amnezia`) | `amnezia-awg` | `wg0` | `/opt/amnezia/awg/wg0.conf` | `wg` | Внутри контейнера |
 
@@ -65,7 +65,7 @@
    открытие UDP-порта в ufw/firewalld → fail2ban (порт из `sshd -T`, backend auto/systemd, `ignoreip` с IP панели) →
    ожидание интерфейса до 20 с.
 5. Успех определяется по маркеру `---DEMENTIA_OK---` и коду 0. После успеха сервер становится `managed_by =
-   dementia`, `deployed_port = awg_port`.
+   demension`, `deployed_port = awg_port`.
 
 Переустановка **сохраняет клиентов** (они есть в конфиге из БД). Подключённый ранее контейнер Amnezia заменяется
 контейнером панели с теми же ключами — выданные конфиги продолжают работать.
@@ -183,7 +183,7 @@ AmneziaWG он не трогает. Мосты в странах пользов�
 его конфигурация и контейнер не меняются и не перезапускаются; ключи и параметры обфускации те же.
 
 - **Правила целиком из БД** (`buildPortRules`, как правила моста): своя цепочка `DEMENTIA-PORTS` в `nat`, переход в неё — первым в
-  `PREROUTING` и только для пакетов на адреса самого сервера. Файл `/etc/dementia-ports/rules.sh` и служба `dementia-ports.service`
+  `PREROUTING` и только для пакетов на адреса самого сервера. Файл `/etc/dementia-ports/rules.sh` и служба `velafall-ports.service`
   возвращают правила после перезагрузки (без systemd — фоновая сверка панели).
 - **Адрес контейнера определяется на ноде при каждом применении** (`docker inspect`): туда же ведёт правило самого Docker для
   основного порта, поэтому пересылку разрешают его же правила, а AmneziaWG видит настоящий адрес клиента. При непустом списке портов

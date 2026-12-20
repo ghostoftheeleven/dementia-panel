@@ -13,7 +13,7 @@
 ```
  Браузер админа ──HTTPS/HTTP──► Панель (server/src/index.ts)
                                  │  Express 5 API /api/*, SPA client/dist, подписки /sub/:token, WebSocket /ws
-                                 │  SQLite data/dementia.db
+                                 │  SQLite data/velafall.db
                                  │
                                  ├──SSH──► Нода 1: Docker-контейнер AmneziaWG (панели или приложения Amnezia)
                                  ├──SSH──► Нода N
@@ -31,7 +31,7 @@
 | `index.ts` | Порядок middleware, единый защищённый под-роутер `protectedApi` с `requireAuth`, единый порт HTTP+HTTPS (сниффинг первого байта), WebSocket (установка и живые обновления), фоновые задачи, graceful shutdown (`SIGTERM`/`SIGINT`) |
 | `middleware/static-cache.ts` | Заголовки кеширования статики: `/assets/*` — `immutable`, `sw.js`/`index.html`/манифест — `no-cache` |
 | `services/live.service.ts` | Рассылка сигнала `{type:'changed', scopes?}` WebSocket-подписчикам (слияние за 250 мс и объединение затронутых доменов `scopes`, проверка сессии, пинг мёртвых сокетов, `shutdown`); middleware записи через API |
-| `config.ts` | Каталог данных (`DEMENTIA_DATA_DIR`, по умолчанию `./data`) |
+| `config.ts` | Каталог данных (`VELAFALL_DATA_DIR`, по умолчанию `./data`) |
 | `db/index.ts`, `db/types.ts` | Схема, миграции, `transaction`, `getSetting`/`setSetting`, интерфейсы строк SQLite (`ServerRow`, `ClientRow`, `SubscriberRow`, `BridgeRow` и др.) |
 | `middleware/auth.middleware.ts` | `requireAuth` (Bearer-токен сессии) |
 | `middleware/rate-limit.ts` | `FailureLimiter` — счётчик неудачных попыток (логин, токены партнёров) |

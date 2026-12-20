@@ -14,7 +14,7 @@ export async function checkRestore(archive: Buffer, key: Buffer) {
     await new Promise<void>((resolve, reject) => {
       const child = execFile(process.execPath, args, {
         cwd: dir, timeout: 120_000, windowsHide: true,
-        env: { DEMENTIA_DATA_DIR: dir, SystemRoot: process.env.SystemRoot, TEMP: process.env.TEMP, TMP: process.env.TMP },
+        env: { VELAFALL_DATA_DIR: dir, SystemRoot: process.env.SystemRoot, TEMP: process.env.TEMP, TMP: process.env.TMP },
       }, err => err ? reject(new Error('Пробное восстановление не удалось. Проверьте версию панели и свободное место')) : resolve());
       child.stdin?.on('error', () => { /* Результат проверяем по завершению процесса */ });
       child.stdin?.end(key);

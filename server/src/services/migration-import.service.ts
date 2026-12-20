@@ -98,7 +98,7 @@ export async function importPanelArchive(archive: Buffer, encKey: Buffer, option
   const envKey = panelEnv('SECRET_KEY');
   if (envKey && Buffer.from(envKey, 'base64').toString('base64') !== Buffer.from(secretKey, 'base64').toString('base64')) {
     throw new MigrationArchiveError(
-      'В окружении задан DEMENTIA_SECRET_KEY, отличающийся от ключа прежней панели: уберите его из server/.env (ключ приходит вместе с архивом)'
+      'В окружении задан VELAFALL_SECRET_KEY, отличающийся от ключа прежней панели: уберите его из server/.env (ключ приходит вместе с архивом)'
     );
   }
 

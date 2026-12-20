@@ -8,7 +8,7 @@ import { shellQuote } from './net.js';
 
 export const MAX_EXTRA_PORTS = 4;
 const RULES_DIR = '/etc/dementia-ports';
-const UNIT = '/etc/systemd/system/dementia-ports.service';
+const UNIT = '/etc/systemd/system/velafall-ports.service';
 const CHAIN = 'DEMENTIA-PORTS';
 
 export const sha256 = (text: string) => crypto.createHash('sha256').update(text).digest('hex');
@@ -38,7 +38,7 @@ export function buildPortRules(container: string, awgPort: number, ports: number
   if (!Number.isInteger(target) || target < 1 || target > 65535) throw new Error('Некорректный порт AmneziaWG');
   const lines = [
     '#!/bin/sh',
-    '# Сгенерировано Dementia Panel — не редактируйте вручную, правила перезаписываются панелью',
+    '# Сгенерировано Velafall Panel — не редактируйте вручную, правила перезаписываются панелью',
     'set -e',
   ];
   const chain = [
@@ -88,8 +88,8 @@ export function extraPortsRemoveScript(): string {
   return [
     `while iptables -t nat -D PREROUTING -m addrtype --dst-type LOCAL -j ${CHAIN} 2>/dev/null; do :; done`,
     `iptables -t nat -F ${CHAIN} 2>/dev/null; iptables -t nat -X ${CHAIN} 2>/dev/null`,
-    'if command -v systemctl >/dev/null 2>&1; then systemctl disable dementia-ports.service >/dev/null 2>&1; fi',
-    `rm -f ${UNIT}; rm -rf ${RULES_DIR}`,
+    'if command -v systemctl >/dev/null 2>&1; then systemctl disable velafall-ports.service dementia-ports.service >/dev/null 2>&1; fi',
+    `rm -f ${UNIT} /etc/systemd/system/dementia-ports.service; rm -rf ${RULES_DIR}`,
     'if command -v systemctl >/dev/null 2>&1; then systemctl daemon-reload >/dev/null 2>&1; fi',
     'true',
   ].join('\n');
@@ -99,7 +99,7 @@ export function extraPortsRemoveScript(): string {
 export function installScript(rules: string): string {
   const unit = [
     '[Unit]',
-    'Description=Dementia Panel extra AmneziaWG ports',
+    'Description=Velafall Panel extra AmneziaWG ports',
     'After=network-online.target docker.service',
     'Wants=network-online.target',
     '',
@@ -124,8 +124,11 @@ export function installScript(rules: string): string {
     'if command -v systemctl >/dev/null 2>&1; then',
     `  echo ${shellQuote(Buffer.from(unit).toString('base64'))} | base64 -d > ${UNIT}`,
     `  chmod 644 ${UNIT}`,
+    '  if [ -f /etc/systemd/system/dementia-ports.service ]; then',
+    '    systemctl disable dementia-ports.service && rm -f /etc/systemd/system/dementia-ports.service',
+    '  fi',
     '  systemctl daemon-reload >/dev/null 2>&1 || true',
-    '  systemctl enable dementia-ports.service >/dev/null 2>&1 || true',
+    '  systemctl enable velafall-ports.service >/dev/null 2>&1 || true',
     'fi',
   ].join('\n');
 }

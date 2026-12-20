@@ -32,7 +32,7 @@ if [ "${SKIP_INSTALL:-}" != 1 ]; then
 fi
 
 if [ "${SKIP_MIGRATION:-}" != 1 ]; then
-  NET="dementia-migration-$$"
+  NET="velafall-migration-$$"
   OLD="mig-old-$$"
   cleanup() {
     docker rm -f "$OLD" >/dev/null 2>&1 || true
@@ -85,7 +85,7 @@ fi
 if [ "${SKIP_UPGRADE:-}" != 1 ]; then
   echo
   echo "################ Обновление работающей панели предыдущего релиза"
-  docker_run --rm ubuntu:24.04 bash /harness/upgrade.sh || STATUS=1
+  docker_run --rm -e "UPGRADE_FROM_TAG=${UPGRADE_FROM_TAG:-v0.1.0}" ubuntu:24.04 bash /harness/upgrade.sh || STATUS=1
 fi
 
 exit "$STATUS"

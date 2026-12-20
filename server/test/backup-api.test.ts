@@ -99,11 +99,11 @@ describe('API резервных копий', () => {
 
   it('при смене бакета сбрасывает статус и расписание', async () => {
     await save('s3');
-    vi.stubEnv('DEMENTIA_S3_BUCKET', 'first');
+    vi.stubEnv('VELAFALL_S3_BUCKET', 'first');
     BackupService.syncEnvironment();
     setSetting('backup_last_run', new Date().toISOString());
     setSetting('backup_s3_last_verified_file', 'first.dpm');
-    vi.stubEnv('DEMENTIA_S3_BUCKET', 'second');
+    vi.stubEnv('VELAFALL_S3_BUCKET', 'second');
     BackupService.syncEnvironment();
     expect(BackupService.getSettings()).toMatchObject({ last_run: null, last_verified_file: null });
   });

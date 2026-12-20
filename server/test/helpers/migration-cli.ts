@@ -34,7 +34,7 @@ export function runCli(args: string[], dataDir: string, env: Record<string, stri
   return new Promise((resolve) => {
     const child = spawn(process.execPath, ['--import', 'tsx', 'src/cli/migration.ts', ...args], {
       cwd: SERVER_DIR,
-      env: { ...process.env, DEMENTIA_DATA_DIR: dataDir, DEMENTIA_SECRET_KEY: '', MIGRATION_CODE: '', CF_API_TOKEN: '', ...env },
+      env: { ...process.env, VELAFALL_DATA_DIR: dataDir, VELAFALL_SECRET_KEY: '', MIGRATION_CODE: '', CF_API_TOKEN: '', ...env },
     });
     let stdout = '';
     let stderr = '';
@@ -50,7 +50,7 @@ export function runCli(args: string[], dataDir: string, env: Record<string, stri
 
 /** Чтение БД каталога данных напрямую (только чтение) */
 export function readDb<T>(dataDir: string, sql: string): T[] {
-  const target = new DatabaseSync(path.join(dataDir, 'dementia.db'), { readOnly: true });
+  const target = new DatabaseSync(path.join(dataDir, 'velafall.db'), { readOnly: true });
   try {
     return target.prepare(sql).all() as T[];
   } finally {

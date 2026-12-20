@@ -8,7 +8,7 @@ const PREFIX = 'enc:v1:';
 let cachedKey: Buffer | null = null;
 
 /**
- * Мастер-ключ шифрования секретов в БД: DEMENTIA_SECRET_KEY (base64, 32 байта)
+ * Мастер-ключ шифрования секретов в БД: VELAFALL_SECRET_KEY (base64, 32 байта)
  * или файл data/secret.key, создаваемый при первом запуске с правами 600.
  */
 function getKey(): Buffer {
@@ -18,7 +18,7 @@ function getKey(): Buffer {
   if (fromEnv) {
     const key = Buffer.from(fromEnv, 'base64');
     if (key.length !== 32) {
-      throw new Error('DEMENTIA_SECRET_KEY должен содержать 32 байта в base64');
+      throw new Error('VELAFALL_SECRET_KEY должен содержать 32 байта в base64');
     }
     cachedKey = key;
     return key;

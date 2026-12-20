@@ -53,7 +53,7 @@ export function buildBridgeRules(links: BridgeRuleLink[], panel: PanelForward | 
 
   const lines = [
     '#!/bin/sh',
-    '# Сгенерировано Dementia Panel — не редактируйте вручную, правила перезаписываются панелью',
+    '# Сгенерировано Velafall Panel — не редактируйте вручную, правила перезаписываются панелью',
     'set -e',
     'resolve() {',
     '  case "$1" in',

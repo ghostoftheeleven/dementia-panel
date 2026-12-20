@@ -1,5 +1,5 @@
 /**
- * Единый формат плагинов Dementia Panel и встроенный «Официальный каталог Dementia».
+ * Единый формат плагинов Velafall Panel и встроенный «Официальный каталог Velafall».
  * Тот же JSON-формат используется для сторонних репозиториев (catalog.json).
  */
 
@@ -150,7 +150,7 @@ export interface PluginManifest {
   settings_schema?: PluginSettingField[];
   /** Сервисы, которые плагин может показывать в общем инвентаре (Plugin SDK v6) */
   services?: PluginDeclaredService[];
-  /** Минимально требуемая версия Dementia Panel (X.Y.Z) */
+  /** Минимально требуемая версия Velafall Panel (X.Y.Z) */
   min_panel_version?: string;
   changelog: PluginChangelogEntry[];
 }
@@ -164,24 +164,24 @@ export interface PluginCatalogDocument {
 
 export const OFFICIAL_REPO_ID = 'official';
 
-/** Постоянная ссылка на официальный публичный репозиторий плагинов Dementia Panel */
+/** Постоянная ссылка на официальный публичный репозиторий плагинов Velafall Panel */
 export const OFFICIAL_CATALOG_URL =
-  'https://raw.githubusercontent.com/ghostoftheeleven/dementia-plugins/main/catalog.json';
+  'https://raw.githubusercontent.com/ghostoftheeleven/velafall-plugins/main/catalog.json';
 
 /** Резервный стартовый снимок каталога на случай первого запуска без доступа к GitHub */
 export const OFFICIAL_CATALOG: PluginCatalogDocument = {
   "schema_version": 1,
-  "name": "Официальный каталог Dementia",
-  "description": "Официальный репозиторий плагинов Dementia Panel (обновляется независимо от релизов панели).",
+  "name": "Официальный каталог Velafall",
+  "description": "Официальный репозиторий плагинов Velafall Panel (обновляется независимо от релизов панели).",
   "plugins": [
     {
       "id": "amneziawg",
       "name": "AmneziaWG",
       "short_description": "VPN-ноды AmneziaWG 1.x / 3.x, подписки, мосты и импорт из AmneziaVPN.",
       "description": "Полная поддержка протокола AmneziaWG: развёртывание контейнеров amneziawg-go по SSH, параметры обфускации 3.x (Jc/Jmin/Jmax, S1–S4, H1–H4, I1–I5, защита заголовков), горячая синхронизация пиров, запасные UDP-порты, импорт существующих нод и ключей vpn://, автообновляемые подписки (Incy, Hiddify / sing-box, mihomo), мосты-ретрансляторы и партнёрский доступ.",
-      "author": "Dementia Team",
+      "author": "Velafall Team",
       "category": "vpn",
-      "version": "2.4.0",
+      "version": "2.4.3",
       "kind": "runtime",
       "provides": [
         "vpn",
@@ -191,6 +191,27 @@ export const OFFICIAL_CATALOG: PluginCatalogDocument = {
         "partners"
       ],
       "changelog": [
+        {
+          "version": "2.4.3",
+          "date": "2026-12-21",
+          "changes": [
+            "Обновлены ссылки официального каталога Velafall."
+          ]
+        },
+        {
+          "version": "2.4.2",
+          "date": "2026-12-17",
+          "changes": [
+            "Параметры, диагностика и обслуживание открываются по запросу. Перейти к серверу можно по его названию."
+          ]
+        },
+        {
+          "version": "2.4.1",
+          "date": "2026-12-16",
+          "changes": [
+            "Добавлен безопасный rollback контейнера и конфигурации при сбое переустановки AmneziaWG"
+          ]
+        },
         {
           "version": "2.4.0",
           "date": "2026-12-13",
@@ -276,7 +297,7 @@ export const OFFICIAL_CATALOG: PluginCatalogDocument = {
           "date": "2026-12-02",
           "changes": [
             "Подключён внешний загружаемый runtime-модуль (server.mjs) с проверкой SHA-256 на /api/p/amneziawg.",
-            "Справочник клиентов и сводка AmneziaWG теперь обновляются напрямую из репозитория dementia-plugins без релизов панели."
+            "Справочник клиентов и сводка AmneziaWG теперь обновляются напрямую из репозитория velafall-plugins без релизов панели."
           ]
         },
         {
@@ -310,10 +331,10 @@ export const OFFICIAL_CATALOG: PluginCatalogDocument = {
         }
       ],
       "runtime": {
-        "server_url": "https://raw.githubusercontent.com/ghostoftheeleven/dementia-plugins/3cb78d82df20296ef384835f8e9da376778f6156/plugins/amneziawg/server.mjs",
-        "server_sha256": "60ec4f6a8bebc89a86230e657b19753736e0f8138e63209f45bd97ca4bb195da",
-        "client_url": "https://raw.githubusercontent.com/ghostoftheeleven/dementia-plugins/3cb78d82df20296ef384835f8e9da376778f6156/plugins/amneziawg/client.mjs",
-        "client_sha256": "29122cf9f393c900076e6b45680f2aa1d43401322c5ed90fc040d80445b014de"
+        "server_url": "https://raw.githubusercontent.com/ghostoftheeleven/velafall-plugins/0866b513e81cf53648fe7d2dab7d62f664ba72a7/plugins/amneziawg/server.mjs",
+        "server_sha256": "411217a6dc3d9a53d45186e89b71f69e8049c58eb4f90f3fd96c8cde5443ed8d",
+        "client_url": "https://raw.githubusercontent.com/ghostoftheeleven/velafall-plugins/0866b513e81cf53648fe7d2dab7d62f664ba72a7/plugins/amneziawg/client.mjs",
+        "client_sha256": "e4f02520f7f28326c0a4335d53d3b7009e7414ebd3692a7b43b3adc38cf89767"
       },
       "sdk_version": 5,
       "min_panel_version": "0.3.1",
@@ -330,9 +351,9 @@ export const OFFICIAL_CATALOG: PluginCatalogDocument = {
       "name": "VLESS Reality",
       "short_description": "VPN-ноды Xray VLESS + Reality (TCP / XHTTP) и вход через Cloudflare CDN.",
       "description": "Развёртывание контейнеров Xray (VLESS + Reality) по SSH: подбор сайтов маскировки SNI, генерация ключей и shortId, транспорт TCP и XHTTP, опциональный вход через Cloudflare CDN, выдача в общих подписках и клиентах.",
-      "author": "Dementia Team",
+      "author": "Velafall Team",
       "category": "vpn",
-      "version": "2.3.1",
+      "version": "2.3.3",
       "kind": "runtime",
       "provides": [
         "vpn",
@@ -342,6 +363,20 @@ export const OFFICIAL_CATALOG: PluginCatalogDocument = {
         "partners"
       ],
       "changelog": [
+        {
+          "version": "2.3.3",
+          "date": "2026-12-21",
+          "changes": [
+            "Обновлены ссылки официального каталога Velafall."
+          ]
+        },
+        {
+          "version": "2.3.2",
+          "date": "2026-12-17",
+          "changes": [
+            "Проверки SNI, обслуживание и инструкция свёрнуты. Перейти к серверу можно по его названию."
+          ]
+        },
         {
           "version": "2.3.1",
           "date": "2026-12-13",
@@ -447,10 +482,10 @@ export const OFFICIAL_CATALOG: PluginCatalogDocument = {
         }
       ],
       "runtime": {
-        "server_url": "https://raw.githubusercontent.com/ghostoftheeleven/dementia-plugins/c89c4464be91e74f0c37da4f922168d24e4d5bdd/plugins/vless-reality/server.mjs",
-        "server_sha256": "5d41a83f441a358a3e589731c2ccbcd434de0c6e6b7c94b84766d6a39c5add90",
-        "client_url": "https://raw.githubusercontent.com/ghostoftheeleven/dementia-plugins/c89c4464be91e74f0c37da4f922168d24e4d5bdd/plugins/vless-reality/client.mjs",
-        "client_sha256": "e86f01d32c2ebecb3cd92d4ab8cd41070ac6fca09c7866414b6b010ec6905ad4"
+        "server_url": "https://raw.githubusercontent.com/ghostoftheeleven/velafall-plugins/0866b513e81cf53648fe7d2dab7d62f664ba72a7/plugins/vless-reality/server.mjs",
+        "server_sha256": "b192c8ac63695e776ce671f6cd94e0680f320d0fa516bb76f923913c5346acb5",
+        "client_url": "https://raw.githubusercontent.com/ghostoftheeleven/velafall-plugins/0866b513e81cf53648fe7d2dab7d62f664ba72a7/plugins/vless-reality/client.mjs",
+        "client_sha256": "df3f7a6405279f2774595d46e5e5efbd26e6e61853c9e0b14fe18ea07cb32df7"
       },
       "sdk_version": 5,
       "min_panel_version": "0.3.1",
@@ -468,11 +503,25 @@ export const OFFICIAL_CATALOG: PluginCatalogDocument = {
       "name": "RustDesk Server",
       "short_description": "Собственный сервер удалённого рабочего стола (hbbs + hbbr) на любой ноде.",
       "description": "Развёртывает официальный RustDesk Server (ID-сервер hbbs и Relay-сервер hbbr) на выбранной ноде по SSH с автозапуском, проверкой состояния и выдачей ID/Relay-адресов и публичного ключа. Приватный ключ остаётся только на ноде.",
-      "author": "Dementia Team",
+      "author": "Velafall Team",
       "category": "service",
-      "version": "2.2.0",
+      "version": "2.2.2",
       "kind": "runtime",
       "changelog": [
+        {
+          "version": "2.2.2",
+          "date": "2026-12-21",
+          "changes": [
+            "Обновлены ссылки официального каталога Velafall."
+          ]
+        },
+        {
+          "version": "2.2.1",
+          "date": "2026-12-17",
+          "changes": [
+            "Адреса подключения, настройки и обслуживание открываются в карточке нужного сервера."
+          ]
+        },
         {
           "version": "2.2.0",
           "date": "2026-12-13",
@@ -532,7 +581,7 @@ export const OFFICIAL_CATALOG: PluginCatalogDocument = {
           "date": "2026-12-02",
           "changes": [
             "Переведён на реальные загружаемые ESM-бандлы (server.mjs + client.mjs) с проверкой SHA-256.",
-            "Обновляется напрямую из репозитория dementia-plugins без перезапуска и обновления панели."
+            "Обновляется напрямую из репозитория velafall-plugins без перезапуска и обновления панели."
           ]
         },
         {
@@ -545,10 +594,10 @@ export const OFFICIAL_CATALOG: PluginCatalogDocument = {
         }
       ],
       "runtime": {
-        "server_url": "https://raw.githubusercontent.com/ghostoftheeleven/dementia-plugins/3cb78d82df20296ef384835f8e9da376778f6156/plugins/rustdesk/server.mjs",
-        "server_sha256": "5d319ea3ecc706788ec657b29940374250f1a8f296adaa140c64c55ee7160e93",
-        "client_url": "https://raw.githubusercontent.com/ghostoftheeleven/dementia-plugins/3cb78d82df20296ef384835f8e9da376778f6156/plugins/rustdesk/client.mjs",
-        "client_sha256": "c6b7c55a882d7b8e8ebc588c71e27acc4f84ac66d3acee3a6cd859d472c73bce"
+        "server_url": "https://raw.githubusercontent.com/ghostoftheeleven/velafall-plugins/0866b513e81cf53648fe7d2dab7d62f664ba72a7/plugins/rustdesk/server.mjs",
+        "server_sha256": "d31b836813eb9c7e0764bcee662fa878c08431f4ba2cf03e4883021e35926dda",
+        "client_url": "https://raw.githubusercontent.com/ghostoftheeleven/velafall-plugins/0866b513e81cf53648fe7d2dab7d62f664ba72a7/plugins/rustdesk/client.mjs",
+        "client_sha256": "e85db2a9246ae6d464e9a02f85d7d4e37b5a20e65098c80c43a2258c736dd9db"
       },
       "sdk_version": 5,
       "min_panel_version": "0.3.1",
@@ -563,11 +612,25 @@ export const OFFICIAL_CATALOG: PluginCatalogDocument = {
       "name": "AdGuard Home",
       "short_description": "Сетевой DNS-блокировщик рекламы и трекеров на любой ноде с автонастройкой, статистикой и управлением защитой.",
       "description": "Развёртывает официальный AdGuard Home на выбранной ноде по SSH: автоматически освобождает порт 53 от DNSStubListener (systemd-resolved) с полным откатом при удалении, генерирует и шифрует пароль администратора без открытия незащищённого мастера настройки, настраивает фаервол, показывает живую статистику запросов/блокировок и позволяет включать или приостанавливать DNS-защиту прямо из панели.",
-      "author": "Dementia Team",
+      "author": "Velafall Team",
       "category": "network",
-      "version": "1.3.0",
+      "version": "1.3.2",
       "kind": "runtime",
       "changelog": [
+        {
+          "version": "1.3.2",
+          "date": "2026-12-21",
+          "changes": [
+            "Обновлены ссылки официального каталога Velafall."
+          ]
+        },
+        {
+          "version": "1.3.1",
+          "date": "2026-12-17",
+          "changes": [
+            "В карточках серверов настройки DNS, доступа, журналов и обслуживания собраны в раскрываемые группы. Предупреждения остаются на виду."
+          ]
+        },
         {
           "version": "1.3.0",
           "date": "2026-12-13",
@@ -642,10 +705,10 @@ export const OFFICIAL_CATALOG: PluginCatalogDocument = {
         }
       ],
       "runtime": {
-        "server_url": "https://raw.githubusercontent.com/ghostoftheeleven/dementia-plugins/3cb78d82df20296ef384835f8e9da376778f6156/plugins/adguard-home/server.mjs",
-        "server_sha256": "171b7cad08304a4eef58e3a41b5112c29f6d657bbed76926c46861fbc6cad64d",
-        "client_url": "https://raw.githubusercontent.com/ghostoftheeleven/dementia-plugins/3cb78d82df20296ef384835f8e9da376778f6156/plugins/adguard-home/client.mjs",
-        "client_sha256": "84c3aed6031c5cee3aabfcefc1d683e62c9c8799d4cbd9e1cf353f56cc0bbb11"
+        "server_url": "https://raw.githubusercontent.com/ghostoftheeleven/velafall-plugins/0866b513e81cf53648fe7d2dab7d62f664ba72a7/plugins/adguard-home/server.mjs",
+        "server_sha256": "5223970ca703de62f8083d464deee22a42e340126864015dae965ddfc457c2a6",
+        "client_url": "https://raw.githubusercontent.com/ghostoftheeleven/velafall-plugins/0866b513e81cf53648fe7d2dab7d62f664ba72a7/plugins/adguard-home/client.mjs",
+        "client_sha256": "668fc0e89ee2a6b3592562a4a78069245b7ff8010bafc5715770d05447ee3512"
       },
       "sdk_version": 5,
       "min_panel_version": "0.3.1",
@@ -664,11 +727,60 @@ export const OFFICIAL_CATALOG: PluginCatalogDocument = {
       "name": "Stalwart Mail",
       "short_description": "Корпоративный почтовый сервер Stalwart (SMTP/IMAP/JMAP, zstd-сжатие и дедупликация вложений, S3) + опциональная веб-почта SnappyMail.",
       "description": "Развёртывает официальный Stalwart Mail Server на выбранной ноде по SSH (порты 25, 143, 465, 587, 993, 4190 и веб-админка) с опциональной лёгкой веб-почтой SnappyMail.\n\nПоддерживает автоматическое zstd-сжатие и дедупликацию писем/вложений, подключение внешнего S3-хранилища (Cloudflare R2, Backblaze B2, MinIO, Yandex S3), генерацию и проверку DNS-записей (A/MX/SPF/DMARC/PTR), проверку исходящего порта 25 у хостера и безопасное хранение начального пароля администратора в зашифрованном виде.",
-      "author": "Dementia Team",
+      "author": "Velafall Team",
       "category": "service",
-      "version": "1.5.0",
+      "version": "1.6.6",
       "kind": "runtime",
       "changelog": [
+        {
+          "version": "1.6.6",
+          "date": "2026-12-21",
+          "changes": [
+            "Обновлены ссылки официального каталога Velafall."
+          ]
+        },
+        {
+          "version": "1.6.5",
+          "date": "2026-12-17",
+          "changes": [
+            "Домены, почтовые ящики и обслуживание сгруппированы. При первой настройке нужные шаги раскрыты."
+          ]
+        },
+        {
+          "version": "1.6.4",
+          "date": "2026-12-15",
+          "changes": [
+            "Автоматическая разблокировка и добавление шлюза Docker bridge (172.17.0.1) в белый список AllowedIp Stalwart при синхронизации TLS в режиме «За Caddy», чтобы встроенный fail2ban не вызывал 502 Bad Gateway у Caddy."
+          ]
+        },
+        {
+          "version": "1.6.3",
+          "date": "2026-12-15",
+          "changes": [
+            "Запросы к JMAP API Stalwart теперь выполняются напрямую внутри контейнера (docker exec -i dementia-stalwart → https://127.0.0.1/jmap/), что полностью исключает ошибки TLS/проброса портов при работе за Caddy."
+          ]
+        },
+        {
+          "version": "1.6.2",
+          "date": "2026-12-15",
+          "changes": [
+            "Исправлена ошибка TLS handshake (curl код 35) при обращении к JMAP API: передача SNI mail_host через --resolve и вывод текста ошибки curl (-sSk)."
+          ]
+        },
+        {
+          "version": "1.6.1",
+          "date": "2026-12-15",
+          "changes": [
+            "Исправлена ошибка curl код 52 при синхронизации TLS в режиме «За Caddy»: контейнер Stalwart публикует внутренний 443 на 127.0.0.1:8443, а JMAP API использует https://127.0.0.1:8443/jmap/ (с авто-fallback на IP контейнера до пересоздания)."
+          ]
+        },
+        {
+          "version": "1.6.0",
+          "date": "2026-12-14",
+          "changes": [
+            "Режим «За Caddy» (без занятия порта 443): освобождение 443 для Caddy, работа JMAP API через admin_port и автоматическая синхронизация TLS-сертификата из Caddy (ACME и DNS-01) в Stalwart."
+          ]
+        },
         {
           "version": "1.5.0",
           "date": "2026-12-13",
@@ -755,10 +867,10 @@ export const OFFICIAL_CATALOG: PluginCatalogDocument = {
         }
       ],
       "runtime": {
-        "server_url": "https://raw.githubusercontent.com/ghostoftheeleven/dementia-plugins/3cb78d82df20296ef384835f8e9da376778f6156/plugins/stalwart-mail/server.mjs",
-        "server_sha256": "ca7d6ea7aecdd1e901d87b09f1f989db6bd8e60ff6023c218ea46c1f6fade07e",
-        "client_url": "https://raw.githubusercontent.com/ghostoftheeleven/dementia-plugins/3cb78d82df20296ef384835f8e9da376778f6156/plugins/stalwart-mail/client.mjs",
-        "client_sha256": "da074b57c24b70dfdafaea3ad3329ac6c3225aecb149a3767781c529da261196"
+        "server_url": "https://raw.githubusercontent.com/ghostoftheeleven/velafall-plugins/0866b513e81cf53648fe7d2dab7d62f664ba72a7/plugins/stalwart-mail/server.mjs",
+        "server_sha256": "fb6743bc582dba28addaaa9bdcd9c6dd03cd778726aefa4ea82479258d3d385b",
+        "client_url": "https://raw.githubusercontent.com/ghostoftheeleven/velafall-plugins/0866b513e81cf53648fe7d2dab7d62f664ba72a7/plugins/stalwart-mail/client.mjs",
+        "client_sha256": "c85861195465521d65cb18299f48edede7242c6951a9a3bb47a1737f2d52407c"
       },
       "sdk_version": 5,
       "min_panel_version": "0.3.1",
@@ -766,7 +878,8 @@ export const OFFICIAL_CATALOG: PluginCatalogDocument = {
         "db",
         "ssh",
         "lifecycle",
-        "secrets"
+        "secrets",
+        "scheduler"
       ]
     },
     {
@@ -774,9 +887,9 @@ export const OFFICIAL_CATALOG: PluginCatalogDocument = {
       "name": "PrivateBin",
       "short_description": "Шифрованный обмен текстом и паролями со сквозным шифрованием в браузере.",
       "description": "Минималистичный self-hosted сервис для безопасной передачи паролей, ключей и конфигураций: шифрование происходит в браузере (сервер не видит текст), поддерживаются одноразовые ссылки «удалить после прочтения». Работает в одном лёгком контейнере (~15 МБ ОЗУ).\n\nВажно: контейнер слушает открытый HTTP без TLS. Шифрование содержимого выполняется на клиенте, но для защиты веб-сессии от MITM рекомендуется HTTPS-прокси или доступ через VPN.",
-      "author": "Dementia Team",
+      "author": "Velafall Team",
       "category": "utility",
-      "version": "1.0.3",
+      "version": "1.0.4",
       "kind": "docker-service",
       "docker": {
         "image": "privatebin/nginx-fpm-alpine:2.1.1-alpine3.25@sha256:432163f3560adcb2179a2d73a4f94c9665fa17d8e2f73ea98e895bd5a459c83d",
@@ -798,6 +911,13 @@ export const OFFICIAL_CATALOG: PluginCatalogDocument = {
         ]
       },
       "changelog": [
+        {
+          "version": "1.0.4",
+          "date": "2026-12-21",
+          "changes": [
+            "Обновлены ссылки официального каталога Velafall."
+          ]
+        },
         {
           "version": "1.0.3",
           "date": "2026-12-13",
@@ -835,9 +955,9 @@ export const OFFICIAL_CATALOG: PluginCatalogDocument = {
       "name": "LibreSpeed",
       "short_description": "Тест реальной скорости канала, пинга и джиттера до выбранной ноды.",
       "description": "Лёгкий self-hosted Speedtest прямо на вашей ноде: позволяет измерять реальную пропускную способность и задержку именно до конкретного VPS без сторонних сервисов.\n\nВажно: страница теста скорости публикуется по HTTP без аутентификации — при открытом доступе сторонние пользователи могут расходовать трафик сервера; рекомендуется закрыть доступ через Caddy Manager (Basic Auth / IP allowlist) или VPN.",
-      "author": "Dementia Team",
+      "author": "Velafall Team",
       "category": "network",
-      "version": "1.0.3",
+      "version": "1.0.4",
       "kind": "docker-service",
       "docker": {
         "image": "ghcr.io/librespeed/speedtest:6.3.2-alpine@sha256:59c88999a366d7a870b98bc9e5899c5b3888fe067205b1ef9097b3d0f34d22f3",
@@ -860,6 +980,13 @@ export const OFFICIAL_CATALOG: PluginCatalogDocument = {
         ]
       },
       "changelog": [
+        {
+          "version": "1.0.4",
+          "date": "2026-12-21",
+          "changes": [
+            "Обновлены ссылки официального каталога Velafall."
+          ]
+        },
         {
           "version": "1.0.3",
           "date": "2026-12-13",
@@ -897,11 +1024,55 @@ export const OFFICIAL_CATALOG: PluginCatalogDocument = {
       "name": "Midnight Protocol",
       "short_description": "Комплект из 9 инструментов безопасности: IoC-анализатор, разбор писем EML/MSG с QR, аудит Email Security и Security Headers, OSINT Hub, справочник портов, DataForge, LOLBAS и генератор Reverse Shell.",
       "description": "Midnight Protocol 2.0 — набор инструментов анализа угроз в изолированном read-only контейнере (вся обработка в оперативной памяти, ничего не пишется на диск).\n\nИнструменты:\n• IoC / Артефакты — проверка логов и архивов (sysdiagnose, bugreport, дампы) по базам Pegasus, Predator, TriangleDB, Candiru, Graphite, QuaDream с защитой от zip-бомб;\n• EML / MSG Analyzer — разбор писем: конверт, SPF/DKIM/DMARC, цепочка доставки, вложения с определением подмены типа по magic bytes, детекция QR-кодов (quishing), оценка фишинга 0–100 с объяснениями;\n• Email Security — аудит домена: SPF с подсчётом DNS lookups (лимит RFC 7208), DKIM с битностью ключей, DMARC, MTA-STS, TLS-RPT, BIMI, оценка A+..F;\n• Security Headers — сканер заголовков безопасности сайта (CSP, HSTS, cookies, TLS, утечки версий) с готовыми строками исправлений;\n• OSINT Hub — проверка IP/доменов/URL/хэшей: DNS, RDAP/WHOIS, TLS, редиректы, pivot-ссылки (SSRF-защита блокирует приватные адреса);\n• Port Lookup — справочник 6119 портов (cyberhunter.fr, CC BY 4.0) с рисками и рекомендациями по харденингу, экспорт CSV/JSON;\n• DataForge — локальный конструктор преобразований данных (аналог CyberChef): Base64/32/58/Hex, MD5/SHA-1/SHA-256/HMAC на чистом JS (работает даже по http://), XOR/RC4/ROT13, JWT, извлечение IoC, gzip — всё только в браузере;\n• LOLBAS Checker — мгновенная локальная проверка Windows-команд на LOLBins по базе LOLBAS Project;\n• Reverse Shell — генератор шаблонов для авторизованного тестирования с пресетами листенеров.\n\nИнтерфейс открывается на порту 8091/tcp по токену; поддерживаются command palette (Ctrl+K) с автоопределением индикаторов и переходы между инструментами (pivoting).",
-      "author": "Dementia Team (форк Zero-Breach-Toolkit)",
+      "author": "Velafall Team (форк Zero-Breach-Toolkit)",
       "category": "service",
-      "version": "2.4.0",
+      "version": "2.5.5",
       "kind": "runtime",
       "changelog": [
+        {
+          "version": "2.5.5",
+          "date": "2026-12-21",
+          "changes": [
+            "Обновлены ссылки официального каталога Velafall."
+          ]
+        },
+        {
+          "version": "2.5.4",
+          "date": "2026-12-18",
+          "changes": [
+            "Токен доступа при нечитаемом файле больше не открывает сервис всем: авторизация fail-closed, не-ASCII токен отклоняется как 401"
+          ]
+        },
+        {
+          "version": "2.5.3",
+          "date": "2026-12-17",
+          "changes": [
+            "Состояние сервиса видно сразу. Настройки HTTPS, доступа и обновления собраны в группы, ключ VirusTotal перенесён вниз."
+          ]
+        },
+        {
+          "version": "2.5.2",
+          "date": "2026-12-16",
+          "changes": [
+            "Секреты (токен, VirusTotal API key, TLS-ключ) передаются через stdin вместо SSH argv",
+            "Исправлена проверка require_token для ACCESS_TOKEN_FILE и добавлена defense-in-depth проверка admin",
+            "Усилен Python-сервис (2.0.4): trusted XFF, лимиты JSON body, потоковое сканирование архивов, async DNS, отключение ?token= по умолчанию"
+          ]
+        },
+        {
+          "version": "2.5.1",
+          "date": "2026-12-16",
+          "changes": [
+            "Образ Midnight Protocol 2.0.3: исправлен сбой анализа писем .msg (сериализация datetime в поле Date), защищён разбор вложенных/повреждённых .msg, добавлены проверки SPF/DKIM/DMARC, подозрительных ссылок и срочности в теме для .msg, улучшена обработка не-JSON ошибок в интерфейсе."
+          ]
+        },
+        {
+          "version": "2.5.0",
+          "date": "2026-12-14",
+          "changes": [
+            "Добавлен режим HTTPS «Через Caddy Manager»: создание маршрута и выпуск TLS-сертификата (TLS-ALPN-01 или Cloudflare DNS-01) через общий Caddy на ноде без запуска отдельного контейнера и без конфликта по порту 443."
+          ]
+        },
         {
           "version": "2.4.0",
           "date": "2026-12-13",
@@ -1045,10 +1216,10 @@ export const OFFICIAL_CATALOG: PluginCatalogDocument = {
         }
       ],
       "runtime": {
-        "server_url": "https://raw.githubusercontent.com/ghostoftheeleven/dementia-plugins/3cb78d82df20296ef384835f8e9da376778f6156/plugins/midnight-protocol/server.mjs",
-        "server_sha256": "35d078c4c6aae9535963d2b78476d448a219ae440e2a929c2e058bf0cf5f54f6",
-        "client_url": "https://raw.githubusercontent.com/ghostoftheeleven/dementia-plugins/3cb78d82df20296ef384835f8e9da376778f6156/plugins/midnight-protocol/client.mjs",
-        "client_sha256": "7390c59604960de44a2751789c454170b2a6bc2a0befb89e965ce983c0e7a664"
+        "server_url": "https://raw.githubusercontent.com/ghostoftheeleven/velafall-plugins/0866b513e81cf53648fe7d2dab7d62f664ba72a7/plugins/midnight-protocol/server.mjs",
+        "server_sha256": "e548c79596bf2134a62d24e5bed1831e547e0bbf5341fcf3d6a17db977ab68bc",
+        "client_url": "https://raw.githubusercontent.com/ghostoftheeleven/velafall-plugins/0866b513e81cf53648fe7d2dab7d62f664ba72a7/plugins/midnight-protocol/client.mjs",
+        "client_sha256": "23097387b32c7ac1ce0244b270752fc8689619f2ec09e74b695564c5a3ebb7b3"
       },
       "sdk_version": 5,
       "min_panel_version": "0.3.1",
@@ -1066,11 +1237,74 @@ export const OFFICIAL_CATALOG: PluginCatalogDocument = {
       "name": "Caddy Manager",
       "short_description": "Единый Reverse Proxy (Caddy) с автовыпуском HTTPS (TLS-ALPN-01 / Cloudflare DNS-01) и автоподсказкой сервисов на ноде.",
       "description": "Развёртывает официальный Caddy (caddy:2.9.1-alpine) на выбранной ноде по SSH и управляет доменами и маршрутами обратного прокси прямо из панели.\n\nАвтоматически обнаруживает установленные на ноде веб-сервисы (PrivateBin, LibreSpeed, AdGuard Home, Midnight Protocol и др.) для подключения в 1 клик, поддерживает TLS-ALPN-01 и Cloudflare DNS-01 (через общий SDK панели), опциональную Basic Auth, IP allowlist, проверку DNS, zero-downtime caddy reload и просмотр логов.",
-      "author": "Dementia Team",
+      "author": "Velafall Team",
       "category": "network",
-      "version": "1.1.0",
+      "version": "1.3.7",
       "kind": "runtime",
       "changelog": [
+        {
+          "version": "1.3.7",
+          "date": "2026-12-21",
+          "changes": [
+            "Обновлены ссылки официального каталога Velafall."
+          ]
+        },
+        {
+          "version": "1.3.6",
+          "date": "2026-12-18",
+          "changes": [
+            "Upstream на адреса метаданных облаков в 100.64/10 (CGNAT) блокируется"
+          ]
+        },
+        {
+          "version": "1.3.5",
+          "date": "2026-12-17",
+          "changes": [
+            "Убраны повторяющиеся показатели. Формы установки и добавления маршрута сворачиваются, когда уже есть данные."
+          ]
+        },
+        {
+          "version": "1.3.4",
+          "date": "2026-12-15",
+          "changes": [
+            "Автоматическая актуализация маршрута Stalwart до https://127.0.0.1:8443 при проверке статуса, перезагрузке конфига и в автоподсказках сервисов."
+          ]
+        },
+        {
+          "version": "1.3.3",
+          "date": "2026-12-15",
+          "changes": [
+            "Передача tls_server_name для локальных HTTPS-апстримов (127.0.0.1) в Caddyfile для корректного SNI при проксировании Stalwart."
+          ]
+        },
+        {
+          "version": "1.3.2",
+          "date": "2026-12-15",
+          "changes": [
+            "Поддержка tls_insecure_skip_verify для локальных HTTPS-апстримов (127.0.0.1) и проксирование Stalwart в режиме «За Caddy» на https://127.0.0.1:8443."
+          ]
+        },
+        {
+          "version": "1.3.1",
+          "date": "2026-12-14",
+          "changes": [
+            "Исправлена ошибка 500 при автоматическом добавлении маршрута Stalwart на Node 22 (передача null вместо undefined в SQLite)."
+          ]
+        },
+        {
+          "version": "1.3.0",
+          "date": "2026-12-14",
+          "changes": [
+            "Автоматическое добавление маршрута и выпуск TLS-сертификата для почтового домена mail.<домен> при установке Caddy на нодах со Stalwart Mail."
+          ]
+        },
+        {
+          "version": "1.2.0",
+          "date": "2026-12-14",
+          "changes": [
+            "Добавлен хостинг статических сайтов из ZIP-архивов (до 50 МБ) с чанковой загрузкой, автоснятием корневой папки, поддержкой 404.html и SPA-режима, автоматическим монтированием /sites в контейнер Caddy и очисткой файлов при удалении маршрута."
+          ]
+        },
         {
           "version": "1.1.0",
           "date": "2026-12-13",
@@ -1110,10 +1344,10 @@ export const OFFICIAL_CATALOG: PluginCatalogDocument = {
         }
       ],
       "runtime": {
-        "server_url": "https://raw.githubusercontent.com/ghostoftheeleven/dementia-plugins/3cb78d82df20296ef384835f8e9da376778f6156/plugins/caddy-manager/server.mjs",
-        "server_sha256": "c6dcd049540fb3716946799a79f7cb4e1b76360e46d797cb1712e9bd455c231d",
-        "client_url": "https://raw.githubusercontent.com/ghostoftheeleven/dementia-plugins/3cb78d82df20296ef384835f8e9da376778f6156/plugins/caddy-manager/client.mjs",
-        "client_sha256": "d9c8e973b986fe5c348c51d216622b9f4b778a215f735d357484af4af7496f3c"
+        "server_url": "https://raw.githubusercontent.com/ghostoftheeleven/velafall-plugins/0866b513e81cf53648fe7d2dab7d62f664ba72a7/plugins/caddy-manager/server.mjs",
+        "server_sha256": "6f72ffdb92235230bdd989f2a31bc5aea4a66c05e752086720237964b9493007",
+        "client_url": "https://raw.githubusercontent.com/ghostoftheeleven/velafall-plugins/0866b513e81cf53648fe7d2dab7d62f664ba72a7/plugins/caddy-manager/client.mjs",
+        "client_sha256": "f31083ca901562c21e39f8a90e1ff94aeb2f355643affad4aa968d35990c7a8f"
       },
       "sdk_version": 5,
       "min_panel_version": "0.3.1",
@@ -1132,9 +1366,9 @@ export const OFFICIAL_CATALOG: PluginCatalogDocument = {
       "name": "Сирена",
       "short_description": "Мини-SIEM и углублённый мониторинг нод (SSH-переборы, auditd/exec, сеть, FIM, Docker) с активным реагированием.",
       "description": "Сирена (SIRENA — SIEM & Intrusion Response Engine for Node Audit) разворачивает на выбранных нодах лёгкий агент-коллектор по SSH с автоматической настройкой auditd (и мягким fallback на /proc при ограничениях ядра) и собирает подробную телеметрию безопасности в интерфейс панели.\n\nМониторинг: переборы и успешные входы SSH, sudo/su и смена учётных записей, запуск команд и подозрительных процессов (reverse shell, /tmp, deleted-бинарники), новые внешние подключения и слушающие порты, контроль целостности критичных файлов (FIM), события Docker, systemd, fail2ban и сканирование портов.\n\nКорреляция и реагирование: автоматические инциденты с маппингом MITRE ATT&CK, уведомления в Telegram, а также кнопки активного реагирования прямо из карточки события или инцидента — блокировка IP через nftables/iptables (на ноде или всех нодах, с TTL), завершение SSH-сессий и остановка подозрительных процессов.",
-      "author": "Dementia Team",
+      "author": "Velafall Team",
       "category": "utility",
-      "version": "1.3.0",
+      "version": "1.9.2",
       "kind": "runtime",
       "provides": [
         "siem",
@@ -1142,6 +1376,152 @@ export const OFFICIAL_CATALOG: PluginCatalogDocument = {
         "monitoring"
       ],
       "changelog": [
+        {
+          "version": "1.9.2",
+          "date": "2026-12-21",
+          "changes": [
+            "Обновлены ссылки официального каталога Velafall. При установке агента служба переименовывается в velafall-sirena."
+          ]
+        },
+        {
+          "version": "1.9.1",
+          "date": "2026-12-20",
+          "changes": [
+            "Если перенос панели начался в очереди SSH, плановый аудит выполняется после возобновления опроса без пропуска интервала."
+          ]
+        },
+        {
+          "version": "1.9.0",
+          "date": "2026-12-19",
+          "changes": [
+            "История оценок нод, аудит по расписанию и настраиваемый порог уведомлений Telegram при снижении оценки.",
+            "Центр безопасности показывает изменения SSH, сетевого экрана, учётных записей и ключей, а также рекомендации по приоритету.",
+            "Суточные и недельные отчёты можно сохранить в PDF через диалог печати браузера."
+          ]
+        },
+        {
+          "version": "1.8.0",
+          "date": "2026-12-19",
+          "changes": [
+            "Центр безопасности с оценкой конфигурации нод, свежестью аудита и контролем работы агентов.",
+            "Хронология инцидентов за 24 часа или 7 дней с фильтром по ноде и переходом в расследование.",
+            "Предпросмотр ежедневных сводок и недельных отчётов. Отправка в Telegram включается отдельно для каждого расписания в UTC."
+          ]
+        },
+        {
+          "version": "1.7.0",
+          "date": "2026-12-19",
+          "changes": [
+            "Автоматизация SSH в «Реагировании». Настраиваемые пороги ошибок, окно наблюдения, число нод и сроки первой и повторной блокировки.",
+            "Проверка условий и симуляция по умолчанию. Применение только после подтверждения администратора и только на выбранной ноде.",
+            "Журнал решений, ручной откат, ограничение частоты, защита доверенных IP и адресов с успешным входом SSH."
+          ]
+        },
+        {
+          "version": "1.6.0",
+          "date": "2026-12-19",
+          "changes": [
+            "Интерактивная карта стран с переходом к источникам и ленте событий, тепловая сетка по дням недели и часам UTC.",
+            "Объяснимая локальная оценка риска IP и рейтинги нод и автономных систем. Автоматические блокировки не выполняются.",
+            "Страны и владельцы ASN определяются на исходной ноде через необязательные базы GeoLite2 Country и ASN и Python geoip2. Поддержана обработка ранее собранных событий."
+          ]
+        },
+        {
+          "version": "1.5.0",
+          "date": "2026-12-19",
+          "changes": [
+            "Блокировки сгруппированы по IP с серверной пагинацией и фильтрами по ноде, сроку и стране. Поиск по IP, ноде и причине.",
+            "Массовое снятие с предварительным просмотром и проверкой каждой записи, изменение и продление срока, история IP.",
+            "Сверка цепочек Сирены на ноде и проверка снятия правил. Страны определяются при сверке, если на ноде есть geoip2 и GeoLite2-Country.mmdb."
+          ]
+        },
+        {
+          "version": "1.4.10",
+          "date": "2026-12-19",
+          "changes": [
+            "В «Реагировании» активные блокировки свёрнуты по умолчанию. Добавлены поиск по IP, ноде и причине и просмотр по пять записей на странице."
+          ]
+        },
+        {
+          "version": "1.4.9",
+          "date": "2026-12-19",
+          "changes": [
+            "Очистка по сроку и лимиту сохраняет активные инциденты и их события."
+          ]
+        },
+        {
+          "version": "1.4.8",
+          "date": "2026-12-17",
+          "changes": [
+            "События активных инцидентов защищены от очистки. Разделены счётчики срабатываний и связей, уточнено сообщение пустой ленты."
+          ]
+        },
+        {
+          "version": "1.4.7",
+          "date": "2026-12-17",
+          "changes": [
+            "Инциденты показаны над графиком. Фильтры, дополнительные отчёты и параметры реагирования открываются по запросу."
+          ]
+        },
+        {
+          "version": "1.4.6",
+          "date": "2026-12-16",
+          "changes": [
+            "Разделены роли admin и operator: установка агентов, настройки, exclusions, правила и fail2ban требуют admin",
+            "Убран обход SIEM-детекции через произвольную подстроку DEMENTIA_SIRENA",
+            "Сбор SSH-логов из journald фильтруется по доверенным _SYSTEMD_UNIT/_COMM"
+          ]
+        },
+        {
+          "version": "1.4.5",
+          "date": "2026-12-16",
+          "changes": [
+            "Событиям автоматически назначается тег инцидента (#ID / inc:ID) при возникновении и привязке инцидента (с backfill для существующих). Исправлен переход «Показать события» из карточки инцидента (убран лишний AND по ноде и IP), расширен текстовый поиск событий (process_name, username, event_type, category, dst_ip, details, #ID), добавлены кликабельные теги #ID в ленте и фильтр категорий / пресет ±1 час / кнопка «Открыть в ленте» в карточке расследования."
+          ]
+        },
+        {
+          "version": "1.4.4",
+          "date": "2026-12-16",
+          "changes": [
+            "Базовый порог инцидента перебора SSH установлен в 6 попыток (при базовом Fail2ban maxretry=5), а создание инцидента ssh_bruteforce подавляется, если IP уже заблокирован Fail2ban на ноде (по событиям fail2ban_ban или активному списку банов jail)."
+          ]
+        },
+        {
+          "version": "1.4.3",
+          "date": "2026-12-14",
+          "changes": [
+            "Исправлен маркер завершения аудита гигиены в скрипте ноды (HYGIENE_END) и классификация портов панели через Set<number> из ctx.getUsedPorts(server)",
+            "Исправлен ReferenceError (days → state.days) на вкладке «Аналитика» при отображении матрицы MITRE ATT&CK и поиск событий по MITRE-технике",
+            "Закрыты все GET-эндпоинты Сирены для гостя (403), усилен глобальный бан IP (fail-closed, runExclusive, точная проверка ответа) и точный kill-ssh без риска задеть текущую сессию",
+            "Устранены утечки памяти и дескрипторов в Python-агенте (очистка корзин kernel/audit, ротация auth.log/fail2ban.log, IPv6 в Traefik, loopback 127.x)",
+            "Исправлены счётчики всех 6 статусов инцидентов, отображение модулей на карточках нод, обработка ошибок кнопок и запись аудита для ручного реагирования"
+          ]
+        },
+        {
+          "version": "1.4.2",
+          "date": "2026-12-14",
+          "changes": [
+            "Исправлены клики по кнопкам Fail2ban, Аудит гигиены, Порты, Расследования, IP Pivot и Правила в клиенте Сирены (добавлены data-атрибуты в делегирование событий onClick)"
+          ]
+        },
+        {
+          "version": "1.4.1",
+          "date": "2026-12-14",
+          "changes": [
+            "Исправлена ошибка установки и переустановки агента (Argument list too long) за счёт передачи payload через временный файл",
+            "Добавлено автоматическое обновление агента на уже установленных нодах при обновлении плагина в панели с сохранением модулей"
+          ]
+        },
+        {
+          "version": "1.4.0",
+          "date": "2026-12-14",
+          "changes": [
+            "Новая вкладка «Порты»: живой снимок слушающих портов нод, автосверка с портами панели и ручной baseline.",
+            "Опциональная установка и настройка Fail2ban на нодах с автосинхронизацией ignoreip, просмотром jail и разбаном.",
+            "Активное расследование инцидентов: карточка с ручным созданием, статусами, заметками, таймлайном, привязкой/отвязкой событий, On-Demand Triage и экспортом отчёта (MD/JSON).",
+            "Кросс-нодовый IP Pivot и глобальный бан, аудит гигиены безопасности нод, контроль дрейфа (SSH-ключи, пользователи, systemd, cron), пользовательские правила корреляции и матрица MITRE ATT&CK."
+          ]
+        },
         {
           "version": "1.3.0",
           "date": "2026-12-13",
@@ -1242,10 +1622,10 @@ export const OFFICIAL_CATALOG: PluginCatalogDocument = {
         }
       ],
       "runtime": {
-        "server_url": "https://raw.githubusercontent.com/ghostoftheeleven/dementia-plugins/e6be045a6d8ff2603cda78a3036603bb98cf0386/plugins/sirena/server.mjs",
-        "server_sha256": "fcc6fc51b60ed3b19bd06e7fc998910f009ff175dfdc7da86b1afedda0994003",
-        "client_url": "https://raw.githubusercontent.com/ghostoftheeleven/dementia-plugins/e6be045a6d8ff2603cda78a3036603bb98cf0386/plugins/sirena/client.mjs",
-        "client_sha256": "e78f1699175682534f75efe14613c34bd78b188a3afb61de0c1cfe26d4d34257"
+        "server_url": "https://raw.githubusercontent.com/ghostoftheeleven/velafall-plugins/0866b513e81cf53648fe7d2dab7d62f664ba72a7/plugins/sirena/server.mjs",
+        "server_sha256": "2183e79c4350636c0bdcd83b5ab51ee45f5a257c85826e1331dc180ee5f804b9",
+        "client_url": "https://raw.githubusercontent.com/ghostoftheeleven/velafall-plugins/0866b513e81cf53648fe7d2dab7d62f664ba72a7/plugins/sirena/client.mjs",
+        "client_sha256": "a1787ca1136e650870a343f773b79f0a45b0edcf51c1f79fa1ee7054cc16e869"
       },
       "sdk_version": 5,
       "min_panel_version": "0.3.1",

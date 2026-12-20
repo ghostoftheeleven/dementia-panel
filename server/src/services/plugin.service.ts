@@ -1,3 +1,4 @@
+import { panelEnv } from '../utils/env.js';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -369,7 +370,7 @@ function manifestDependencies(manifestJson: string): string[] {
 }
 
 function officialCatalogUrl(): string {
-  return process.env.DEMENTIA_OFFICIAL_PLUGINS_URL?.trim() || OFFICIAL_CATALOG_URL;
+  return panelEnv('OFFICIAL_PLUGINS_URL')?.trim() || OFFICIAL_CATALOG_URL;
 }
 
 function pluginHostDir(pluginId: string): string {

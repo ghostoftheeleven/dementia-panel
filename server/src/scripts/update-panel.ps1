@@ -1,5 +1,5 @@
 ﻿# Обновление панели из интерфейса на Windows (docs/releases.md, docs/windows.md). Запускается панелью через запланированную
-# задачу DementiaPanelUpdate отдельно от службы: install.ps1 останавливает dementia, и процесс обновления не должен
+# задачу VelafallPanelUpdate отдельно от службы: install.ps1 останавливает velafall, и процесс обновления не должен
 # остановиться вместе с ней.
 #
 #   update-panel.ps1 КАТАЛОГ_ПАНЕЛИ КАТАЛОГ_СОСТОЯНИЯ ВЕРСИЯ ТЕКУЩАЯ_ВЕРСИЯ
@@ -15,19 +15,23 @@ $InstallDir = $args[0]
 $StateDir = $args[1]
 $Target = $args[2]
 
-# Каталог данных панели: DEMENTIA_DATA_DIR (или прежнее DEMENSION_DATA_DIR) из server\.env, как читает server/src/config.ts.
+# Каталог данных панели: VELAFALL_DATA_DIR (или прежнее DEMENSION_DATA_DIR) из server\.env, как читает server/src/config.ts.
 # Относительный путь считается от каталога панели; по умолчанию data рядом с server.
 function Get-PanelDataDir {
   $dir = Join-Path $InstallDir 'data'
   $envFile = Join-Path $InstallDir 'server\.env'
   if (Test-Path -LiteralPath $envFile) {
+    $best = 0
     foreach ($line in (Get-Content -LiteralPath $envFile -Encoding UTF8)) {
-      if ($line -match '^\s*(export\s+)?DEMEN(TIA|SION)_DATA_DIR\s*=\s*(.*?)\s*$') {
+      if ($line -match '^\s*(export\s+)?(VELAFALL|DEMENTIA|DEMENSION)_DATA_DIR\s*=\s*(.*?)\s*$') {
+        $rank = @{ VELAFALL=3; DEMENTIA=2; DEMENSION=1 }[$Matches[2]]
+        if ($rank -lt $best) { continue }
+        $best = $rank
+        $dir = Join-Path $InstallDir 'data'
         $value = $Matches[3].Trim().Trim('"').Trim("'")
         if ($value) {
           if ($value -match '^([A-Za-z]:[\\/]|\\\\|/)') { $dir = $value } else { $dir = Join-Path $InstallDir $value }
         }
-        break
       }
     }
   }
@@ -89,7 +93,7 @@ function Get-PanelPort { # порт из server\.env (по умолчанию 30
 function Test-PanelUp { # ждёт ответа /api/health до 60 секунд
   $port = Get-PanelPort
   for ($i = 0; $i -lt 60; $i++) {
-    $service = Get-Service dementia -ErrorAction SilentlyContinue
+    $service = Get-Service velafall -ErrorAction SilentlyContinue
     if (-not $service -or $service.Status -ne 'Running' -or -not $service.CanStop) {
       Start-Sleep 1
       continue
@@ -103,8 +107,8 @@ function Test-PanelUp { # ждёт ответа /api/health до 60 секунд
 }
 
 function Ensure-Running { # панель не должна остаться остановленной
-  if ((Get-Service dementia -ErrorAction SilentlyContinue).Status -ne 'Running') {
-    try { Start-Service dementia -ErrorAction Stop } catch {}
+  if ((Get-Service velafall -ErrorAction SilentlyContinue).Status -ne 'Running') {
+    try { Start-Service velafall -ErrorAction Stop } catch {}
   }
 }
 
@@ -240,7 +244,7 @@ function Restore-DbBackup($name, $stamp) { # проверка и постано�
 
     # Живые файлы не удаляются, а перемещаются в карантин: даже сбой на середине замены не оставляет нас без БД.
     $quarantined = @()
-    foreach ($dbFile in @('dementia.db', 'demension.db')) {
+    foreach ($dbFile in @('velafall.db', 'dementia.db', 'demension.db')) {
       foreach ($suffix in @('', '-wal', '-shm')) {
         $fileName = "$dbFile$suffix"
         $source = Join-Path $dataDir $fileName
@@ -290,7 +294,7 @@ if (-not $oldRev) {
 }
 
 $dbPresentBefore = $false
-foreach ($name in @('dementia.db', 'demension.db')) {
+foreach ($name in @('velafall.db', 'dementia.db', 'demension.db')) {
   if (Test-Path (Join-Path $DataDir $name) -PathType Leaf) { $dbPresentBefore = $true }
 }
 
@@ -316,9 +320,9 @@ $StartStamp = Get-Date -Format 'yyyyMMdd-HHmmss'
 Write-Log "--- Установка $Target (install.ps1)"
 $env:PANEL_UPDATE_REF = $Target
 $env:PANEL_NONINTERACTIVE = '1'
-$env:DEMENTIA_UPDATE_MANAGED = '1'
-$previousInstallDir = $env:DEMENTIA_INSTALL_DIR
-$env:DEMENTIA_INSTALL_DIR = $InstallDir
+$env:VELAFALL_UPDATE_MANAGED = '1'
+$previousInstallDir = $env:VELAFALL_INSTALL_DIR
+$env:VELAFALL_INSTALL_DIR = $InstallDir
 try {
   Push-Location $InstallDir
   $psExe = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
@@ -328,8 +332,8 @@ try {
   Pop-Location -ErrorAction SilentlyContinue
   Remove-Item Env:PANEL_UPDATE_REF -ErrorAction SilentlyContinue
   Remove-Item Env:PANEL_NONINTERACTIVE -ErrorAction SilentlyContinue
-  Remove-Item Env:DEMENTIA_UPDATE_MANAGED -ErrorAction SilentlyContinue
-  $env:DEMENTIA_INSTALL_DIR = $previousInstallDir
+  Remove-Item Env:VELAFALL_UPDATE_MANAGED -ErrorAction SilentlyContinue
+  $env:VELAFALL_INSTALL_DIR = $previousInstallDir
 }
 Remove-Item $installPs1 -Force -ErrorAction SilentlyContinue
 
@@ -353,7 +357,7 @@ if ($newRev -eq $oldRev) {
 Write-Log "--- Откат на прежнюю версию ($oldRev)"
 Write-Status 'running' "Обновление не удалось, откат на $From"
 try {
-  $service = Get-Service dementia -ErrorAction SilentlyContinue
+  $service = Get-Service velafall -ErrorAction SilentlyContinue
   if ($service -and $service.Status -ne 'Stopped') {
     $deadline = [Diagnostics.Stopwatch]::StartNew()
     $stopError = ''
@@ -365,7 +369,7 @@ try {
       }
       Start-Sleep -Milliseconds 500
     } while ($deadline.Elapsed.TotalSeconds -lt 45)
-    if ($service.Status -ne 'Stopped') { throw "Служба dementia не остановилась (состояние: $($service.Status)). $stopError" }
+    if ($service.Status -ne 'Stopped') { throw "Служба velafall не остановилась (состояние: $($service.Status)). $stopError" }
   }
 } catch {
   Write-Log ([string]$_)
@@ -384,7 +388,7 @@ if ((Invoke-Git @('reset', '--hard', $oldRev)) -ne 0) {
 $backupStamp = ''
 $backupName = ''
 $backupDir = Join-Path $DataDir 'backups'
-foreach ($name in @('dementia.db', 'demension.db')) {
+foreach ($name in @('velafall.db', 'dementia.db', 'demension.db')) {
   foreach ($f in (Get-ChildItem $backupDir -Filter "$name.????????-??????" -ErrorAction SilentlyContinue)) {
     $stamp = $f.Name.Substring("$name.".Length)
     if ($stamp -match '^\d{8}-\d{6}$' -and $stamp -ge $StartStamp -and $stamp -ge $backupStamp -and (Test-DbBackup $name $stamp)) {
@@ -414,7 +418,7 @@ if (Restore-RuntimeBackup) {
   $rollbackBuildOk = $true
 } else {
   Write-Log 'Снимок прежней сборки недоступен — пересобираю прежнюю версию'
-  $portableNodeDir = Join-Path $env:ProgramFiles 'Dementia Panel Runtime\nodejs'
+  $portableNodeDir = Join-Path $env:ProgramFiles 'Velafall Panel Runtime\nodejs'
   if (Test-Path (Join-Path $portableNodeDir 'npm.cmd')) { $env:Path = "$portableNodeDir;$env:Path" }
   $npmCmd = (Get-Command npm.cmd -ErrorAction SilentlyContinue).Source
   if (-not $npmCmd) { $npmCmd = 'npm.cmd' }
@@ -432,7 +436,7 @@ if (Restore-RuntimeBackup) {
 
 $rollbackOk = $false
 if ($rollbackBuildOk -and $dbRestored) {
-  try { Start-Service dementia -ErrorAction Stop } catch { Write-Log $_.Exception.GetBaseException().Message }
+  try { Start-Service velafall -ErrorAction Stop } catch { Write-Log $_.Exception.GetBaseException().Message }
   if (Test-PanelUp) { $rollbackOk = $true }
 }
 

@@ -64,13 +64,13 @@ describe('Система плагинов и сторонние репозито
     expect(initial.body.catalog.some((p: { kind: string }) => p.kind === 'builtin')).toBe(false);
     expect(initial.body.catalog.find((p: { id: string }) => p.id === 'amneziawg')).toMatchObject({
       kind: 'runtime',
-      version: '2.4.0',
+      version: '2.4.3',
       sdk_version: 5,
       provides: ['vpn', 'subscribers', 'subscription', 'bridges', 'partners'],
     });
     expect(initial.body.catalog.find((p: { id: string }) => p.id === 'vless-reality')).toMatchObject({
       kind: 'runtime',
-      version: '2.3.1',
+      version: '2.3.3',
       sdk_version: 5,
       provides: ['vpn', 'subscribers', 'subscription', 'bridges', 'partners'],
     });
@@ -100,9 +100,9 @@ describe('Система плагинов и сторонние репозито
       expect(plugin.runtime?.server_sha256).toMatch(/^[0-9a-f]{64}$/);
       expect(plugin.runtime?.client_sha256).toMatch(/^[0-9a-f]{64}$/);
     }
-    expect(validated.plugins.find((p) => p.id === 'midnight-protocol')).toMatchObject({ kind: 'runtime', version: '2.4.0', sdk_version: 5 });
-    expect(validated.plugins.find((p) => p.id === 'caddy-manager')).toMatchObject({ kind: 'runtime', version: '1.1.0', sdk_version: 5 });
-    expect(validated.plugins.find((p) => p.id === 'sirena')).toMatchObject({ kind: 'runtime', version: '1.3.0', sdk_version: 5, permissions: expect.arrayContaining(['db', 'telegram']) });
+    expect(validated.plugins.find((p) => p.id === 'midnight-protocol')).toMatchObject({ kind: 'runtime', version: '2.5.5', sdk_version: 5 });
+    expect(validated.plugins.find((p) => p.id === 'caddy-manager')).toMatchObject({ kind: 'runtime', version: '1.3.7', sdk_version: 5 });
+    expect(validated.plugins.find((p) => p.id === 'sirena')).toMatchObject({ kind: 'runtime', version: '1.9.2', sdk_version: 5, permissions: expect.arrayContaining(['db', 'telegram']) });
   });
 
   it('операции install/uninstall одного плагина сериализуются per-plugin mutex', async () => {
@@ -374,8 +374,8 @@ describe('Система плагинов и сторонние репозито
       ],
     }));
 
-    const prev = process.env.DEMENTIA_OFFICIAL_PLUGINS_URL;
-    process.env.DEMENTIA_OFFICIAL_PLUGINS_URL = remote.url;
+    const prev = process.env.VELAFALL_OFFICIAL_PLUGINS_URL;
+    process.env.VELAFALL_OFFICIAL_PLUGINS_URL = remote.url;
     try {
       const synced = await admin.api('/api/plugins/repos/official/sync', 'POST');
       expect(synced.status).toBe(200);
@@ -388,8 +388,8 @@ describe('Система плагинов и сторонние репозито
       expect(awg.version).toBe('9.9.9');
       expect(awg.short_description).toBe('Обновлённое описание из внешнего репозитория');
     } finally {
-      if (prev === undefined) delete process.env.DEMENTIA_OFFICIAL_PLUGINS_URL;
-      else process.env.DEMENTIA_OFFICIAL_PLUGINS_URL = prev;
+      if (prev === undefined) delete process.env.VELAFALL_OFFICIAL_PLUGINS_URL;
+      else process.env.VELAFALL_OFFICIAL_PLUGINS_URL = prev;
       await remote.close();
     }
   });
@@ -461,8 +461,8 @@ describe('Система плагинов и сторонние репозито
     await new Promise<void>((resolve) => srv.listen(0, '127.0.0.1', resolve));
     const addr = srv.address() as { port: number };
     const catalogUrl = `http://127.0.0.1:${addr.port}/catalog.json`;
-    const prev = process.env.DEMENTIA_OFFICIAL_PLUGINS_URL;
-    process.env.DEMENTIA_OFFICIAL_PLUGINS_URL = catalogUrl;
+    const prev = process.env.VELAFALL_OFFICIAL_PLUGINS_URL;
+    process.env.VELAFALL_OFFICIAL_PLUGINS_URL = catalogUrl;
 
     try {
       // 1. Синхронизация и установка v1
@@ -517,8 +517,8 @@ describe('Система плагинов и сторонние репозито
       expect((await admin.api('/api/p/demo-runtime/ping')).status).toBe(404);
       expect((await env.request('/plugin-assets/demo-runtime/client.mjs')).status).toBe(404);
     } finally {
-      if (prev === undefined) delete process.env.DEMENTIA_OFFICIAL_PLUGINS_URL;
-      else process.env.DEMENTIA_OFFICIAL_PLUGINS_URL = prev;
+      if (prev === undefined) delete process.env.VELAFALL_OFFICIAL_PLUGINS_URL;
+      else process.env.VELAFALL_OFFICIAL_PLUGINS_URL = prev;
       await new Promise<void>((resolve) => srv.close(() => resolve()));
     }
   });
@@ -777,8 +777,8 @@ describe('Закреплённый манифест и целостность с
     });
     await new Promise<void>((resolve) => srv.listen(0, '127.0.0.1', resolve));
     const addr = srv.address() as { port: number };
-    const prev = process.env.DEMENTIA_OFFICIAL_PLUGINS_URL;
-    process.env.DEMENTIA_OFFICIAL_PLUGINS_URL = `http://127.0.0.1:${addr.port}/catalog.json`;
+    const prev = process.env.VELAFALL_OFFICIAL_PLUGINS_URL;
+    process.env.VELAFALL_OFFICIAL_PLUGINS_URL = `http://127.0.0.1:${addr.port}/catalog.json`;
 
     try {
       expect((await admin.api('/api/plugins/repos/official/sync', 'POST')).status).toBe(200);
@@ -787,8 +787,8 @@ describe('Закреплённый манифест и целостность с
       expect(inst.body.error).toContain('Не удалось скачать redirect-runtime/server.mjs');
       expect(followed).toBe(0);
     } finally {
-      if (prev === undefined) delete process.env.DEMENTIA_OFFICIAL_PLUGINS_URL;
-      else process.env.DEMENTIA_OFFICIAL_PLUGINS_URL = prev;
+      if (prev === undefined) delete process.env.VELAFALL_OFFICIAL_PLUGINS_URL;
+      else process.env.VELAFALL_OFFICIAL_PLUGINS_URL = prev;
       await new Promise<void>((resolve) => srv.close(() => resolve()));
     }
   });
@@ -861,8 +861,8 @@ describe('Защита отключения плагинов и конфликт
     });
     await new Promise<void>((resolve) => srv.listen(0, '127.0.0.1', resolve));
     const addr = srv.address() as { port: number };
-    const prev = process.env.DEMENTIA_OFFICIAL_PLUGINS_URL;
-    process.env.DEMENTIA_OFFICIAL_PLUGINS_URL = `http://127.0.0.1:${addr.port}/catalog.json`;
+    const prev = process.env.VELAFALL_OFFICIAL_PLUGINS_URL;
+    process.env.VELAFALL_OFFICIAL_PLUGINS_URL = `http://127.0.0.1:${addr.port}/catalog.json`;
 
     try {
       expect((await admin.api('/api/plugins/repos/official/sync', 'POST')).status).toBe(200);
@@ -879,8 +879,8 @@ describe('Защита отключения плагинов и конфликт
       expect((await admin.api('/api/plugins/amneziawg', 'DELETE')).status).toBe(200);
       expect(PluginRuntime.hasProtocolProvider('awg')).toBe(false);
     } finally {
-      if (prev === undefined) delete process.env.DEMENTIA_OFFICIAL_PLUGINS_URL;
-      else process.env.DEMENTIA_OFFICIAL_PLUGINS_URL = prev;
+      if (prev === undefined) delete process.env.VELAFALL_OFFICIAL_PLUGINS_URL;
+      else process.env.VELAFALL_OFFICIAL_PLUGINS_URL = prev;
       await PluginRuntime.unloadPlugin('amneziawg').catch(() => {});
       await new Promise<void>((resolve) => srv.close(() => resolve()));
     }
@@ -1065,8 +1065,8 @@ describe('Восстановление runtime-бандлов из БД', () => 
     });
     await new Promise<void>((resolve) => srv.listen(0, '127.0.0.1', resolve));
     const addr = srv.address() as { port: number };
-    const prev = process.env.DEMENTIA_OFFICIAL_PLUGINS_URL;
-    process.env.DEMENTIA_OFFICIAL_PLUGINS_URL = `http://127.0.0.1:${addr.port}/catalog.json`;
+    const prev = process.env.VELAFALL_OFFICIAL_PLUGINS_URL;
+    process.env.VELAFALL_OFFICIAL_PLUGINS_URL = `http://127.0.0.1:${addr.port}/catalog.json`;
 
     try {
       expect((await admin.api('/api/plugins/repos/official/sync', 'POST')).status).toBe(200);
@@ -1090,8 +1090,8 @@ describe('Восстановление runtime-бандлов из БД', () => 
       expect(ping.status).toBe(200);
       expect(ping.body).toEqual({ version: '1.0.0', plugin: 'demo-runtime' });
     } finally {
-      if (prev === undefined) delete process.env.DEMENTIA_OFFICIAL_PLUGINS_URL;
-      else process.env.DEMENTIA_OFFICIAL_PLUGINS_URL = prev;
+      if (prev === undefined) delete process.env.VELAFALL_OFFICIAL_PLUGINS_URL;
+      else process.env.VELAFALL_OFFICIAL_PLUGINS_URL = prev;
       await PluginRuntime.unloadPlugin('demo-runtime').catch(() => {});
       await new Promise<void>((resolve) => srv.close(() => resolve()));
     }
@@ -1187,8 +1187,8 @@ describe('Plugin SDK v4: TLS/Telegram/backup hooks/menu', () => {
     });
     await new Promise<void>((resolve) => srv.listen(0, '127.0.0.1', resolve));
     const addr = srv.address() as { port: number };
-    const prev = process.env.DEMENTIA_OFFICIAL_PLUGINS_URL;
-    process.env.DEMENTIA_OFFICIAL_PLUGINS_URL = `http://127.0.0.1:${addr.port}/catalog.json`;
+    const prev = process.env.VELAFALL_OFFICIAL_PLUGINS_URL;
+    process.env.VELAFALL_OFFICIAL_PLUGINS_URL = `http://127.0.0.1:${addr.port}/catalog.json`;
 
     try {
       expect((await admin.api('/api/plugins/repos/official/sync', 'POST')).status).toBe(200);
@@ -1211,8 +1211,8 @@ describe('Plugin SDK v4: TLS/Telegram/backup hooks/menu', () => {
       expect((await admin.api('/api/plugins/sdk-v4-runtime', 'DELETE')).status).toBe(200);
       expect(PluginRuntime.getPluginMenu('sdk-v4-runtime')).toEqual([]);
     } finally {
-      if (prev === undefined) delete process.env.DEMENTIA_OFFICIAL_PLUGINS_URL;
-      else process.env.DEMENTIA_OFFICIAL_PLUGINS_URL = prev;
+      if (prev === undefined) delete process.env.VELAFALL_OFFICIAL_PLUGINS_URL;
+      else process.env.VELAFALL_OFFICIAL_PLUGINS_URL = prev;
       await PluginRuntime.unloadPlugin('sdk-v4-runtime').catch(() => {});
       db.prepare("DELETE FROM settings WHERE key IN ('sdk_v4_backup_second')").run();
       await new Promise<void>((resolve) => srv.close(() => resolve()));

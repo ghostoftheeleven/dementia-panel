@@ -105,7 +105,7 @@ describe('BackupsCard', () => {
     setup();
     fireEvent.click(await screen.findByLabelText('Дублировать архивы в Google Drive'));
     fireEvent.change(screen.getByLabelText('Хранилище зеркала'), { target: { value: 'local' } });
-    expect(screen.getByText(/DEMENTIA_BACKUP_DIR/)).toBeVisible();
+    expect(screen.getByText(/VELAFALL_BACKUP_DIR/)).toBeVisible();
     fireEvent.change(screen.getByLabelText('Хранилище'), { target: { value: 'local' } });
     expect(screen.getByLabelText('Хранилище зеркала')).toHaveValue('yandex');
   });

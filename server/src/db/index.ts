@@ -1077,6 +1077,14 @@ const migrations: Array<() => void> = [
       (SELECT history_after_id FROM uptime_monitors WHERE id = uptime_incidents.monitor_id), 0
     ) WHERE closed_at IS NULL`);
   },
+  // v49: пользовательские репозитории и закреплённые версии установленных плагинов сохраняются.
+  () => db.exec(`
+    UPDATE plugin_repos SET
+      url = 'https://raw.githubusercontent.com/ghostoftheeleven/velafall-plugins/main/catalog.json',
+      name = replace(name, 'Dementia', 'Velafall'),
+      description = replace(description, 'Dementia', 'Velafall')
+    WHERE id = 'official' AND url = 'https://raw.githubusercontent.com/ghostoftheeleven/dementia-plugins/main/catalog.json'
+  `),
 ];
 
 /** Версия схемы, которую умеет эта сборка панели (число миграций) */

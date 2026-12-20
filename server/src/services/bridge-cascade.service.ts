@@ -52,7 +52,7 @@ export interface CascadeLink {
 const LABEL = 'org.dementia.cascade';
 const XRAY = '/usr/local/bin/xray';
 const CASCADE_DIR = '/etc/dementia-cascade';
-const FIREWALL_UNIT = 'dementia-cascade-ports.service';
+const FIREWALL_UNIT = 'velafall-cascade-ports.service';
 const RULE_COMMENT = 'dementia-cascade';
 // Xray 26.10.31: для ограничения отдельных XUDP-датаграмм нужны Freedom finalRules.
 export const CASCADE_XRAY_IMAGE = 'ghcr.io/xtls/xray-core@sha256:ceabeac03a89d991d2a247361825c1d1d2e9c91cd5dc010f298c7dc0c2f325c9';
@@ -347,7 +347,7 @@ export async function pickCascadePort(creds: SshCredentials, candidates: number[
 /** Применяет правила INPUT для всех портов, записанных каскадами (`<каталог>/<имя>/port`). Идемпотентно, нужен после перезагрузки. */
 const applyPortsScript = (dir: string) => [
   '#!/bin/sh',
-  '# Сгенерировано Dementia Panel: открывает TCP-порты каскадов XHTTP в iptables',
+  '# Сгенерировано Velafall Panel: открывает TCP-порты каскадов XHTTP в iptables',
   `for f in ${dir}/*/port; do`,
   '  [ -f "$f" ] || continue',
   '  p=$(cat "$f")',
@@ -367,7 +367,7 @@ export function cascadeFirewallScript(port: number, name: string, dir: string = 
   assertCascadeName(name);
   const unit = [
     '[Unit]',
-    'Description=Dementia Panel: open cascade XHTTP ports',
+    'Description=Velafall Panel: open cascade XHTTP ports',
     'After=network.target',
     '',
     '[Service]',
@@ -398,6 +398,9 @@ export function cascadeFirewallScript(port: number, name: string, dir: string = 
     `    cat > "${unitDir}/${FIREWALL_UNIT}" <<'DEMENTIA_EOF'`,
     unit,
     'DEMENTIA_EOF',
+    `    if [ -f "${unitDir}/dementia-cascade-ports.service" ]; then`,
+    `      systemctl disable dementia-cascade-ports.service && rm -f "${unitDir}/dementia-cascade-ports.service"`,
+    '    fi',
     '    systemctl daemon-reload >/dev/null 2>&1 || true',
     `    systemctl enable ${FIREWALL_UNIT} >/dev/null 2>&1 || true`,
     '  fi',

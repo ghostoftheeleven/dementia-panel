@@ -28,14 +28,14 @@ describe('Cloudflare: восстановление дополнительног�
       if (free) { port = candidate; break; }
     }
     expect(port).toBeTruthy();
-    const db = new DatabaseSync(path.join(first.dataDir, 'dementia.db'));
+    const db = new DatabaseSync(path.join(first.dataDir, 'velafall.db'));
     for (const [key, value] of Object.entries({ cf_panel_enabled: '1', cf_panel_domain: 'panel.example.com', cf_panel_port: String(port) })) {
       db.prepare('INSERT OR REPLACE INTO settings(key, value) VALUES (?, ?)').run(key, value);
     }
     db.close();
     const exited = new Promise<void>((resolve) => first.child.once('exit', () => resolve()));
     first.child.kill(); await exited;
-    panel = await startPanel({ DEMENTIA_DATA_DIR: first.dataDir });
+    panel = await startPanel({ VELAFALL_DATA_DIR: first.dataDir });
     panel.token = first.token; // Session and certificate survive the restart; the helper's plain HTTP login is now intentionally rejected.
     await eventually(async () => expect((await request('/api/health')).status).toBe(200));
   }, 60000);

@@ -12,8 +12,8 @@ import { EventService } from './event.service.js';
 const execFileAsync = promisify(execFile);
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
-/** Служба systemd, в которой идёт обновление: install.sh останавливает dementia.service, а эта продолжает работать */
-export const UPDATE_UNIT = 'dementia-update';
+/** Служба systemd, в которой идёт обновление: install.sh останавливает velafall.service, а эта продолжает работать */
+export const UPDATE_UNIT = 'velafall-update';
 /** Обновление, которое «идёт» дольше, считается прерванным (перезагрузка сервера, убитый процесс) */
 const STALE_MS = 45 * 60 * 1000;
 const LOG_TAIL_BYTES = 64 * 1024;
@@ -151,9 +151,9 @@ export class UpdateService {
    * пережило остановку службы панели.
    */
   static environmentProblem(): string | null {
-    if (panelEnv('SELF_UPDATE') === '0') return 'Обновление из панели отключено (DEMENTIA_SELF_UPDATE=0 в server/.env)';
+    if (panelEnv('SELF_UPDATE') === '0') return 'Обновление из панели отключено (VELAFALL_SELF_UPDATE=0 в server/.env)';
     if (isWindows()) {
-      if (process.env.DEMENTIA_SERVICE !== 'winsw') return 'Панель запущена не службой Windows (install.ps1) — обновите её из PowerShell';
+      if (panelEnv('SERVICE') !== 'winsw') return 'Панель запущена не службой Windows (install.ps1) — обновите её из PowerShell';
       if (!fs.existsSync(path.join(installDir, '.git')) || !fs.existsSync(path.join(installDir, 'install.ps1'))) {
         return `Каталог панели (${installDir}) не является клоном git — обновите панель командой установки из PowerShell`;
       }
@@ -209,7 +209,7 @@ export class UpdateService {
       try {
         const { stdout } = await execFileAsync(powershellExe(), [
           '-NoProfile', '-NonInteractive', '-Command',
-          `(Get-ScheduledTask -TaskName 'DementiaPanelUpdate' -ErrorAction SilentlyContinue).State`,
+          `(Get-ScheduledTask -TaskName 'VelafallPanelUpdate' -ErrorAction SilentlyContinue).State`,
         ], { timeout: 10000 });
         if (String(stdout).trim() === 'Running') {
           throw new HttpError(409, 'Процесс прошлого обновления ещё работает — дождитесь его завершения или перезапустите сервер');
@@ -228,7 +228,7 @@ export class UpdateService {
     }
 
     const info = await VersionService.getInfo();
-    if (!info.check_enabled) throw new HttpError(409, 'Проверка обновлений отключена (DEMENTIA_UPDATE_CHECK=0) — обновите панель из терминала');
+    if (!info.check_enabled) throw new HttpError(409, 'Проверка обновлений отключена (VELAFALL_UPDATE_CHECK=0) — обновите панель из терминала');
     if (!info.update_available || !info.latest) throw new HttpError(409, 'Установлена последняя версия панели');
     if (version !== info.latest) throw new HttpError(409, `Последняя версия панели — ${info.latest}. Обновите страницу`);
     const target = info.latest;
@@ -260,8 +260,8 @@ export class UpdateService {
 
   /**
    * Процесс обновления не принадлежит службе панели и переживает её остановку: на Linux — отдельная служба systemd,
-   * на Windows — запланированная задача DementiaPanelUpdate от SYSTEM. Задача выполняется планировщиком вне дерева
-   * процессов WinSW, поэтому не завершается, когда install.ps1 останавливает службу dementia.
+   * на Windows — запланированная задача VelafallPanelUpdate от SYSTEM. Задача выполняется планировщиком вне дерева
+   * процессов WinSW, поэтому не завершается, когда install.ps1 останавливает службу velafall.
    */
   static async launch(args: string[]): Promise<void> {
     if (isWindows()) {
@@ -281,8 +281,8 @@ export class UpdateService {
         `$action = New-ScheduledTaskAction -Execute ${psq(ps)} -Argument ${psq(actionArgs)}`,
         `$principal = New-ScheduledTaskPrincipal -UserId 'S-1-5-18' -LogonType ServiceAccount -RunLevel Highest`,
         `$settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit (New-TimeSpan -Hours 1)`,
-        `Register-ScheduledTask -TaskName 'DementiaPanelUpdate' -Action $action -Principal $principal -Settings $settings -Force | Out-Null`,
-        `Start-ScheduledTask -TaskName 'DementiaPanelUpdate'`,
+        `Register-ScheduledTask -TaskName 'VelafallPanelUpdate' -Action $action -Principal $principal -Settings $settings -Force | Out-Null`,
+        `Start-ScheduledTask -TaskName 'VelafallPanelUpdate'`,
       ].join('; ');
       const encoded = Buffer.from(script, 'utf16le').toString('base64');
       await execFileAsync(ps, ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', encoded], { timeout: 30000 });
@@ -292,7 +292,7 @@ export class UpdateService {
       `--unit=${UPDATE_UNIT}`,
       '--collect',
       '--quiet',
-      '--description=Dementia Panel update',
+      '--description=Velafall Panel update',
       '--setenv=HOME=/root',
       '/bin/bash',
       ...args,

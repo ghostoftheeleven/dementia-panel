@@ -21,7 +21,7 @@ function runCli(env: Record<string, string>, dataDir = fs.mkdtempSync(path.join(
   if (!dirs.includes(dataDir)) dirs.push(dataDir);
   const result = spawnSync(process.execPath, ['--import', 'tsx', 'src/cli/reset-admin.ts'], {
     cwd: SERVER_DIR,
-    env: { ...process.env, DEMENTIA_DATA_DIR: dataDir, PANEL_USER: '', PANEL_PASSWORD: '', ...env },
+    env: { ...process.env, VELAFALL_DATA_DIR: dataDir, PANEL_USER: '', PANEL_PASSWORD: '', ...env },
     encoding: 'utf-8',
     timeout: 60000,
   });
@@ -29,7 +29,7 @@ function runCli(env: Record<string, string>, dataDir = fs.mkdtempSync(path.join(
 }
 
 function readAdmins(dataDir: string) {
-  const db = new DatabaseSync(path.join(dataDir, 'dementia.db'));
+  const db = new DatabaseSync(path.join(dataDir, 'velafall.db'));
   try {
     return {
       admins: db.prepare('SELECT username, password_hash, salt FROM admins').all() as { username: string; password_hash: string; salt: string }[],
@@ -47,7 +47,7 @@ describe('reset-admin CLI', () => {
 
     expect(result.status).toBe(0);
     expect(result.stdout).toContain('Учётные данные администратора "root_admin" обновлены');
-    expect(result.stdout).toContain('systemctl restart dementia');
+    expect(result.stdout).toContain('systemctl restart velafall');
     expect(result.stdout + result.stderr).not.toContain('LongEnough-Pass1');
     const { admins } = readAdmins(result.dataDir);
     expect(admins).toHaveLength(1);
@@ -76,7 +76,7 @@ describe('reset-admin CLI', () => {
     const initial = readAdmins(first.dataDir).admins[0];
     const firstPassword = /Новый пароль: (\S+)/.exec(first.stdout)![1];
 
-    const db = new DatabaseSync(path.join(first.dataDir, 'dementia.db'));
+    const db = new DatabaseSync(path.join(first.dataDir, 'velafall.db'));
     db.exec("INSERT INTO sessions (token, admin_id, expires_at) VALUES ('x', 1, '2999-01-01T00:00:00.000Z')");
     db.exec("INSERT INTO trusted_login_ips (ip, last_login_at) VALUES ('203.0.113.1', '2999-01-01T00:00:00.000Z')");
     db.close();
@@ -120,7 +120,7 @@ describe('reset-admin CLI', () => {
     const first = runCli({ PANEL_USER: 'totp_admin', PANEL_PASSWORD: 'LongEnough-Pass1' });
     expect(first.status).toBe(0);
     const enableTotp = () => {
-      const db = new DatabaseSync(path.join(first.dataDir, 'dementia.db'));
+      const db = new DatabaseSync(path.join(first.dataDir, 'velafall.db'));
       try {
         db.prepare("UPDATE admins SET totp_secret = 'enc:secret', totp_enabled = 1, recovery_codes = '[\"hash\"]'").run();
       } finally {
@@ -128,7 +128,7 @@ describe('reset-admin CLI', () => {
       }
     };
     const totpState = () => {
-      const db = new DatabaseSync(path.join(first.dataDir, 'dementia.db'));
+      const db = new DatabaseSync(path.join(first.dataDir, 'velafall.db'));
       try {
         return db.prepare('SELECT totp_secret, totp_enabled, recovery_codes FROM admins').get();
       } finally {

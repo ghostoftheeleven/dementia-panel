@@ -31,7 +31,7 @@ describe('2FA (TOTP)', () => {
       expect(result.secret).toMatch(/^[A-Z2-7]{32}$/); // Base32, 32 символа
       expect(result.uri).toContain('otpauth://totp/');
       expect(result.uri).toContain(encodeURIComponent(username));
-      expect(result.uri).toContain('issuer=Dementia');
+      expect(result.uri).toContain('issuer=Velafall');
     });
 
     test('включается по первому верному TOTP-коду и возвращает recovery codes', () => {

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Обновление панели из интерфейса (docs/releases.md). Запускается панелью через systemd-run отдельной службой
-# dementia-update: install.sh останавливает dementia.service, и процесс обновления не должен остановиться вместе с ней.
+# velafall-update: install.sh останавливает velafall.service, и процесс обновления не должен остановиться вместе с ней.
 #
 #   update-panel.sh КАТАЛОГ_ПАНЕЛИ КАТАЛОГ_СОСТОЯНИЯ ВЕРСИЯ ТЕКУЩАЯ_ВЕРСИЯ
 #
@@ -44,12 +44,19 @@ echo "=== Обновление панели $FROM → $TARGET ($STARTED_AT)"
 
 git_() { git -c safe.directory="$INSTALL_DIR" -C "$INSTALL_DIR" "$@"; }
 
-# Каталог данных панели: DEMENTIA_DATA_DIR (или прежнее DEMENSION_DATA_DIR) из server/.env, как читает server/src/config.ts.
+# Каталог данных панели: VELAFALL_DATA_DIR (или прежнее DEMENSION_DATA_DIR) из server/.env, как читает server/src/config.ts.
 # Относительный путь считается от каталога панели. Без этого откат БД молча «успешно» завершался бы при вынесенном каталоге.
 panel_data_dir() {
   local value dir="$INSTALL_DIR/data"
   if [ -f "$INSTALL_DIR/server/.env" ]; then
-    value="$(sed -n 's/^[[:space:]]*\(export[[:space:]]\{1,\}\)\{0,1\}DEMEN\(TIA\|SION\)_DATA_DIR[[:space:]]*=[[:space:]]*//p' "$INSTALL_DIR/server/.env" | head -n1)"
+    value="$(awk '
+      { sub(/^[[:space:]]*(export[[:space:]]+)?/, "") }
+      /^(VELAFALL|DEMENTIA|DEMENSION)_DATA_DIR[[:space:]]*=/ {
+        rank = /^VELAFALL_/ ? 3 : /^DEMENTIA_/ ? 2 : 1
+        if (rank >= best) { best = rank; sub(/^[^=]*=[[:space:]]*/, ""); value = $0 }
+      }
+      END { print value }
+    ' "$INSTALL_DIR/server/.env")"
     value="${value%$'\r'}"
     value="${value#\"}"; value="${value%\"}"
     value="${value#\'}"; value="${value%\'}"
@@ -80,8 +87,8 @@ panel_up() { # ждёт ответа /api/health до 60 секунд
   return 1
 }
 
-service_name() { # dementia.service; до v0.1.4 служба называлась demension.service (install.sh мог не дойти до её замены)
-  if systemctl cat dementia.service >/dev/null 2>&1; then echo dementia.service; else echo demension.service; fi
+service_name() { # velafall.service; до v0.1.4 служба называлась demension.service (install.sh мог не дойти до её замены)
+  if systemctl cat velafall.service >/dev/null 2>&1; then echo velafall.service; else echo demension.service; fi
 }
 
 ensure_running() { # панель не должна остаться остановленной
@@ -220,7 +227,7 @@ restore_db_backup() { # restore_db_backup БАЗА ОТМЕТКА — прове
   done
 
   # Живые файлы не удаляются, а перемещаются в карантин: даже сбой на середине замены не оставляет нас без БД.
-  for name in dementia.db demension.db; do
+  for name in velafall.db dementia.db demension.db; do
     for suffix in "" "-wal" "-shm"; do
       if [ -e "$data_dir/$name$suffix" ] || [ -L "$data_dir/$name$suffix" ]; then
         if ! mv "$data_dir/$name$suffix" "$live/$name$suffix"; then
@@ -263,7 +270,7 @@ if [ -z "$OLD_REV" ]; then
 fi
 
 DB_PRESENT_BEFORE=false
-for name in dementia.db demension.db; do
+for name in velafall.db dementia.db demension.db; do
   if [ -f "$DATA_DIR/$name" ]; then DB_PRESENT_BEFORE=true; fi
 done
 
@@ -279,9 +286,9 @@ fi
 START_STAMP="$(date +%Y%m%d-%H%M%S)"
 
 echo "--- Установка $TARGET (install.sh)"
-# DEMENTIA_UPDATE_MANAGED=1 зеркалирует Windows-контракт: install.sh восстанавливает файлы, но не запускает службу —
+# VELAFALL_UPDATE_MANAGED=1 зеркалирует Windows-контракт: install.sh восстанавливает файлы, но не запускает службу —
 # сначала updater возвращает прежний коммит и проверенную БД.
-(cd "$INSTALL_DIR" && DEMENTIA_UPDATE_MANAGED=1 PANEL_UPDATE_REF="$TARGET" bash "$STATE_DIR/install.sh")
+(cd "$INSTALL_DIR" && VELAFALL_UPDATE_MANAGED=1 PANEL_UPDATE_REF="$TARGET" bash "$STATE_DIR/install.sh")
 RC=$?
 rm -f "$STATE_DIR/install.sh"
 
@@ -332,7 +339,7 @@ fi
 BACKUP=""
 BACKUP_NAME=""
 BACKUP_DIR="$DATA_DIR/backups"
-for name in dementia.db demension.db; do
+for name in velafall.db dementia.db demension.db; do
   for f in "$BACKUP_DIR/$name".*; do
     [ -f "$f" ] || continue
     stamp="${f##*/$name.}"
