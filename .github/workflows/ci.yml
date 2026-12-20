@@ -56,6 +56,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: node --test .github/scripts/windows-scope.test.mjs
       - run: bash -n install.sh && bash -n server/src/scripts/update-awg.sh && bash -n server/src/scripts/deploy-bridge.sh && bash -n server/src/scripts/update-panel.sh && bash -n server/test/docker/nodes.sh && bash -n server/test/docker/entrypoint.sh && bash -n server/test/install/run.sh && bash -n server/test/install/in-container.sh && bash -n server/test/install/common.sh && bash -n server/test/install/migration-old.sh && bash -n server/test/install/migration-new.sh && bash -n server/test/install/upgrade.sh && bash -n .github/scripts/release.sh
       - run: shellcheck -S error server/src/scripts/update-awg.sh install.sh server/src/scripts/deploy-bridge.sh server/src/scripts/update-panel.sh server/test/docker/nodes.sh server/test/docker/entrypoint.sh server/test/install/run.sh server/test/install/in-container.sh server/test/install/common.sh server/test/install/migration-old.sh server/test/install/migration-new.sh server/test/install/upgrade.sh .github/scripts/release.sh
 
@@ -91,15 +92,40 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - name: Выбрать проверки Windows
+        id: scope
+        env:
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PUSH_BASE: ${{ github.event.before }}
+        run: node .github/scripts/windows-scope.mjs
+      - name: Проверить кодировку и синтаксис Windows PowerShell 5.1
+        if: steps.scope.outputs.mode == 'quick'
+        shell: powershell
+        run: |
+          foreach ($file in (git ls-files -- '*.ps1')) {
+            $path = Join-Path $PWD $file
+            $bytes = [IO.File]::ReadAllBytes($path)
+            if ($bytes.Length -lt 3 -or [BitConverter]::ToString($bytes, 0, 3) -ne 'EF-BB-BF') {
+              throw "Нет UTF-8 BOM в $file"
+            }
+            $errors = $null
+            [System.Management.Automation.Language.Parser]::ParseFile($path, [ref]$null, [ref]$errors) | Out-Null
+            if ($errors.Count) { throw "$file — $($errors.Message -join ', ')" }
+            Write-Host "OK $file"
+          }
+      - if: steps.scope.outputs.mode != 'quick'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/velafall-npm/_cacache
           key: velafall-npm-ci-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('server/package-lock.json', 'client/package-lock.json') }}
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - if: steps.scope.outputs.mode != 'quick'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: '~/Documents/WindowsPowerShell/Modules/PSScriptAnalyzer/1.24.0'
           key: windows-psscriptanalyzer-1.24.0-v1
-      - shell: powershell
+      - name: Полная установка и обновление Windows
+        if: steps.scope.outputs.mode != 'quick'
+        shell: powershell
         env:
           npm_config_cache: ${{ runner.temp }}/velafall-npm
         run: |

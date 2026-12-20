@@ -79,7 +79,7 @@ server/test/install/run.sh                    # install.sh целиком в ч�
 server/test/install/windows.ps1            # install.ps1/update-panel.ps1 целиком на Windows (CI job install-windows) — гонять при любой правке .ps1
 ```
 
-CI (`.github/workflows/ci.yml`) выполняет всё перечисленное на каждый push в `main`; отдельное задание `e2e` поднимает тестовые
+CI (`.github/workflows/ci.yml`) проверяет PowerShell на каждом push. Полный сценарий Windows выбирает `.github/scripts/windows-scope.mjs` по [docs/windows.md](docs/windows.md). При добавлении новых файлов установки, обновления или хранения данных проверьте фильтр. На каждом push в `main` отдельное задание `e2e` поднимает тестовые
 ноды и гоняет весь набор вместе с Docker-тестами.
 
 ## Правила работы с репозиторием

@@ -37,7 +37,12 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "$env:TEMP\velafall-install.
 
 ## Проверка в CI
 
-Единственное задание `install-windows` прогоняет `server/test/install/windows.ps1` целиком на `windows-latest`: статический разбор, чистая установка, обновление, перенос и откат обновления. Оптимизации не меняют проверяемый контракт:
+Задание `install-windows` на `windows-latest` всегда проверяет BOM и синтаксис PowerShell 5.1. Для обычных изменений интерфейса и документации этого достаточно. Смена только номера версии в корневом `package.json` тоже не запускает установку.
+
+Полный сценарий `server/test/install/windows.ps1` включает PSScriptAnalyzer, установку WinSW, обновление, перенос и откат. Его запускают изменения PowerShell, установщиков, тестов установки, зависимостей и настроек сборки, CLI, конфигурации, БД, переноса, резервных копий, секретов и обновления панели. Список хранится в `.github/scripts/windows-scope.mjs`. Для PR сравнение идёт с базовым коммитом, для push на main дополнительно проверяются все изменения после последнего релиза. Если Git не смог определить разницу, выполняется полный сценарий.
+
+В полном сценарии действуют следующие настройки.
+
 
 - npm-кэш восстанавливается закреплённым `actions/cache` в один абсолютный путь `${{ runner.temp }}/velafall-npm` (кэшируется его `_cacache`) по ключу с ОС, архитектурой и хэшем обоих lock-файлов (`server/package-lock.json` и `client/package-lock.json`); шаг теста получает `npm_config_cache` с этим путём, а дочерние `npm ci` наследуют `npm_config_prefer_offline=true`. `actions/setup-node` здесь не используется: в образе runner уже есть системный Node.js, а реальный portable bootstrap проверяет сам `install.ps1`. После `windows.ps1` шаг без рекурсивного сканирования сообщает о наличии `_cacache/content-v2` и возвращает исходный код выхода теста.
 - Только в Windows-задании выставлено `npm_config_audit=false`: оно отключает повторный implicit audit множества `npm ci` внутри установщика и обновлений. Блокирующие `npm audit --omit=dev --audit-level=high` сервера и клиента в Linux-заданиях сохраняются.

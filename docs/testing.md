@@ -126,6 +126,8 @@ server/test/docker/nodes.sh down
 
 ## CI
 
+Выбор Windows-проверок описан в [windows.md](windows.md). Команда `node --test .github/scripts/windows-scope.test.mjs` проверяет выбор на временном Git-репозитории. В быстром режиме CI пропускает загрузку кэшей, установку и запуск WinSW.
+
 `bridges.test.ts` проверяет API каскада, ограничение локальных портов в конфиге, сокрытие секретов и откат при сбое.
 `real-docker-bridge-cascade.test.ts` через SSH запускает Xray на обеих Docker-нодах, проверяет передачу UDP и TCP в обе стороны
 на прежнем порту моста, очистку старой записи DNAT и удаление контейнеров при отключении.
