@@ -48,6 +48,26 @@ beforeEach(() => {
 });
 
 describe('BackupsCard', () => {
+  it('сохраняет причину сбоя проверки при ошибке обновления статуса', async () => {
+    setup();
+    await screen.findByText(backupFile.name);
+    api.verifyBackup.mockRejectedValueOnce(new Error('Архив повреждён'));
+    api.getBackupSettings.mockRejectedValueOnce(new Error('Нет связи'));
+    fireEvent.click(screen.getByRole('button', { name: 'Проверить копию' }));
+    expect(await screen.findByText(/Нет связи/)).toHaveTextContent('Архив повреждён');
+  });
+
+  it('предупреждает о смене назначения после успешной проверки', async () => {
+    setup();
+    await screen.findByText(backupFile.name);
+    api.verifyBackup.mockResolvedValueOnce({ success: true, db_version: 48 });
+    api.getBackupSettings.mockResolvedValueOnce({ ...settings, revision: 'new' });
+    fireEvent.click(screen.getByRole('button', { name: 'Проверить копию' }));
+    const message = await screen.findByText(/Хранилище изменилось/);
+    expect(message).toHaveTextContent('Копия проверена');
+    expect(message).toHaveClass('text-warn');
+  });
+
   it('сохраняет отдельный лимит и проверяет зеркало без потери правок формы', async () => {
     api.updateBackupSettings.mockImplementationOnce(async data => data);
     setup();

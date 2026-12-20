@@ -3,12 +3,14 @@ import { HttpError } from '../utils/http.js';
 import type { UptimeMonitorRow } from './uptime.service.js';
 
 export function openIncident(m: UptimeMonitorRow, at: string, silent: boolean): void {
-  db.prepare(`INSERT INTO uptime_incidents(monitor_id,server_id,name,opened_at,maintenance)
-    VALUES (?,?,?,?,?)`).run(m.id, m.server_id, m.name, at, Number(silent));
+  db.prepare(`INSERT INTO uptime_incidents(monitor_id,server_id,name,opened_at,maintenance,history_after_id)
+    VALUES (?,?,?,?,?,?)`).run(m.id, m.server_id, m.name, at, Number(silent), m.history_after_id);
 }
 
 export function closeIncident(id: number, reason: 'deleted' | 'changed' | 'recovered', at = new Date().toISOString()): void {
-  db.prepare('UPDATE uptime_incidents SET closed_at=?, reason=? WHERE monitor_id=? AND closed_at IS NULL')
+  db.prepare(`UPDATE uptime_incidents SET closed_at=?, reason=?,
+    history_until_id=(SELECT COALESCE(MAX(id),0) FROM uptime_checks)
+    WHERE monitor_id=? AND closed_at IS NULL`)
     .run(at, reason, id);
 }
 
@@ -29,7 +31,8 @@ export function timeline(id: number) {
   return db.prepare(`
     WITH checks AS (
       SELECT checked_at AS at,'check' AS kind,status AS state FROM uptime_checks
-      WHERE monitor_id=$monitor AND checked_at BETWEEN $start AND $end ORDER BY id DESC LIMIT 100
+      WHERE monitor_id=$monitor AND id > $after AND ($until IS NULL OR id <= $until)
+        AND checked_at BETWEEN $start AND $end ORDER BY id DESC LIMIT 100
     ), related AS (
       SELECT strftime('%Y-%m-%dT%H:%M:%fZ',created_at) AS at,'event' AS kind,type AS state FROM events
       WHERE ((entity_kind='server' AND entity_id=$server)
@@ -42,5 +45,6 @@ export function timeline(id: number) {
     UNION ALL SELECT opened_at,'incident','opened' FROM uptime_incidents WHERE id=$id
     UNION ALL SELECT closed_at,'incident',reason FROM uptime_incidents WHERE id=$id AND closed_at IS NOT NULL
     ORDER BY at
-  `).all({ id, start, end, server: row.server_id == null ? null : String(row.server_id), monitor: String(row.monitor_id) });
+  `).all({ id, start, end, after: row.history_after_id, until: row.history_until_id,
+    server: row.server_id == null ? null : String(row.server_id), monitor: String(row.monitor_id) });
 }

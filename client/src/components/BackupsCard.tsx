@@ -86,14 +86,22 @@ export const BackupsCard: React.FC = () => {
   const secondary = form.mirror_provider ?? (form.provider === 'google' ? 'yandex' : 'google');
   const mirrorName = providers[secondary];
   const verify = (mirror: boolean) => action(async () => {
+    let outcome: { ok: boolean; text: string };
     try {
       const result = await api.verifyBackup(mirror, form.revision);
       if (!result.success) throw new Error(result.error || 'Проверка не пройдена');
-      setMessage({ ok: true, text: `Копия проверена (схема v${result.db_version})` });
-    } finally {
+      outcome = { ok: true, text: `Копия проверена (схема v${result.db_version})` };
+    } catch (err) {
+      outcome = { ok: false, text: err instanceof Error ? err.message : 'Проверка не пройдена' };
+    }
+    try {
       const { revision, last_verified_at, last_verified_file, last_verify_error, restore_check_ms, mirror_status, checks } = await api.getBackupSettings();
       if (revision !== form.revision) throw new Error('Хранилище изменилось. Перезагрузите страницу');
       setForm(current => current && { ...current, last_verified_at, last_verified_file, last_verify_error, restore_check_ms, mirror_status, checks });
+      setMessage(outcome);
+    } catch (err) {
+      const detail = err instanceof Error ? ' — ' + err.message : '';
+      setMessage({ ...outcome, warning: outcome.ok, text: `${outcome.text}. Не удалось обновить статус${detail}` });
     }
   });
 

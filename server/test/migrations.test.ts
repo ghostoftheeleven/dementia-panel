@@ -69,6 +69,21 @@ describe('новая БД', () => {
   });
 });
 
+it('v48 переносит границу текущей цели только в открытый инцидент', async () => {
+  const { db, initDatabase } = await openFresh();
+  initDatabase(47);
+  db.exec(`
+    INSERT INTO uptime_monitors(id,name,type,target,history_after_id) VALUES (1,'DNS','dns','example.org',42);
+    INSERT INTO uptime_incidents(monitor_id,name,opened_at,closed_at,maintenance) VALUES
+      (1,'DNS','2026-12-01','2026-12-02',0), (1,'DNS','2026-12-03',NULL,0);
+  `);
+  initDatabase();
+  expect(db.prepare('SELECT history_after_id,history_until_id FROM uptime_incidents ORDER BY id').all()).toEqual([
+    { history_after_id: 0, history_until_id: null },
+    { history_after_id: 42, history_until_id: null },
+  ]);
+});
+
 describe('миграция v41: история цен провайдеров', () => {
   it('создаёт таблицу и переносит актуальные цены с датой последнего изменения', async () => {
     const { db, initDatabase, SCHEMA_VERSION } = await openFresh();

@@ -585,13 +585,16 @@ function enrichMonitor(row: UptimeMonitorRow): UptimeMonitorView {
   };
 }
 
-function sameCheckDefinition(before: UptimeMonitorRow, after: UptimeMonitorRow): boolean {
+function sameHistoryScope(before: UptimeMonitorRow, after: UptimeMonitorRow): boolean {
   return before.type === after.type
     && before.target === after.target
     && before.port === after.port
-    && before.timeout_ms === after.timeout_ms
     && before.expected_status === after.expected_status
     && before.keyword === after.keyword;
+}
+
+function sameCheckDefinition(before: UptimeMonitorRow, after: UptimeMonitorRow): boolean {
+  return sameHistoryScope(before, after) && before.timeout_ms === after.timeout_ms;
 }
 
 function monitorInMaintenance(monitor: UptimeMonitorRow, nowMs: number): boolean {
@@ -783,11 +786,10 @@ export class UptimeService {
       );
       const updated = this.getOr404(id);
       saveRevision(existing, actor, updated);
-      const changed = !sameCheckDefinition(existing, updated);
-      if (changed || existing.enabled !== updated.enabled) {
+      if (!sameCheckDefinition(existing, updated) || existing.enabled !== updated.enabled) {
         db.prepare('UPDATE uptime_monitors SET check_revision=check_revision+1 WHERE id=?').run(id);
       }
-      if (changed) {
+      if (!sameHistoryScope(existing, updated)) {
         closeIncident(id, 'changed');
         db.prepare(`UPDATE uptime_monitors SET status='pending',last_checked_at=NULL,last_error=NULL,
           history_after_id=(SELECT COALESCE(MAX(id),0) FROM uptime_checks),

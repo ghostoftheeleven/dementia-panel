@@ -1069,6 +1069,14 @@ const migrations: Array<() => void> = [
     addColumn('uptime_monitors', 'check_revision INTEGER NOT NULL DEFAULT 0');
     addColumn('uptime_monitors', 'history_after_id INTEGER NOT NULL DEFAULT 0');
   },
+  () => {
+    addColumn('uptime_incidents', 'history_after_id INTEGER NOT NULL DEFAULT 0');
+    addColumn('uptime_incidents', 'history_until_id INTEGER');
+    // Для открытого инцидента ещё известна граница текущей цели.
+    db.exec(`UPDATE uptime_incidents SET history_after_id = COALESCE(
+      (SELECT history_after_id FROM uptime_monitors WHERE id = uptime_incidents.monitor_id), 0
+    ) WHERE closed_at IS NULL`);
+  },
 ];
 
 /** Версия схемы, которую умеет эта сборка панели (число миграций) */

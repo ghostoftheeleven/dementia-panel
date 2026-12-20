@@ -799,6 +799,53 @@ describe('Встроенный Uptime-мониторинг', () => {
   });
 
 
+  it('смена тайм-аута отменяет старый опрос, сохраняя обслуживание, историю и инцидент', async () => {
+    const m = UptimeService.create({ name: 'Тайм-аут', type: 'http', target: 'https://example.com', notify_telegram: true });
+    const notify = vi.spyOn(TelegramService, 'notify').mockResolvedValue(true);
+    try {
+      const window = UptimeService.maintenance(m.id, { minutes: 30 });
+      const down = async () => ({ status: 'down' as const, latency_ms: 1, error: null });
+      UptimeService.executor = down;
+      await UptimeService.checkOne(m.id);
+      UptimeService.executor = async () => {
+        UptimeService.update(m.id, { timeout_ms: 15000 });
+        UptimeService.update(m.id, { timeout_ms: m.timeout_ms });
+        return { status: 'up', latency_ms: 1, error: null };
+      };
+      expect(await UptimeService.checkOne(m.id)).toMatchObject({ status: 'down', maintenance_end: window.maintenance_end });
+      UptimeService.executor = down;
+      await UptimeService.checkOne(m.id);
+      expect(UptimeService.getChecks(m.id).map(c => c.status)).toEqual(['down', 'down']);
+      expect(db.prepare('SELECT reason FROM uptime_incidents WHERE monitor_id=?').all(m.id)).toEqual([{ reason: null }]);
+      expect(notify).not.toHaveBeenCalled();
+    } finally {
+      notify.mockRestore();
+      UptimeService.remove(m.id);
+    }
+  });
+
+  it('хронология инцидента ограничена проверками одной цели даже в одну миллисекунду', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const m = UptimeService.create({ name: 'Цели', type: 'dns', target: 'a.example', notify_telegram: false });
+    try {
+      UptimeService.executor = async row => ({
+        status: row.target === 'b.example' ? 'down' : 'up', latency_ms: 1, error: null,
+      });
+      await UptimeService.checkOne(m.id);
+      UptimeService.update(m.id, { target: 'b.example' });
+      await UptimeService.checkOne(m.id);
+      const id = db.prepare('SELECT id FROM uptime_incidents WHERE monitor_id=?').get(m.id)!.id;
+      const checks = async () => (await api('/api/uptime/incidents/' + id)).body
+        .filter((e: { kind: string }) => e.kind === 'check').map((e: { state: string }) => e.state);
+      expect(await checks()).toEqual(['down']);
+      UptimeService.update(m.id, { target: 'c.example' });
+      await UptimeService.checkOne(m.id);
+      expect(await checks()).toEqual(['down']);
+    } finally {
+      UptimeService.remove(m.id);
+    }
+  });
+
   it('пауза и быстрое возобновление отменяют начатый опрос', async () => {
     const m = UptimeService.create({ name: 'Пауза', type: 'dns', target: 'example.com', notify_telegram: true });
     const notify = vi.spyOn(TelegramService, 'notify').mockResolvedValue(undefined);
