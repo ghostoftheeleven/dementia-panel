@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import test from 'node:test';
@@ -48,4 +48,11 @@ test('Windows CI проверяет весь диапазон, включая п
   assert.match(run(), /full/);
   git('tag', 'v1.0.2', changed);
   assert.match(run(), /quick/);
+});
+
+test('Windows PowerShell 5.1 читает временные скрипты Actions без BOM как ANSI', () => {
+  const workflow = readFileSync(new URL('../workflows/ci.yml', import.meta.url), 'utf8');
+  const blocks = [...workflow.matchAll(/^        shell: powershell\r?\n(?:        env:\r?\n(?:          .*\r?\n)+)?        run: \|\r?\n((?:          .*\r?\n)+)/gm)];
+  assert.ok(blocks.length >= 2);
+  for (const [, script] of blocks) assert.doesNotMatch(script, /[^\x00-\x7f]/);
 });

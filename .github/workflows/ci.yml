@@ -106,11 +106,11 @@ jobs:
             $path = Join-Path $PWD $file
             $bytes = [IO.File]::ReadAllBytes($path)
             if ($bytes.Length -lt 3 -or [BitConverter]::ToString($bytes, 0, 3) -ne 'EF-BB-BF') {
-              throw "Нет UTF-8 BOM в $file"
+              throw "Missing UTF-8 BOM in $file"
             }
-            $errors = $null
-            [System.Management.Automation.Language.Parser]::ParseFile($path, [ref]$null, [ref]$errors) | Out-Null
-            if ($errors.Count) { throw "$file — $($errors.Message -join ', ')" }
+            $errors = $null; $tokens = $null
+            [System.Management.Automation.Language.Parser]::ParseFile($path, [ref]$tokens, [ref]$errors) | Out-Null
+            if ($errors.Count) { throw "$file - $($errors.Message -join ', ')" }
             Write-Host "OK $file"
           }
       - if: steps.scope.outputs.mode != 'quick'
