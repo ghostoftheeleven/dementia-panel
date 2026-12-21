@@ -25,7 +25,7 @@ import (
 	"velafall/agent/internal/helper"
 )
 
-const version = "1.1.0"
+const version = "1.2.0"
 
 type state struct {
 	Panel  string `json:"panel"`

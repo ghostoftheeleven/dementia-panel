@@ -41,14 +41,24 @@ export interface AgentService {
   name: string;
 }
 
+export interface PluginWorker {
+  pluginId: string;
+  name: string;
+  protocol?: string;
+  commit: string;
+  sha256: string;
+  ready: boolean;
+  servers: {id: number; name: string; enabled: boolean}[];
+}
+
 export interface AgentJob {
   id: string;
   serverId: number;
   pluginId: string;
   target: string;
-  action: AgentAction;
+  action: AgentAction | 'inspect' | 'install' | 'sync' | 'apply' | 'poll';
   state: 'queued' | 'running' | 'succeeded' | 'failed' | 'unknown' | 'cancelled' | 'expired';
-  result: 'running' | 'stopped' | 'failed' | 'denied' | 'unknown' | null;
+  result: 'ok' | 'running' | 'stopped' | 'failed' | 'denied' | 'unknown' | null;
   createdAt: number;
   expiresAt: number;
 }
@@ -56,6 +66,7 @@ export interface AgentJob {
 export interface AgentManagement {
   connected: boolean;
   helper: boolean;
+  workers?: PluginWorker[];
   services: AgentService[];
   jobs: AgentJob[];
 }
@@ -70,6 +81,13 @@ export const hostsApi = {
     { method: 'PATCH', ...json({ intervalSeconds }) }, 'Не удалось изменить интервал отправки метрик'),
   link: (id: number, serverId: number, linked: boolean) => request<{ success: true }>(hosts + '/' + id + '/servers/' + serverId,
     { method: linked ? 'PUT' : 'DELETE' }, 'Не удалось изменить привязку сервера'),
+  worker: (id: number, serverId: number, pluginId: string, enabled: boolean) =>
+    request<{success: true}>(hosts + '/' + id + '/servers/' + serverId + '/worker',
+      { method: 'PUT', ...json({ pluginId, enabled }) }, 'Не удалось изменить транспорт'),
+  createNode: (id: number, worker: PluginWorker, name: string, host: string) =>
+    request<{id: number}>(API_BASE + '/servers', {method: 'POST', ...json({
+      name, host, protocol: worker.protocol, agent_host_id: id, agent_plugin_id: worker.pluginId,
+    })}, 'Не удалось создать ноду'),
   management: (id: number) => request<AgentManagement>(hosts + '/' + id + '/management', {}, 'Не удалось получить задания агента'),
   helper: (id: number, panelUrl: string) => request<{ command: string }>(hosts + '/' + id + '/helper',
     { method: 'POST', ...json({ panelUrl }) }, 'Не удалось получить команду установки'),

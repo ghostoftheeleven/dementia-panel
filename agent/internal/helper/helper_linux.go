@@ -219,6 +219,17 @@ func Main(args []string) {
 	if os.Geteuid() != 0 {
 		log.Fatal("Требуются права администратора")
 	}
+	if len(args) == 1 && args[0] == "serve-task" {
+		json.NewEncoder(os.Stdout).Encode(serveTask(os.Stdin))
+		return
+	}
+	if len(args) > 0 && (args[0] == "enable-plugin" || args[0] == "disable-plugin") {
+		if err := configureWorker(args); err != nil {
+			log.Fatal(err)
+		}
+		fmt.Println("Готово")
+		return
+	}
 	d := docker{dir: configPath, client: &http.Client{Transport: &http.Transport{
 		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 			return (&net.Dialer{}).DialContext(ctx, "unix", "/var/run/docker.sock")

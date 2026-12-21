@@ -1,0 +1,77 @@
+import { db } from '../db/index.js';
+import type { ServerRow } from '../db/types.js';
+import { workers } from '../extensions/workers.js';
+import { HttpError } from '../utils/http.js';
+import { AgentJobs } from './agent-jobs.js';
+import { PluginRuntime } from './plugin-runtime.service.js';
+import { isExclusiveBusy } from './provision-queue.js';
+import { LiveService } from './live.service.js';
+
+function provider(id: string) {
+  if (!Object.hasOwn(workers, id)) return;
+  const row = db.prepare("SELECT version,manifest_json FROM installed_plugins WHERE id=? AND repo_id='official' AND enabled=1").get(id);
+  if (!row) return;
+  let manifest;
+  try { manifest = JSON.parse(String(row.manifest_json)); } catch { return; }
+  if (manifest?.id !== id || manifest.version !== row.version || manifest.kind !== 'runtime') return;
+  const protocol = PluginRuntime.agentProtocol(id, String(row.version));
+  if (protocol) return { protocol, name: String(manifest.name || id) };
+}
+
+export function pluginWorkers(hostId: number) {
+  const linked = db.prepare('SELECT id,name,protocol,agent_plugin_id,host_id FROM servers WHERE (host_id=? OR (host_id IS NULL AND agent_plugin_id IS NOT NULL)) AND remote_panel_id IS NULL ORDER BY id')
+    .all(hostId);
+  return Object.entries(workers).flatMap(([pluginId, pin]) => {
+    const current = provider(pluginId);
+    if (!current && !linked.some(row => row.agent_plugin_id === pluginId)) return [];
+    return [{
+      pluginId, name: current?.name ?? pluginId, protocol: current?.protocol,
+      ready: !!current && AgentJobs.supports(hostId, pluginId),
+      ...pin,
+      servers: linked.filter(row => row.agent_plugin_id === pluginId || row.protocol === current?.protocol)
+        .map(row => ({ id: row.id, name: row.name, enabled: row.host_id === hostId && row.agent_plugin_id === pluginId })),
+    }];
+  });
+}
+
+export function configureWorker(hostId: number, serverId: number, pluginId: string, enabled: boolean) {
+  const server = db.prepare('SELECT * FROM servers WHERE id=? AND (host_id=? OR (host_id IS NULL AND agent_plugin_id=?)) AND remote_panel_id IS NULL')
+    .get(serverId, hostId, pluginId) as ServerRow | undefined;
+  if (!server) throw new HttpError(409, 'Сначала свяжите сервер с агентом');
+  if (isExclusiveBusy(serverId) || db.prepare("SELECT 1 FROM agent_jobs WHERE server_id=? AND (state IN ('queued','running') OR (state='unknown' AND expires_at>?))")
+    .get(serverId, Date.now())) throw new HttpError(409, 'Дождитесь завершения заданий сервера');
+  if (enabled) {
+    if (provider(pluginId)?.protocol !== server.protocol || !AgentJobs.supports(hostId, pluginId)) {
+      throw new HttpError(409, 'Разрешите плагин на ноде и дождитесь подключения его исполнителя');
+    }
+    if (db.prepare('SELECT 1 FROM servers WHERE host_id=? AND agent_plugin_id=? AND id<>?').get(hostId, pluginId, serverId)) {
+      throw new HttpError(409, 'Исполнитель уже назначен другому серверу');
+    }
+  } else if (server.agent_plugin_id !== pluginId || !(server.ssh_key || server.ssh_password)) {
+    throw new HttpError(409, 'Для возврата на SSH сначала сохраните данные подключения к серверу');
+  }
+  db.prepare('UPDATE servers SET agent_plugin_id=?,host_id=? WHERE id=?').run(enabled ? pluginId : null, enabled ? hostId : server.host_id ?? null, serverId);
+  LiveService.notify(['servers']);
+}
+
+export function hasPluginTask(server: ServerRow, pluginId: string): boolean {
+  return server.agent_plugin_id === pluginId;
+}
+
+export async function pluginTask(server: ServerRow, pluginId: string, operation: string,
+  payload: Record<string, unknown>, onLog?: (chunk: string) => void) {
+  // A stale row may not silently change transport between inspect and apply.
+  const current = db.prepare('SELECT agent_plugin_id,host_id FROM servers WHERE id=?').get(server.id);
+  if (!current?.agent_plugin_id && !server.agent_plugin_id) return null;
+  const hostId = server.host_id;
+  if (!hostId || server.agent_plugin_id !== pluginId || current?.host_id !== hostId) {
+    throw new HttpError(409, 'Проверьте привязку исполнителя плагина к ноде');
+  }
+  const authorized = () => provider(pluginId)?.protocol === server.protocol && !!db.prepare(
+    'SELECT 1 FROM servers WHERE id=? AND host_id=? AND agent_plugin_id=? AND protocol=? AND remote_panel_id IS NULL')
+    .get(server.id, hostId, pluginId, server.protocol);
+  onLog?.('Выполнение через агент…\n');
+  const result = await AgentJobs.task(hostId, server.id, pluginId, operation, payload, authorized);
+  if (result.code === 125) throw new HttpError(409, 'Исполнитель на ноде отклонил задание плагина');
+  return result;
+}

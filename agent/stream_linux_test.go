@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/gorilla/websocket"
+	"velafall/agent/internal/helper"
 )
 
 func testJob() job {
@@ -184,5 +185,110 @@ func TestStreamAuthBoundary(t *testing.T) {
 				t.Error("invalid claim")
 			}
 		})
+	}
+}
+
+func TestProvisionClaim(t *testing.T) {
+	dir := t.TempDir()
+	socket := filepath.Join(dir, "task.sock")
+	ln, err := net.Listen("unix", socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	req := helper.Task{ID: testJob().ID, PluginID: "vless-reality", Type: "pluginTask", Operation: "apply", ExpiresAt: time.Now().Add(21 * time.Minute).UnixMilli(), Payload: json.RawMessage(`{"config":"` + strings.Repeat("x", 70000) + `"}`)}
+	go func() {
+		c, err := ln.Accept()
+		if err != nil {
+			return
+		}
+		defer c.Close()
+		var sent helper.Task
+		if json.NewDecoder(c).Decode(&sent) != nil || sent.Operation != req.Operation || string(sent.Payload) != string(req.Payload) {
+			t.Error("wrong task contents")
+			return
+		}
+		json.NewEncoder(c).Encode(sent.Result(0))
+	}()
+	if r := executeTask(ctx, dir, socket, req); r.Code != 0 || r.ID != req.ID || r.Type != "pluginResult" {
+		t.Fatal(r)
+	}
+	if r := executeTask(ctx, dir, socket, req); r.Code != 125 {
+		t.Fatal("replayed task")
+	}
+	if claim(dir, testJob()) {
+		t.Fatal("shared journal accepted same id")
+	}
+	data, err := os.ReadFile(filepath.Join(dir, journalFile))
+	if err != nil || len(data) > 100 {
+		t.Fatal("unexpected claim data")
+	}
+}
+
+func TestTaskWSS(t *testing.T) {
+	dir := t.TempDir()
+	socket := filepath.Join(dir, "tasks.sock")
+	ln, err := net.Listen("unix", socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	req := helper.Task{ID: testJob().ID, PluginID: "amneziawg", Type: "pluginTask", Operation: "sync", ExpiresAt: time.Now().Add(21 * time.Minute).UnixMilli(), Payload: json.RawMessage(`{"config":"` + strings.Repeat("x", 70000) + `"}`)}
+	go func() {
+		c, err := ln.Accept()
+		if err != nil {
+			return
+		}
+		defer c.Close()
+		var sent helper.Task
+		if json.NewDecoder(c).Decode(&sent) != nil || sent.Operation != req.Operation || string(sent.Payload) != string(req.Payload) {
+			t.Error("wrong task contents")
+			return
+		}
+		result := sent.Result(0)
+		result.Stdout = "ok"
+		json.NewEncoder(c).Encode(result)
+	}()
+	checked := make(chan bool, 1)
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ok := false
+		defer func() { checked <- ok }()
+		up := websocket.Upgrader{}
+		c, err := up.Upgrade(w, r, nil)
+		if err != nil {
+			return
+		}
+		defer c.Close()
+		c.SetReadDeadline(time.Now().Add(4 * time.Second))
+		var auth struct {
+			PluginTasks []string `json:"pluginTasks"`
+		}
+		if c.ReadJSON(&auth) != nil || len(auth.PluginTasks) != 1 || auth.PluginTasks[0] != req.PluginID {
+			return
+		}
+		c.WriteJSON(map[string]any{"type": "ready", "hostId": 4})
+		c.WriteJSON(req)
+		var result helper.Result
+		if c.ReadJSON(&result) != nil || result.ID != req.ID || result.Code != 0 || result.Stdout != "ok" {
+			return
+		}
+		req.PluginID = "vless-reality"
+		c.WriteJSON(req)
+		_, _, err = c.ReadMessage()
+		ok = err != nil
+	}))
+	defer srv.Close()
+	streamWithWorkers(ctx, &websocket.Dialer{TLSClientConfig: srv.Client().Transport.(*http.Transport).TLSClientConfig}, state{srv.URL, "secret", 4}, dir, "", true, socket, func() []string { return []string{"amneziawg"} })
+	select {
+	case ok := <-checked:
+		if !ok {
+			t.Fatal("task WSS contract")
+		}
+	case <-ctx.Done():
+		t.Fatal("timeout")
 	}
 }

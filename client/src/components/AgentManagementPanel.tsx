@@ -1,3 +1,4 @@
+import { PluginWorkerSetup } from './PluginWorkerSetup';
 import { useEffect, useRef, useState } from 'react';
 import { ChevronDown, RefreshCw } from 'lucide-react';
 import { hostsApi, type AgentAction, type AgentJob, type AgentManagement, type AgentService, type MonitoredHost } from '../api/hosts';
@@ -8,11 +9,14 @@ import { AgentCommand } from './AgentCommand';
 const actions: Record<AgentAction, string> = {
   status: 'Проверить', start: 'Запустить', stop: 'Остановить', restart: 'Перезапустить',
 };
+const jobLabels = { ...actions, inspect: 'Проверка ноды', install: 'Установка', apply: 'Применение настроек',
+  sync: 'Синхронизация клиентов', poll: 'Сбор статистики' };
 const states = {
   queued: 'В очереди', running: 'Выполняется', succeeded: 'Выполнено', failed: 'Ошибка',
   unknown: 'Результат неизвестен', cancelled: 'Отменено', expired: 'Срок истёк',
 };
 const results = {
+  ok: 'Готово',
   running: 'Служба работает', stopped: 'Служба остановлена', denied: 'Нет разрешения на сервере',
   failed: 'Сбой операции', unknown: 'Состояние не определено',
 };
@@ -71,7 +75,7 @@ function RecentJobs({ jobs }: { jobs: AgentJob[] }) {
     <ul className="divide-y divide-line max-h-72 overflow-auto">
       {jobs.map(job => <li key={job.id} className="flex flex-wrap items-center gap-2 py-2 text-xs">
         <time className="font-mono text-muted">{new Date(job.createdAt).toLocaleString('ru-RU')}</time>
-        <span className="break-all">{job.pluginId} · {job.target} · {actions[job.action]}</span>
+        <span className="break-all">{job.pluginId} · {job.target === 'plugin' ? '№' + job.serverId : job.target} · {jobLabels[job.action]}</span>
         <StatusBadge tone={pending(job) ? 'info' : job.state === 'succeeded' ? 'ok' : job.state === 'failed' ? 'bad' : 'warn'}>
           {states[job.state]}
         </StatusBadge>
@@ -162,6 +166,8 @@ function Management({ host, names, busy }: Props) {
     </div>
     {error ? <p role="alert" className="text-bad">{error}</p> : !data ? <p>Загрузка заданий…</p> : <>
       <Setup id={host.id} services={data.services} />
+      {data.workers?.map(worker => <PluginWorkerSetup key={worker.pluginId} worker={worker}
+        hostId={host.id} refresh={() => setRefresh(n => n + 1)} />)}
       {!data.services.length ? <p className="text-muted">Разрешите управление службой на машине или привяжите запись сервера.</p>
         : <div className="divide-y divide-line">
           {!data.connected && data.helper && <p className="text-warn">Агент получит задание после подключения, если срок ещё не истёк.</p>}

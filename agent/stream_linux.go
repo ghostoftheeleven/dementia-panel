@@ -15,6 +15,7 @@ import (
 	"strings"
 	"syscall"
 	"time"
+	"velafall/agent/internal/helper"
 
 	"github.com/gorilla/websocket"
 )
@@ -56,6 +57,10 @@ func claim(dir string, j job) bool {
 	if !j.valid(now) {
 		return false
 	}
+	return remember(dir, j.ID, j.ExpiresAt, now)
+}
+
+func remember(dir, id string, expiresAt int64, now time.Time) bool {
 	d, err := os.Open(dir)
 	if err != nil {
 		return false
@@ -75,7 +80,7 @@ func claim(dir string, j job) bool {
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return false
 	}
-	if _, ok := claims[j.ID]; ok {
+	if _, ok := claims[id]; ok {
 		return false
 	}
 	for id, expiry := range claims {
@@ -86,7 +91,7 @@ func claim(dir string, j job) bool {
 	if len(claims) >= 4096 {
 		return false
 	}
-	claims[j.ID] = j.ExpiresAt + int64(5*time.Minute/time.Millisecond)
+	claims[id] = expiresAt + int64(5*time.Minute/time.Millisecond)
 	return saveJSON(dir, journalFile, claims) == nil
 }
 
@@ -135,6 +140,48 @@ func executeJob(ctx context.Context, dir, socket string, j job) string {
 		return "failed"
 	}
 	return "unknown"
+}
+
+func executeTask(ctx context.Context, dir, socket string, t helper.Task) helper.Result {
+	now := time.Now()
+	if ctx.Err() != nil || !jobID.MatchString(t.ID) || !t.Valid(now) || !remember(dir, t.ID, t.ExpiresAt, now) {
+		return t.Result(125)
+	}
+	c, err := (&net.Dialer{}).DialContext(ctx, "unix", socket)
+	if err != nil {
+		return t.Result(125)
+	}
+	defer c.Close()
+	if c.SetDeadline(time.UnixMilli(t.ExpiresAt).Add(-time.Second)) != nil {
+		return t.Result(125)
+	}
+	stop := context.AfterFunc(ctx, func() { c.Close() })
+	defer stop()
+	var frame bytes.Buffer
+	enc := json.NewEncoder(&frame)
+	enc.SetEscapeHTML(false)
+	if enc.Encode(t) != nil || frame.Len() > helper.MaxFrame {
+		return t.Result(125)
+	}
+	if _, err = frame.WriteTo(c); err != nil {
+		return t.Result(124)
+	}
+	line, err := bufio.NewReaderSize(c, helper.MaxFrame).ReadSlice('\n')
+	var r helper.Result
+	if err != nil || json.Unmarshal(line, &r) != nil || r.ID != t.ID || r.Type != "pluginResult" || r.Code < 0 || r.Code > 255 {
+		return t.Result(124)
+	}
+	return r
+}
+
+type request struct {
+	job
+	Operation string          `json:"operation,omitempty"`
+	Payload   json.RawMessage `json:"payload,omitempty"`
+}
+
+func (r request) task() helper.Task {
+	return helper.Task{Type: r.Type, ID: r.ID, PluginID: r.PluginID, Operation: r.Operation, Payload: r.Payload, ExpiresAt: r.ExpiresAt}
 }
 
 func readFrame(c *websocket.Conn, dest any) error {
@@ -199,12 +246,21 @@ func listServices(ctx context.Context, socket string) ([]approvedService, error)
 }
 
 func stream(ctx context.Context, dial *websocket.Dialer, s state, dir, socket string, managed bool) {
+	streamWithWorkers(ctx, dial, s, dir, socket, managed, helper.TaskSocket, helper.EnabledPlugins)
+}
+
+func streamWithWorkers(ctx context.Context, dial *websocket.Dialer, s state, dir, socket string, managed bool, taskSocket string, enabled func() []string) {
 	if !validOrigin(s.Panel) {
 		return
 	}
 	auth := map[string]any{"type": "auth", "token": s.Secret, "managed": managed}
 	var announced []approvedService
+	var plugins []string
 	if managed {
+		plugins = enabled()
+		if len(plugins) > 0 {
+			auth["pluginTasks"] = plugins
+		}
 		announced, _ = listServices(ctx, socket)
 		if len(announced) > 0 {
 			auth["services"] = announced
@@ -233,6 +289,9 @@ func stream(ctx context.Context, dial *websocket.Dialer, s state, dir, socket st
 	if readFrame(c, &ready) != nil || ready.Type != "ready" || ready.HostID != s.ID {
 		return
 	}
+	if len(plugins) > 0 {
+		c.SetReadLimit(helper.MaxFrame)
+	}
 	ping := c.PingHandler()
 	c.SetPingHandler(func(data string) error {
 		c.SetReadDeadline(time.Now().Add(65 * time.Second))
@@ -256,6 +315,10 @@ func stream(ctx context.Context, dial *websocket.Dialer, s state, dir, socket st
 					return
 				}
 				if managed {
+					if !slices.Equal(plugins, enabled()) {
+						close(changed)
+						return
+					}
 					next, err := listServices(jobs, socket)
 					if err == nil && !slices.Equal(announced, next) {
 						close(changed)
@@ -265,7 +328,7 @@ func stream(ctx context.Context, dial *websocket.Dialer, s state, dir, socket st
 			}
 		}
 	}()
-	requests := make(chan job)
+	requests := make(chan request)
 	done := make(chan struct{})
 	defer func() { cancel(); c.Close(); <-done }()
 	go func() {
@@ -278,9 +341,15 @@ func stream(ctx context.Context, dial *websocket.Dialer, s state, dir, socket st
 				c.Close()
 				return
 			case j := <-requests:
-				result := executeJob(jobs, dir, socket, j)
+				var response any
+				if j.Type == "pluginTask" {
+					response = executeTask(jobs, dir, taskSocket, j.task())
+				} else {
+					result := executeJob(jobs, dir, socket, j.job)
+					response = map[string]string{"type": "result", "id": j.ID, "result": result}
+				}
 				c.SetWriteDeadline(time.Now().Add(5 * time.Second))
-				if c.WriteJSON(map[string]string{"type": "result", "id": j.ID, "result": result}) != nil {
+				if c.WriteJSON(response) != nil {
 					c.Close()
 					return
 				}
@@ -289,8 +358,20 @@ func stream(ctx context.Context, dial *websocket.Dialer, s state, dir, socket st
 	}()
 	for {
 		c.SetReadDeadline(time.Now().Add(65 * time.Second))
-		var j job
-		if readFrame(c, &j) != nil || !managed || j.Type != "job" || !jobID.MatchString(j.ID) {
+		var j request
+		if readFrame(c, &j) != nil || !managed || !jobID.MatchString(j.ID) {
+			return
+		}
+		switch j.Type {
+		case "job":
+			if j.Payload != nil || j.Operation != "" {
+				return
+			}
+		case "pluginTask":
+			if !slices.Contains(plugins, j.PluginID) || j.Action != "" || j.Target != "" {
+				return
+			}
+		default:
 			return
 		}
 		select {
@@ -304,6 +385,10 @@ func stream(ctx context.Context, dial *websocket.Dialer, s state, dir, socket st
 }
 
 func helperInstalled() bool {
+	// An independent worker remains enabled even if the lifecycle socket is down.
+	if len(helper.EnabledPlugins()) > 0 {
+		return true
+	}
 	info, err := os.Lstat(helperSocket)
 	return err == nil && info.Mode()&os.ModeSocket != 0 && info.Sys().(*syscall.Stat_t).Uid == 0
 }

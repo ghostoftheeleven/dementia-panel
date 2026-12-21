@@ -2,6 +2,7 @@ import { Router, type RequestHandler } from 'express';
 import { getBearerToken, type AuthenticatedRequest } from '../middleware/auth.middleware.js';
 import { RequestLimiter } from '../middleware/rate-limit.js';
 import { acceptHeartbeat, agentFiles, changeInterval, createInvitation, enrollAgent, listHosts, managementInstaller, revokeAgent, setServerLink } from '../services/agents.service.js';
+import { configureWorker, pluginWorkers } from '../services/agent-tasks.js';
 import { AgentJobs } from '../services/agent-jobs.js';
 import { assertAgentHost, agentServices, resolveAgentTarget } from '../services/agent-management.js';
 import { LiveService } from '../services/live.service.js';
@@ -94,7 +95,16 @@ hostsRouter.get('/:id/management', requireHttps, (req, res) => {
   const id = parseId(req.params.id);
   assertAgentHost(id);
   res.json({ connected: AgentJobs.connected(id), helper: AgentJobs.managed(id),
-    services: agentServices(id), jobs: AgentJobs.list(id) });
+    workers: pluginWorkers(id), services: agentServices(id), jobs: AgentJobs.list(id) });
+});
+
+hostsRouter.put('/:id/servers/:serverId/worker', requireHttps, (req, res) => {
+  const id = parseId(req.params.id);
+  assertAgentHost(id);
+  const { pluginId, enabled } = req.body ?? {};
+  if (typeof pluginId !== 'string' || typeof enabled !== 'boolean') throw new HttpError(400, 'Укажите плагин и режим управления');
+  configureWorker(id, parseId(req.params.serverId), pluginId, enabled);
+  res.json({success: true});
 });
 
 hostsRouter.post('/:id/helper', requireHttps, limitPerIp(20), asyncHandler(async (req, res) => {

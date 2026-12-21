@@ -5,7 +5,7 @@ import { hostsApi, type AgentJob } from '../api/hosts';
 import { AgentManagementPanel } from './AgentManagementPanel';
 import { FeedbackProvider } from './ui/Feedback';
 
-vi.mock('../api/hosts', () => ({ hostsApi: { management: vi.fn(), helper: vi.fn(), enqueue: vi.fn() } }));
+vi.mock('../api/hosts', () => ({ hostsApi: { management: vi.fn(), createNode: vi.fn(), helper: vi.fn(), enqueue: vi.fn() } }));
 const host = { id: 8, name: 'node', hostname: 'beta', kind: 'agent' as const, lastSeen: '', online: true,
   metrics: null, serverIds: [9], intervalSeconds: 20, desiredRevision: 1, appliedRevision: 1 };
 const service = { serverId: 9, pluginId: 'amneziawg', name: 'AmneziaWG', container: 'awg0' };
@@ -74,4 +74,20 @@ it('управляет службой systemd без SSH по локальном
   expect(await screen.findByText(/Локальное разрешение/)).toBeVisible();
   fireEvent.click(screen.getByText('Проверить'));
   expect(hostsApi.enqueue).toHaveBeenCalledWith(8, local, 'status');
+});
+
+it('предлагает создание ноды без SSH только после подключения исполнителя', async () => {
+  const worker = {pluginId:'amneziawg',name:'AmneziaWG',protocol:'awg',commit:'a'.repeat(40),
+    sha256:'b'.repeat(64),ready:true,servers:[]};
+  vi.mocked(hostsApi.management).mockResolvedValue({...info, workers:[worker]});
+  vi.mocked(hostsApi.createNode).mockResolvedValue({id:17});
+  open();
+  fireEvent.click(await screen.findByText(/Настроить через агент/));
+  fireEvent.change(screen.getByLabelText('Название ноды'), {target:{value:'Node 17'}});
+  fireEvent.change(screen.getByLabelText('Публичный IP или домен'), {target:{value:'node.example.org'}});
+  fireEvent.click(screen.getByText('Добавить ноду без SSH'));
+  const dialog = within(await screen.findByRole('dialog'));
+  expect(hostsApi.createNode).not.toHaveBeenCalled();
+  fireEvent.click(dialog.getByText('Использовать агент'));
+  await waitFor(() => expect(hostsApi.createNode).toHaveBeenCalledWith(8,worker,'Node 17','node.example.org'));
 });

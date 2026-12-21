@@ -1,3 +1,4 @@
+import { PluginRuntime } from '../src/services/plugin-runtime.service.js';
 import { afterAll, beforeAll, expect, it, vi } from 'vitest';
 import type { Application } from 'express';
 import { createHash, randomBytes } from 'node:crypto';
@@ -50,7 +51,7 @@ it('обновляет схему v50 с сохранением ключа и н
   expect(beat.body).toEqual({ ok: true, desired: { revision: 3, intervalSeconds: 60 } });
   const { id } = (await api('/api/hosts')).body.find((h: any) => h.hostname === 'old');
   expect((await api(`/api/hosts/${id}/management`, 'GET', undefined, tls)).body)
-    .toEqual({ connected: false, helper: false, services: [], jobs: [] });
+    .toEqual({ connected: false, helper: false, workers: [], services: [], jobs: [] });
 });
 
 it('требует сеанс администратора и TLS для приглашения и API агента', async () => {
@@ -228,4 +229,35 @@ it('не принимает истёкший токен и ограничива�
   expect((await enroll()).status).toBe(401);
   for (let i = 0; i < 30; i++) await enroll();
   expect((await enroll()).status).toBe(429);
+});
+
+it('добавляет ноду без SSH только с явным выбором исполнителя и не выдаёт права при ошибке', async () => {
+  const id = Number(db.prepare("SELECT id FROM hosts WHERE name='Old'").get()!.id);
+  const opts = {name:'Worker',host:'worker.example.org',agent_host_id:id,agent_plugin_id:'amneziawg'};
+  const protocol = vi.spyOn(PluginRuntime,'agentProtocol').mockReturnValue('awg');
+  const capability = vi.spyOn(AgentJobs,'supports').mockReturnValue(false);
+  db.prepare("INSERT INTO installed_plugins(id,repo_id,version,manifest_json) VALUES ('amneziawg','official','2.6.0',?)")
+    .run(JSON.stringify({id:'amneziawg',version:'2.6.0',kind:'runtime'}));
+  try {
+    expect((await api('/api/servers','POST',opts)).status).toBe(403);
+    expect((await api('/api/servers','POST',opts,tls)).status).toBe(409);
+    expect(db.prepare('SELECT id FROM servers WHERE host=?').get(opts.host)).toBeUndefined();
+    capability.mockReturnValue(true);
+    const create = await api('/api/servers','POST',opts,tls);
+    expect(create.status).toBe(201);
+    const node = getServer(create.body.id);
+    expect(node).toMatchObject({host_id:id, agent_plugin_id:'amneziawg',ssh_password:null,ssh_key:null});
+    const path = '/api/hosts/'+id+'/servers/'+node.id+'/worker';
+    const data = {pluginId:'amneziawg', enabled:false};
+    expect((await api(path,'PUT',data,tls)).status).toBe(409);
+    db.prepare('UPDATE servers SET ssh_password=? WHERE id=?').run('password',node.id);
+    expect((await api(path,'PUT',data,tls)).status).toBe(200);
+    expect(getServer(node.id).agent_plugin_id).toBeNull();
+    expect((await api(path,'PUT',{...data,enabled:true},tls)).status).toBe(200);
+    expect(getServer(node.id).agent_plugin_id).toBe('amneziawg');
+  } finally {
+    db.exec("DELETE FROM installed_plugins WHERE id='amneziawg'");
+    protocol.mockRestore();
+    capability.mockRestore();
+  }
 });

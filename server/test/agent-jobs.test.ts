@@ -187,3 +187,37 @@ it('не принимает произвольные имена и поля ко
   await once(ws,'close');
   expect(AgentJobs.connected(1)).toBe(false);
 });
+
+it('передаёт конфигурацию только подключённому исполнителю, в БД остаётся лишь результат', async () => {
+  const ws = await open();
+  ws.send(JSON.stringify({type:'auth', token:secret, managed:true, pluginTasks:['test-plugin']}));
+  await frame(ws);
+  await expect(AgentJobs.task(1,serverId,'other','install',{},() => true)).rejects.toThrow();
+  await expect(AgentJobs.task(1,serverId,'test-plugin','exec',{},() => true)).rejects.toThrow();
+  const conf = 'secret-value'.repeat(3000);
+  const input = frame(ws);
+  const promise = runExclusive(serverId, () => AgentJobs.task(1,serverId,'test-plugin','sync',{conf},() => true));
+  const req = await input;
+  expect(req).toMatchObject({type:'pluginTask',operation:'sync',pluginId:'test-plugin',payload:{conf}});
+  expect(latest()).toMatchObject({state:'running',id:req.id});
+  ws.send(JSON.stringify({type:'pluginResult',id:req.id,code:0,stdout:conf,stderr:''}));
+  expect(await promise).toEqual({code:0,stdout:conf,stderr:''});
+  expect(latest()).toMatchObject({state:'succeeded',result:'ok'});
+  expect(JSON.stringify(db.prepare('SELECT * FROM agent_jobs').all())).not.toContain('secret-value');
+});
+
+it('не повторяет установку после обрыва WSS и восстанавливает очередь без секретов', async () => {
+  const ws = await open();
+  ws.send(JSON.stringify({type:'auth', token:secret, managed:true, pluginTasks:['test-plugin']}));
+  await frame(ws);
+  const input = frame(ws);
+  const promise = AgentJobs.task(1,serverId,'test-plugin','install',{},() => true);
+  const req = await input;
+  ws.terminate();
+  await expect(promise).rejects.toThrow(/неизвестен/);
+  expect(latest()).toMatchObject({id:req.id,state:'unknown'});
+  AgentJobs.close();
+  db.prepare("UPDATE agent_jobs SET state='queued' WHERE id=?").run(req.id);
+  AgentJobs.init(resolve);
+  expect(latest().state).toBe('cancelled');
+});

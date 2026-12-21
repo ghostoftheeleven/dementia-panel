@@ -1,3 +1,4 @@
+import { workers } from '../src/extensions/workers.js';
 import { AgentJobs } from '../src/services/agent-jobs.js';
 import { resolveAgentTarget } from '../src/services/agent-management.js';
 import { execFileSync, spawn } from 'node:child_process';
@@ -126,6 +127,29 @@ it.skipIf(process.env.VELAFALL_TEST_RUNNER !== 'github-hosted' || process.env.TE
       expect(db.prepare('SELECT * FROM servers').all()).toEqual([]);
       for (const target of [container, unit]) permission('revoke', target);
       execFileSync('docker', ['rm',container]);
+      // Fetch the pinned local worker as a node administrator. Only the inspect
+      // request, response and capability announcement go through the panel.
+      const id = 'amneziawg';
+      const helper = '/usr/local/bin/velafall-agent-helper';
+      const { sha256, commit } = workers[id];
+      expect(AgentJobs.supports(hostId, id)).toBe(false);
+      const enable = spawn('sudo', [helper, 'enable-plugin', id, sha256, commit], {stdio: 'inherit'});
+      expect((await once(enable, 'exit'))[0]).toBe(0);
+      try {
+        await vi.waitFor(() => expect(AgentJobs.supports(hostId, id)).toBe(true), {timeout: 45000});
+        const result = await AgentJobs.task(hostId, 0, id, 'inspect', {}, () => true);
+        expect(result).toMatchObject({code: 0, stdout: '', stderr: ''});
+        expect(AgentJobs.list(hostId)[0]).toMatchObject({
+          action: 'inspect', pluginId: id, serverId: 0, state: 'succeeded',
+        });
+      } finally {
+        execFileSync('sudo', [helper, 'disable-plugin', id]);
+      }
+      await vi.waitFor(() => {
+        expect(AgentJobs.connected(hostId)).toBe(true);
+        expect(AgentJobs.supports(hostId, id)).toBe(false);
+      }, {timeout: 45000});
+      await expect(AgentJobs.task(hostId, 0, id, 'inspect', {}, () => true)).rejects.toThrow();
     } finally {
       AgentJobs.close();
       server.close();
@@ -133,5 +157,5 @@ it.skipIf(process.env.VELAFALL_TEST_RUNNER !== 'github-hosted' || process.env.TE
       rmSync(dir, {recursive:true, force:true});
       if (existsSync('/etc/systemd/system/velafall-agent.service')) execFileSync('sudo', ['systemctl','stop','velafall-agent']);
     }
-  }, 240_000,
+  }, 360_000,
 );

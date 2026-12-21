@@ -398,7 +398,7 @@ it('v50 сохраняет две VPN-записи одного адреса, к
   const clients = db.prepare('SELECT * FROM clients').all();
   initDatabase();
   initDatabase();
-  expect(db.prepare('SELECT * FROM servers ORDER BY id').all()).toEqual(servers.map(s => ({ ...s, host_id: null })));
+  expect(db.prepare('SELECT * FROM servers ORDER BY id').all()).toEqual(servers.map(s => ({ ...s, host_id: null, agent_plugin_id: null })));
   expect(db.prepare('SELECT * FROM clients').all()).toEqual(clients);
   expect(db.prepare('SELECT * FROM hosts').all()).toEqual([]);
   expect(db.prepare('PRAGMA foreign_key_check').all()).toEqual([]);

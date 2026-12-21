@@ -1,13 +1,11 @@
 // Both workspaces compile the same immutable revision, including on Windows.
-import { copyFileSync, lstatSync, mkdirSync, readdirSync, rmSync } from 'node:fs';
+import { copyFileSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const workspace = process.argv[2];
-if (!['client', 'server'].includes(workspace)) throw new Error('Expected client or server');
-const root = fileURLToPath(new URL('../' + workspace + '/', import.meta.url));
-const pkg = join(root, 'node_modules', '@velafall', 'plugin-extensions');
-const generated = join(root, 'src', 'extensions');
+import { createHash } from 'node:crypto';
+import { bundled, root as project, selected, state, withPackage } from './extension-package.mjs';
+
 const modules = new Map([
   ['vpn', 'shared/vpn'],
   ['amneziawg', 'plugins/amneziawg/panel'],
@@ -27,16 +25,35 @@ function copySources(src, dest) {
   }
 }
 
-rmSync(generated, { recursive: true, force: true });
-for (const [name, path] of modules) {
-  copySources(join(pkg, path, workspace), join(generated, name));
-}
-if (workspace === 'server') {
-  for (const [name, script] of [['vpn', 'deploy-bridge.sh'], ['amneziawg', 'update-awg.sh']]) {
-    const src = join(pkg, modules.get(name), 'scripts', script);
-    if (!lstatSync(src).isFile()) throw new Error('Invalid extension script ' + src);
-    const dest = join(root, 'src', 'scripts', script);
-    rmSync(dest, { force: true });
-    copyFileSync(src, dest);
+export function prepare(root, workspace, pkg, commit) {
+  const generated = join(root, 'src', 'extensions');
+  rmSync(generated, { recursive: true, force: true });
+  for (const [name, path] of modules) {
+    copySources(join(pkg, path, workspace), join(generated, name));
   }
+  if (workspace === 'server') {
+    for (const [name, script] of [['vpn', 'deploy-bridge.sh'], ['amneziawg', 'update-awg.sh']]) {
+      const src = join(pkg, modules.get(name), 'scripts', script);
+      if (!lstatSync(src).isFile()) throw new Error('Invalid extension script ' + src);
+      const dest = join(root, 'src', 'scripts', script);
+      rmSync(dest, { force: true });
+      copyFileSync(src, dest);
+    }
+    const workers = {};
+    for (const id of ['amneziawg', 'vless-reality']) {
+      const file = join(pkg, 'plugins', id, 'worker.sh');
+      if (!existsSync(file)) continue;
+      if (!lstatSync(file).isFile()) throw new Error('Invalid worker ' + id);
+      workers[id] = { commit, sha256: createHash('sha256').update(readFileSync(file)).digest('hex') };
+    }
+    writeFileSync(join(generated, 'workers.ts'),
+      'export const workers: Record<string, {commit: string; sha256: string}> = ' + JSON.stringify(workers) + ';\n');
+  }
+}
+
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  const workspace = process.argv[2];
+  if (!['client', 'server'].includes(workspace)) throw new Error('Expected client or server');
+  const pkg = selected(state().current, bundled());
+  withPackage(pkg, workspace, dir => prepare(join(project, workspace), workspace, dir, pkg.commit));
 }

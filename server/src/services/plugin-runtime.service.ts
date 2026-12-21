@@ -1287,6 +1287,12 @@ export class PluginRuntime {
   }
 
   /** Protocol Provider SDK v3: провайдер протокола из загруженного runtime-плагина (или тестовый заменитель) */
+  static agentProtocol(id: string, version: string): string | undefined {
+    const state = loaded.get(id);
+    if (!state || state.version !== version) return;
+    return state.protocolProviders.keys().next().value;
+  }
+
   static getProtocolProvider(protocol: string): ProtocolProvider | null {
     const key = normalizeProtocolName(protocol);
     if (!key) return null;

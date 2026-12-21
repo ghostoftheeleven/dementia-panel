@@ -13,14 +13,27 @@ import { isExclusiveBusy, runExclusive } from './provision-queue.js';
 const actions = ['start', 'stop', 'restart', 'status'] as const;
 const results = ['running', 'stopped', 'denied', 'failed', 'unknown'] as const;
 export type AgentAction = typeof actions[number];
-type Result = typeof results[number];
+type Result = typeof results[number] | 'ok';
+const taskActions = ['install', 'inspect', 'apply', 'sync', 'poll'] as const;
+type TaskAction = typeof taskActions[number];
+export interface TaskResult { code: number; stdout: string; stderr: string }
+type PendingTask = {
+  frame: string;
+  authorized: () => boolean;
+  resolve: (value: TaskResult) => void;
+  reject: (error: Error) => void;
+};
+// Payloads may include private keys. Only metadata and final state go to SQLite.
+const pendingTasks = new Map<string, PendingTask>();
+const frameLimit = 8 * 1024 * 1024;
+const taskTtl = 21 * 60_000;
 export interface AgentJob {
   id: string;
   hostId: number;
   serverId: number;
   pluginId: string;
   target: string;
-  action: AgentAction;
+  action: AgentAction | TaskAction;
   state: 'queued' | 'running' | 'succeeded' | 'failed' | 'unknown' | 'cancelled' | 'expired';
   result: Result | null;
   createdAt: number;
@@ -35,7 +48,8 @@ type Peer = {
   hash: string;
   managed: boolean;
   pong: boolean;
-  current?: { job: AgentJob; finish: (result: Result) => void };
+  plugins: string[];
+  current?: { job: AgentJob; finish: (result: Result, output?: TaskResult) => void };
 };
 
 const columns = 'id,host_id AS hostId,COALESCE(server_id,0) AS serverId,plugin_id AS pluginId,target,action,state,result,created_at AS createdAt,expires_at AS expiresAt,finished_at AS finishedAt';
@@ -53,6 +67,8 @@ let recoveryPending = true;
 function recover() {
   if (!recoveryPending || MigrationService.isBackgroundPaused()) return;
   db.prepare("UPDATE agent_jobs SET state='unknown',result='unknown',finished_at=? WHERE state='running'").run(Date.now());
+  // A queued configuration cannot be reconstructed after process loss.
+  db.prepare("UPDATE agent_jobs SET state='cancelled',finished_at=? WHERE state='queued' AND action NOT IN ('start','stop','restart','status')").run(Date.now());
   recoveryPending = false;
 }
 const notify = () => LiveService.notify(['servers']);
@@ -73,9 +89,11 @@ function authenticated(peer: Peer) {
 }
 
 function finishJob(job: AgentJob, result: Result) {
-  const success = (result === 'running' || result === 'stopped') &&
+  const success = result === 'ok' || (result === 'running' || result === 'stopped') &&
     (job.action === 'status' || (job.action === 'stop') === (result === 'stopped'));
   const state = result === 'unknown' ? 'unknown' : success ? 'succeeded' : 'failed';
+  // Keep only the most recent successful traffic sample in the operation history.
+  if (job.action === 'poll' && success) db.prepare("DELETE FROM agent_jobs WHERE host_id=? AND server_id=? AND action='poll' AND state='succeeded'").run(job.hostId, job.serverId);
   db.prepare("UPDATE agent_jobs SET state=?,result=?,finished_at=? WHERE id=? AND host_id=? AND state='running'")
     .run(state, result, Date.now(), job.id, job.hostId);
   notify();
@@ -90,6 +108,10 @@ function disconnect(peer: Peer) {
 }
 
 function cancelQueued(hostId: number, serverId?: number) {
+  for (const { id } of db.prepare("SELECT id FROM agent_jobs WHERE host_id=? AND state='queued' AND (? IS NULL OR server_id=?)")
+    .all(hostId, serverId ?? null, serverId ?? null)) {
+    pendingTasks.get(String(id))?.reject(new HttpError(409, 'Задание отменено'));
+  }
   db.prepare("UPDATE agent_jobs SET state='cancelled',finished_at=? WHERE host_id=? AND state='queued' AND (? IS NULL OR server_id=?)")
     .run(Date.now(), hostId, serverId ?? null, serverId ?? null);
 }
@@ -99,23 +121,32 @@ function cancelQueued(hostId: number, serverId?: number) {
 async function dispatch(peer: Peer, job: AgentJob) {
   const { hostId, serverId, pluginId, target, action, id, expiresAt } = job;
   if (MigrationService.isBackgroundPaused() || !authenticated(peer)) return;
-  if (!actions.includes(action) || targetFor(hostId, serverId, pluginId, target) !== target) {
+  const task = pendingTasks.get(id);
+  const valid = task
+    ? peer.plugins.includes(pluginId) && task.authorized()
+    : actions.includes(action as AgentAction) && targetFor(hostId, serverId, pluginId, target) === target;
+  if (!valid) {
     db.prepare("UPDATE agent_jobs SET state='cancelled',finished_at=? WHERE id=? AND state='queued'").run(Date.now(), id);
+    task?.reject(new HttpError(409, 'Разрешение плагина или привязка изменились'));
     notify();
     return;
   }
   if (!db.prepare("UPDATE agent_jobs SET state='running' WHERE id=? AND state='queued' AND expires_at>?")
-    .run(id, Date.now() + sendWindow).changes) return;
+    .run(id, Date.now() + (task ? taskTtl - 30_000 : sendWindow)).changes) return;
   notify();
   await new Promise<void>(resolve => {
     const timeout = setTimeout(() => disconnect(peer), expiresAt - Date.now());
-    peer.current = { job, finish: result => {
+    peer.current = { job, finish: (result, output) => {
       clearTimeout(timeout);
       delete peer.current;
-      try { finishJob(job, result); } finally { resolve(); }
+      try { finishJob(job, result); } finally {
+        if (output && result !== 'unknown') task?.resolve(output);
+        else task?.reject(new HttpError(502, 'Результат операции агента неизвестен. Проверьте состояние ноды.'));
+        resolve();
+      }
     } };
     try {
-      peer.ws.send(JSON.stringify({ type: 'job', id, pluginId, target, action, expiresAt }), err => {
+      peer.ws.send(task?.frame ?? JSON.stringify({ type: 'job', id, pluginId, target, action, expiresAt }), err => {
         if (err) disconnect(peer);
       });
     } catch { disconnect(peer); }
@@ -128,12 +159,14 @@ function pump(peer: Peer) {
   recover();
   const job = db.prepare(`SELECT ${columns} FROM agent_jobs WHERE host_id=? AND state='queued'
     AND NOT EXISTS (SELECT 1 FROM agent_jobs WHERE host_id=? AND state='unknown' AND expires_at>?)
-    ORDER BY created_at,rowid LIMIT 1`).get(hostId, hostId, Date.now()) as unknown as AgentJob | undefined;
+    ORDER BY action IN ('start','stop','restart','status'),created_at,rowid LIMIT 1`).get(hostId, hostId, Date.now()) as unknown as AgentJob | undefined;
   if (!job) return;
   const lock = job.serverId || 'agent:' + hostId;
-  if (isExclusiveBusy(lock)) return;
+  // Protocol operations already run inside the server lock. Re-acquiring it would deadlock.
+  const task = pendingTasks.has(job.id);
+  if (!task && isExclusiveBusy(lock)) return;
   dispatching.add(hostId);
-  void trackActivity(() => runExclusive(lock, () => dispatch(peer, job)))
+  void trackActivity(() => task ? dispatch(peer, job) : runExclusive(lock, () => dispatch(peer, job)))
     .catch(() => disconnect(peer))
     .finally(() => dispatching.delete(hostId));
 }
@@ -173,7 +206,7 @@ function accept(ws: WebSocket) {
   ws.on('pong', () => { if (peer) peer.pong = true; });
   ws.on('message', (raw, binary) => {
     try {
-      if (binary) return ws.terminate();
+      if (binary || (!peer && raw.toString().length > 16384)) return ws.terminate();
       const msg = JSON.parse(raw.toString());
       if (!peer) {
         if (MigrationService.isBackgroundPaused() || msg.type !== 'auth' || typeof msg.token !== 'string' ||
@@ -181,6 +214,9 @@ function accept(ws: WebSocket) {
         const hash = createHash('sha256').update(msg.token).digest('hex');
         const host = db.prepare("SELECT id FROM hosts WHERE secret_hash=? AND revoked_at IS NULL AND kind='agent'").get(hash);
         if (!host || peers.has(Number(host.id))) return ws.terminate();
+        const plugins = msg.pluginTasks ?? [];
+        if (!Array.isArray(plugins) || plugins.length > 32 || plugins.some(id =>
+          typeof id !== 'string' || !/^[a-z0-9][a-z0-9-]{0,63}$/.test(id))) return ws.terminate();
         const reported = msg.managed ? (msg.services ?? []) : [];
         if (!Array.isArray(reported) || reported.length > 48 || reported.some(entry =>
           typeof entry?.pluginId !== 'string' || !/^[a-z0-9][a-z0-9-]{0,63}$/.test(entry.pluginId) ||
@@ -192,7 +228,7 @@ function accept(ws: WebSocket) {
           db.prepare('UPDATE hosts SET management_enabled=?,approved_services=? WHERE id=?').run(Number(msg.managed), JSON.stringify(approved), hostId);
           if (!msg.managed) cancelQueued(hostId);
         });
-        peer = { ws, hostId, hash, managed: msg.managed, pong: true };
+        peer = { ws, hostId, hash, plugins, managed: msg.managed, pong: true };
         peers.set(hostId, peer);
         ws.send(JSON.stringify({ type: 'ready', hostId }));
         notify();
@@ -200,8 +236,15 @@ function accept(ws: WebSocket) {
         return;
       }
       const current = peer.current;
-      if (!authenticated(peer) || !current || msg.type !== 'result' || msg.id !== current.job.id ||
-          !results.includes(msg.result) || Date.now() >= current.job.expiresAt) return ws.terminate();
+      if (!authenticated(peer) || !current || msg.id !== current.job.id || Date.now() >= current.job.expiresAt) return ws.terminate();
+      if (pendingTasks.has(msg.id)) {
+        if (msg.type !== 'pluginResult' || !Number.isInteger(msg.code) || msg.code < 0 || msg.code > 255 ||
+            typeof msg.stdout !== 'string' || typeof msg.stderr !== 'string') return ws.terminate();
+        current.finish(msg.code === 0 ? 'ok' : msg.code === 124 ? 'unknown' : msg.code === 125 ? 'denied' : 'failed',
+          { code: msg.code, stdout: msg.stdout, stderr: msg.stderr });
+        return;
+      }
+      if (msg.type !== 'result' || !results.includes(msg.result)) return ws.terminate();
       current.finish(msg.result);
     } catch { ws.terminate(); }
   });
@@ -213,7 +256,7 @@ export class AgentJobs {
     resolveTarget = resolver;
     recoveryPending = true;
     recover();
-    wss = new WebSocketServer({ noServer: true, maxPayload: 16384, perMessageDeflate: false });
+    wss = new WebSocketServer({ noServer: true, maxPayload: frameLimit, perMessageDeflate: false });
     wss.on('error', () => console.error('[Agent] Ошибка канала управления'));
     lastPing = Date.now();
     timer = setInterval(() => {
@@ -233,6 +276,46 @@ export class AgentJobs {
     return !!peer && authenticated(peer);
   }
 
+  static supports(hostId: number, pluginId: string) {
+    const peer = peers.get(hostId);
+    return !!peer && peer.managed && authenticated(peer) && peer.plugins.includes(pluginId);
+  }
+
+  static async task(hostId: number, serverId: number, pluginId: string, operation: string,
+    payload: Record<string, unknown>, authorized: () => boolean): Promise<TaskResult> {
+    const peer = peers.get(hostId);
+    if (!peer || !this.supports(hostId, pluginId) || !authorized()) throw new HttpError(409, 'Нет связи с исполнителем плагина на ноде');
+    if (!taskActions.includes(operation as TaskAction)) throw new HttpError(400, 'Неизвестная операция плагина');
+    if (MigrationService.isBackgroundPaused()) throw new HttpError(423, 'Панель переносится');
+    const now = Date.now();
+    const id = randomUUID();
+    const expiresAt = now + taskTtl;
+    const frame = JSON.stringify({type: 'pluginTask', id, pluginId, operation, payload, expiresAt});
+    if (Buffer.byteLength(frame) > frameLimit) throw new HttpError(413, 'Конфигурация превышает лимит агента');
+    if (db.prepare("SELECT 1 FROM agent_jobs WHERE host_id=? AND state='unknown' AND expires_at>?").get(hostId, now)) {
+      throw new HttpError(409, 'Дождитесь окончания срока предыдущего задания с неизвестным результатом');
+    }
+    const job: AgentJob = { id, hostId, serverId, pluginId, target: 'plugin', action: operation as TaskAction,
+      state: 'queued', result: null, createdAt: now, expiresAt, finishedAt: null };
+    this.insert(job);
+    let timeout: NodeJS.Timeout | undefined;
+    try {
+      return await new Promise<TaskResult>((resolve, reject) => {
+        pendingTasks.set(id, {frame, authorized, resolve, reject});
+        timeout = setTimeout(() => {
+          if (peer.current?.job.id !== id && !db.prepare("SELECT 1 FROM agent_jobs WHERE id=? AND state='running'").get(id)) {
+            db.prepare("UPDATE agent_jobs SET state='expired',finished_at=? WHERE id=? AND state='queued'").run(Date.now(), id);
+            reject(new HttpError(409, 'Агент занят. Срок ожидания истёк'));
+          }
+        }, 30_000);
+        pump(peer);
+      });
+    } finally {
+      clearTimeout(timeout);
+      pendingTasks.delete(id);
+    }
+  }
+
   static managed(hostId: number) {
     return !!db.prepare('SELECT 1 FROM hosts WHERE id=? AND revoked_at IS NULL AND management_enabled=1').get(hostId);
   }
@@ -246,20 +329,25 @@ export class AgentJobs {
     const now = Date.now();
     const job: AgentJob = { id: randomUUID(), hostId, serverId, pluginId, target, action: action as AgentAction,
       state: 'queued', result: null, createdAt: now, expiresAt: now + ttl, finishedAt: null };
+    this.insert(job);
+    const peer = peers.get(hostId);
+    if (peer) pump(peer);
+    return job;
+  }
+
+  private static insert(job: AgentJob) {
+    const { hostId, serverId, pluginId, target } = job;
     transaction(() => {
-      if (db.prepare("SELECT 1 FROM agent_jobs WHERE host_id=? AND target=? AND action=? AND state IN ('queued','running')")
-        .get(hostId, target, job.action)) throw new HttpError(409, 'Такое задание уже выполняется или ожидает отправки');
+      if (db.prepare("SELECT 1 FROM agent_jobs WHERE host_id=? AND target=? AND action=? AND (target!='plugin' OR server_id=?) AND state IN ('queued','running')")
+        .get(hostId, target, job.action, serverId)) throw new HttpError(409, 'Такое задание уже выполняется или ожидает отправки');
       if (db.prepare("SELECT 1 FROM agent_jobs WHERE host_id=? AND state IN ('queued','running') LIMIT 1 OFFSET 19").get(hostId)) {
         throw new HttpError(429, 'Очередь агента заполнена');
       }
       db.prepare(`DELETE FROM agent_jobs WHERE id IN (SELECT id FROM agent_jobs WHERE host_id=? AND finished_at IS NOT NULL
         ORDER BY finished_at DESC,rowid DESC LIMIT -1 OFFSET 80)`).run(hostId);
       db.prepare(`INSERT INTO agent_jobs (id,host_id,server_id,plugin_id,target,action,state,created_at,expires_at)
-        VALUES (?,?,?,?,?,?,'queued',?,?)`).run(job.id, hostId, serverId || null, pluginId, target, job.action, now, job.expiresAt);
+        VALUES (?,?,?,?,?,?,'queued',?,?)`).run(job.id, hostId, serverId || null, pluginId, target, job.action, job.createdAt, job.expiresAt);
     });
-    const peer = peers.get(hostId);
-    if (peer) pump(peer);
-    return job;
   }
 
   static list(hostId: number): AgentJob[] {
@@ -282,6 +370,10 @@ export class AgentJobs {
   static close() {
     clearInterval(timer);
     for (const peer of peers.values()) disconnect(peer);
+    for (const [id, task] of pendingTasks) {
+      db.prepare("UPDATE agent_jobs SET state='cancelled',finished_at=? WHERE id=? AND state='queued'").run(Date.now(), id);
+      task.reject(new HttpError(409, 'Очередь остановлена'));
+    }
     for (const ws of wss?.clients ?? []) ws.terminate();
     wss?.close();
     wss = undefined;

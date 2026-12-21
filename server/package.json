@@ -22,7 +22,7 @@
     "selfsigned": "^5.5.0",
     "ssh2": "^1.16.0",
     "ws": "^8.22.1",
-    "@velafall/plugin-extensions": "https://codeload.github.com/ghostoftheeleven/velafall-plugins/tar.gz/2dafdc437756652ad15305d1852c11fe24e974d0"
+    "@velafall/plugin-extensions": "https://codeload.github.com/ghostoftheeleven/velafall-plugins/tar.gz/0c0ef67a1e9a533406fa7ae00bcdf6201fe163f4"
   },
   "devDependencies": {
     "@types/express": "^5.0.6",

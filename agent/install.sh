@@ -40,6 +40,9 @@ helper_unit=/etc/systemd/system/velafall-agent-helper.service
 helper_marker=/etc/velafall-agent-helper.installed
 config=/etc/velafall-agent.d
 service=velafall-agent-helper.service
+task_socket=/etc/systemd/system/velafall-agent-tasks.socket
+task_service=/etc/systemd/system/velafall-agent-tasks@.service
+task_marker=/etc/velafall-agent-tasks.installed
 owned() {
   [[ -f $1 && ! -L $1 && $(stat -c %u "$1") == 0 ]] && (( (8#$(stat -c %a "$1") & 022) == 0 ))
 }
@@ -48,6 +51,16 @@ if (( management )); then
   if ! owned "$marker" || ! owned "$unit" || ! owned "$binary"; then die 'Не найдена штатная установка агента'; fi
   [[ -d $state && ! -L $state && -f $state/agent.json && ! -L $state/agent.json ]] || die 'Нет регистрации агента'
   if ! systemctl is-active --quiet "$user.service" || ! systemctl is-enabled --quiet "$user.service"; then die 'Запустите и включите агент перед обновлением'; fi
+  if owned "$task_marker"; then
+    if ! owned "$helper_marker" || ! owned "$task_socket" || ! owned "$task_service"; then die 'Изменены файлы обработчика плагинов'; fi
+  else
+    for path in "$task_socket" "$task_service" "$task_marker" /run/velafall-agent-tasks.sock /etc/velafall-agent-workers; do
+      [[ ! -e $path && ! -L $path ]] || die "Уже существует $path"
+    done
+    if systemctl cat velafall-agent-tasks.socket >/dev/null 2>&1 || systemctl cat velafall-agent-tasks@.service >/dev/null 2>&1; then
+      die 'Служба обработчика плагинов уже существует'
+    fi
+  fi
   if owned "$helper_marker"; then
     if [[ ! -L $helper || $(readlink "$helper") != "$binary" ]] || ! owned "$helper_unit"; then die 'Изменены файлы помощника'; fi
     [[ -d $config && ! -L $config && $(stat -c %u:%a "$config") == 0:700 ]] || die 'Проверьте права конфигурации помощника'
@@ -57,6 +70,8 @@ if (( management )); then
     done
     if systemctl cat "$service" >/dev/null 2>&1; then die 'Служба помощника уже существует'; fi
   fi
+elif [[ -e $task_marker ]] && { systemctl is-active --quiet velafall-agent-tasks.socket || systemctl is-enabled --quiet velafall-agent-tasks.socket || compgen -G '/etc/velafall-agent-workers/*.sh' >/dev/null; }; then
+  die 'Отключите обработчики плагинов перед повторной регистрацией'
 elif [[ -e $helper_marker ]] && { systemctl is-active --quiet "$service" || systemctl is-enabled --quiet "$service"; }; then
   die 'Отключите помощник перед повторной регистрацией'
 elif [[ ! -f $marker ]]; then
@@ -151,6 +166,38 @@ LockPersonality=yes
 [Install]
 WantedBy=multi-user.target
 UNIT
+  # This socket stays disabled until local root verifies and enables a worker.
+  cat > "$tmp/task-socket" <<'UNIT'
+[Unit]
+Description=Velafall Agent plugin provisioning socket
+
+[Socket]
+ListenStream=/run/velafall-agent-tasks.sock
+SocketUser=root
+SocketGroup=velafall-agent
+SocketMode=0660
+Accept=yes
+MaxConnections=2
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target
+UNIT
+  cat > "$tmp/task-service" <<'UNIT'
+[Unit]
+Description=Velafall Agent plugin task
+
+[Service]
+Type=simple
+User=root
+ExecStart=/usr/local/bin/velafall-agent-helper serve-task
+StandardInput=socket
+StandardOutput=socket
+StandardError=null
+RuntimeMaxSec=21min
+TimeoutStopSec=5
+LimitCORE=0
+UNIT
   # Snapshots and staging stay on their respective filesystems for atomic rename.
   bin_stage=$(mktemp -d /usr/local/bin/.velafall.XXXXXXXX)
   unit_stage=$(mktemp -d /etc/systemd/system/.velafall.XXXXXXXX)
@@ -160,6 +207,14 @@ UNIT
   install -m 0755 "$tmp/agent" "$bin_stage/new"
   install -m 0644 "$tmp/unit" "$unit_stage/new"
   install -m 0644 "$tmp/helper-unit" "$unit_stage/helper"
+  install -m 0644 "$tmp/task-socket" "$unit_stage/socket"
+  install -m 0644 "$tmp/task-service" "$unit_stage/service"
+  previous_tasks=0
+  if [[ -f $task_marker ]]; then
+    previous_tasks=1
+    cp -p "$task_socket" "$unit_stage/old-socket"
+    cp -p "$task_service" "$unit_stage/old-service"
+  fi
   previous=0 enabled=0 active=0
   if [[ -f $helper_marker ]]; then
     previous=1
@@ -176,6 +231,12 @@ UNIT
     if (( ! enabled )); then systemctl disable "$service"; fi
     mv -fT "$bin_stage/old" "$binary"
     mv -fT "$unit_stage/old" "$unit"
+    if (( previous_tasks )); then
+      mv -fT "$unit_stage/old-socket" "$task_socket"
+      mv -fT "$unit_stage/old-service" "$task_service"
+    else
+      rm -f -- "$task_socket" "$task_service" "$task_marker"
+    fi
     if (( previous )); then
       mv -fT "$unit_stage/old-helper" "$helper_unit"
     else
@@ -195,6 +256,9 @@ UNIT
     ln -s "$binary" "$helper"
     printf '1\n' > "$helper_marker"
   fi
+  mv -fT "$unit_stage/socket" "$task_socket"
+  mv -fT "$unit_stage/service" "$task_service"
+  if (( ! previous_tasks )); then printf '1\n' > "$task_marker"; fi
   mv -fT "$bin_stage/new" "$binary"
   mv -fT "$unit_stage/new" "$unit"
   mv -fT "$unit_stage/helper" "$helper_unit"

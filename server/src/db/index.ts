@@ -1133,6 +1133,11 @@ const migrations: Array<() => void> = [
       CREATE INDEX idx_agent_jobs_queued ON agent_jobs(expires_at,host_id) WHERE state='queued';
     `);
   },
+  // v52: transport is opt-in and remains selected across outages and revocation.
+  () => {
+    addColumn('servers', 'agent_plugin_id TEXT');
+    db.exec('CREATE UNIQUE INDEX server_agent_plugin ON servers(host_id,agent_plugin_id) WHERE agent_plugin_id IS NOT NULL');
+  },
 ];
 
 /** Версия схемы, которую умеет эта сборка панели (число миграций) */
