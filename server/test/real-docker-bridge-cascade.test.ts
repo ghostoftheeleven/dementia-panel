@@ -129,8 +129,9 @@ describe.skipIf(!available)('XHTTP Reality на двух реальных SSH-х
     bridgeIp = await ipOf(BRIDGE_SSH);
     expect(net.isIPv4(nodeIp) && net.isIPv4(bridgeIp)).toBe(true);
     // VPN идёт напрямую между контейнерами, SSH — через опубликованные порты Docker.
-    const original = ProvisionService.getCredentials.bind(ProvisionService);
-    vi.spyOn(ProvisionService, 'getCredentials').mockImplementation((server) => ({ ...original(server), host: '127.0.0.1' }));
+    const { ProvisionContext } = await import('../src/extensions/vpn/services/provision-context.js');
+    const original = ProvisionContext.getCredentials.bind(ProvisionContext);
+    vi.spyOn(ProvisionContext, 'getCredentials').mockImplementation((server) => ({ ...original(server), host: '127.0.0.1' }));
     nodeId = insertServer({ name: 'Cascade exit', host: nodeIp, sshPassword: 'rootpass123', awgPort: VPN_PORT });
     db.prepare('UPDATE servers SET ssh_port = ?, stub_port = ? WHERE id = ?').run(NODE_SSH, STUB_PORT, nodeId);
     bridgeId = BridgeService.create({ name: 'Cascade entrance', host: '127.0.0.1', ssh_port: BRIDGE_SSH, ssh_password: 'rootpass123', country: 'ru' });
