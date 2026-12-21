@@ -3,6 +3,7 @@ import { navigationFor, type NavigationPrefs } from './uiPreferences';
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { Navbar, type AppTab } from './components/Navbar';
 import { AddServerModal } from './components/AddServerModal';
+import { HostMonitor } from './components/HostMonitor';
 import { InstallLogsModal } from './components/InstallLogsModal';
 import { AwgParamsModal } from './components/AwgParamsModal';
 import { VlessParamsModal } from './components/VlessParamsModal';
@@ -390,6 +391,9 @@ export const App: React.FC = () => {
       <main ref={mainRef} className="flex-1 max-w-[1440px] w-full mx-auto px-4 sm:px-6 pt-5 pb-[max(1.25rem,env(safe-area-inset-bottom))]">
         <React.Suspense fallback={<div className="flex items-center justify-center py-24 text-faint text-sm">Загрузка раздела...</div>}>
         <div className={activeTab === 'servers' && servers.length > 0 ? '' : 'max-w-7xl mx-auto space-y-8'}>
+        {activeTab === 'servers' && user.role === 'admin' && !loading && (
+          <HostMonitor key={identity} servers={servers} initiallyOpen={!servers.length} />
+        )}
         {activeTab === 'docs' ? (
           <DocumentationView />
         ) : loading ? (
@@ -494,10 +498,10 @@ export const App: React.FC = () => {
         ) : servers.length === 0 ? (
           <section className="max-w-2xl mx-auto text-center py-14 px-6 bg-card rounded-2xl space-y-5">
             <ServerIcon className="size-8 text-brand mx-auto" />
-            <h1 className="text-3xl font-semibold tracking-tight">Серверов пока нет</h1>
+            <h1 className="text-3xl font-semibold tracking-tight">Нет серверов для управления</h1>
             {!isOperator && !isGuest && <>
               <p className="text-sm text-muted max-w-md mx-auto">
-                Подключите Linux-сервер по SSH, чтобы следить за его доступностью и нагрузкой.
+                Подключите Linux-сервер по SSH, чтобы управлять VPN и плагинами.
                 Понадобятся адрес сервера, логин и пароль или приватный ключ. Сервисы устанавливаются позже через плагины.
               </p>
               <button onClick={() => setIsAddServerOpen(true)}

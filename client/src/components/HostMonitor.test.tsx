@@ -1,0 +1,80 @@
+// @vitest-environment-options {"url":"https://panel.example/"}
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { beforeEach, expect, it, vi } from 'vitest';
+import { hostsApi } from '../api/hosts';
+import { HostMonitor } from './HostMonitor';
+import { FeedbackProvider } from './ui/Feedback';
+
+vi.mock('../api/hosts', () => ({ hostsApi: { list: vi.fn(), invite: vi.fn(), revoke: vi.fn(), setInterval: vi.fn(), link: vi.fn() } }));
+
+const local = { id: 0, name: 'Сервер панели', hostname: 'alpha', kind: 'local' as const, lastSeen: new Date().toISOString(), online: true, metrics: null };
+const agent = { ...local, id: 8, kind: 'agent' as const, name: 'beta', online: false, serverIds: [] as number[], intervalSeconds: 20, desiredRevision: 1, appliedRevision: 1 };
+beforeEach(() => {
+  vi.clearAllMocks();
+  vi.mocked(hostsApi.list).mockResolvedValue([local]);
+});
+
+it('показывает локальный сервер, приглашение и одноразовый токен только до закрытия окна', async () => {
+  vi.mocked(hostsApi.invite).mockResolvedValue({ command: 'installer.sh', token: 'secret', expiresAt: new Date(Date.now() + 900000).toISOString() });
+  render(<HostMonitor initiallyOpen servers={[]} />);
+  expect(await screen.findByText('Сервер панели')).toBeVisible();
+  expect(screen.queryByText('Отозвать доступ')).toBeNull();
+  fireEvent.click(screen.getByText('Подключить агента'));
+  fireEvent.change(screen.getByLabelText('Название сервера'), { target: { value: 'beta' } });
+  fireEvent.click(screen.getByText('Создать приглашение'));
+  expect(await screen.findByText('installer.sh')).toBeVisible();
+  expect(hostsApi.invite).toHaveBeenCalledWith('beta', 'https://panel.example');
+  expect(screen.getByText('secret')).toBeVisible();
+  fireEvent.click(screen.getByText('Готово'));
+  expect(screen.queryByText('secret')).toBeNull();
+});
+
+it('отзывает доступ только после подтверждения и обновляет список', async () => {
+  vi.mocked(hostsApi.list).mockResolvedValueOnce([local, agent]);
+  vi.mocked(hostsApi.revoke).mockResolvedValue({ success: true });
+  render(<FeedbackProvider><HostMonitor initiallyOpen servers={[]} /></FeedbackProvider>);
+  expect(await screen.findByText('Нет связи')).toBeVisible();
+  fireEvent.click(screen.getByText('Отозвать доступ'));
+  expect(hostsApi.revoke).not.toHaveBeenCalled();
+  fireEvent.click(within(screen.getByRole('dialog')).getByText('Отозвать доступ'));
+  await waitFor(() => expect(hostsApi.revoke).toHaveBeenCalledWith(8));
+  await waitFor(() => expect(screen.queryByText('beta')).toBeNull());
+});
+
+it('показывает изменение интервала до подтверждения агента', async () => {
+  vi.mocked(hostsApi.list).mockResolvedValueOnce([local, agent])
+    .mockResolvedValueOnce([local, { ...agent, intervalSeconds: 60, desiredRevision: 2 }]);
+  vi.mocked(hostsApi.setInterval).mockResolvedValue({ success: true });
+  render(<HostMonitor initiallyOpen servers={[]} />);
+  const field = await screen.findByRole('combobox');
+  expect(field).toHaveValue('20');
+  fireEvent.change(field, { target: { value: '60' } });
+  expect(await screen.findByText('Ждём подтверждения агента')).toBeVisible();
+  expect(hostsApi.setInterval).toHaveBeenCalledWith(8, 60);
+  expect(field).toHaveValue('60');
+});
+
+it('привязывает несколько SSH-записей только по выбору и исключает партнёрские серверы', async () => {
+  const servers = [
+    { id: 1, name: 'AWG', host: 'beta', remote_panel_id: null },
+    { id: 2, name: 'VLESS', host: 'beta', remote_panel_id: null },
+    { id: 3, name: 'Partner', host: 'elsewhere', remote_panel_id: 1 },
+  ];
+  vi.mocked(hostsApi.list).mockResolvedValueOnce([{ ...agent, serverIds: [1] }])
+    .mockResolvedValueOnce([{ ...agent, serverIds: [1, 2] }])
+    .mockResolvedValueOnce([{ ...agent, serverIds: [2] }]);
+  vi.mocked(hostsApi.link).mockResolvedValue({ success: true });
+  render(<HostMonitor initiallyOpen servers={servers} />);
+  const field = await screen.findByLabelText('SSH-сервер · beta');
+  expect(screen.queryByText(/Partner/)).toBeNull();
+  expect(screen.getByText('AWG')).toBeVisible();
+  fireEvent.change(field, { target: { value: '2' } });
+  expect(hostsApi.link).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByText('Привязать'));
+  expect(await screen.findByText('VLESS')).toBeVisible();
+  expect(hostsApi.link).toHaveBeenCalledWith(8, 2, true);
+  expect(screen.queryByLabelText('SSH-сервер · beta')).toBeNull();
+  fireEvent.click(screen.getByLabelText('Отвязать · AWG'));
+  expect(await screen.findByLabelText('SSH-сервер · beta')).toBeVisible();
+  expect(hostsApi.link).toHaveBeenCalledWith(8, 1, false);
+});

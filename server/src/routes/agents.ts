@@ -1,0 +1,89 @@
+import { Router, type RequestHandler } from 'express';
+import { getBearerToken, type AuthenticatedRequest } from '../middleware/auth.middleware.js';
+import { RequestLimiter } from '../middleware/rate-limit.js';
+import { acceptHeartbeat, agentFiles, changeInterval, createInvitation, enrollAgent, listHosts, revokeAgent, setServerLink } from '../services/agents.service.js';
+import { LiveService } from '../services/live.service.js';
+import { asyncHandler, HttpError, parseId } from '../utils/http.js';
+
+export const agentRouter = Router();
+export const hostsRouter = Router();
+
+const requireHttps: RequestHandler = (req, res, next) => {
+  if (!req.secure) throw new HttpError(403, 'Подключение агентов доступно только по HTTPS');
+  res.set('Cache-Control', 'no-store');
+  next();
+};
+
+function limitPerIp(requests: number): RequestHandler {
+  const limiter = new RequestLimiter(requests, 60_000);
+  return (req, res, next) => {
+    const delay = limiter.consume(req.ip || 'unknown');
+    if (delay) {
+      res.set('Retry-After', String(Math.ceil(delay / 1000)));
+      throw new HttpError(429, 'Слишком много запросов агента');
+    }
+    next();
+  };
+}
+
+agentRouter.use(requireHttps);
+
+agentRouter.post('/enroll', limitPerIp(30), (req, res) => {
+  const enrollment = enrollAgent(req.body);
+  LiveService.notify(['servers']);
+  res.json(enrollment);
+});
+
+agentRouter.post('/heartbeat', limitPerIp(600), (req, res) => {
+  res.json(acceptHeartbeat(getBearerToken(req), req.body));
+});
+
+const downloads = limitPerIp(20);
+for (const [route, file] of [
+  ['/install.sh', agentFiles.script],
+  ['/binaries/linux-amd64', agentFiles.amd64],
+  ['/binaries/linux-arm64', agentFiles.arm64],
+]) {
+  agentRouter.get(route, downloads, (_req, res, next) => {
+    res.type('application/octet-stream').sendFile(file, { acceptRanges: false }, error => {
+      if (!error) return;
+      if (res.headersSent) res.destroy();
+      else next(new HttpError(404, 'Файл агента недоступен'));
+    });
+  });
+}
+
+// После requireAuth: API-ключу может соответствовать синтетический администратор.
+hostsRouter.use((req: AuthenticatedRequest, res, next) => {
+  if (req.apiKey || req.user?.role !== 'admin') throw new HttpError(403, 'Требуется сеанс администратора');
+  res.set('Cache-Control', 'no-store');
+  next();
+});
+
+hostsRouter.get('/', (_req, res) => {
+  res.json(listHosts());
+});
+
+hostsRouter.post('/invitations', requireHttps, limitPerIp(20), asyncHandler(async (req, res) => {
+  res.status(201).json(await createInvitation(req.body, () => res.destroyed));
+}));
+
+hostsRouter.patch('/:id', (req, res) => {
+  changeInterval(parseId(req.params.id), req.body.intervalSeconds);
+  res.json({ success: true });
+});
+
+hostsRouter.put('/:id/servers/:serverId', (req, res) => {
+  setServerLink(parseId(req.params.id), parseId(req.params.serverId), true);
+  res.json({ success: true });
+});
+
+hostsRouter.delete('/:id/servers/:serverId', (req, res) => {
+  setServerLink(parseId(req.params.id), parseId(req.params.serverId), false);
+  res.json({ success: true });
+});
+
+hostsRouter.delete('/:id', (req, res) => {
+  revokeAgent(parseId(req.params.id));
+  res.json({ success: true });
+});

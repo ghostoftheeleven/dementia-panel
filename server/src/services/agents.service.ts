@@ -1,0 +1,194 @@
+import path from 'node:path';
+import { createHash, randomBytes } from 'node:crypto';
+import { createReadStream } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { db, transaction } from '../db/index.js';
+import { HttpError } from '../utils/http.js';
+import { shellQuote } from '../utils/net.js';
+import { AGENT_DIST, ensureAgentAssets } from './agent-assets.js';
+import { MigrationService } from './migration.service.js';
+import { getLocalHost } from './local-host.js';
+
+const digest = (data: string) => createHash('sha256').update(data).digest('hex');
+const credential = (v: unknown): v is string => typeof v === 'string' && /^[a-f0-9]{64}$/.test(v);
+
+export const agentFiles = {
+  script: fileURLToPath(new URL('../../../agent/install.sh', import.meta.url)),
+  amd64: path.join(AGENT_DIST, 'linux-amd64'),
+  arm64: path.join(AGENT_DIST, 'linux-arm64'),
+};
+
+function validateOrigin(value: unknown) {
+  const error = new HttpError(400, 'Укажите HTTPS-адрес панели без пути, логина и пароля');
+  if (typeof value !== 'string' || !/^https:\/\/[a-z0-9.[\]:-]+\/?$/i.test(value)) throw error;
+  try {
+    return new URL(value).origin;
+  } catch {
+    throw error;
+  }
+}
+
+async function installerCommand(origin: string) {
+  await ensureAgentAssets();
+  const sha = async (file: string) => {
+    const hash = createHash('sha256');
+    for await (const chunk of createReadStream(file)) hash.update(chunk);
+    return hash.digest('hex');
+  };
+  const [script, amd64, arm64] = await Promise.all([
+    sha(agentFiles.script), sha(agentFiles.amd64), sha(agentFiles.arm64),
+  ]).catch(() => { throw new HttpError(503, 'Файлы агента недоступны на панели'); });
+
+  // Все загрузки проверяются до запуска. Токен вводится в установщике, не попадает в argv.
+  const runner = [
+    'set -eu',
+    'export PATH=/usr/sbin:/usr/bin:/sbin:/bin',
+    'file=$(mktemp /tmp/velafall.XXXXXXXXXX)',
+    'trap \'rm -f -- "$file"\' EXIT',
+    'curl -q -fsS --max-time 120 --max-filesize 1048576 -o "$file" "$1/api/agent/install.sh"',
+    'echo "$2  $file" | sha256sum -c -',
+    'bash "$file" --panel "$1" --sha256-amd64 "$3" --sha256-arm64 "$4"',
+  ].join('; ');
+  return `(if [ "$(id -u)" = 0 ]; then set --; else set -- sudo; fi; "$@" bash -c ${shellQuote(runner)} velafall ${shellQuote(origin)} ${script} ${amd64} ${arm64})`;
+}
+
+export async function createInvitation(input: Record<string, unknown>, disconnected?: () => boolean) {
+  const name = typeof input.name === 'string' ? input.name.trim() : '';
+  if (!name || name.length > 100 || /\p{Cc}/u.test(name)) throw new HttpError(400, 'Укажите имя сервера до 100 символов');
+  const command = await installerCommand(validateOrigin(input.panelUrl));
+  // Скачивание релиза может длиться дольше HTTP-соединения или начала переноса.
+  if (disconnected?.()) throw new HttpError(409, 'Запрос приглашения отменён');
+  if (MigrationService.isBackgroundPaused()) throw new HttpError(423, 'Создание приглашения приостановлено на время переноса панели');
+  const token = randomBytes(32).toString('hex');
+  const expiresAt = new Date(Date.now() + 15 * 60_000).toISOString();
+  db.prepare('DELETE FROM agent_invitations WHERE expires_at <= ?').run(new Date().toISOString());
+  db.prepare('INSERT INTO agent_invitations(token_hash,name,expires_at) VALUES (?,?,?)').run(digest(token), name, expiresAt);
+  return { token, expiresAt, command };
+}
+
+function checkHostname(hostname: unknown) {
+  if (typeof hostname !== 'string' || !/^[a-zA-Z0-9._-]{1,253}$/.test(hostname)) throw new HttpError(400, 'Некорректное имя хоста');
+  return hostname;
+}
+
+export function enrollAgent({ token, secret, hostname }: Record<string, unknown>) {
+  const invalid = new HttpError(401, 'Приглашение недействительно или истекло');
+  if (!credential(token) || !credential(secret) || token === secret) throw invalid;
+  const tokenHash = digest(token);
+  const secretHash = digest(secret);
+  const now = new Date().toISOString();
+  return transaction(() => {
+    const invitation = db.prepare('SELECT host_id,name FROM agent_invitations WHERE token_hash=? AND expires_at>?')
+      .get(tokenHash, now) as { host_id: number | null; name: string } | undefined;
+    if (!invitation) throw invalid;
+    const existing = db.prepare("SELECT id,revoked_at FROM hosts WHERE kind='agent' AND secret_hash=?").get(secretHash);
+    // Ответ при первой регистрации мог потеряться. Повтор разрешён только той же паре токен/секрет.
+    if (invitation.host_id !== null || existing) {
+      if (!existing || existing.revoked_at !== null || existing.id !== invitation.host_id) throw invalid;
+      return { id: invitation.host_id };
+    }
+    const result = db.prepare("INSERT INTO hosts(name,kind,hostname,secret_hash,last_seen) VALUES (?,'agent',?,?,?)")
+      .run(invitation.name, checkHostname(hostname), secretHash, now);
+    const id = Number(result.lastInsertRowid);
+    db.prepare('UPDATE agent_invitations SET host_id=? WHERE token_hash=?').run(id, tokenHash);
+    return { id };
+  });
+}
+
+function parseMetrics(input: Record<string, unknown>) {
+  const { version, arch, load1 } = input;
+  const error = new HttpError(400, 'Некорректные метрики агента');
+  const count = (value: unknown) => {
+    if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 0) throw error;
+    return value;
+  };
+  if (typeof version !== 'string' || !/^[a-zA-Z0-9.+_-]{1,64}$/.test(version) ||
+      (arch !== 'amd64' && arch !== 'arm64') || typeof load1 !== 'number' || !Number.isFinite(load1) || load1 < 0) throw error;
+  const metrics = {
+    version, arch, load1, uptimeSeconds: count(input.uptimeSeconds),
+    memoryTotalBytes: count(input.memoryTotalBytes), memoryAvailableBytes: count(input.memoryAvailableBytes),
+    diskTotalBytes: count(input.diskTotalBytes), diskFreeBytes: count(input.diskFreeBytes),
+  };
+  if (metrics.memoryAvailableBytes > metrics.memoryTotalBytes || metrics.diskFreeBytes > metrics.diskTotalBytes) throw error;
+  return metrics;
+}
+
+interface AgentState {
+  id: number;
+  interval_seconds: number;
+  desired_revision: number;
+  applied_revision: number;
+}
+
+export function changeInterval(id: number, interval: unknown) {
+  if (interval !== 10 && interval !== 20 && interval !== 60) throw new HttpError(400, 'Интервал должен быть 10, 20 или 60 секунд');
+  const result = db.prepare(`
+    UPDATE hosts SET interval_seconds=?, desired_revision=desired_revision+(interval_seconds<>?)
+    WHERE id=? AND kind='agent' AND revoked_at IS NULL
+  `).run(interval, interval, id);
+  if (!result.changes) throw new HttpError(404, 'Агент не найден');
+}
+
+export function acceptHeartbeat(secret: string | undefined, input: Record<string, unknown>) {
+  if (!credential(secret)) throw new HttpError(401, 'Неверный ключ агента');
+  const host = db.prepare("SELECT id,interval_seconds,desired_revision FROM hosts WHERE kind='agent' AND secret_hash=? AND revoked_at IS NULL").get(digest(secret)) as AgentState | undefined;
+  if (!host) throw new HttpError(401, 'Неверный ключ агента');
+  const revision = input.appliedRevision ?? 0;
+  if (typeof revision !== 'number' || !Number.isSafeInteger(revision) || revision < 0) throw new HttpError(400, 'Некорректная ревизия');
+  // После восстановления старой БД агент может знать более новую ревизию. Вернём состояние панели без ложного подтверждения.
+  const acknowledged = revision <= host.desired_revision &&
+    (input.appliedIntervalSeconds === undefined || input.appliedIntervalSeconds === host.interval_seconds) ? revision : 0;
+  db.prepare('UPDATE hosts SET hostname=?,metrics_json=?,last_seen=?,applied_revision=? WHERE id=?')
+    .run(checkHostname(input.hostname), JSON.stringify(parseMetrics(input)), new Date().toISOString(), acknowledged, host.id);
+  return { ok: true, desired: { revision: host.desired_revision, intervalSeconds: host.interval_seconds } };
+}
+
+export function listHosts() {
+  const local = getLocalHost();
+  const linked = new Map<number, number[]>();
+  const links = db.prepare('SELECT id,host_id FROM servers WHERE host_id IS NOT NULL AND remote_panel_id IS NULL ORDER BY id')
+    .all() as { id: number; host_id: number }[];
+  for (const { id, host_id } of links) {
+    const ids = linked.get(host_id) ?? [];
+    ids.push(id);
+    linked.set(host_id, ids);
+  }
+  const rows = db.prepare("SELECT id,name,hostname,last_seen,metrics_json,interval_seconds,desired_revision,applied_revision FROM hosts WHERE kind='agent' AND revoked_at IS NULL ORDER BY id")
+    .all() as unknown as (AgentState & { name: string; hostname: string; last_seen: string; metrics_json: string | null })[];
+  return [
+    ...(local ? [local] : []),
+    ...rows.map(row => ({
+      serverIds: linked.get(row.id) ?? [],
+      id: row.id, kind: 'agent', name: row.name, hostname: row.hostname,
+      intervalSeconds: row.interval_seconds, desiredRevision: row.desired_revision, appliedRevision: row.applied_revision,
+      lastSeen: row.last_seen,
+      online: Date.now() - Date.parse(row.last_seen) < 1000 * (10 + 3 * (row.desired_revision === row.applied_revision ? row.interval_seconds : 60)),
+      metrics: row.metrics_json ? JSON.parse(row.metrics_json) : null,
+    })),
+  ];
+}
+
+// Связь нужна только для инвентаризации. Транспорт, ключи и параметры VPN не меняются.
+export function setServerLink(id: number, serverId: number, link: boolean) {
+  transaction(() => {
+    const host = db.prepare("SELECT id FROM hosts WHERE id=? AND kind='agent' AND revoked_at IS NULL").get(id);
+    if (!host) throw new HttpError(404, 'Агент не найден');
+    const server = db.prepare('SELECT host_id,remote_panel_id FROM servers WHERE id=?').get(serverId);
+    if (!server) throw new HttpError(404, 'Сервер не найден');
+    if (server.remote_panel_id !== null) throw new HttpError(409, 'Сервер партнёра нельзя связать с агентом');
+    if (server.host_id !== null && server.host_id !== id) {
+      throw new HttpError(409, 'Сервер уже связан с другим агентом');
+    }
+    const target = link ? id : null;
+    if (server.host_id !== target) db.prepare('UPDATE servers SET host_id=? WHERE id=?').run(target, serverId);
+  });
+}
+
+export function revokeAgent(id: number) {
+  transaction(() => {
+    const result = db.prepare("UPDATE hosts SET revoked_at=?,metrics_json=NULL WHERE id=? AND kind='agent' AND revoked_at IS NULL")
+      .run(new Date().toISOString(), id);
+    if (!result.changes) throw new HttpError(404, 'Агент не найден');
+    db.prepare('UPDATE servers SET host_id=NULL WHERE host_id=?').run(id);
+  });
+}

@@ -87,6 +87,7 @@ export function serializeServer(s: ServerRow & { client_count?: number; active_c
   // cdn_key — приватный ключ сертификата входа через CDN, cdn_cert не нужен интерфейсу (инвариант 1);
   // applied_baseline — служебная база отката, интерфейсу не нужна
   const {
+    host_id: _hostId,
     ssh_password,
     ssh_key,
     server_private_key: _serverPrivateKey,

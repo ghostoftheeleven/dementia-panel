@@ -205,3 +205,15 @@ UUID не входит в списки и обычные ответы API. Пр�
 ### История настроек
 
 Для сессии администратора доступны `GET /api/settings/history/:scope` (список без значений), `GET /api/settings/history/:scope/:id` (состояние перед изменением) и `PUT /api/settings/history/:scope/:id/comment` с полем `comment` до 300 символов. Разделы — `panel`, `appearance`, `budgets`. Просмотр не меняет настройки. Для применения используется обычное сохранение соответствующего раздела с валидацией.
+
+## Машины мониторинга
+
+Только сеанс администратора. Гости, операторы и API-ключи доступа не имеют.
+
+- `GET /api/hosts` возвращает массив машин. Удалённая машина включает `serverIds`, `intervalSeconds`, `desiredRevision` и `appliedRevision`. ID 0 зарезервирован для локальной машины.
+- `POST /api/hosts/invitations` по HTTPS принимает `{name,panelUrl}` и возвращает 201 с `{command,token,expiresAt}`. Токен показывается один раз.
+- `PATCH /api/hosts/:id` принимает `{intervalSeconds}` со значением 10, 20 или 60.
+- `PUT` и `DELETE /api/hosts/:id/servers/:serverId` привязывают и отвязывают SSH-запись. Чужая привязка или партнёрская запись возвращают 409.
+- `DELETE /api/hosts/:id` отзывает доступ.
+
+Отдельный [протокол агента](../agent/README.md) использует только HTTPS. Публичные файлы доступны по `GET /api/agent/install.sh` и `GET /api/agent/binaries/linux-{amd64,arm64}`. Регистрация и отправка замеров ограничены по IP. На время экспорта записи блокируются.

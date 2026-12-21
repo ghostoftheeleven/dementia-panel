@@ -13,6 +13,7 @@ import { AuthService, type SessionUser } from './services/auth.service.js';
 import { requireAuth } from './middleware/auth.middleware.js';
 import { loginIpLimiter, loginUserLimiter, migrationCodeLimiter, reauthLimiter, subscriptionIpLimiter } from './middleware/rate-limit.js';
 import { authRouter } from './routes/auth.js';
+import { agentRouter, hostsRouter } from './routes/agents.js';
 import { serversRouter } from './routes/servers.js';
 import { clientsRouter } from './routes/clients.js';
 import { subscribersRouter } from './routes/subscribers.js';
@@ -125,6 +126,7 @@ app.use(jsonBody);
 
 // Во время переноса на другой сервер изменения блокируются, после переноса панель заморожена
 app.use('/api', migrationGuard);
+app.use('/api/agent', agentRouter);
 
 // Любая успешная запись через API обновляет интерфейсы администраторов по WebSocket
 app.use('/api', LiveService.middleware);
@@ -169,6 +171,7 @@ app.get('/plugin-assets/:id/client.mjs', (req, res) => {
 // Protected Admin API Routes
 const protectedApi = express.Router();
 protectedApi.use(requireAuth);
+protectedApi.use('/hosts', hostsRouter);
 protectedApi.use('/servers', serversRouter);
 protectedApi.use('/subscribers', subscribersRouter);
 protectedApi.use('/security', securityRouter);

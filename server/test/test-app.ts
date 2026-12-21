@@ -1,6 +1,7 @@
 import http from 'node:http';
 import express from 'express';
 import { authRouter } from '../src/routes/auth.js';
+import { agentRouter, hostsRouter } from '../src/routes/agents.js';
 import { serversRouter } from '../src/routes/servers.js';
 import { clientsRouter } from '../src/routes/clients.js';
 import { subscribersRouter } from '../src/routes/subscribers.js';
@@ -45,6 +46,7 @@ export function createTestApp() {
 
   // Блокировка изменений во время переноса панели
   app.use('/api', migrationGuard);
+  app.use('/api/agent', agentRouter);
 
   // Federation API
   app.use('/api/federation/v1', federationRouter);
@@ -73,6 +75,7 @@ export function createTestApp() {
   // Protected Admin API Routes
   const protectedApi = express.Router();
   protectedApi.use(requireAuth);
+  protectedApi.use('/hosts', hostsRouter);
   protectedApi.use('/servers', serversRouter);
   protectedApi.use('/subscribers', subscribersRouter);
   protectedApi.use('/security', securityRouter);

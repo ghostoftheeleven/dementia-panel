@@ -1,0 +1,169 @@
+import { afterAll, beforeAll, expect, it, vi } from 'vitest';
+import type { Application } from 'express';
+import { createHash, randomBytes } from 'node:crypto';
+import { writeFileSync, readFileSync } from 'node:fs';
+import { db, initDatabase, setSetting } from '../src/db/index.js';
+import { ApiKeyService } from '../src/services/api-key.service.js';
+import { ensureAgentAssets } from '../src/services/agent-assets.js';
+import { getServer, insertServer } from './helpers/db.js';
+import { createRemotePanel, newRemote } from './helpers/remote-panel.js';
+import { agentFiles, createInvitation } from '../src/services/agents.service.js';
+import { createAdminApi, type TestEnv } from './helpers/api.js';
+import { startTestServer } from './test-app.js';
+
+vi.mock('../src/services/agent-assets.js', () => ({
+  AGENT_DIST: process.env.VELAFALL_DATA_DIR!,
+  ensureAgentAssets: vi.fn(async () => {}),
+}));
+
+let env: TestEnv;
+let api: ReturnType<typeof createAdminApi>['api'];
+const tls = { 'X-Forwarded-Proto': 'https' };
+const anonymous = { ...tls, Authorization: '' };
+const invite = { name: 'Франкфурт', panelUrl: 'https://panel.example.org:9443/' };
+
+beforeAll(async () => {
+  initDatabase();
+  env = await startTestServer();
+  // Тестовый HTTP-сервер имитирует TLS-терминацию только через доверенный локальный прокси.
+  const app = env.server.listeners('request')[0] as Application;
+  app.set('trust proxy', 'loopback');
+  api = createAdminApi(env, 'admin_agents').api;
+  writeFileSync(agentFiles.amd64, 'test amd64');
+  writeFileSync(agentFiles.arm64, 'test arm64');
+});
+
+afterAll(async () => { await env.close(); });
+
+it('требует сеанс администратора и TLS для приглашения и API агента', async () => {
+  const { key } = ApiKeyService.create({ name: 'API', scopes: ['servers:read'] });
+  expect((await api('/api/hosts', 'GET', undefined, anonymous)).status).toBe(401);
+  expect((await api('/api/hosts', 'GET', undefined, { Authorization: 'Bearer ' + key })).status).toBe(403);
+  expect((await api('/api/hosts/invitations', 'POST', invite)).status).toBe(403);
+  expect((await api('/api/agent/enroll', 'POST', {})).status).toBe(403);
+  expect((await api('/api/agent/heartbeat', 'POST', {})).status).toBe(403);
+  for (const panelUrl of ['http://example.org', 'https://user@example.org', "https://x/';echo test", 'https://x?token=1']) {
+    expect((await api('/api/hosts/invitations', 'POST', { ...invite, panelUrl }, tls)).status).toBe(400);
+  }
+  expect((await api('/api/hosts/0', 'DELETE')).status).toBe(400);
+});
+
+it('выдаёт одноразовое приглашение, проверяет привязку и принимает только метрики этого агента', async () => {
+  const issued = await api('/api/hosts/invitations', 'POST', invite, tls);
+  expect(issued.status).toBe(201);
+  expect(issued.headers.get('cache-control')).toBe('no-store');
+  const { command, token } = issued.body;
+  expect(command).not.toContain(token);
+  for (const [route, file] of [['install.sh', agentFiles.script], ['binaries/linux-amd64', agentFiles.amd64], ['binaries/linux-arm64', agentFiles.arm64]]) {
+    const bytes = readFileSync(file);
+    expect(command).toContain(createHash('sha256').update(bytes).digest('hex'));
+    const res = await env.request('/api/agent/' + route, { headers: tls });
+    expect(res.status).toBe(200);
+    expect(Buffer.from(await res.arrayBuffer())).toEqual(bytes);
+  }
+  const secret = randomBytes(32).toString('hex');
+  const login = { token, hostname: 'node-1', secret };
+  const enroll = (data = login) => api('/api/agent/enroll', 'POST', data, anonymous);
+  const enrolled = await enroll();
+  expect(enrolled.status).toBe(200);
+  const { id } = enrolled.body;
+  expect(id).toBeGreaterThan(0);
+  expect((await enroll()).body).toEqual({ id });
+  expect((await enroll({ ...login, secret: 'b'.repeat(64) })).status).toBe(401);
+  expect(db.prepare('SELECT token_hash FROM agent_invitations WHERE host_id=?').get(id)?.token_hash).not.toEqual(token);
+  expect(db.prepare('SELECT secret_hash FROM hosts WHERE id=?').get(id)?.secret_hash).not.toEqual(secret);
+
+  const metrics = { version: '0.1.0', arch: 'amd64', uptimeSeconds: 100, memoryTotalBytes: 8192,
+    memoryAvailableBytes: 100, load1: 0.1, diskFreeBytes: 300, diskTotalBytes: 1000 };
+  const beat = (changes = {}, bearer = secret) => api('/api/agent/heartbeat', 'POST',
+    { ...metrics, hostname: 'node-2', secret, ...changes }, { ...tls, Authorization: 'Bearer ' + bearer });
+  expect((await beat({}, 'f'.repeat(64))).status).toBe(401);
+  expect((await beat({ diskFreeBytes: 9999 })).status).toBe(400);
+  expect((await beat({ load1: -1 })).status).toBe(400);
+  expect((await beat()).body).toEqual({ ok: true, desired: { revision: 1, intervalSeconds: 20 } });
+  const patch = (intervalSeconds: number) => api('/api/hosts/' + id, 'PATCH', { intervalSeconds });
+  expect((await patch(0)).status).toBe(400);
+  expect((await patch(60)).status).toBe(200);
+  expect((await patch(60)).status).toBe(200);
+  const desired = { revision: 2, intervalSeconds: 60 };
+  expect((await beat({ appliedRevision: 100 })).body.desired).toEqual(desired);
+  expect((await api('/api/hosts')).body.find((h: any) => h.id === id).appliedRevision).toBe(0);
+  expect((await beat({ appliedRevision: 2, appliedIntervalSeconds: 10 })).body.desired).toEqual(desired);
+  expect((await api('/api/hosts')).body.find((h: any) => h.id === id).appliedRevision).toBe(0);
+  expect((await beat({ appliedRevision: 2, appliedIntervalSeconds: 60 })).body.desired).toEqual(desired);
+  const list = (await api('/api/hosts')).body;
+  expect(list.filter((h: any) => h.id === id)).toEqual([expect.objectContaining({
+    online: true, kind: 'agent', name: invite.name, hostname: 'node-2', metrics,
+    intervalSeconds: 60, desiredRevision: 2, appliedRevision: 2,
+  })]);
+  for (const field of [secret, token, 'secret_hash', 'token_hash']) expect(JSON.stringify(list)).not.toContain(field);
+  db.prepare("UPDATE hosts SET last_seen='2000-01-01T00:00:00.000Z' WHERE id=?").run(id);
+  expect((await api('/api/hosts')).body.find((h: any) => h.id === id).online).toBe(false);
+  expect((await api('/api/hosts/' + id, 'DELETE')).status).toBe(200);
+  expect((await beat()).status).toBe(401);
+  expect((await enroll()).status).toBe(401);
+  expect((await api('/api/hosts')).body.some((h: any) => h.id === id)).toBe(false);
+});
+
+it('отменяет приглашение, если во время загрузки начался перенос или оборвался запрос', async () => {
+  const count = () => db.prepare('SELECT count(*) AS n FROM agent_invitations').get()?.n;
+  const before = count();
+  await expect(createInvitation(invite, () => true)).rejects.toMatchObject({ status: 409 });
+  vi.mocked(ensureAgentAssets).mockImplementationOnce(async () => { setSetting('migration_state', 'migrated'); });
+  try {
+    expect((await api('/api/hosts/invitations', 'POST', invite, tls)).status).toBe(423);
+    expect(count()).toBe(before);
+  } finally {
+    setSetting('migration_state', null);
+  }
+});
+
+it('связывает несколько SSH-записей с агентом только явно, без передачи управления', async () => {
+  const login = async () => {
+    const { token } = await createInvitation(invite);
+    const res = await api('/api/agent/enroll', 'POST', {
+      token, secret: randomBytes(32).toString('hex'), hostname: 'existing.example.org',
+    }, anonymous);
+    expect(res.status).toBe(200);
+    return res.body.id;
+  };
+  const id = await login();
+  const other = await login();
+  const first = insertServer({ host: 'existing.example.org' });
+  const second = insertServer({ host: 'existing.example.org', awgPort: 52999 });
+  const before = [getServer(first), getServer(second)];
+  const links = async () => (await api('/api/hosts')).body.find((h: any) => h.id === id).serverIds;
+  const bind = (agent: number, server: number, method = 'PUT') => api('/api/hosts/' + agent + '/servers/' + server, method);
+  expect(await links()).toEqual([]);
+  expect((await bind(0, first)).status).toBe(400);
+  expect((await bind(id, 99999)).status).toBe(404);
+  try {
+    const { serverId } = await createRemotePanel(newRemote(), env.baseUrl);
+    expect((await bind(id, serverId)).status).toBe(409);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+  expect((await bind(id, first)).status).toBe(200);
+  expect((await bind(id, first)).status).toBe(200);
+  expect((await bind(id, second)).status).toBe(200);
+  expect((await bind(other, first)).status).toBe(409);
+  expect((await bind(other, first, 'DELETE')).status).toBe(409);
+  expect(await links()).toEqual([first, second]);
+  expect(getServer(first)).toEqual({ ...before[0], host_id: id });
+  expect((await api('/api/servers/' + first)).body).not.toHaveProperty('host_id');
+  expect((await bind(id, first, 'DELETE')).status).toBe(200);
+  expect(await links()).toEqual([second]);
+  expect((await api('/api/hosts/' + id, 'DELETE')).status).toBe(200);
+  expect((await bind(id, second)).status).toBe(404);
+  expect([getServer(first), getServer(second)]).toEqual(before);
+});
+
+it('не принимает истёкший токен и ограничивает повторные запросы', async () => {
+  const { token } = (await api('/api/hosts/invitations', 'POST', invite, tls)).body;
+  db.exec("UPDATE agent_invitations SET expires_at='2000-01-01T00:00:00.000Z'");
+  const payload = { token, hostname: 'host', secret: 'c'.repeat(64) };
+  const enroll = () => api('/api/agent/enroll', 'POST', payload, anonymous);
+  expect((await enroll()).status).toBe(401);
+  for (let i = 0; i < 30; i++) await enroll();
+  expect((await enroll()).status).toBe(429);
+});

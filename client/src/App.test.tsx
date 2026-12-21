@@ -24,6 +24,7 @@ vi.mock('./api', () => ({
   clearToken: vi.fn(),
 }));
 
+vi.mock('./api/hosts', () => ({ hostsApi: { list: vi.fn().mockResolvedValue([]) } }));
 vi.mock('./live', () => ({ useLiveUpdates: vi.fn().mockReturnValue(false) }));
 
 vi.mock('./components/Navbar', () => ({
@@ -104,6 +105,7 @@ describe('App: deep link при первой проверке сессии', () 
     api.getPlugins.mockResolvedValue({ installed_ids: [], catalog: [] });
     renderApp();
     expect(await screen.findByText('Добавить первый сервер')).toBeVisible();
+    expect(screen.getByText('Подключить агента')).toBeVisible();
     expect(screen.queryByText(/AmneziaWG|VLESS|подписки/i)).toBeNull();
   });
 
@@ -134,6 +136,7 @@ describe('App: deep link при первой проверке сессии', () 
     renderApp();
 
     await waitFor(() => {
+      expect(screen.queryByText('Подключить агента')).toBeNull();
       expect(screen.getByTestId('navbar-route')).toHaveTextContent('#/servers');
       expect(window.location.hash).toBe('#/servers');
     });

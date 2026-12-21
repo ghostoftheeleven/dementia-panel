@@ -47,6 +47,7 @@ export interface ServerRow {
   id: number;
   name: string;
   host: string;
+  host_id?: number | null;
   ssh_port: number;
   ssh_user: string;
   ssh_password: string | null;

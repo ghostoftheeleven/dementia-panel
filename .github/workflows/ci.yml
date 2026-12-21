@@ -10,6 +10,14 @@ permissions:
   contents: read
 
 jobs:
+  agent:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: cd agent && go test ./... && go vet ./...
+      - run: npm run build:agent
+      - run: shellcheck -S error agent/*.sh
+
   server:
     runs-on: ubuntu-latest
     defaults:
@@ -27,7 +35,11 @@ jobs:
       - run: npm audit --omit=dev --audit-level=high
       - run: npx tsc --noEmit
       - run: npm run lint
+      - run: npm run build:agent --prefix ..
       - run: npm test
+        env:
+          TEST_AGENT_SYSTEMD: "1"
+          VELAFALL_TEST_RUNNER: ${{ runner.environment }}
       - run: npm run build
 
   client:

@@ -382,3 +382,24 @@ it('при обновлении v35 создаёт один инцидент д�
     { name: 'A', opened_at: '2026-12-10T00:00:00.000Z', closed_at: null },
   ]);
 });
+
+it('v50 сохраняет две VPN-записи одного адреса, ключи и счётчики без автоматической привязки', async () => {
+  const { db, initDatabase, secrets } = await openFresh();
+  initDatabase(49);
+  const encrypted = secrets.encryptSecret('existing-password');
+  for (const port of [51820, 51821]) {
+    db.prepare('INSERT INTO servers(name,host,awg_port,ssh_password) VALUES (?, ?, ?, ?)').run(
+      'VPN-' + port, 'same.example.org', port, encrypted,
+    );
+  }
+  db.exec(`INSERT INTO clients(server_id,name,client_ip,client_public_key,client_private_key,total_rx,total_tx)
+    VALUES(1,'phone','10.8.0.2','pub','priv',4242424242,8484848484)`);
+  const servers = db.prepare('SELECT * FROM servers ORDER BY id').all();
+  const clients = db.prepare('SELECT * FROM clients').all();
+  initDatabase();
+  initDatabase();
+  expect(db.prepare('SELECT * FROM servers ORDER BY id').all()).toEqual(servers.map(s => ({ ...s, host_id: null })));
+  expect(db.prepare('SELECT * FROM clients').all()).toEqual(clients);
+  expect(db.prepare('SELECT * FROM hosts').all()).toEqual([]);
+  expect(db.prepare('PRAGMA foreign_key_check').all()).toEqual([]);
+});

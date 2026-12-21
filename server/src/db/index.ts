@@ -1085,6 +1085,32 @@ const migrations: Array<() => void> = [
       description = replace(description, 'Dementia', 'Velafall')
     WHERE id = 'official' AND url = 'https://raw.githubusercontent.com/ghostoftheeleven/dementia-plugins/main/catalog.json'
   `),
+  // v50: независимый от VPN инвентарь. Адрес и имя не идентифицируют машину.
+  () => {
+    db.exec(`
+      CREATE TABLE hosts (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        name TEXT NOT NULL,
+        kind TEXT NOT NULL DEFAULT 'agent' CHECK(kind = 'agent'),
+        interval_seconds INTEGER NOT NULL DEFAULT 20 CHECK(interval_seconds IN (10,20,60)),
+        desired_revision INTEGER NOT NULL DEFAULT 1,
+        applied_revision INTEGER NOT NULL DEFAULT 0,
+        hostname TEXT NOT NULL,
+        secret_hash TEXT UNIQUE,
+        metrics_json TEXT,
+        last_seen TEXT,
+        revoked_at TEXT
+      );
+      CREATE TABLE agent_invitations (
+        token_hash TEXT PRIMARY KEY NOT NULL,
+        name TEXT NOT NULL,
+        expires_at TEXT NOT NULL,
+        host_id INTEGER REFERENCES hosts(id) ON DELETE CASCADE
+      );
+      CREATE INDEX idx_agent_invitations_expiry ON agent_invitations(expires_at);
+    `);
+    addColumn('servers', 'host_id INTEGER REFERENCES hosts(id) ON DELETE SET NULL');
+  },
 ];
 
 /** Версия схемы, которую умеет эта сборка панели (число миграций) */

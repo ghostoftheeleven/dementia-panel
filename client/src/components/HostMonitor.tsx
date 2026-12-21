@@ -1,0 +1,233 @@
+import { useEffect, useState } from 'react';
+import { Activity, ChevronDown, Copy, Plus, RefreshCw, X } from 'lucide-react';
+import { hostsApi, type AgentInvitation, type MonitoredHost } from '../api/hosts';
+import type { Server } from '../types';
+import { copyToClipboard, formatBytes } from '../utils';
+import { Button, Field, IconButton, StatusBadge } from './ui/Controls';
+import { useFeedback } from './ui/feedback-context';
+import { ModalShell } from './ui/Modal';
+
+function CopyValue({ label, value }: { label: string; value: string }) {
+  const { toast } = useFeedback();
+  async function copy() {
+    if (await copyToClipboard(value)) toast('Скопировано', 'success');
+    else toast('Выделите и скопируйте текст вручную', 'error');
+  }
+  return <div>
+    <div className="flex items-center justify-between gap-2">
+      <span>{label}</span>
+      <IconButton aria-label={'Скопировать · ' + label} onClick={copy}><Copy size={16} /></IconButton>
+    </div>
+    <code className="block rounded-lg bg-page p-3 break-all select-all text-xs leading-relaxed">{value}</code>
+  </div>;
+}
+
+function InviteAgent({ onClose }: { onClose: () => void }) {
+  const [name, setName] = useState('');
+  const [url, setUrl] = useState(window.location.origin);
+  const [invitation, setInvitation] = useState<AgentInvitation>();
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState('');
+  useEffect(() => {
+    if (!invitation) return;
+    const timeout = window.setTimeout(() => {
+      setInvitation(undefined);
+      setError('Срок действия приглашения истёк. Если сервер ещё не подключён, создайте новое.');
+    }, Date.parse(invitation.expiresAt) - Date.now());
+    return () => clearTimeout(timeout);
+  }, [invitation]);
+
+  async function invite() {
+    setPending(true);
+    setError('');
+    try {
+      setInvitation(await hostsApi.invite(name.trim(), url.trim()));
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Не удалось создать приглашение');
+    } finally {
+      setPending(false);
+    }
+  }
+
+  return <ModalShell label="Подключить агента" onClose={onClose}>
+    <div className="w-full max-w-xl max-h-[90dvh] overflow-y-auto rounded-2xl bg-card border border-line p-5 space-y-4 text-sm">
+      <div className="flex items-center justify-between gap-3">
+        <h2 className="text-xl font-semibold">Подключить агента</h2>
+        <IconButton aria-label="Закрыть" onClick={onClose}><X size={18} /></IconButton>
+      </div>
+      {invitation ? <>
+        <p className="text-muted">Выполните команду на сервере Linux. Когда установщик запросит токен, вставьте его отдельно.</p>
+        <CopyValue label="Команда установки" value={invitation.command} />
+        <CopyValue label="Одноразовый токен" value={invitation.token} />
+        <p className="text-warn">Токен виден только в этом окне и действует до {new Date(invitation.expiresAt).toLocaleString('ru-RU')}.</p>
+        <Button tone="primary" onClick={onClose}>Готово</Button>
+      </> : window.location.protocol !== 'https:' ? (
+        <p className="text-warn">Для выдачи одноразового токена откройте панель по HTTPS.</p>
+      ) : <form className="space-y-4" onSubmit={(event) => { event.preventDefault(); void invite(); }}>
+        <p className="text-muted">Агент отправляет метрики без SSH. Управление VPN и плагинами через агента пока недоступно.</p>
+        <Field label="Название сервера" maxLength={100} required value={name} onChange={(e) => setName(e.target.value)} />
+        <Field label="Адрес панели" type="url" required pattern="https://.+" value={url} onChange={(e) => setUrl(e.target.value)} />
+        <p className="text-xs text-muted">Укажите доступный с сервера HTTPS-адрес панели с доверенным сертификатом, без пути и параметров.</p>
+        {error && <p role="alert" className="text-bad">{error}</p>}
+        <Button type="submit" tone="primary" disabled={pending || !name.trim()}>{pending ? 'Создаём…' : 'Создать приглашение'}</Button>
+      </form>}
+    </div>
+  </ModalShell>;
+}
+
+type InventoryServer = Pick<Server, 'id' | 'name' | 'host' | 'remote_panel_id'>;
+
+function HostRow({ host, refresh, available, names }: {
+  host: MonitoredHost;
+  refresh: () => void;
+  available: InventoryServer[];
+  names: Map<number, string>;
+}) {
+  const { confirm, toast } = useFeedback();
+  const [busy, setBusy] = useState(false);
+  const [selected, setSelected] = useState('');
+  const m = host.metrics;
+  const candidate = available.find(server => server.id === Number(selected));
+  async function link(id: number, linked: boolean) {
+    setBusy(true);
+    try {
+      await hostsApi.link(host.id, id, linked);
+      setSelected('');
+      refresh();
+    } catch (e) {
+      toast(e instanceof Error ? e.message : 'Не удалось изменить привязку сервера', 'error');
+    } finally {
+      setBusy(false);
+    }
+  }
+  async function changeInterval(seconds: number) {
+    setBusy(true);
+    try {
+      await hostsApi.setInterval(host.id, seconds);
+      refresh();
+    } catch (e) {
+      toast(e instanceof Error ? e.message : 'Не удалось изменить интервал отправки метрик', 'error');
+    } finally {
+      setBusy(false);
+    }
+  }
+  async function revoke() {
+    if (!await confirm({
+      title: 'Отозвать доступ агента?',
+      message: 'Сервер «' + host.name + '» исчезнет из мониторинга. Служба останется на сервере. Для повторного подключения понадобится новое приглашение.',
+      danger: true, confirmLabel: 'Отозвать доступ',
+    })) return;
+    setBusy(true);
+    try {
+      await hostsApi.revoke(host.id);
+      toast('Доступ агента отозван', 'success');
+      refresh();
+    } catch (e) {
+      toast(e instanceof Error ? e.message : 'Не удалось отозвать доступ агента', 'error');
+    } finally {
+      setBusy(false);
+    }
+  }
+  return <li className="flex flex-wrap items-center gap-3 py-3 text-sm">
+    <div className="flex-1 min-w-0 basis-56 space-y-1">
+      <div className="flex flex-wrap items-center gap-2">
+        <strong className="break-all">{host.name}</strong>
+        <StatusBadge>{host.kind === 'local' ? 'Панель · Локальный' : 'Агент'}</StatusBadge>
+        <StatusBadge tone={host.online ? 'ok' : 'warn'}>{host.online ? 'На связи' : 'Нет связи'}</StatusBadge>
+      </div>
+      <p className="font-mono break-all text-xs text-muted">{host.hostname} {m && '· ' + m.arch + ' · ' + m.version}</p>
+      <p className="text-xs text-muted">Последняя связь · {new Date(host.lastSeen).toLocaleString('ru-RU')}</p>
+    </div>
+    {m ? <dl className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+      {[
+        ['Нагрузка за 1 мин', m.load1.toFixed(2)],
+        ['Доступно ОЗУ', formatBytes(m.memoryAvailableBytes) + ' / ' + formatBytes(m.memoryTotalBytes)],
+        ['Свободно на диске', m.diskTotalBytes ? formatBytes(m.diskFreeBytes) + ' / ' + formatBytes(m.diskTotalBytes) : '—'],
+        ['Время работы', Math.floor(m.uptimeSeconds / 3600) + ' ч ' + Math.floor(m.uptimeSeconds % 3600 / 60) + ' мин'],
+      ].map(([label, value]) => <div key={label}><dt className="text-muted">{label}</dt><dd className="mt-1 font-mono">{value}</dd></div>)}
+    </dl> : <span className="text-muted">Метрик пока нет</span>}
+    {host.kind === 'agent' && <div className="flex items-center flex-wrap gap-3">
+      <label className="text-xs text-muted">Отправка метрик
+        <select className="control-field block mt-1 text-ink" aria-label={'Отправка метрик · ' + host.name}
+          value={host.intervalSeconds} disabled={busy} onChange={(e) => void changeInterval(Number(e.target.value))}>
+          {[10, 20, 60].map(sec => <option key={sec} value={sec}>Каждые {sec} с</option>)}
+        </select>
+      </label>
+      {host.desiredRevision !== host.appliedRevision && <StatusBadge tone="warn">Ждём подтверждения агента</StatusBadge>}
+      <Button tone="danger" disabled={busy} onClick={revoke}>Отозвать доступ</Button>
+    </div>}
+    {host.kind === 'agent' && (available.length > 0 || host.serverIds.length > 0) && (
+      <div className="basis-full min-w-0 flex flex-wrap items-center gap-2">
+        <p className="basis-full text-xs text-muted">Привязка нужна только для учёта. Управление по SSH останется прежним.</p>
+        {host.serverIds.map(id => {
+          const label = names.get(id) ?? 'Сервер №' + id;
+          return <span key={id} className="inline-flex items-center gap-1 pl-3 bg-soft rounded-lg max-w-full">
+            <span className="break-all">{label}</span>
+            <IconButton aria-label={'Отвязать · ' + label} disabled={busy} onClick={() => link(id, false)}><X size={15} /></IconButton>
+          </span>;
+        })}
+        {!!available.length && <>
+          <div className="w-full sm:w-72 min-w-0">
+            <select className="control-field" aria-label={'SSH-сервер · ' + host.name} value={candidate ? selected : ''}
+              disabled={busy} onChange={(e) => setSelected(e.target.value)}>
+              <option value="">Выберите SSH-сервер</option>
+              {available.map(server => <option key={server.id} value={server.id}>{server.name} · {server.host} · №{server.id}</option>)}
+            </select>
+          </div>
+          <Button disabled={busy || !candidate} onClick={() => candidate && link(candidate.id, true)}>Привязать</Button>
+        </>}
+      </div>
+    )}
+  </li>;
+}
+
+export function HostMonitor({ initiallyOpen, servers }: { initiallyOpen: boolean; servers: InventoryServer[] }) {
+  const [open, setOpen] = useState(initiallyOpen);
+  const [inviting, setInviting] = useState(false);
+  const [hosts, setHosts] = useState<MonitoredHost[]>();
+  const [error, setError] = useState('');
+  const [revision, setRevision] = useState(0);
+  const refresh = () => setRevision(n => n + 1);
+  useEffect(() => {
+    let cancelled = false;
+    async function load() {
+      try {
+        const next = await hostsApi.list();
+        if (cancelled) return;
+        setHosts(next);
+        setError('');
+      } catch (e) {
+        if (!cancelled) setError(e instanceof Error ? e.message : 'Не удалось обновить мониторинг');
+      }
+    }
+    void load();
+    const timer = window.setInterval(() => { if (!document.hidden) void load(); }, 20_000);
+    return () => { window.clearInterval(timer); cancelled = true; };
+  }, [revision]);
+
+  const linked = new Set(hosts?.flatMap(host => host.kind === 'agent' ? host.serverIds : []));
+  const ssh = servers.filter(server => server.remote_panel_id === null);
+  const names = new Map(ssh.map(server => [server.id, server.name]));
+  const available = ssh.filter(server => !linked.has(server.id));
+
+  return <section className="mb-4 bg-card rounded-xl border border-line px-4 py-2">
+    <div className="flex flex-wrap gap-2 items-center">
+      <Button tone="quiet" aria-expanded={open} onClick={() => setOpen(!open)}>
+        <Activity size={17} className="text-brand" /> Мониторинг серверов
+        {hosts && !error && <span className="font-mono text-xs">{hosts.filter(h => h.online).length}/{hosts.length}</span>}
+        <ChevronDown size={16} className={open ? 'rotate-180' : ''} />
+      </Button>
+      <div className="ml-auto flex items-center gap-2">
+        <IconButton aria-label="Обновить мониторинг" onClick={refresh}><RefreshCw size={16} /></IconButton>
+        <Button onClick={() => setInviting(true)}><Plus size={16} /> Подключить агента</Button>
+      </div>
+    </div>
+    {error && <p role="alert" className="py-2 text-sm text-warn">{error}</p>}
+    {open && !error && <>
+      <p className="py-2 text-xs text-muted">Локальный сервер панели и агенты передают только метрики. Управление VPN и плагинами доступно через SSH.</p>
+      {hosts?.length ? <ul className="border-t border-line divide-y divide-line">{hosts.map(host => <HostRow key={host.id} host={host} refresh={refresh} available={available} names={names} />)}</ul>
+        : <p className="text-sm py-2">{hosts ? 'Нет подключённых серверов мониторинга' : 'Загружаем метрики…'}</p>}
+    </>}
+    {inviting && <InviteAgent onClose={() => { setInviting(false); setOpen(true); void refresh(); }} />}
+  </section>;
+}

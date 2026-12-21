@@ -1,0 +1,94 @@
+import { execFileSync, spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { createServer } from 'node:https';
+import type { AddressInfo } from 'node:net';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { expect, it, vi } from 'vitest';
+import { db, initDatabase } from '../src/db/index.js';
+import { AGENT_DIST } from '../src/services/agent-assets.js';
+import { createInvitation } from '../src/services/agents.service.js';
+import { createTestApp } from './test-app.js';
+
+const agent = path.join(AGENT_DIST, 'linux-' + (process.arch === 'x64' ? 'amd64' : process.arch));
+it.skipIf(process.platform !== 'linux' || !existsSync(agent))('реальный Go-агент регистрируется по TLS и подтверждает ревизию после следующего замера', async () => {
+  initDatabase();
+  const dir = mkdtempSync(path.join(tmpdir(), 'velafall-agent-'));
+  const cert = path.join(dir, 'cert.pem');
+  const key = path.join(dir, 'key.pem');
+  execFileSync('openssl', ['req','-x509','-newkey','rsa:2048','-nodes','-days','1','-subj','/CN=localhost',
+    '-addext','subjectAltName=IP:127.0.0.1','-keyout',key,'-out',cert], { stdio: 'ignore' });
+  const server = createServer({cert: readFileSync(cert), key: readFileSync(key)}, createTestApp());
+  const env = { ...process.env, SSL_CERT_FILE: cert };
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  try {
+    const panelUrl = 'https://127.0.0.1:' + (server.address() as AddressInfo).port;
+    const { token } = await createInvitation({name: 'Linux', panelUrl});
+    const enroll = spawn(agent, ['enroll','--panel',panelUrl,'--state-dir',dir], {env});
+    enroll.stdin.end(token + '\n');
+    expect((await once(enroll, 'exit'))[0]).toBe(0);
+    db.exec('UPDATE hosts SET interval_seconds=10,desired_revision=2');
+    const run = spawn(agent, ['run', '--state-dir', dir], {env});
+    try {
+      await vi.waitFor(() => {
+        const row = db.prepare('SELECT applied_revision,metrics_json FROM hosts').get();
+        expect(row?.applied_revision).toBe(2);
+        expect(JSON.parse(String(row?.metrics_json)).memoryTotalBytes).toBeGreaterThan(0);
+      }, { timeout: 16_000, interval: 200 });
+      expect(db.prepare('SELECT id FROM servers').all()).toEqual([]);
+    } finally {
+      if (run.exitCode === null) {
+        const done = once(run, 'exit');
+        run.kill();
+        await done;
+      }
+    }
+  } finally {
+    server.close();
+    server.closeAllConnections();
+    rmSync(dir, {recursive:true, force:true});
+  }
+}, 25_000);
+
+// Только одноразовая Ubuntu VM в CI. Служба и пользователь исчезают вместе с VM.
+it.skipIf(process.env.VELAFALL_TEST_RUNNER !== 'github-hosted' || process.env.TEST_AGENT_SYSTEMD !== '1')(
+  'установщик запускает непривилегированную службу systemd с действующим TLS',
+  async () => {
+    initDatabase();
+    const dir = mkdtempSync(path.join(tmpdir(), 'velafall-service-'));
+    const cert = path.join(dir, 'cert.pem');
+    const key = path.join(dir, 'key.pem');
+    const ca = '/run/velafall-test-ca.pem';
+    execFileSync('openssl', ['req','-x509','-newkey','rsa:2048','-nodes','-days','1','-subj','/CN=localhost',
+      '-addext','subjectAltName=IP:127.0.0.1','-keyout',key,'-out',cert], { stdio: 'ignore' });
+    const server = createServer({cert: readFileSync(cert), key: readFileSync(key)}, createTestApp());
+    server.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    try {
+      const panelUrl = 'https://127.0.0.1:' + (server.address() as AddressInfo).port;
+      const { token } = await createInvitation({name: 'systemd', panelUrl});
+      execFileSync('sudo', ['install','-m','0644',cert,ca]);
+      const dropin = '/run/systemd/system/velafall-agent.service.d';
+      execFileSync('sudo', ['mkdir','-p',dropin]);
+      execFileSync('sudo', ['tee',dropin + '/test.conf'], { input: '[Service]\nEnvironment=SSL_CERT_FILE=' + ca + '\n' });
+      const digest = execFileSync('sha256sum', [agent], {encoding:'utf8'}).split(' ')[0];
+      const child = spawn('sudo', ['env','SSL_CERT_FILE=' + ca,'CURL_CA_BUNDLE=' + ca,'bash',
+        path.resolve(AGENT_DIST, '../../install.sh'), '--panel', panelUrl, '--sha256-amd64', digest, '--token-stdin'],
+        {stdio: ['pipe','inherit','inherit']});
+      child.stdin.end(token + '\n');
+      expect((await once(child,'exit'))[0]).toBe(0);
+      await vi.waitFor(() => {
+        expect(db.prepare("SELECT metrics_json FROM hosts WHERE name='systemd'").get()?.metrics_json).toBeTruthy();
+      }, { timeout: 12_000 });
+      const pid = execFileSync('systemctl',['show','velafall-agent','-p','MainPID','--value'],{encoding:'utf8'}).trim();
+      expect(execFileSync('ps',['-o','user:32=','-p',pid],{encoding:'utf8'}).trim()).toBe('velafall-agent');
+    } finally {
+      server.close();
+      server.closeAllConnections();
+      rmSync(dir, {recursive:true, force:true});
+      if (existsSync('/etc/systemd/system/velafall-agent.service')) execFileSync('sudo', ['systemctl','stop','velafall-agent']);
+    }
+  }, 60_000,
+);

@@ -40,5 +40,6 @@ if [ -n "$LAST" ] && [ "$(printf '%s\n%s\n' "$LAST" "$TAG" | sort -V | tail -n 1
 fi
 
 printf '%s\n' "$NOTES" > "${RUNNER_TEMP:-/tmp}/release-notes.md"
-gh release create "$TAG" --target "${SHA:?нужен SHA коммита}" --title "$TAG" --notes-file "${RUNNER_TEMP:-/tmp}/release-notes.md" --latest
+npm run build:agent
+gh release create "$TAG" --target "${SHA:?нужен SHA коммита}" --title "$TAG" --notes-file "${RUNNER_TEMP:-/tmp}/release-notes.md" --latest "agent/dist/$TAG/linux-amd64" "agent/dist/$TAG/linux-arm64"
 echo "Опубликован релиз $TAG"
