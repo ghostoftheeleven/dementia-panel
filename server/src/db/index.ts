@@ -1111,6 +1111,28 @@ const migrations: Array<() => void> = [
     `);
     addColumn('servers', 'host_id INTEGER REFERENCES hosts(id) ON DELETE SET NULL');
   },
+  // v51: исходящий канал управления. Старые агенты продолжают только мониторинг.
+  () => {
+    addColumn('hosts', 'management_enabled INTEGER NOT NULL DEFAULT 0');
+    addColumn('hosts', "approved_services TEXT NOT NULL DEFAULT '[]'");
+    db.exec(`
+      CREATE TABLE agent_jobs (
+        id TEXT PRIMARY KEY NOT NULL,
+        host_id INTEGER NOT NULL REFERENCES hosts(id) ON DELETE CASCADE,
+        server_id INTEGER REFERENCES servers(id) ON DELETE CASCADE,
+        plugin_id TEXT NOT NULL,
+        target TEXT NOT NULL,
+        action TEXT NOT NULL,
+        state TEXT NOT NULL,
+        result TEXT,
+        created_at INTEGER NOT NULL,
+        expires_at INTEGER NOT NULL,
+        finished_at INTEGER
+      );
+      CREATE INDEX idx_agent_jobs_host_state ON agent_jobs(host_id,state,created_at);
+      CREATE INDEX idx_agent_jobs_queued ON agent_jobs(expires_at,host_id) WHERE state='queued';
+    `);
+  },
 ];
 
 /** Версия схемы, которую умеет эта сборка панели (число миграций) */

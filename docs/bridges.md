@@ -4,7 +4,7 @@
 маршрут до неё недоступен или нестабилен (сетевой адрес ноды или UDP-порт не отвечает из этой страны). Подписка пользователя, у которого
 задана страна, сама выдаёт адрес моста этой страны для тех нод, где это нужно.
 
-Код — `server/src/services/bridge.service.ts`, `routes/bridges.ts`, скрипт установки `server/src/scripts/deploy-bridge.sh`, подмена
+Код в [репозитории плагинов](plugins.md#исходники-расширений-vpn) — `shared/vpn/server/services/bridge.service.ts`, `shared/vpn/server/routes/bridges.ts`, скрипт установки `shared/vpn/scripts/deploy-bridge.sh`, подмена
 адреса — `routes/subscription.ts`; интерфейс — `BridgesView.tsx`, `BridgeModal.tsx` (вкладка «Мосты»), страна пользователя —
 `AddSubscriberModal.tsx`.
 

@@ -1,7 +1,9 @@
 import { Router, type RequestHandler } from 'express';
 import { getBearerToken, type AuthenticatedRequest } from '../middleware/auth.middleware.js';
 import { RequestLimiter } from '../middleware/rate-limit.js';
-import { acceptHeartbeat, agentFiles, changeInterval, createInvitation, enrollAgent, listHosts, revokeAgent, setServerLink } from '../services/agents.service.js';
+import { acceptHeartbeat, agentFiles, changeInterval, createInvitation, enrollAgent, listHosts, managementInstaller, revokeAgent, setServerLink } from '../services/agents.service.js';
+import { AgentJobs } from '../services/agent-jobs.js';
+import { assertAgentHost, agentServices, resolveAgentTarget } from '../services/agent-management.js';
 import { LiveService } from '../services/live.service.js';
 import { asyncHandler, HttpError, parseId } from '../utils/http.js';
 
@@ -86,4 +88,25 @@ hostsRouter.delete('/:id/servers/:serverId', (req, res) => {
 hostsRouter.delete('/:id', (req, res) => {
   revokeAgent(parseId(req.params.id));
   res.json({ success: true });
+});
+
+hostsRouter.get('/:id/management', requireHttps, (req, res) => {
+  const id = parseId(req.params.id);
+  assertAgentHost(id);
+  res.json({ connected: AgentJobs.connected(id), helper: AgentJobs.managed(id),
+    services: agentServices(id), jobs: AgentJobs.list(id) });
+});
+
+hostsRouter.post('/:id/helper', requireHttps, limitPerIp(20), asyncHandler(async (req, res) => {
+  assertAgentHost(parseId(req.params.id));
+  res.json(await managementInstaller(req.body?.panelUrl));
+}));
+
+hostsRouter.post('/:id/jobs', requireHttps, (req, res) => {
+  const id = parseId(req.params.id);
+  assertAgentHost(id);
+  const { serverId, pluginId, container, action } = req.body ?? {};
+  if (!Number.isSafeInteger(serverId) || typeof pluginId !== 'string' || typeof container !== 'string' ||
+      !resolveAgentTarget(id, serverId, pluginId, container)) throw new HttpError(409, 'Служба плагина недоступна');
+  res.status(202).json(AgentJobs.enqueue(id, serverId, pluginId, action, container));
 });

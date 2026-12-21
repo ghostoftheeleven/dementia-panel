@@ -1,3 +1,6 @@
+import type { NodeProtocol, ProtocolFields, ProtocolUpdate, BridgeDestination } from '../extensions/vpn/types';
+export type * from '../extensions/vpn/types';
+
 export interface AdminUser {
   id: number;
   username: string;
@@ -11,91 +14,9 @@ export interface GuestAccess {
   has_password: boolean;
 }
 
-export interface Subscriber {
-  id: number;
-  name: string;
-  token: string;
-  enabled: number;
-  /** Лимит трафика в байтах (0 — без лимита) */
-  traffic_limit: number;
-  expire_at: string | null;
-  created_at: string;
-  /** Приостановлена из-за истечения срока или превышения лимита */
-  suspended: boolean;
-  expired: boolean;
-  /** Отправлено пользователем (upload) */
-  total_rx: number;
-  /** Получено пользователем (download) */
-  total_tx: number;
-  traffic_used: number;
-  peer_count: number;
-  server_ids: number[];
-  servers: {
-    id: number;
-    name: string;
-    host: string;
-    client_ip: string;
-    enabled: number;
-  }[];
-  /** Страна пользователя (код ISO в нижнем регистре): по ней подписка выбирает мост; null — не задана */
-  country: string | null;
-  group_name?: string | null;
-  tags?: string[];
-  notes?: string;
-  archived?: boolean;
-  tariff_id?: number | null;
-}
-
-export interface SubscriberTariff {
-  id: number;
-  name: string;
-  days: number | null;
-  traffic_limit: number;
-  description: string;
-  sort_order: number;
-  created_at: string;
-}
-
-export interface SubscriberLimitHistoryEntry {
-  id: number;
-  subscriber_id: number;
-  actor: string;
-  action: string;
-  old_traffic_limit: number | null;
-  new_traffic_limit: number | null;
-  old_expire_at: string | null;
-  new_expire_at: string | null;
-  note: string | null;
-  created_at: string;
-}
-
-export interface SubscriberWriteInput {
-  name?: string;
-  enabled?: number;
-  server_ids?: number[];
-  traffic_limit?: number;
-  expire_at?: string | null;
-  country?: string | null;
-  group_name?: string | null;
-  tags?: string[];
-  notes?: string;
-  tariff_id?: number | null;
-  archived?: boolean;
-}
-
-export interface SubscriberTariffInput {
-  name: string;
-  days?: number | null;
-  traffic_limit?: number;
-  description?: string;
-  sort_order?: number;
-}
-
 export type ServerStatus = 'uninstalled' | 'installing' | 'online' | 'offline' | 'error';
 export type ServerMonitorStatus = 'pending' | 'online' | 'offline' | 'error';
 export type ServerIndicator = 'ok' | 'warn' | 'bad' | 'idle' | 'installing';
-
-export type NodeProtocol = 'awg' | 'vless';
 
 export type MetricsRange = '1h' | '6h' | '24h' | '7d' | '30d' | '1y';
 export type MetricsGranularity = 'raw' | '5m' | '1h' | '6h';
@@ -293,7 +214,7 @@ export interface ServerPluginInstanceInfo {
   outputs: { label: string; value: string }[];
 }
 
-export interface Server {
+export interface Server extends ProtocolFields {
   country?: string | null;
   id: number;
   name: string;
@@ -303,58 +224,7 @@ export interface Server {
   has_ssh_password: boolean;
   has_ssh_key: boolean;
   host_key?: string | null;
-  /** Протокол ноды: AmneziaWG или VLESS + Reality (Xray). Для VLESS awg_port — TCP-порт Xray */
-  protocol: NodeProtocol;
-  awg_port: number;
-  deployed_port: number | null;
-  subnet: string;
-  server_public_key: string | null;
-  /** 1 — устаревший формат AmneziaWG 1.x, 3 — актуальный 3.x */
-  awg_version: number;
-  latest_awg_version: number;
-  jc: number;
-  jmin: number;
-  jmax: number;
-  s1: number;
-  s2: number;
-  s3: number | null;
-  s4: number | null;
-  /** Число или диапазон «a-b» */
-  h1: string;
-  h2: string;
-  h3: string;
-  h4: string;
-  i1: string | null;
-  i2: string | null;
-  i3: string | null;
-  i4: string | null;
-  i5: string | null;
-  header_protection_key: string | null;
-  extra_params: Record<string, string>;
-  /** Запасные UDP-порты ноды AmneziaWG: заданные и те, что сейчас пересылаются на ноде (только они выдаются в подписке) */
-  extra_ports?: number[];
-  extra_ports_active?: number[];
-  extra_ports_error?: string | null;
-  /** Только для protocol = 'vless' */
-  reality_sni?: string;
-  reality_dest?: string;
-  reality_short_ids?: string[];
-  xray_flow?: 'xtls-rprx-vision' | '';
-  xray_fingerprint?: string;
-  xray_transport?: 'tcp' | 'xhttp';
-  xhttp_path?: string;
-  xhttp_mode?: 'auto' | 'packet-up' | 'stream-up' | 'stream-one';
-  /** Вход через CDN Cloudflare (VLESS + XHTTP + TLS); приватный ключ сертификата сервер не отдаёт */
-  cdn_enabled?: boolean;
-  cdn_cert_ready?: boolean;
-  cdn_domain?: string | null;
-  cdn_port?: number | null;
-  cdn_address?: string | null;
-  cdn_expires_at?: string | null;
-  cdn_error?: string | null;
-  /** Контейнер на ноде: панели (dementia) или найденный контейнер приложения Amnezia */
   container_name: string;
-  managed_by: 'demension' | 'amnezia' | 'partner';
   /** Нода партнёрской панели (управляется владельцем, без SSH) */
   remote_panel_id: number | null;
   remote_panel_name: string | null;
@@ -376,9 +246,6 @@ export interface Server {
   active_client_count?: number;
   last_seen?: string;
   created_at: string;
-  /** Версии ПО AmneziaWG на ноде (собираются фоновым опросом; у нод партнёра — null) */
-  node_awg_go: string | null;
-  node_awg_tools: string | null;
   node_image: string | null;
   node_image_created: string | null;
   node_info_at: string | null;
@@ -441,88 +308,15 @@ export interface PanelUpdateStatus {
   log: string;
 }
 
-export interface ServerUpdate extends Pick<Server,
-  'reality_sni' | 'reality_dest' | 'reality_short_ids' | 'xray_flow' | 'xray_fingerprint' |
-  'xray_transport' | 'xhttp_path' | 'xhttp_mode'
-> {
+export interface ServerUpdate extends ProtocolUpdate {
   name?: string;
   host?: string;
   ssh_port?: number;
   ssh_user?: string;
-  protocol?: NodeProtocol;
   auth_type?: 'password' | 'key';
   ssh_password?: string;
   ssh_key?: string;
   reset_host_key?: boolean;
-  awg_port?: number;
-  subnet?: string;
-  jc?: number;
-  jmin?: number;
-  jmax?: number;
-  s1?: number;
-  s2?: number;
-  s3?: number | null;
-  s4?: number | null;
-  h1?: string;
-  h2?: string;
-  h3?: string;
-  h4?: string;
-  i1?: string | null;
-  i2?: string | null;
-  i3?: string | null;
-  i4?: string | null;
-  i5?: string | null;
-  header_protection_key?: string | null;
-}
-
-export interface ScanResult {
-  found: boolean;
-  message: string;
-  containers: { name: string; image: string; running: boolean; managedBy: string }[];
-  adopted?: {
-    container: string;
-    managedBy: string;
-    awgVersion: number;
-    port: number;
-    subnet: string;
-    importedPeers: number;
-    skippedPeers: number;
-  };
-  server: Server;
-}
-
-export interface Client {
-  id: number;
-  server_id: number;
-  subscriber_id?: number | null;
-  name: string;
-  client_ip: string;
-  client_public_key: string;
-  preshared_key: string;
-  enabled: number;
-  /** Импортирован из существующей установки: приватный ключ неизвестен, конфиг недоступен */
-  external: boolean;
-  /** Создан панелью партнёра (на своей ноде) */
-  partner_id?: number | null;
-  partner_name?: string | null;
-  /** Заблокирован владельцем ноды */
-  owner_blocked: boolean;
-  /** Нода партнёра: клиент ещё не создан у владельца */
-  pending: boolean;
-  /** Нода партнёра: 'blocked' — заблокирован владельцем, 'error: …' — ошибка создания */
-  remote_state: string | null;
-  /** Отправлено клиентом (upload) */
-  total_rx: number;
-  /** Получено клиентом (download) */
-  total_tx: number;
-  last_handshake: string | null;
-  created_at: string;
-}
-
-export interface QrCodeData {
-  qrcode: string;
-  config: string;
-  clientName: string;
 }
 
 export interface SslStatus {
@@ -574,102 +368,6 @@ export interface PanelSettings {
   client_mtu: number;
 }
 
-export interface SubscriptionSettings {
-  title: string;
-  description: string;
-  update_interval: number;
-  remind_days?: number;
-  remind_usage?: number;
-  announce: string;
-  announce_url: string;
-  support_url: string;
-  support_email: string;
-  web_page_url: string;
-  sort_order: '' | 'ping' | 'name' | 'none';
-  hide_url: boolean;
-  clash_auto: boolean;
-}
-
-/** «Напрямую, мимо VPN»: страны, домены и сети, трафик к которым идёт не через туннель */
-export interface DirectRouting {
-  enabled: boolean;
-  countries: string[];
-  domains: string[];
-  cidrs: string[];
-  /** Исключать сети из AllowedIPs конфигов AmneziaWG */
-  awg: boolean;
-  countries_status?: { country: string; networks: number; updated_at: string | null }[];
-}
-
-export interface SubscriptionServer {
-  id: number;
-  name: string;
-  host: string;
-  status: ServerStatus;
-  sub_name: string | null;
-  sub_order: number;
-}
-
-export interface PartnerUsage {
-  clients: number;
-  upload: number;
-  download: number;
-  used: number;
-}
-
-export interface Partner {
-  id: number;
-  name: string;
-  token_hint: string;
-  enabled: boolean;
-  suspended: boolean;
-  expired: boolean;
-  max_clients: number;
-  traffic_limit: number;
-  expire_at: string | null;
-  last_used_at: string | null;
-  last_ip: string | null;
-  created_at: string;
-  node_ids: number[];
-  usage: PartnerUsage;
-}
-
-export interface PartnerClient {
-  id: number;
-  server_id: number;
-  server_name: string;
-  name: string;
-  client_ip: string;
-  enabled: boolean;
-  owner_blocked: boolean;
-  total_rx: number;
-  total_tx: number;
-  last_handshake: string | null;
-  created_at: string;
-}
-
-export interface PartnerAuditEntry {
-  id: number;
-  action: string;
-  details: string | null;
-  ip: string | null;
-  created_at: string;
-}
-
-export interface RemotePanel {
-  id: number;
-  name: string;
-  base_url: string;
-  partner_name: string | null;
-  status: 'pending' | 'online' | 'error' | 'revoked';
-  limits: { max_clients: number; traffic_limit: number; expire_at: string | null; suspended: boolean; usage: PartnerUsage } | null;
-  last_sync_at: string | null;
-  last_error: string | null;
-  node_count: number;
-  client_count: number;
-}
-
-/** Проверка доступности нод из стран (check-host.net) */
 export type ProbeStatus = 'ok' | 'partial' | 'fail';
 
 export interface ProbeResult {
@@ -732,26 +430,15 @@ export interface MigrationStatus {
   newUrl: string | null;
 }
 
-export interface AmneziaImportResult {
-  key: string;
-  name?: string;
-  serverId?: number;
-  status: 'adopted' | 'needs_install' | 'ssh_error' | 'exists' | 'invalid';
-  message: string;
-  importedPeers?: number;
-}
-
 /** Мост в стране пользователей (docs/bridges.md) */
 export type BridgeStatus = 'uninstalled' | 'installing' | 'online' | 'offline' | 'error';
 /** main — мост основной (+ запасной прямой адрес), auto — при недоступности, always — только мост, off — не использовать */
 export type BridgeLinkMode = 'main' | 'auto' | 'always' | 'off';
 
-export interface BridgeLink {
+export interface BridgeLink extends BridgeDestination {
   server_id: number;
   server_name: string;
   server_host: string;
-  awg_port: number;
-  /** Порт на мосту: UDP — на AmneziaWG ноды, TCP — на заглушку ноды */
   listen_port: number;
   mode: BridgeLinkMode;
   /** TCP-порт XHTTP Reality на ноде. null — обычная пересылка DNAT. */
@@ -1043,15 +730,6 @@ export interface ApiKeyInfo {
   last_used_at: string | null;
   expires_at: string | null;
   created_at: string;
-}
-
-export interface CdnInput {
-  domain: string;
-  port: number;
-  address?: string;
-  origin_ip?: string;
-  token?: string;
-  email?: string;
 }
 
 export type UptimeMonitorType = 'http' | 'tcp' | 'dns';

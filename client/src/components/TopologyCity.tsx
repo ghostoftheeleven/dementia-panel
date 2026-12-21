@@ -137,7 +137,7 @@ export function TopologyCity({ servers, bridges, subscribers, selected, onSelect
         ref={(el) => { if (el) labelRefs.current.set(lot.key, el); else labelRefs.current.delete(lot.key); }}
         type="button"
         aria-pressed={active}
-        title={`${kindNames[lot.kind]}: ${lotTitle(lot)} · ${lot.sub}${lot.flags.outdated ? ' — устаревший образ AWG' : ''}`}
+        title={`${kindNames[lot.kind]}: ${lotTitle(lot)} · ${lot.sub}${lot.flags.outdated ? ' — доступно обновление плагина' : ''}`}
         onClick={() => pickKey(lot.key)}
         onMouseEnter={() => setHover(lot.key)}
         onMouseLeave={() => setHover(null)}

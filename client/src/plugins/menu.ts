@@ -1,3 +1,4 @@
+import { extensionFor, providerMenu, sectionCount } from '../extensions/vpn/providers';
 import {
   Activity,
   Clipboard,
@@ -34,25 +35,6 @@ export interface PluginMenuItem {
   icon: LucideIcon;
   guestAllowed: boolean;
 }
-
-const BUILTIN_MENUS: Record<string, PluginMenuItem[]> = {
-  amneziawg: [
-    { id: 'nodes', label: 'Ноды AmneziaWG', icon: ServerIcon, guestAllowed: true },
-    { id: 'subscribers', label: 'Пользователи и подписки', icon: Users, guestAllowed: true },
-    { id: 'subscription', label: 'Оформление подписки', icon: Palette, guestAllowed: false },
-    { id: 'bridges', label: 'Мосты', icon: Waypoints, guestAllowed: true },
-    { id: 'partners', label: 'Партнёры', icon: Handshake, guestAllowed: true },
-    { id: 'updates', label: 'Обновления образов', icon: RefreshCw, guestAllowed: false },
-  ],
-  'vless-reality': [
-    { id: 'nodes', label: 'Ноды VLESS', icon: ServerIcon, guestAllowed: true },
-    { id: 'subscribers', label: 'Пользователи и подписки', icon: Users, guestAllowed: true },
-    { id: 'subscription', label: 'Оформление подписки', icon: Palette, guestAllowed: false },
-    { id: 'bridges', label: 'Мосты', icon: Waypoints, guestAllowed: true },
-    { id: 'partners', label: 'Партнёры', icon: Handshake, guestAllowed: true },
-    { id: 'updates', label: 'Обновления образов', icon: RefreshCw, guestAllowed: false },
-  ],
-};
 
 const DOCKER_DEFAULT_MENU: PluginMenuItem[] = [
   { id: 'instances', label: 'Серверы', icon: Box, guestAllowed: true },
@@ -103,7 +85,7 @@ type PluginMenuSource = Pick<CatalogPluginItem, 'id' | 'kind' | 'category' | 'me
 
 export function getPluginMenu(plugin: PluginMenuSource, readOnly = false): PluginMenuItem[] {
   const declaredRuntimeMenu = plugin.kind === 'runtime' ? runtimeMenu(plugin) : [];
-  const items = BUILTIN_MENUS[plugin.id]
+  const items = providerMenu(plugin.id)
     ?? (declaredRuntimeMenu.length > 0
       ? declaredRuntimeMenu
       : plugin.kind === 'docker-service'
@@ -122,8 +104,8 @@ export function defaultPluginSection(
 }
 
 export function getPluginIcon(plugin: Pick<CatalogPluginItem, 'id' | 'kind' | 'category'>): LucideIcon {
-  if (plugin.id === 'amneziawg') return Shield;
-  if (plugin.id === 'vless-reality') return Zap;
+  const extension = extensionFor(plugin.id);
+  if (extension) return extension.icon;
   if (plugin.id === 'midnight-protocol') return ScanSearch;
   if (plugin.id === 'sirena') return Siren;
   if (plugin.id === 'stalwart-mail') return Mail;
@@ -139,8 +121,5 @@ export function getPluginIcon(plugin: Pick<CatalogPluginItem, 'id' | 'kind' | 'c
 }
 
 export function pluginSectionCount(id: PluginSectionId, pluginId: string, servers: Server[], subscribers: number, bridges: number) {
-  if (id === 'subscribers') return subscribers || null;
-  if (id === 'bridges') return bridges || null;
-  if (id !== 'nodes') return null;
-  return servers.filter(s => s.status !== 'uninstalled' && (s.protocol === 'vless') === (pluginId === 'vless-reality')).length || null;
+  return sectionCount(id, pluginId, servers, subscribers, bridges);
 }

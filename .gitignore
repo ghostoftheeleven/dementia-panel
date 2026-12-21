@@ -21,3 +21,9 @@ server/data/
 /service/
 
 graphify-out/
+
+# Версионированные модули внешних плагинов, разворачиваются при npm ci
+/server/src/extensions/
+/client/src/extensions/
+/server/src/scripts/update-awg.sh
+/server/src/scripts/deploy-bridge.sh

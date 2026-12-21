@@ -1,6 +1,8 @@
+import { AgentJobs } from '../src/services/agent-jobs.js';
+import { resolveAgentTarget } from '../src/services/agent-management.js';
 import { execFileSync, spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:https';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -64,6 +66,8 @@ it.skipIf(process.env.VELAFALL_TEST_RUNNER !== 'github-hosted' || process.env.TE
     execFileSync('openssl', ['req','-x509','-newkey','rsa:2048','-nodes','-days','1','-subj','/CN=localhost',
       '-addext','subjectAltName=IP:127.0.0.1','-keyout',key,'-out',cert], { stdio: 'ignore' });
     const server = createServer({cert: readFileSync(cert), key: readFileSync(key)}, createTestApp());
+    AgentJobs.init(resolveAgentTarget);
+    server.on('upgrade', AgentJobs.upgrade);
     server.listen(0, '127.0.0.1');
     await once(server, 'listening');
     try {
@@ -84,11 +88,50 @@ it.skipIf(process.env.VELAFALL_TEST_RUNNER !== 'github-hosted' || process.env.TE
       }, { timeout: 12_000 });
       const pid = execFileSync('systemctl',['show','velafall-agent','-p','MainPID','--value'],{encoding:'utf8'}).trim();
       expect(execFileSync('ps',['-o','user:32=','-p',pid],{encoding:'utf8'}).trim()).toBe('velafall-agent');
+      const hostId = Number(db.prepare("SELECT id FROM hosts WHERE name='systemd'").get()?.id);
+      await vi.waitFor(() => expect(AgentJobs.connected(hostId)).toBe(true), {timeout: 5000});
+      expect(AgentJobs.managed(hostId)).toBe(false);
+      // Upgrade in place, keeping registration and the agent's own service account.
+      const upgrade = spawn('sudo', ['env','SSL_CERT_FILE=' + ca,'CURL_CA_BUNDLE=' + ca,'bash',
+        path.resolve(AGENT_DIST, '../../install.sh'), '--panel', panelUrl, '--sha256-amd64', digest, '--management'],
+        {stdio: 'inherit'});
+      expect((await once(upgrade, 'exit'))[0]).toBe(0);
+      await vi.waitFor(() => expect(AgentJobs.managed(hostId)).toBe(true), {timeout: 12000});
+      db.prepare(`INSERT INTO installed_plugins(id,repo_id,version,manifest_json)
+        VALUES ('fixture','official','1.0.0',?)`).run(JSON.stringify({id:'fixture',version:'1.0.0',kind:'runtime'}));
+      const unit = 'velafall-fixture.service';
+      execFileSync('sudo', ['tee', '/etc/systemd/system/' + unit], {
+        input: '[Service]\nExecStart=/usr/bin/sleep 600\nDynamicUser=yes\n',
+      });
+      execFileSync('sudo', ['systemctl','daemon-reload']);
+      // Build a disposable scratch container without a registry or external image.
+      const container = 'velafall-test-container';
+      writeFileSync(path.join(dir, 'fixture.go'), 'package main\nimport "time"\nfunc main(){time.Sleep(time.Hour)}\n');
+      execFileSync('go', ['build','-o','fixture','fixture.go'], {cwd: dir, env: {...process.env, CGO_ENABLED: '0'}});
+      const archive = execFileSync('tar', ['cf','-','fixture'], {cwd: dir, maxBuffer: 8 << 20});
+      execFileSync('docker', ['import','-',container], {input: archive});
+      execFileSync('docker', ['create','--name',container,'--stop-signal','SIGKILL',container,'/fixture']);
+      const permission = (action: string, target: string) =>
+        execFileSync('sudo', ['/usr/local/bin/velafall-agent-helper',action,'fixture',target]);
+      for (const target of [container, unit]) permission('allow', target);
+      for (const target of [unit, container]) {
+        await vi.waitFor(() => expect(resolveAgentTarget(hostId, 0, 'fixture', target)).toBe(target), {timeout: 45000});
+        for (const [action, expected] of [['start','running'],['restart','running'],['status','running'],['stop','stopped']]) {
+          const job = AgentJobs.enqueue(hostId, 0, 'fixture', action, target);
+          await vi.waitFor(() => expect(AgentJobs.list(hostId)[0]).toMatchObject({
+            id: job.id, state: 'succeeded', serverId: 0, result: expected,
+          }), {timeout: 12000});
+        }
+      }
+      expect(db.prepare('SELECT * FROM servers').all()).toEqual([]);
+      for (const target of [container, unit]) permission('revoke', target);
+      execFileSync('docker', ['rm',container]);
     } finally {
+      AgentJobs.close();
       server.close();
       server.closeAllConnections();
       rmSync(dir, {recursive:true, force:true});
       if (existsSync('/etc/systemd/system/velafall-agent.service')) execFileSync('sudo', ['systemctl','stop','velafall-agent']);
     }
-  }, 60_000,
+  }, 240_000,
 );

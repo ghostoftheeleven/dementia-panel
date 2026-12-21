@@ -3,6 +3,8 @@ import type { Application } from 'express';
 import { createHash, randomBytes } from 'node:crypto';
 import { writeFileSync, readFileSync } from 'node:fs';
 import { db, initDatabase, setSetting } from '../src/db/index.js';
+import { AgentJobs } from '../src/services/agent-jobs.js';
+import { resolveAgentTarget } from '../src/services/agent-management.js';
 import { ApiKeyService } from '../src/services/api-key.service.js';
 import { ensureAgentAssets } from '../src/services/agent-assets.js';
 import { getServer, insertServer } from './helpers/db.js';
@@ -22,7 +24,12 @@ const tls = { 'X-Forwarded-Proto': 'https' };
 const anonymous = { ...tls, Authorization: '' };
 const invite = { name: 'Франкфурт', panelUrl: 'https://panel.example.org:9443/' };
 
+const legacySecret = randomBytes(32).toString('hex');
+
 beforeAll(async () => {
+  initDatabase(50);
+  db.prepare("INSERT INTO hosts(name,hostname,secret_hash,desired_revision,interval_seconds) VALUES ('Old','old',?,3,60)")
+    .run(createHash('sha256').update(legacySecret).digest('hex'));
   initDatabase();
   env = await startTestServer();
   // Тестовый HTTP-сервер имитирует TLS-терминацию только через доверенный локальный прокси.
@@ -34,6 +41,17 @@ beforeAll(async () => {
 });
 
 afterAll(async () => { await env.close(); });
+
+it('обновляет схему v50 с сохранением ключа и настроек, без выдачи прав управления', async () => {
+  const beat = await api('/api/agent/heartbeat', 'POST', {
+    hostname: 'old', version: '1.0.0', arch: 'amd64', uptimeSeconds: 100, memoryTotalBytes: 8192,
+    memoryAvailableBytes: 100, load1: 0.1, diskFreeBytes: 300, diskTotalBytes: 1000,
+  }, { ...tls, Authorization: 'Bearer ' + legacySecret });
+  expect(beat.body).toEqual({ ok: true, desired: { revision: 3, intervalSeconds: 60 } });
+  const { id } = (await api('/api/hosts')).body.find((h: any) => h.hostname === 'old');
+  expect((await api(`/api/hosts/${id}/management`, 'GET', undefined, tls)).body)
+    .toEqual({ connected: false, helper: false, services: [], jobs: [] });
+});
 
 it('требует сеанс администратора и TLS для приглашения и API агента', async () => {
   const { key } = ApiKeyService.create({ name: 'API', scopes: ['servers:read'] });
@@ -156,6 +174,50 @@ it('связывает несколько SSH-записей с агентом �
   expect((await api('/api/hosts/' + id, 'DELETE')).status).toBe(200);
   expect((await bind(id, second)).status).toBe(404);
   expect([getServer(first), getServer(second)]).toEqual(before);
+});
+
+it('ставит только разрешённые задания по HTTPS и отменяет очередь при отзыве агента', async () => {
+  const { token } = await createInvitation(invite);
+  const secret = randomBytes(32).toString('hex');
+  const { id } = (await api('/api/agent/enroll', 'POST', { token, hostname: 'agent', secret }, anonymous)).body;
+  const path = `/api/hosts/${id}`;
+  const target = { pluginId: 'fixture', container: 'fixture-main' };
+  const job = { ...target, serverId: 0, action: 'status' };
+  const enqueue = (changes = {}) => api(path + '/jobs', 'POST', { ...job, ...changes }, tls);
+  const management = () => api(path + '/management', 'GET', undefined, tls);
+  expect((await api(path + '/management', 'GET', undefined, anonymous)).status).toBe(401);
+  expect((await api(path + '/helper', 'POST', invite)).status).toBe(403);
+  const installer = await api(path + '/helper', 'POST', invite, tls);
+  expect(installer.body.command).toContain('--management');
+  expect(installer.body.command).not.toContain(token);
+  expect(installer.body.command).not.toContain(secret);
+  expect((await enqueue()).status).toBe(409);
+
+  AgentJobs.init(resolveAgentTarget);
+  try {
+    db.prepare("INSERT INTO installed_plugins(id,repo_id,version,manifest_json) VALUES ('fixture','official','1.0.0',?)")
+      .run(JSON.stringify({ id: 'fixture', version: '1.0.0', kind: 'runtime' }));
+    db.prepare('UPDATE hosts SET management_enabled=1,approved_services=? WHERE id=?').run(JSON.stringify([target]), id);
+    expect((await management()).body).toMatchObject({ helper: true, services: [{ ...target, serverId: 0 }], jobs: [] });
+    expect((await api(path + '/jobs', 'POST', job)).status).toBe(403);
+    expect((await enqueue({ action: 'exec' })).status).toBe(400);
+    expect((await enqueue({ container: 'other' })).status).toBe(409);
+    expect((await enqueue({ serverId: -1 })).status).toBe(409);
+    const queued = await enqueue();
+    expect(queued.status).toBe(202);
+    expect(queued.body).toMatchObject({ hostId: id, serverId: 0, action: 'status', state: 'queued' });
+    expect((await enqueue()).status).toBe(409);
+    expect((await management()).body.jobs).toEqual([queued.body]);
+    db.exec("UPDATE installed_plugins SET enabled=0 WHERE id='fixture'");
+    expect((await enqueue({ action: 'stop' })).status).toBe(409);
+    expect((await api(path, 'DELETE')).status).toBe(200);
+    expect(AgentJobs.list(id)).toMatchObject([{ id: queued.body.id, state: 'cancelled' }]);
+    expect((await management()).status).toBe(404);
+    expect((await enqueue()).status).toBe(404);
+  } finally {
+    AgentJobs.close();
+    db.exec("DELETE FROM installed_plugins WHERE id='fixture'");
+  }
 });
 
 it('не принимает истёкший токен и ограничивает повторные запросы', async () => {

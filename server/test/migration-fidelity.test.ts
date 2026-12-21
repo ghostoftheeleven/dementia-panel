@@ -40,6 +40,8 @@ beforeAll(async () => {
   const nodeA = insertServer({ name: 'Node A', host: '198.51.100.71', sshPassword: 'ssh-A', awgVersion: 3 });
   db.prepare("UPDATE servers SET host_id = 1 WHERE id = ?").run(nodeA);
   db.prepare("INSERT INTO agent_invitations(token_hash,name,expires_at) VALUES (?, ?, ?)").run(crypto.randomBytes(32).toString("hex"), "pending", new Date(Date.now()+900000).toISOString());
+  db.prepare(`INSERT INTO agent_jobs(id,host_id,server_id,plugin_id,target,action,state,created_at,expires_at)
+    VALUES ('job-a',1,?,'fixture','fixture-main','restart','queued',?,?)`).run(nodeA, Date.now(), Date.now() + 120000);
   const nodeB = insertServer({ name: 'Node B', host: '198.51.100.72', sshPassword: null, awgVersion: 1, managedBy: 'amnezia', containerName: 'amnezia-awg2' });
   db.prepare("UPDATE servers SET ssh_key = ?, sub_name = '🇩🇪 Берлин', sub_order = 3, needs_sync = 1, probe_port = 443, node_awg_go = 'v0.2.9' WHERE id = ?").run(encryptSecret('-----BEGIN KEY-----'), nodeB);
   const subA = insertSubscriber({ name: 'user-a', trafficLimit: 5 * 1024 ** 3, expireAt: '2027-01-01T00:00:00.000Z' });
@@ -88,12 +90,14 @@ describe('содержимое БД после переноса', () => {
       const imported = dumpTables(target);
       expect(Object.keys(imported)).toEqual(Object.keys(source));
       for (const table of Object.keys(source)) {
-        if (table === 'sessions' || table === 'agent_invitations') continue;
+        if (table === 'sessions' || table === 'agent_invitations' || table === 'agent_jobs') continue;
         expect(imported[table], `таблица ${table}`).toEqual(source[table]);
       }
       expect(imported.sessions).toEqual([]);
       expect(source.agent_invitations).toHaveLength(1);
       expect(imported.agent_invitations).toEqual([]);
+      expect(source.agent_jobs).toHaveLength(1);
+      expect(imported.agent_jobs).toEqual([]);
       expect(imported.hosts).toHaveLength(1);
       // Таблицы действительно содержали данные: сравнение не пустое
       for (const table of ['admins', 'servers', 'clients', 'subscribers', 'partners', 'partner_nodes', 'partner_audit', 'remote_panels', 'trusted_login_ips', 'probe_results', 'settings']) {

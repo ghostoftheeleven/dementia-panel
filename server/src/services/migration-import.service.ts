@@ -144,7 +144,7 @@ export async function importPanelArchive(archive: Buffer, encKey: Buffer, option
         );
       }
       initDatabase();
-      db.exec("DELETE FROM sessions; DELETE FROM agent_invitations; DELETE FROM settings WHERE key LIKE 'migration\\_%' ESCAPE '\\'");
+      db.exec("DELETE FROM sessions; DELETE FROM agent_invitations; DELETE FROM agent_jobs; DELETE FROM settings WHERE key LIKE 'migration\\_%' ESCAPE '\\'");
 
       // Секреты должны расшифровываться ключом из архива — иначе панель потеряла бы SSH-доступы к нодам
       const { decryptSecret } = await import('./secrets.service.js');

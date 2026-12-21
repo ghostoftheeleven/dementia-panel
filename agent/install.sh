@@ -1,17 +1,18 @@
 #!/usr/bin/env bash
-# Install the read-only monitoring agent on a Linux host with systemd.
+# Install monitoring or explicitly upgrade a registered Linux agent to management.
 set +x
 set -euo pipefail
 export PATH=/usr/sbin:/usr/bin:/sbin:/bin
 umask 077
 die() { echo "$*" >&2; exit 1; }
 
-panel='' amd64='' arm64='' stdin=0
+panel='' amd64='' arm64='' stdin=0 management=0
 while (( $# )); do
   case "$1" in
     --panel) panel=${2%/}; shift 2 ;;
     --sha256-amd64) amd64=$2; shift 2 ;;
     --sha256-arm64) arm64=$2; shift 2 ;;
+    --management) management=1; shift ;;
     --token-stdin) stdin=1; shift ;;
     *) die 'Неизвестный параметр установщика' ;;
   esac
@@ -34,7 +35,31 @@ state=/var/lib/velafall-agent
 binary=/usr/local/bin/velafall-agent
 unit=/etc/systemd/system/velafall-agent.service
 marker=/etc/velafall-agent.installed
-if [[ ! -f $marker ]]; then
+helper=/usr/local/bin/velafall-agent-helper
+helper_unit=/etc/systemd/system/velafall-agent-helper.service
+helper_marker=/etc/velafall-agent-helper.installed
+config=/etc/velafall-agent.d
+service=velafall-agent-helper.service
+owned() {
+  [[ -f $1 && ! -L $1 && $(stat -c %u "$1") == 0 ]] && (( (8#$(stat -c %a "$1") & 022) == 0 ))
+}
+if (( management )); then
+  (( ! stdin )) || die 'При обновлении токен не нужен'
+  if ! owned "$marker" || ! owned "$unit" || ! owned "$binary"; then die 'Не найдена штатная установка агента'; fi
+  [[ -d $state && ! -L $state && -f $state/agent.json && ! -L $state/agent.json ]] || die 'Нет регистрации агента'
+  if ! systemctl is-active --quiet "$user.service" || ! systemctl is-enabled --quiet "$user.service"; then die 'Запустите и включите агент перед обновлением'; fi
+  if owned "$helper_marker"; then
+    if [[ ! -L $helper || $(readlink "$helper") != "$binary" ]] || ! owned "$helper_unit"; then die 'Изменены файлы помощника'; fi
+    [[ -d $config && ! -L $config && $(stat -c %u:%a "$config") == 0:700 ]] || die 'Проверьте права конфигурации помощника'
+  else
+    for path in "$helper" "$helper_unit" "$helper_marker" "$config" /run/velafall-agent-helper.sock; do
+      [[ ! -e $path && ! -L $path ]] || die "Уже существует $path"
+    done
+    if systemctl cat "$service" >/dev/null 2>&1; then die 'Служба помощника уже существует'; fi
+  fi
+elif [[ -e $helper_marker ]] && { systemctl is-active --quiet "$service" || systemctl is-enabled --quiet "$service"; }; then
+  die 'Отключите помощник перед повторной регистрацией'
+elif [[ ! -f $marker ]]; then
   for path in "$unit" "$binary" "$state"; do
     [[ ! -e $path && ! -L $path ]] || die "Уже существует $path"
   done
@@ -51,21 +76,20 @@ curl -q --proto '=https' --fail --show-error --silent --connect-timeout 10 --max
   --max-filesize 33554432 --output "$tmp/agent" "$panel/api/agent/binaries/linux-$arch"
 printf '%s  %s\n' "$digest" "$tmp/agent" | sha256sum -c - >/dev/null || die 'Неверный SHA-256 агента'
 
-if (( stdin )); then
-  IFS= read -r token || [[ -n $token ]]
-else
-  IFS= read -rs -p 'Одноразовый токен приглашения: ' token </dev/tty
-  echo >&2
-fi
-[[ $token =~ ^[0-9a-f]{64}$ ]] || die 'Неверный формат приглашения'
-if [[ ! -f $marker ]]; then
-  useradd --system --user-group --home-dir "$state" --no-create-home --shell /usr/sbin/nologin "$user"
-  id -u "$user" > "$marker"
+if (( ! management )); then
+  if (( stdin )); then
+    IFS= read -r token || [[ -n $token ]]
+  else
+    IFS= read -rs -p 'Одноразовый токен приглашения: ' token </dev/tty
+    echo >&2
+  fi
+  [[ $token =~ ^[0-9a-f]{64}$ ]] || die 'Неверный формат приглашения'
+  if [[ ! -f $marker ]]; then
+    useradd --system --user-group --home-dir "$state" --no-create-home --shell /usr/sbin/nologin "$user"
+    id -u "$user" > "$marker"
+  fi
 fi
 [[ $(id -u "$user") != 0 && $(id -u "$user") == "$(cat "$marker")" ]] || die 'Сменился владелец службы'
-install -d -m 0700 -o "$user" -g "$user" "$state"
-[[ -d /usr/local/bin ]] || install -d -m 0755 /usr/local/bin
-install -m 0755 "$tmp/agent" "$binary"
 cat > "$tmp/unit" <<'UNIT'
 [Unit]
 Description=Velafall Agent
@@ -82,6 +106,7 @@ RestartSec=10s
 UMask=0077
 NoNewPrivileges=yes
 ProtectSystem=strict
+ReadWritePaths=/var/lib/velafall-agent
 ProtectHome=yes
 PrivateDevices=yes
 PrivateTmp=yes
@@ -95,6 +120,103 @@ LockPersonality=yes
 [Install]
 WantedBy=multi-user.target
 UNIT
+if (( management )); then
+  cat > "$tmp/helper-unit" <<'UNIT'
+[Unit]
+Description=Velafall Agent plugin lifecycle helper
+After=docker.service
+
+[Service]
+Type=simple
+User=root
+ExecStart=/usr/local/bin/velafall-agent-helper serve
+ExecStopPost=/usr/bin/rm -f /run/velafall-agent-helper.sock
+Restart=on-failure
+RestartSec=10s
+UMask=0077
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/run
+ReadOnlyPaths=/etc/velafall-agent.d
+ProtectHome=yes
+PrivateDevices=yes
+PrivateTmp=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+CapabilityBoundingSet=CAP_CHOWN
+RestrictAddressFamilies=AF_UNIX
+LockPersonality=yes
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+  # Snapshots and staging stay on their respective filesystems for atomic rename.
+  bin_stage=$(mktemp -d /usr/local/bin/.velafall.XXXXXXXX)
+  unit_stage=$(mktemp -d /etc/systemd/system/.velafall.XXXXXXXX)
+  trap 'rm -rf -- "$tmp" "$bin_stage" "$unit_stage"' EXIT
+  cp -p "$binary" "$bin_stage/old"
+  cp -p "$unit" "$unit_stage/old"
+  install -m 0755 "$tmp/agent" "$bin_stage/new"
+  install -m 0644 "$tmp/unit" "$unit_stage/new"
+  install -m 0644 "$tmp/helper-unit" "$unit_stage/helper"
+  previous=0 enabled=0 active=0
+  if [[ -f $helper_marker ]]; then
+    previous=1
+    cp -p "$helper_unit" "$unit_stage/old-helper"
+    if systemctl is-enabled --quiet "$service"; then enabled=1; fi
+    if systemctl is-active --quiet "$service"; then active=1; fi
+  fi
+  # shellcheck disable=SC2329 # invoked by EXIT trap
+  rollback() {
+    trap - EXIT
+    set +e
+    echo 'Ошибка обновления. Восстанавливаем прежнюю службу.' >&2
+    systemctl stop "$service"
+    if (( ! enabled )); then systemctl disable "$service"; fi
+    mv -fT "$bin_stage/old" "$binary"
+    mv -fT "$unit_stage/old" "$unit"
+    if (( previous )); then
+      mv -fT "$unit_stage/old-helper" "$helper_unit"
+    else
+      rm -f -- "$helper_unit" "$helper" "$helper_marker"
+      rmdir "$config" 2>/dev/null || true
+    fi
+    systemctl daemon-reload
+    if (( active )); then systemctl start "$service"; fi
+    systemctl restart "$user.service"
+    rm -rf -- "$tmp"
+    rmdir "$bin_stage" "$unit_stage" 2>/dev/null || true
+    exit 1
+  }
+  trap rollback EXIT
+  if (( ! previous )); then
+    mkdir -m 0700 "$config"
+    ln -s "$binary" "$helper"
+    printf '1\n' > "$helper_marker"
+  fi
+  mv -fT "$bin_stage/new" "$binary"
+  mv -fT "$unit_stage/new" "$unit"
+  mv -fT "$unit_stage/helper" "$helper_unit"
+  systemctl daemon-reload
+  systemctl enable "$service"
+  systemctl restart "$service"
+  for _ in {1..50}; do
+    [[ -S /run/velafall-agent-helper.sock ]] && break
+    sleep 0.1
+  done
+  [[ -S /run/velafall-agent-helper.sock ]] || die 'Помощник не создал сокет'
+  systemctl restart "$user.service"
+  sleep 1
+  systemctl is-active --quiet "$service"
+  systemctl is-active --quiet "$user.service"
+  trap 'rm -rf -- "$tmp" "$bin_stage" "$unit_stage"' EXIT
+  echo 'Агент обновлён. Для разрешения контейнера используйте sudo velafall-agent-helper allow PLUGIN CONTAINER'
+  exit 0
+fi
+install -d -m 0700 -o "$user" -g "$user" "$state"
+[[ -d /usr/local/bin ]] || install -d -m 0755 /usr/local/bin
+install -m 0755 "$tmp/agent" "$binary"
 install -m 0644 "$tmp/unit" "$unit"
 systemctl daemon-reload
 printf '%s\n' "$token" | runuser -u "$user" -- "$binary" enroll --panel "$panel" --state-dir "$state"

@@ -11,7 +11,8 @@
     "start": "node dist/index.js",
     "reset-admin": "node dist/cli/reset-admin.js",
     "restore-backup": "node dist/cli/restore-backup.js",
-    "test": "vitest run"
+    "test": "vitest run",
+    "postinstall": "node ../scripts/prepare-extensions.mjs server"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "3.1191.0",
@@ -20,7 +21,8 @@
     "qrcode": "^1.5.4",
     "selfsigned": "^5.5.0",
     "ssh2": "^1.16.0",
-    "ws": "^8.22.1"
+    "ws": "^8.22.1",
+    "@velafall/plugin-extensions": "https://codeload.github.com/ghostoftheeleven/velafall-plugins/tar.gz/2dafdc437756652ad15305d1852c11fe24e974d0"
   },
   "devDependencies": {
     "@types/express": "^5.0.6",

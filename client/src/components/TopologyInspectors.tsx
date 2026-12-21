@@ -1,3 +1,4 @@
+import { protocolPort } from '../extensions/vpn/providers';
 import React from 'react';
 import { Waypoints, Globe2, ExternalLink } from 'lucide-react';
 import type { Bridge, Server, Subscriber } from '../types';
@@ -61,7 +62,7 @@ export const BridgeInspector: React.FC<{ bridge: Bridge; servers: Server[]; onOp
           <div key={link.server_id} className="bg-paper border border-line rounded-lg px-3 py-2 text-xs flex flex-wrap items-center gap-x-3 gap-y-1">
             <span className="font-semibold text-ink">{server?.name ?? link.server_name}</span>
             {server && <ProtocolBadge protocol={server.protocol} />}
-            <span className="font-mono text-faint">порт {link.listen_port} → {link.awg_port}</span>
+            <span className="font-mono text-faint">порт {link.listen_port} → {protocolPort(link)}</span>
             <span className="ml-auto flex items-center gap-1.5">
               <span className="px-1.5 py-0.5 rounded bg-soft text-muted">{MODE_TEXT[link.mode]}</span>
               {link.check_ok === false && <span className="px-1.5 py-0.5 rounded bg-bad-soft text-bad">пересылка не работает</span>}

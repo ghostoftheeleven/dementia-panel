@@ -1,3 +1,4 @@
+import { scheduleExtensionTasks } from './extensions/vpn/scheduler.js';
 import { interruptSyncJobs } from './services/sync-jobs.js';
 import { trackActivity, hasActivity } from './services/activity.js';
 import http from 'node:http';
@@ -13,6 +14,8 @@ import { AuthService, type SessionUser } from './services/auth.service.js';
 import { requireAuth } from './middleware/auth.middleware.js';
 import { loginIpLimiter, loginUserLimiter, migrationCodeLimiter, reauthLimiter, subscriptionIpLimiter } from './middleware/rate-limit.js';
 import { authRouter } from './routes/auth.js';
+import { AgentJobs } from './services/agent-jobs.js';
+import { resolveAgentTarget } from './services/agent-management.js';
 import { agentRouter, hostsRouter } from './routes/agents.js';
 import { serversRouter } from './routes/servers.js';
 import { clientsRouter } from './routes/clients.js';
@@ -27,7 +30,6 @@ import { remotePanelsRouter } from './routes/remote-panels.js';
 import { versionRouter } from './routes/version.js';
 import { migrationRouter } from './routes/migration.js';
 import { probesRouter } from './routes/probes.js';
-import { ProbeService } from './services/probe.service.js';
 import { bridgesRouter } from './routes/bridges.js';
 import { eventsRouter } from './routes/events.js';
 import { overviewRouter } from './routes/overview.js';
@@ -43,21 +45,15 @@ import { registerPublicStatusRoutes } from './services/status-page.js';
 import { pluginsRouter } from './routes/plugins.js';
 import { PluginService } from './services/plugin.service.js';
 import { PluginRuntime } from './services/plugin-runtime.service.js';
-import { NodeUpdateService } from './services/node-update.service.js';
 import { ProviderService } from './services/provider.service.js';
 import { BackupService } from './services/backup.service.js';
 import { LiveService } from './services/live.service.js';
 import { EventService } from './services/event.service.js';
 import { serveSpa } from './middleware/static-cache.js';
-import { BridgeService } from './services/bridge.service.js';
-import { ExtraPortsService } from './services/extra-ports.service.js';
 import { migrationGuard, subscriptionFreeze } from './middleware/migration-guard.js';
 import { MigrationService } from './services/migration.service.js';
 import { PANEL_VERSION } from './services/version.service.js';
-import { PartnerService } from './services/partner.service.js';
-import { FederationClient } from './services/federation-client.service.js';
 import { ProvisionService, waitForActiveOperations } from './services/provision.service.js';
-import { SubscriptionService } from './services/subscription.service.js';
 import { CdnService } from './services/cdn.service.js';
 import { PanelAddressService } from './services/panel-address.service.js';
 import { SslService, http01Challenges } from './services/ssl.service.js';
@@ -269,6 +265,10 @@ wss.on('error', (err) => console.error('[WS] Ошибка сервера:', err)
 function handleUpgrade(req: http.IncomingMessage, socket: import('node:stream').Duplex, head: Buffer) {
   const pathname = (req.url || '').split('?')[0];
   const encrypted = Boolean((socket as TLSSocket).encrypted);
+  if (pathname === '/api/agent/ws') {
+    AgentJobs.upgrade(req, socket, head);
+    return;
+  }
   if (pathname !== '/ws' || (SslService.isActive() && !encrypted)) {
     socket.destroy();
     return;
@@ -365,17 +365,6 @@ wss.on('connection', (ws: WebSocket) => {
 // Фоновые задачи
 // ==============================================================================
 
-async function mapLimit<T>(items: T[], limit: number, fn: (item: T) => Promise<void>): Promise<void> {
-  const queue = [...items];
-  const workers = Array.from({ length: Math.min(limit, queue.length) }, async () => {
-    while (queue.length) {
-      const item = queue.shift()!;
-      await fn(item).catch(() => {});
-    }
-  });
-  await Promise.all(workers);
-}
-
 let shuttingDown = false;
 const backgroundTimeouts = new Set<NodeJS.Timeout>();
 const backgroundIntervals = new Set<NodeJS.Timeout>();
@@ -393,77 +382,7 @@ function registerInterval(fn: () => void, ms: number): void {
   backgroundIntervals.add(setInterval(fn, ms));
 }
 
-// Опрос нод: статистика, восстановление статуса, досинхронизация. Следующий цикл — после завершения текущего.
-async function statsLoop() {
-  try {
-    // Пока ноды переходят к новой панели, эта не должна ни синхронизировать их, ни менять статусы
-    if (MigrationService.isBackgroundPaused() || shuttingDown) return;
-    const servers = db.prepare("SELECT id, name, status FROM servers WHERE status IN ('online', 'offline', 'error', 'uninstalled') AND remote_panel_id IS NULL").all() as { id: number; name: string; status: string }[];
-    await mapLimit(servers, 5, async (s) => {
-      if (shuttingDown || MigrationService.isBackgroundPaused()) return;
-      await ProvisionService.fetchServerStats(s.id);
-      LiveService.notify('servers');
-    });
-    if (shuttingDown || MigrationService.isBackgroundPaused()) return;
-    // Мосты: правила из БД применены и на месте
-    await BridgeService.checkAll();
-    if (shuttingDown || MigrationService.isBackgroundPaused()) return;
-    // Запасные порты нод: правила из БД применены и ведут на нынешний адрес контейнера
-    await ExtraPortsService.checkAll();
-    LiveService.notify(['servers', 'bridges', 'subscribers']);
-  } catch (err) {
-    console.error('[STATS] Ошибка фонового опроса:', err);
-  } finally {
-    scheduleTimeout(statsLoop, 30000);
-  }
-}
-scheduleTimeout(statsLoop, 5000);
-
-// Медленные SSH-ответы не должны откладывать применение сроков и лимитов.
-async function suspensionLoop() {
-  try {
-    if (shuttingDown || MigrationService.isBackgroundPaused()) return;
-    const subscribersChanged = SubscriptionService.refreshSuspension();
-    const partnersChanged = PartnerService.refreshSuspension();
-    if (subscribersChanged || partnersChanged) LiveService.notify(['subscribers', 'servers']);
-  } finally {
-    scheduleTimeout(suspensionLoop, 30_000);
-  }
-}
-scheduleTimeout(suspensionLoop, 5000);
-
-// Синхронизация нод и клиентов на панелях партнёров
-async function federationLoop() {
-  try {
-    if (MigrationService.isBackgroundPaused() || shuttingDown) return;
-    await FederationClient.syncAll();
-    LiveService.notify(['servers', 'clients']);
-  } catch (err) {
-    console.error('[FEDERATION] Ошибка синхронизации:', err);
-  } finally {
-    scheduleTimeout(federationLoop, 60000);
-  }
-}
-scheduleTimeout(federationLoop, 10000);
-
-// После проверки из стран — сквозная проверка мостов и пересчёт, кому из пользователей нужен мост
-ProbeService.afterRun = () => BridgeService.afterProbeRun();
-
-// Проверка доступности нод из выбранных стран (если включена): раз в минуту смотрим, не пора ли
-async function probeLoop() {
-  try {
-    if (MigrationService.isBackgroundPaused() || shuttingDown) return;
-    if (ProbeService.isDue()) await ProbeService.runAll();
-    // Сигнал от клиентов (обрыв рукопожатий) учитывается чаще, чем идут проверки из стран
-    BridgeService.evaluate(false);
-    LiveService.notify(['servers', 'bridges']);
-  } catch (err) {
-    console.error('[PROBE] Ошибка проверки:', err);
-  } finally {
-    scheduleTimeout(probeLoop, 60000);
-  }
-}
-scheduleTimeout(probeLoop, 20000);
+scheduleExtensionTasks(scheduleTimeout, () => shuttingDown);
 
 // Встроенный Uptime-мониторинг (HTTP/HTTPS, TCP, DNS)
 async function uptimeLoop() {
@@ -490,18 +409,6 @@ async function backupLoop() {
   }
 }
 scheduleTimeout(backupLoop, 30000);
-
-async function nodeUpdateLoop() {
-  try {
-    if (shuttingDown) return;
-    await NodeUpdateService.tick();
-  } catch (err) {
-    console.error('[NODE UPDATE] Ошибка обслуживания образов:', err);
-  } finally {
-    scheduleTimeout(nodeUpdateLoop, 60000);
-  }
-}
-scheduleTimeout(nodeUpdateLoop, 45000);
 
 // Напоминания об оплате серверов в Telegram (docs/providers.md): раз в 15 минут, каждое уходит один раз
 async function providerReminderLoop() {
@@ -565,7 +472,9 @@ loadTls();
 const PORT = Number(process.env.PORT) || 3001;
 mainServer.listen(PORT, () => {
   void CloudflarePanelService.restoreIngress();
-  void PluginRuntime.loadAllInstalled();
+  void PluginRuntime.loadAllInstalled().then(() => {
+    if (!shuttingDown) AgentJobs.init(resolveAgentTarget);
+  }).catch(() => console.error('[Agent] Не удалось запустить очередь плагинов'));
   console.log(`🚀 Velafall Panel ${PANEL_VERSION} running on port ${PORT} (${SslService.isActive() ? 'HTTPS + HTTP для подписок' : 'HTTP'})`);
 });
 
@@ -579,6 +488,7 @@ async function shutdown(signal: string): Promise<void> {
   for (const handle of backgroundIntervals) clearInterval(handle);
   backgroundIntervals.clear();
 
+  AgentJobs.close();
   LiveService.shutdown();
   const deadline = Date.now() + 10_000;
   while (hasActivity() && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 50));

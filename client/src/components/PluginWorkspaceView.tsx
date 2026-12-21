@@ -1,19 +1,15 @@
+import { extensionFor } from '../extensions/vpn/providers';
 import React, { useEffect, useState } from 'react';
 import { Copy, Download, Play, Puzzle, RefreshCw, RotateCcw, ScrollText, Trash2 } from 'lucide-react';
 import type { Bridge, CatalogPluginItem, Server, ServerPluginInstanceInfo, Subscriber } from '../types';
 import { getPluginIcon, getPluginMenu, pluginSectionCount, type PluginSectionId } from '../plugins/menu';
 import { api } from '../api';
 import { useFeedback } from './ui/feedback-context';
-import { NodeUpdatesCard } from './NodeUpdatesCard';
+import { Workspace } from '../extensions/vpn/Workspace';
 import { pluginApiFetch } from './plugin-runtime-client';
 import { copyToClipboard } from '../utils';
 import { ModalShell } from './ui/Modal';
 
-
-const SubscribersList = React.lazy(() => import('./SubscribersList').then((m) => ({ default: m.SubscribersList })));
-const SubscriptionSettingsView = React.lazy(() => import('./SubscriptionSettingsView').then((m) => ({ default: m.SubscriptionSettingsView })));
-const BridgesView = React.lazy(() => import('./BridgesView').then((m) => ({ default: m.BridgesView })));
-const PartnersView = React.lazy(() => import('./PartnersView').then((m) => ({ default: m.PartnersView })));
 
 export interface PluginWorkspaceViewProps {
   plugin: CatalogPluginItem;
@@ -551,43 +547,28 @@ const ExternalPluginMount: React.FC<{
   );
 };
 
-export const PluginWorkspaceView: React.FC<PluginWorkspaceViewProps> = ({
-  plugin,
-  activeSection,
-  readOnly = false,
-  servers,
-  bridges,
-  subscribers,
-  publicUrl,
-  subscriptionBase,
-  onSelectSection,
-  onOpenCatalog,
-  onOpenServer,
-  onInstallServer,
-  onEditParams,
-  onSubscriptionUrlChange,
-  onChanged,
-  onAddSubscriber,
-  onEditSubscriber,
-  onShowSubscription,
-  onSubscriberUpdated,
-  onSubscriberDeleted,
-}) => {
+export const PluginWorkspaceView: React.FC<PluginWorkspaceViewProps> = (props) => {
+  const { plugin, activeSection, readOnly = false, servers, bridges, subscribers,
+    onSelectSection, onOpenCatalog, onOpenServer, onInstallServer, onEditParams, onChanged } = props;
   const menu = getPluginMenu(plugin, readOnly);
   const currentSection = menu.some((m) => m.id === activeSection) ? activeSection : (menu[0]?.id ?? 'instances');
-  const builtinVpnPlugin = plugin.id === 'amneziawg' || plugin.id === 'vless-reality';
-  const externalNodesSection = currentSection === 'nodes' && builtinVpnPlugin;
-  const customRuntimeWorkspace = plugin.kind === 'runtime' && !builtinVpnPlugin;
+  const hasExtension = !!extensionFor(plugin.id);
+  const externalNodesSection = currentSection === 'nodes' && hasExtension;
+  const customRuntimeWorkspace = plugin.kind === 'runtime' && !hasExtension;
   const externalWorkspace = plugin.has_client_bundle && (currentSection === 'main' || externalNodesSection || customRuntimeWorkspace);
 
-  const subscriptionActive = !readOnly && !customRuntimeWorkspace && currentSection === 'subscription';
-  const [subscriptionVisited, setSubscriptionVisited] = useState(subscriptionActive);
-  if (subscriptionActive && !subscriptionVisited) setSubscriptionVisited(true);
-  const subscriptionMounted = subscriptionVisited || subscriptionActive;
-  const subscriptionPane = subscriptionMounted ? (
-    <div hidden={!subscriptionActive}>
-      <SubscriptionSettingsView subscribers={subscribers} publicUrl={subscriptionBase} />
-    </div>
+  const runtime = externalWorkspace ? (
+    <ExternalPluginMount
+      plugin={plugin}
+      servers={servers}
+      readOnly={readOnly}
+      onOpenServer={onOpenServer}
+      onInstallServer={onInstallServer}
+      onEditParams={onEditParams}
+      onChanged={onChanged}
+      section={currentSection}
+      onNavigateSection={onSelectSection}
+    />
   ) : null;
 
   return (
@@ -656,50 +637,16 @@ export const PluginWorkspaceView: React.FC<PluginWorkspaceViewProps> = ({
 
       <div className="module-content min-w-0 flex-1 space-y-4">
         {/* Содержимое выбранной функции плагина */}
-        {subscriptionPane && (
-          <React.Suspense fallback={<div className="py-16 text-center text-xs text-faint">Загрузка раздела…</div>}>
-            {subscriptionPane}
-          </React.Suspense>
-        )}
         <React.Suspense fallback={<div className="py-16 text-center text-xs text-faint">Загрузка раздела…</div>}>
-          {subscriptionActive ? null : externalWorkspace ? (
-            <ExternalPluginMount
-              plugin={plugin}
-              servers={servers}
-              readOnly={readOnly}
-              onOpenServer={onOpenServer}
-              onInstallServer={onInstallServer}
-              onEditParams={onEditParams}
-              onChanged={onChanged}
-              section={currentSection}
-              onNavigateSection={onSelectSection}
-            />
-          ) : currentSection === 'subscribers' ? (
-            <SubscribersList
-              subscribers={subscribers}
-              onAddSubscriber={onAddSubscriber}
-              onEditSubscriber={onEditSubscriber}
-              onShowSubscription={onShowSubscription}
-              onSubscriberUpdated={onSubscriberUpdated}
-              onSubscriberDeleted={onSubscriberDeleted}
-            />
-          ) : currentSection === 'bridges' ? (
-            <BridgesView servers={servers} onSubscriptionUrlChange={onSubscriptionUrlChange} />
-          ) : currentSection === 'partners' ? (
-            <PartnersView servers={servers} publicUrl={publicUrl} onChanged={onChanged} />
-          ) : currentSection === 'updates' ? (
-            <NodeUpdatesCard onChanged={onChanged} />
-          ) : externalNodesSection ? (
-            <div className="bg-card border border-line rounded-2xl p-8 text-center text-xs text-muted">
-              Клиентский модуль плагина не загружен. Обновите или переустановите плагин в каталоге плагинов, чтобы открыть раздел нод.
-            </div>
-          ) : plugin.kind === 'docker-service' ? (
+          {hasExtension ? (
+            <Workspace {...props} activeSection={currentSection}>{runtime}</Workspace>
+          ) : runtime ?? (plugin.kind === 'docker-service' ? (
             <DockerPluginInstances plugin={plugin} servers={servers} readOnly={readOnly} onOpenServer={onOpenServer} />
           ) : (
             <div className="bg-card border border-line rounded-2xl p-6 text-xs text-muted">
               У этого плагина нет дополнительных разделов интерфейса.
             </div>
-          )}
+          ))}
         </React.Suspense>
       </div>
     </div>

@@ -1,3 +1,4 @@
+import { assertExtensionRemovable } from '../extensions/vpn/compatibility.js';
 import { panelEnv } from '../utils/env.js';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -761,19 +762,7 @@ export class PluginService {
         installedKind = undefined;
       }
 
-      if (id === 'amneziawg' || id === 'vless-reality') {
-        const rows = id === 'amneziawg'
-          ? db
-            .prepare("SELECT name FROM servers WHERE (protocol IS NULL OR protocol = 'awg') AND status != 'uninstalled' ORDER BY id LIMIT 5")
-            .all() as unknown as { name: string }[]
-          : db
-            .prepare("SELECT name FROM servers WHERE protocol = 'vless' AND status != 'uninstalled' ORDER BY id LIMIT 5")
-            .all() as unknown as { name: string }[];
-        if (rows.length > 0) {
-          const label = id === 'amneziawg' ? 'Сначала удалите ноды AmneziaWG' : 'Сначала удалите ноды VLESS';
-          throw new HttpError(409, `${label}: ${namesOf(rows)}`);
-        }
-      }
+      assertExtensionRemovable(id, namesOf);
 
       // Если объявленный server_url runtime-модуль не загрузился, его хуки недоступны и панель не может
       // узнать, какие ноды он обслуживает. Удаление в таком состоянии запрещено (fail-closed), иначе сервисы

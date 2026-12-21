@@ -72,11 +72,6 @@ export const bridgesApi = {
     return request(`${API_BASE}/bridges/${id}/links`, { method: 'PUT', ...json({ links }) }, 'Ошибка привязки нод к мосту');
   },
 
-  /** sni — сайт маскировки Reality для нового каскада; без него панель выберет сама */
-  setBridgeCascade(id: number, serverId: number, port: number | 'auto' | null, sni?: string): Promise<BridgeOperationResult> {
-    return request(`${API_BASE}/bridges/${id}/links/${serverId}/cascade`, { method: 'PUT', ...json({ port, ...(sni ? { sni } : {}) }) }, 'Ошибка настройки каскада');
-  },
-
   installBridge(id: number): Promise<BridgeOperationResult> {
     return request(`${API_BASE}/bridges/${id}/install`, { method: 'POST' }, 'Ошибка установки моста');
   },

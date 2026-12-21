@@ -1,3 +1,4 @@
+import { bridgeProvider } from './extensions/vpn/providers';
 import type { SecurityGroup } from './components/SecurityView';
 import { navigationFor, type NavigationPrefs } from './uiPreferences';
 import React, { useState, useEffect, useRef, useCallback } from 'react';
@@ -5,8 +6,7 @@ import { Navbar, type AppTab } from './components/Navbar';
 import { AddServerModal } from './components/AddServerModal';
 import { HostMonitor } from './components/HostMonitor';
 import { InstallLogsModal } from './components/InstallLogsModal';
-import { AwgParamsModal } from './components/AwgParamsModal';
-import { VlessParamsModal } from './components/VlessParamsModal';
+import { ProtocolParams } from './extensions/vpn/ProtocolParams';
 import { AddClientModal } from './components/AddClientModal';
 import { AddSubscriberModal } from './components/AddSubscriberModal';
 import { SubscriptionModal } from './components/SubscriptionModal';
@@ -538,10 +538,11 @@ export const App: React.FC = () => {
             onClientUpdated={handleClientUpdated}
             onClientDeleted={handleClientDeleted}
             onOpenBridges={() => {
-              if (installedPlugins.includes('amneziawg')) {
-                openPlugin('amneziawg', 'bridges');
+              const { id } = bridgeProvider(installedPlugins);
+              if (installedPlugins.includes(id)) {
+                openPlugin(id, 'bridges');
               } else {
-                setCatalogFocusPluginId('amneziawg');
+                setCatalogFocusPluginId(id);
                 setActiveTab('plugins');
               }
             }}
@@ -590,21 +591,11 @@ export const App: React.FC = () => {
         onFinished={loadData}
       />
 
-      {paramsModalServer?.protocol === 'vless' ? (
-        <VlessParamsModal
-          key={paramsModalServer.id}
-          server={paramsModalServer}
-          onClose={() => setParamsModalServer(null)}
-          onUpdated={handleServerUpdated}
-        />
-      ) : (
-        <AwgParamsModal
-          isOpen={!!paramsModalServer}
-          server={paramsModalServer}
-          onClose={() => setParamsModalServer(null)}
-          onUpdated={handleServerUpdated}
-        />
-      )}
+      <ProtocolParams
+        server={paramsModalServer}
+        onClose={() => setParamsModalServer(null)}
+        onUpdated={handleServerUpdated}
+      />
 
       <AddClientModal
         isOpen={isAddClientOpen}

@@ -86,7 +86,7 @@ export class PanelArchiveService {
       db.exec(`VACUUM INTO '${tmp.replace(/'/g, "''")}'`);
       const snapshot = new DatabaseSync(tmp);
       try {
-        snapshot.exec("DELETE FROM sessions; DELETE FROM agent_invitations; DELETE FROM settings WHERE key = 'backup_operation_pending' OR key LIKE 'migration\\_%' ESCAPE '\\'");
+        snapshot.exec("DELETE FROM sessions; DELETE FROM agent_invitations; DELETE FROM agent_jobs; DELETE FROM settings WHERE key = 'backup_operation_pending' OR key LIKE 'migration\\_%' ESCAPE '\\'");
       } finally {
         snapshot.close();
       }

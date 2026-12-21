@@ -1,26 +1,13 @@
 import { useEffect, useState } from 'react';
-import { Activity, ChevronDown, Copy, Plus, RefreshCw, X } from 'lucide-react';
+import { Activity, ChevronDown, Plus, RefreshCw, X } from 'lucide-react';
 import { hostsApi, type AgentInvitation, type MonitoredHost } from '../api/hosts';
 import type { Server } from '../types';
-import { copyToClipboard, formatBytes } from '../utils';
+import { formatBytes } from '../utils';
 import { Button, Field, IconButton, StatusBadge } from './ui/Controls';
 import { useFeedback } from './ui/feedback-context';
+import { AgentCommand } from './AgentCommand';
+import { AgentManagementPanel } from './AgentManagementPanel';
 import { ModalShell } from './ui/Modal';
-
-function CopyValue({ label, value }: { label: string; value: string }) {
-  const { toast } = useFeedback();
-  async function copy() {
-    if (await copyToClipboard(value)) toast('Скопировано', 'success');
-    else toast('Выделите и скопируйте текст вручную', 'error');
-  }
-  return <div>
-    <div className="flex items-center justify-between gap-2">
-      <span>{label}</span>
-      <IconButton aria-label={'Скопировать · ' + label} onClick={copy}><Copy size={16} /></IconButton>
-    </div>
-    <code className="block rounded-lg bg-page p-3 break-all select-all text-xs leading-relaxed">{value}</code>
-  </div>;
-}
 
 function InviteAgent({ onClose }: { onClose: () => void }) {
   const [name, setName] = useState('');
@@ -57,14 +44,14 @@ function InviteAgent({ onClose }: { onClose: () => void }) {
       </div>
       {invitation ? <>
         <p className="text-muted">Выполните команду на сервере Linux. Когда установщик запросит токен, вставьте его отдельно.</p>
-        <CopyValue label="Команда установки" value={invitation.command} />
-        <CopyValue label="Одноразовый токен" value={invitation.token} />
+        <AgentCommand label="Команда установки" value={invitation.command} />
+        <AgentCommand label="Одноразовый токен" value={invitation.token} />
         <p className="text-warn">Токен виден только в этом окне и действует до {new Date(invitation.expiresAt).toLocaleString('ru-RU')}.</p>
         <Button tone="primary" onClick={onClose}>Готово</Button>
       </> : window.location.protocol !== 'https:' ? (
         <p className="text-warn">Для выдачи одноразового токена откройте панель по HTTPS.</p>
       ) : <form className="space-y-4" onSubmit={(event) => { event.preventDefault(); void invite(); }}>
-        <p className="text-muted">Агент отправляет метрики без SSH. Управление VPN и плагинами через агента пока недоступно.</p>
+        <p className="text-muted">Агент отправляет метрики без SSH. Управление службами плагинов включается отдельно на сервере.</p>
         <Field label="Название сервера" maxLength={100} required value={name} onChange={(e) => setName(e.target.value)} />
         <Field label="Адрес панели" type="url" required pattern="https://.+" value={url} onChange={(e) => setUrl(e.target.value)} />
         <p className="text-xs text-muted">Укажите доступный с сервера HTTPS-адрес панели с доверенным сертификатом, без пути и параметров.</p>
@@ -158,7 +145,7 @@ function HostRow({ host, refresh, available, names }: {
     </div>}
     {host.kind === 'agent' && (available.length > 0 || host.serverIds.length > 0) && (
       <div className="basis-full min-w-0 flex flex-wrap items-center gap-2">
-        <p className="basis-full text-xs text-muted">Привязка нужна только для учёта. Управление по SSH останется прежним.</p>
+        <p className="basis-full text-xs text-muted">Привяжите только записи этой машины. Их плагины появятся в разделе заданий. Доступ по SSH сохранится.</p>
         {host.serverIds.map(id => {
           const label = names.get(id) ?? 'Сервер №' + id;
           return <span key={id} className="inline-flex items-center gap-1 pl-3 bg-soft rounded-lg max-w-full">
@@ -178,6 +165,7 @@ function HostRow({ host, refresh, available, names }: {
         </>}
       </div>
     )}
+    {host.kind === 'agent' && <AgentManagementPanel host={host} names={names} busy={busy} />}
   </li>;
 }
 
@@ -224,7 +212,7 @@ export function HostMonitor({ initiallyOpen, servers }: { initiallyOpen: boolean
     </div>
     {error && <p role="alert" className="py-2 text-sm text-warn">{error}</p>}
     {open && !error && <>
-      <p className="py-2 text-xs text-muted">Локальный сервер панели и агенты передают только метрики. Управление VPN и плагинами доступно через SSH.</p>
+      <p className="py-2 text-xs text-muted">Агенты передают метрики по HTTPS и могут управлять разрешёнными службами плагинов по WSS.</p>
       {hosts?.length ? <ul className="border-t border-line divide-y divide-line">{hosts.map(host => <HostRow key={host.id} host={host} refresh={refresh} available={available} names={names} />)}</ul>
         : <p className="text-sm py-2">{hosts ? 'Нет подключённых серверов мониторинга' : 'Загружаем метрики…'}</p>}
     </>}

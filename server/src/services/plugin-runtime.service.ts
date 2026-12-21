@@ -17,11 +17,7 @@ import { runExclusive } from './provision-queue.js';
 import { EventService } from './event.service.js';
 import { LiveService } from './live.service.js';
 import { MigrationService } from './migration.service.js';
-import { paramsFromRow } from '../utils/awg-params.js';
-import { buildClashDirectRules } from './direct-routing.service.js';
-import { XrayService } from './xray.service.js';
-import { parseExtraPorts } from '../utils/extra-ports.js';
-import { nodeProtocol } from '../utils/vless-params.js';
+import { compatibilityHelpers, extensionPorts } from '../extensions/vpn/compatibility.js';
 import { AcmeDnsService } from './acme-dns.service.js';
 import { TelegramService } from './telegram.service.js';
 import { NotificationService, type NotificationPayload, type NotificationResult } from './notification.service.js';
@@ -150,12 +146,7 @@ export interface PluginServerContext {
   migration: {
     isBackgroundPaused: typeof MigrationService.isBackgroundPaused;
   };
-  helpers: {
-    paramsFromRow: typeof paramsFromRow;
-    buildClashDirectRules: typeof buildClashDirectRules;
-    buildSingboxOutbound: typeof XrayService.buildSingboxOutbound;
-    buildMihomoProxy: typeof XrayService.buildMihomoProxy;
-  };
+  helpers: ReturnType<typeof compatibilityHelpers>;
   /** Общий ACME v2 DNS-01/Cloudflare TLS-сервис панели */
   tls: {
     validateCloudflareToken: typeof AcmeDnsService.validateCloudflareToken;
@@ -186,6 +177,7 @@ export interface PluginServerContext {
   /** Список нод, мешающих удалить плагин из панели */
   registerUninstallBlocker: (handler: () => { serverId: number; name: string }[]) => void;
   /** Короткие бейджи сервисов плагина для карточки и диалога удаления ноды */
+  registerAgentServices: (handler: (serverId: number) => string[]) => void;
   registerNodeBadges: (handler: (server: ServerRow) => string[]) => void;
   /** Protocol Provider SDK v3: зарегистрировать реализацию VPN-протокола (например, vless) */
   registerProtocolProvider: (protocol: string, provider: ProtocolProvider) => void;
@@ -246,6 +238,7 @@ interface LoadedPluginState {
   nodeTeardowns: NodeTeardownHandler[];
   reservedPorts: ReservedPortsHandler[];
   uninstallBlockers: UninstallBlockerHandler[];
+  agentServices: Array<(serverId: number) => string[]>;
   nodeBadges: NodeBadgesHandler[];
   protocolProviders: Map<string, ProtocolProvider>;
   backupHooks: BackupHookHandler[];
@@ -329,6 +322,7 @@ function applySdk5Permissions(ctx: PluginServerContext, permissions: Set<PluginP
       'registerNodeTeardown',
       'registerReservedPorts',
       'registerUninstallBlocker',
+      'registerAgentServices',
       'registerNodeBadges',
     ]);
   }
@@ -713,16 +707,7 @@ export function getUsedPortsForServer(server: ServerRow, excludePluginId?: strin
   const ports: UsedServerPort[] = [
     { port: server.ssh_port || 22, protocol: 'tcp', owner: 'SSH' },
   ];
-  if (server.status !== 'uninstalled') {
-    const isVless = nodeProtocol(server) === 'vless';
-    ports.push({ port: server.awg_port, protocol: isVless ? 'tcp' : 'udp', owner: isVless ? 'VLESS' : 'AmneziaWG' });
-  }
-  for (const port of parseExtraPorts(server.extra_ports)) {
-    ports.push({ port, protocol: 'udp', owner: 'запасной порт подписчиков' });
-  }
-  if (server.cdn_enabled && server.cdn_port) {
-    ports.push({ port: server.cdn_port, protocol: 'tcp', owner: 'CDN' });
-  }
+  ports.push(...extensionPorts(server));
   ports.push(...dockerPluginPorts(server, excludePluginId));
   for (const port of PluginRuntime.getReservedPorts(server, excludePluginId)) {
     ports.push(
@@ -862,6 +847,7 @@ export class PluginRuntime {
     const nodeTeardowns: NodeTeardownHandler[] = [];
     const reservedPorts: ReservedPortsHandler[] = [];
     const uninstallBlockers: UninstallBlockerHandler[] = [];
+    const agentServices: LoadedPluginState['agentServices'] = [];
     const nodeBadges: NodeBadgesHandler[] = [];
     const protocolProviders = new Map<string, ProtocolProvider>();
     const backupHooks: BackupHookHandler[] = [];
@@ -894,12 +880,7 @@ export class PluginRuntime {
       events: { log: EventService.log.bind(EventService) },
       live: { notify: LiveService.notify.bind(LiveService) },
       migration: { isBackgroundPaused: MigrationService.isBackgroundPaused.bind(MigrationService) },
-      helpers: {
-        paramsFromRow,
-        buildClashDirectRules,
-        buildSingboxOutbound: XrayService.buildSingboxOutbound.bind(XrayService),
-        buildMihomoProxy: XrayService.buildMihomoProxy.bind(XrayService),
-      },
+      helpers: compatibilityHelpers(),
       tls: {
         validateCloudflareToken: AcmeDnsService.validateCloudflareToken.bind(AcmeDnsService),
         getPanelCloudflareToken: AcmeDnsService.getPanelCloudflareToken.bind(AcmeDnsService),
@@ -941,6 +922,9 @@ export class PluginRuntime {
       },
       registerUninstallBlocker: (handler) => {
         if (typeof handler === 'function') uninstallBlockers.push(handler);
+      },
+      registerAgentServices: (handler) => {
+        if (typeof handler === 'function') agentServices.push(handler);
       },
       registerNodeBadges: (handler) => {
         if (typeof handler === 'function') nodeBadges.push(handler);
@@ -1024,6 +1008,7 @@ export class PluginRuntime {
       nodeTeardowns,
       reservedPorts,
       uninstallBlockers,
+      agentServices,
       nodeBadges,
       protocolProviders,
       backupHooks,
@@ -1151,6 +1136,26 @@ export class PluginRuntime {
       }
     }
     return result;
+  }
+
+  /** Объявленные установленной версией плагина цели для управления. */
+  static agentTargets(id: string, version: string, server: ServerRow): string[] {
+    const state = loaded.get(id);
+    if (!state || state.version !== version) return [];
+    // Совместимость с закреплёнными провайдерами SDK v3, до registerAgentServices.
+    if (!state.agentServices.length && state.protocolProviders.has(server.protocol) && server.deployed_port != null) {
+      return [server.container_name];
+    }
+    const names = new Set<string>();
+    for (const resolve of state.agentServices) {
+      try {
+        const targets = resolve(server.id);
+        if (Array.isArray(targets)) for (const target of targets.slice(0, 16)) {
+          if (typeof target === 'string') names.add(target);
+        }
+      } catch { /* Отказ одного плагина не должен блокировать остальные. */ }
+    }
+    return [...names];
   }
 
   /** Короткие бейджи сервисов плагинов на конкретной ноде */

@@ -1,3 +1,4 @@
+import { providerFor, protocolUpdate } from '../extensions/vpn/providers';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Maximize2, Minus, Plus, RotateCcw } from 'lucide-react';
 import type { Bridge, Server, Subscriber } from '../types';
@@ -295,10 +296,11 @@ export const TopologyMap: React.FC<TopologyMapProps> = ({ servers, bridges, subs
     if (node.kind === 'server') {
       const s = servers.find((x) => x.id === node.id);
       if (!s) return [];
-      const lines = [`${s.host}:${s.awg_port}/udp`, `Пиры онлайн: ${node.sub}`, `AmneziaWG ${s.awg_version}.x`];
+      const lines = providerFor(s.protocol).describe(s, node.sub);
       if (s.remote_panel_name) lines.push(`Нода партнёра «${s.remote_panel_name}»`);
       if (node.flags.sync) lines.push('Есть неприменённые изменения');
-      if (node.flags.outdated) lines.push(`Доступна версия ${s.latest_awg_version}.x`);
+      const update = protocolUpdate(s);
+      if (update) lines.push(`Доступна версия ${update.version}`);
       return lines;
     }
     if (node.kind === 'bridge') {

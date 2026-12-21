@@ -7,6 +7,7 @@ import { HttpError } from '../utils/http.js';
 import { shellQuote } from '../utils/net.js';
 import { AGENT_DIST, ensureAgentAssets } from './agent-assets.js';
 import { MigrationService } from './migration.service.js';
+import { AgentJobs } from './agent-jobs.js';
 import { getLocalHost } from './local-host.js';
 
 const digest = (data: string) => createHash('sha256').update(data).digest('hex');
@@ -28,7 +29,7 @@ function validateOrigin(value: unknown) {
   }
 }
 
-async function installerCommand(origin: string) {
+async function installerCommand(origin: string, management = false) {
   await ensureAgentAssets();
   const sha = async (file: string) => {
     const hash = createHash('sha256');
@@ -47,9 +48,13 @@ async function installerCommand(origin: string) {
     'trap \'rm -f -- "$file"\' EXIT',
     'curl -q -fsS --max-time 120 --max-filesize 1048576 -o "$file" "$1/api/agent/install.sh"',
     'echo "$2  $file" | sha256sum -c -',
-    'bash "$file" --panel "$1" --sha256-amd64 "$3" --sha256-arm64 "$4"',
+    'bash "$file" --panel "$1" --sha256-amd64 "$3" --sha256-arm64 "$4"' + (management ? ' --management' : ''),
   ].join('; ');
   return `(if [ "$(id -u)" = 0 ]; then set --; else set -- sudo; fi; "$@" bash -c ${shellQuote(runner)} velafall ${shellQuote(origin)} ${script} ${amd64} ${arm64})`;
+}
+
+export async function managementInstaller(panelUrl: unknown) {
+  return { command: await installerCommand(validateOrigin(panelUrl), true) };
 }
 
 export async function createInvitation(input: Record<string, unknown>, disconnected?: () => boolean) {
@@ -179,6 +184,7 @@ export function setServerLink(id: number, serverId: number, link: boolean) {
     if (server.host_id !== null && server.host_id !== id) {
       throw new HttpError(409, 'Сервер уже связан с другим агентом');
     }
+    if (!link) AgentJobs.cancel(id, serverId);
     const target = link ? id : null;
     if (server.host_id !== target) db.prepare('UPDATE servers SET host_id=? WHERE id=?').run(target, serverId);
   });
@@ -186,9 +192,10 @@ export function setServerLink(id: number, serverId: number, link: boolean) {
 
 export function revokeAgent(id: number) {
   transaction(() => {
-    const result = db.prepare("UPDATE hosts SET revoked_at=?,metrics_json=NULL WHERE id=? AND kind='agent' AND revoked_at IS NULL")
+    const result = db.prepare("UPDATE hosts SET revoked_at=?,metrics_json=NULL,approved_services='[]',management_enabled=0 WHERE id=? AND kind='agent' AND revoked_at IS NULL")
       .run(new Date().toISOString(), id);
     if (!result.changes) throw new HttpError(404, 'Агент не найден');
+    AgentJobs.revoke(id);
     db.prepare('UPDATE servers SET host_id=NULL WHERE host_id=?').run(id);
   });
 }

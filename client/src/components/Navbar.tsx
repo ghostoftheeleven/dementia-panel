@@ -1,3 +1,4 @@
+import { extensionFor } from '../extensions/vpn/providers';
 import type { NavigationPrefs } from '../uiPreferences';
 import React, { useState } from 'react';
 import {
@@ -110,7 +111,7 @@ export const Navbar: React.FC<NavbarProps> = ({
 
   const addAction = !readOnly && !isOperator && (activeTab === 'servers' || (activeTab === 'overview' && servers.length > 0))
     ? { label: 'Сервер', onClick: onAddServer }
-    : !readOnly && !isOperator && (activePlugin?.id === 'amneziawg' || activePlugin?.id === 'vless-reality') && currentPluginSectionItem?.id === 'subscribers'
+    : !readOnly && !isOperator && extensionFor(activePlugin?.id) && currentPluginSectionItem?.id === 'subscribers'
       ? { label: 'Пользователь', onClick: onAddSubscriber }
       : null;
 

@@ -1,4 +1,4 @@
-// Velafall Agent reports host metrics. It accepts no commands from the panel.
+// Velafall Agent reports host metrics. Plugin lifecycle operations require the local helper.
 package main
 
 import (
@@ -22,9 +22,10 @@ import (
 	"strings"
 	"syscall"
 	"time"
+	"velafall/agent/internal/helper"
 )
 
-const version = "1.0.0"
+const version = "1.1.0"
 
 type state struct {
 	Panel  string `json:"panel"`
@@ -38,12 +39,16 @@ func validOrigin(raw string) bool {
 }
 
 func (s state) save(dir string) error {
+	return saveJSON(dir, "agent.json", s)
+}
+
+func saveJSON(dir, name string, value any) error {
 	f, err := os.CreateTemp(dir, ".agent-*")
 	if err != nil {
 		return err
 	}
 	defer os.Remove(f.Name())
-	err = json.NewEncoder(f).Encode(s)
+	err = json.NewEncoder(f).Encode(value)
 	if err == nil {
 		err = f.Sync()
 	}
@@ -54,7 +59,7 @@ func (s state) save(dir string) error {
 	if closeErr != nil {
 		return closeErr
 	}
-	if err = os.Rename(f.Name(), filepath.Join(dir, "agent.json")); err != nil {
+	if err = os.Rename(f.Name(), filepath.Join(dir, name)); err != nil {
 		return err
 	}
 	d, err := os.Open(dir)
@@ -266,6 +271,10 @@ func heartbeat(ctx context.Context, c *http.Client, s state, current *schedule) 
 }
 
 func main() {
+	if filepath.Base(os.Args[0]) == "velafall-agent-helper" {
+		helper.Main(os.Args[1:])
+		return
+	}
 	if len(os.Args) < 2 || (os.Args[1] != "enroll" && os.Args[1] != "run") {
 		log.Fatal("Укажите команду enroll или run")
 	}
@@ -296,6 +305,7 @@ func main() {
 	if s.ID == 0 {
 		log.Fatal("Завершите регистрацию агента")
 	}
+	go runStream(ctx, s, *dir)
 	current := schedule{IntervalSeconds: 20}
 	ticker := time.NewTicker(20 * time.Second)
 	defer ticker.Stop()

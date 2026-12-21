@@ -3,6 +3,7 @@ import { appendFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 
 const triggers = [
+  /^scripts\/prepare-extensions\.mjs$/,
   /\.ps1$/i,
   /^(install\.sh|\.nvmrc|\.gitattributes)$/,
   /^(client|server)\/(package(-lock)?\.json|tsconfig[^/]*\.json|\.npmrc|vite\.config\.ts)$/,

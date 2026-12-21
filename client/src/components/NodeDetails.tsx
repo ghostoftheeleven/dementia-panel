@@ -1,3 +1,4 @@
+import { providerFor } from '../extensions/vpn/providers';
 import React, { useState } from 'react';
 import {
   Server as ServerIcon,
@@ -167,7 +168,7 @@ export const NodeDetails: React.FC<NodeDetailsProps> = ({
 
   const handleDelete = async () => {
     if (!(await confirm({ title: 'Удалить сервер?', message: `Удалить сервер "${server.name}" из панели вместе со всеми его клиентами?`, danger: true, confirmLabel: 'Удалить' }))) return;
-    const protocolName = server.protocol === 'vless' ? 'VLESS Reality' : 'AmneziaWG';
+    const protocolName = providerFor(server.protocol).name;
     const badges = server.plugin_badges ?? [];
     const managedServices = [
       ...(server.status !== 'uninstalled' && !badges.includes(protocolName) ? [protocolName] : []),
