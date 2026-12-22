@@ -1,3 +1,4 @@
+import { prepareAgentNode } from '../services/agent-node.js';
 import { enqueueControl } from '../services/agent-controls.js';
 import { EventService } from '../services/event.service.js';
 import { Router, type RequestHandler } from 'express';
@@ -119,6 +120,18 @@ hostsRouter.put('/:id/servers/:serverId/worker', requireHttps, (req, res) => {
   if (typeof pluginId !== 'string' || typeof enabled !== 'boolean') throw new HttpError(400, 'Укажите плагин и режим управления');
   configureWorker(id, parseId(req.params.serverId), pluginId, enabled);
   res.json({success: true});
+});
+
+hostsRouter.post('/:id/plugin-node', requireHttps, limitPerIp(60), (req: AuthenticatedRequest, res) => {
+  const id = parseId(req.params.id);
+  const { pluginId, address, confirm } = req.body ?? {};
+  if (confirm !== true || typeof pluginId !== 'string' || (address !== undefined && typeof address !== 'string') ||
+      Object.keys(req.body).some(key => !['pluginId','address','confirm'].includes(key))) {
+    throw new HttpError(400,'Выберите плагин и подтвердите установку через агент');
+  }
+  const serverId = prepareAgentNode(id,pluginId,address);
+  EventService.log('info','agent.plugin',`Администратор №${req.user?.id} выбрал агент №${id} для ${pluginId}`,{kind:'server',id:serverId});
+  res.json({serverId});
 });
 
 hostsRouter.post('/:id/ssh-upgrade', requireHttps, limitPerIp(20), (req: AuthenticatedRequest, res) => {

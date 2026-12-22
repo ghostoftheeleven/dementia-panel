@@ -158,6 +158,21 @@ function HostRow({ host, refresh, available, names }: {
       toast(e instanceof Error ? e.message : 'Не удалось запустить обновление по SSH', 'error');
     } finally { setPending(false); }
   }
+  async function enableSirena() {
+    if (busy || !await confirm({
+      title: 'Включить Сирену на «' + host.name + '»?',
+      message: 'Windows-агент будет передавать показатели защиты и счётчики событий. Параметры мониторинга сохранятся.',
+      confirmLabel: 'Включить',
+    })) return;
+    setPending(true);
+    try {
+      await hostsApi.enableWindowsSirena(host.id);
+      toast('Сирена включена. Данные появятся после следующего замера.', 'success');
+      refresh();
+    } catch (e) {
+      toast(e instanceof Error ? e.message : 'Не удалось включить Сирену', 'error');
+    } finally { setPending(false); }
+  }
   async function prepareUpdate(onlyUpdates: boolean) {
     setPending(true);
     try { setUpgrade((await hostsApi.helper(host.id, panelUrl.trim(), windows ? 'windows' : 'linux',onlyUpdates)).command); }
@@ -272,7 +287,12 @@ function HostRow({ host, refresh, available, names }: {
         {upgrade && <AgentCommand label="Команда обновления" value={upgrade} />}
       </details>}
     {host.kind === 'agent' && windows && host.sirenaAvailable &&
-      <p className="basis-full text-xs text-muted">Аудит и проверки защиты доступны в Sirena.</p>}
+      <div className="basis-full flex items-center gap-3 text-sm">
+        <span>Сирена</span>
+        {host.sirenaEnabled === undefined ? <span className="text-muted">Установите плагин в каталоге панели</span>
+          : host.sirenaEnabled ? <StatusBadge tone="ok">Мониторинг включён</StatusBadge>
+          : <Button disabled={busy || !host.online} onClick={enableSirena}>Включить</Button>}
+      </div>}
     {host.kind === 'agent' && !windows && <AgentManagementPanel host={host} names={names} busy={busy} />}
   </li>;
 }

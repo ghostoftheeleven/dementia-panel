@@ -6,6 +6,7 @@ export type MonitoredHost = ({
   kind: 'agent';
   sshUpgrade?: AgentConversion & { serverIds: number[] };
   sirenaAvailable?: boolean;
+  sirenaEnabled?: boolean;
   sirenaResponse?: boolean;
   update?: {
     release: string;
@@ -65,7 +66,7 @@ export interface PluginWorker {
   commit: string;
   sha256: string;
   ready: boolean;
-  servers: {id: number; name: string; enabled: boolean}[];
+  servers: {id: number; name: string; enabled: boolean; hasSsh?: boolean}[];
 }
 
 export interface AgentJob {
@@ -107,10 +108,20 @@ export const hostsApi = {
   worker: (id: number, serverId: number, pluginId: string, enabled: boolean) =>
     request<{success: true}>(hosts + '/' + id + '/servers/' + serverId + '/worker',
       { method: 'PUT', ...json({ pluginId, enabled }) }, 'Не удалось изменить транспорт'),
-  createNode: (id: number, worker: PluginWorker, name: string, host: string) =>
-    request<{id: number}>(API_BASE + '/servers', {method: 'POST', ...json({
-      name, host, protocol: worker.protocol, agent_host_id: id, agent_plugin_id: worker.pluginId,
-    })}, 'Не удалось создать ноду'),
+  enableWindowsSirena: async (id: number) => {
+    const url = API_BASE + '/p/sirena';
+    const fleet = await request<{windows?: {id:number; threshold:number; expectedRdp:boolean}[]}>(
+      url + '/nodes', {}, 'Не удалось прочитать настройки Сирены');
+    const policy = fleet.windows?.find(item => item.id === id);
+    if (!policy) throw new Error('Проверьте версию Сирены и доступность Windows-агента');
+    return request(url + '/windows/' + id, { method:'PUT', ...json({
+      enabled:true, threshold:policy.threshold, expectedRdp:policy.expectedRdp,
+    }) }, 'Не удалось включить Сирену');
+  },
+  pluginNode: (id: number, pluginId: string, address?: string) =>
+    request<{serverId: number}>(hosts + '/' + id + '/plugin-node', {
+      method: 'POST', ...json({ pluginId, confirm: true, ...(address ? { address } : {}) }),
+    }, 'Не удалось подготовить сервер для установки'),
   management: (id: number) => request<AgentManagement>(hosts + '/' + id + '/management', {}, 'Не удалось получить задания агента'),
   update: (id: number) => request<{id:string;state:string}>(hosts + '/' + id + '/update',
     { method: 'POST', ...json({confirm:true}) }, 'Не удалось запланировать обновление'),

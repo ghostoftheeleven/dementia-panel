@@ -204,11 +204,14 @@ function Management({ host, names, busy }: Props) {
     {error ? <p role="alert" className="text-bad">{error}</p> : !data ? <p>Загрузка заданий…</p> : <>
       {data.autoPlugins
         ? <p className="text-muted">Управление плагинами включено. {data.workers?.length
-          ? 'Агент автоматически загрузит и проверит исполнитель при первом задании.'
+          ? 'Выберите плагин для установки на этот хост.'
           : 'Установите нужный плагин из каталога панели.'}</p>
         : <Setup id={host.id} data={data} />}
       {data.workers?.map(worker => <PluginWorkerSetup key={worker.pluginId} worker={worker}
-        hostId={host.id} refresh={() => setRefresh(n => n + 1)} />)}
+        hostId={host.id} hostName={host.name}
+        installed={data.services.some(service => service.pluginId === worker.pluginId)}
+        disabled={busy || submitting || !host.online || !data.connected || data.jobs.some(pending)}
+        refresh={() => setRefresh(n => n + 1)} />)}
       {!data.services.length ? data.autoPlugins ? null : <p className="text-muted">Разрешите управление службой на машине или привяжите запись сервера.</p>
         : <div className="divide-y divide-line">
           {!data.connected && data.helper && <p className="text-warn">Агент получит задание после подключения, если срок ещё не истёк.</p>}

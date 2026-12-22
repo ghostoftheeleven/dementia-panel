@@ -2,10 +2,14 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, expect, it, vi } from 'vitest';
 import { hostsApi, type AgentJob } from '../api/hosts';
+import { installRuntime } from '../api/agent-runtime-install';
+import { installStandard } from '../api/agent-standard-install';
 import { AgentManagementPanel } from './AgentManagementPanel';
 import { FeedbackProvider } from './ui/Feedback';
 
-vi.mock('../api/hosts', () => ({ hostsApi: { management: vi.fn(), createNode: vi.fn(), helper: vi.fn(), enqueue: vi.fn() } }));
+vi.mock('../api/hosts', () => ({ hostsApi: { management: vi.fn(), pluginNode: vi.fn(), helper: vi.fn(), enqueue: vi.fn() } }));
+vi.mock('../api/agent-runtime-install', () => ({installRuntime: vi.fn()}));
+vi.mock('../api/agent-standard-install', () => ({installStandard: vi.fn()}));
 const host = { id: 8, name: 'node', hostname: 'beta', kind: 'agent' as const, lastSeen: '', online: true,
   metrics: null, serverIds: [9], intervalSeconds: 20, desiredRevision: 1, appliedRevision: 1 };
 const service = { serverId: 9, pluginId: 'amneziawg', name: 'AmneziaWG', container: 'awg0' };
@@ -77,21 +81,57 @@ it('управляет службой systemd без SSH по локальном
   expect(hostsApi.enqueue).toHaveBeenCalledWith(8, local, 'status');
 });
 
-it('предлагает создание ноды без SSH только после подключения исполнителя', async () => {
-  const worker = {pluginId:'amneziawg',name:'AmneziaWG',protocol:'awg',commit:'a'.repeat(40),
-    sha256:'b'.repeat(64),ready:true,servers:[]};
-  vi.mocked(hostsApi.management).mockResolvedValue({...info, autoPlugins:true, workers:[worker]});
-  vi.mocked(hostsApi.createNode).mockResolvedValue({id:17});
+const plugin = {pluginId:'sirena',name:'Сирена',commit:'a'.repeat(40),
+  sha256:'b'.repeat(64),ready:true,servers:[]};
+
+for (const pluginId of ['amneziawg','vless-reality','privatebin','librespeed','adguard-home','midnight-protocol',
+  'rustdesk','caddy-manager','sirena','stalwart-mail']) {
+  it('готовит привязку и устанавливает '+pluginId+' с минимальным набором полей',async()=>{
+    vi.mocked(hostsApi.management).mockResolvedValue({...info,services:[],autoPlugins:true,workers:[{...plugin,pluginId}]});
+    vi.mocked(hostsApi.pluginNode).mockResolvedValue({serverId:17});
+    const install = ['amneziawg','vless-reality','privatebin','librespeed'].includes(pluginId) ? installStandard : installRuntime;
+    vi.mocked(install).mockResolvedValue('Готово');
+    open();
+    const button = await screen.findByText('Установить');
+    const address = ['amneziawg','vless-reality','rustdesk'].includes(pluginId) ? 'node.example.org' : undefined;
+    expect(screen.queryByLabelText('Название ноды')).toBeNull();
+    if (address) {
+      expect(button).toBeDisabled();
+      fireEvent.change(screen.getByLabelText(/IP или домен/),{target:{value:address}});
+    } else expect(screen.queryByLabelText(/IP или домен/)).toBeNull();
+    if (pluginId === 'stalwart-mail') {
+      expect(button).toBeDisabled();
+      fireEvent.change(screen.getByLabelText('Почтовый домен'),{target:{value:'example.org'}});
+    }
+    fireEvent.click(button);
+    const dialog = within(await screen.findByRole('dialog'));
+    expect(hostsApi.pluginNode).not.toHaveBeenCalled();
+    fireEvent.click(dialog.getByText('Установить'));
+    await waitFor(()=>expect(install).toHaveBeenCalledWith(pluginId,17,expect.objectContaining({
+      mail_domain:pluginId==='stalwart-mail'?'example.org':'',
+    })));
+    expect(hostsApi.pluginNode).toHaveBeenCalledWith(8,pluginId,address);
+  });
+}
+
+it('сохраняет привязку при ошибке и не требует адрес повторно',async()=>{
+  const worker = {...plugin,pluginId:'rustdesk',servers:[{id:17,name:'test',enabled:true}]};
+  vi.mocked(hostsApi.management).mockResolvedValue({...info,autoPlugins:true,workers:[worker]});
+  vi.mocked(hostsApi.pluginNode).mockResolvedValue({serverId:17});
+  vi.mocked(installRuntime).mockRejectedValue(new Error('Ошибка службы'));
   open();
-  fireEvent.click(await screen.findByText(/Настроить через агент/));
-  expect(screen.queryByText(/sudo velafall-agent-helper|Получить команду/)).toBeNull();
-  fireEvent.change(screen.getByLabelText('Название ноды'), {target:{value:'Node 17'}});
-  fireEvent.change(screen.getByLabelText('Публичный IP или домен'), {target:{value:'node.example.org'}});
-  fireEvent.click(screen.getByText('Добавить ноду без SSH'));
-  const dialog = within(await screen.findByRole('dialog'));
-  expect(hostsApi.createNode).not.toHaveBeenCalled();
-  fireEvent.click(dialog.getByText('Использовать агент'));
-  await waitFor(() => expect(hostsApi.createNode).toHaveBeenCalledWith(8,worker,'Node 17','node.example.org'));
+  fireEvent.click(await screen.findByText('Установить'));
+  expect(screen.queryByLabelText(/IP или домен/)).toBeNull();
+  fireEvent.click(within(await screen.findByRole('dialog')).getByText('Установить'));
+  expect(await screen.findByRole('alert')).toHaveTextContent('Ошибка службы');
+  expect(hostsApi.pluginNode).toHaveBeenCalledWith(8,'rustdesk',undefined);
+});
+
+it('не предлагает установку поверх существующего сервиса',async()=>{
+  vi.mocked(hostsApi.management).mockResolvedValue({...info, autoPlugins:true, workers:[{...plugin,pluginId:'amneziawg'}]});
+  open();
+  await screen.findByText('Сирена');
+  expect(screen.queryByText('Установить')).toBeNull();
 });
 
 it('готовит локальные разрешения только для выбранного плагина и допустимой цели', async () => {

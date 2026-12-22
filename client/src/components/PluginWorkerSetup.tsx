@@ -1,58 +1,106 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { hostsApi, type PluginWorker } from '../api/hosts';
+import { installRuntime } from '../api/agent-runtime-install';
+import { installStandard } from '../api/agent-standard-install';
 import { Button, Field, StatusBadge } from './ui/Controls';
 import { useFeedback } from './ui/feedback-context';
 
-export function PluginWorkerSetup({ hostId, worker, refresh }: {
+const standard = new Set(['amneziawg', 'vless-reality', 'privatebin', 'librespeed']);
+const endpoints = new Set(['amneziawg', 'vless-reality', 'rustdesk']);
+
+export function PluginWorkerSetup({ hostId, hostName, worker, installed, disabled, refresh }: {
   hostId: number;
+  hostName: string;
   worker: PluginWorker;
+  installed: boolean;
+  disabled: boolean;
   refresh: () => void;
 }) {
   const { confirm, toast } = useFeedback();
-  const [name, setName] = useState('');
   const [address, setAddress] = useState('');
+  const [domain, setDomain] = useState('');
   const [busy, setBusy] = useState(false);
-  const { pluginId, commit, sha256, ready, servers } = worker;
-  if (!/^[a-z0-9][a-z0-9-]{0,63}$/.test(pluginId) || !/^[0-9a-f]{40}$/.test(commit) || !/^[0-9a-f]{64}$/.test(sha256)) return null;
-  const assigned = servers.some(s => s.enabled);
+  const [error, setError] = useState('');
+  const lock = useRef(false);
+  const { pluginId, ready, servers } = worker;
+  const assigned = servers.find(s => s.enabled);
+  const options = servers.filter(server => assigned ? server.enabled && server.hasSsh : installed || server.hasSsh);
+  const needsAddress = !assigned && endpoints.has(pluginId);
+  const mail = pluginId === 'stalwart-mail';
+  const unavailable = disabled || busy || !ready;
+  const canInstall = !installed && !unavailable && (!needsAddress || !!address.trim()) && (!mail || !!domain.trim());
 
-  async function change(server?: PluginWorker['servers'][number]) {
-    const enable = !server?.enabled;
+  async function install() {
+    if (!canInstall || lock.current) return;
+    lock.current = true;
+    setError('');
+    try {
+      if (!await confirm({
+        title: 'Установить «' + worker.name + '»?',
+        message: 'Хост «' + hostName + '». Агент установит сервис с правами root. ' +
+          (needsAddress ? 'Адрес для клиентов — ' + address.trim() + '.' : mail ? 'Почтовый домен — ' + domain.trim() + '.' :
+            pluginId === 'sirena' ? 'Будут включены все стандартные модули сбора событий.' :
+            'Будут использованы стандартные настройки плагина.'),
+        confirmLabel: 'Установить',
+      })) return;
+      setBusy(true);
+      const endpoint = needsAddress ? address.trim() : undefined;
+      const { serverId } = await hostsApi.pluginNode(hostId, pluginId, endpoint);
+      const run = standard.has(pluginId) ? installStandard : installRuntime;
+      const message = await run(pluginId, serverId, { address: endpoint ?? '', mail_domain: domain.trim() });
+      toast(message, 'success');
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Не удалось установить плагин');
+    } finally {
+      lock.current = false;
+      setBusy(false);
+      refresh();
+    }
+  }
+
+  async function change(server: PluginWorker['servers'][number]) {
+    const enable = !server.enabled;
     setBusy(true);
+    setError('');
     try {
       if (!await confirm({
         title: enable ? 'Передать управление агенту?' : 'Вернуть управление по SSH?',
-        message: worker.name + ' · ' + (server?.name ?? address) + '. ' + (enable
-          ? 'Убедитесь, что выбрана нужная машина. Агент получит конфигурацию и ключи при установке и синхронизации. При потере связи автоматического переключения на SSH не будет.'
+        message: worker.name + ' · ' + server.name + '. ' + (enable
+          ? 'Агент получит конфигурацию и ключи при синхронизации. При потере связи автоматического переключения на SSH не будет.'
           : 'Панель снова будет использовать сохранённые данные подключения.'),
         confirmLabel: enable ? 'Использовать агент' : 'Вернуть SSH',
       })) return;
-      if (server) await hostsApi.worker(hostId, server.id, pluginId, enable);
-      else await hostsApi.createNode(hostId, worker, name.trim(), address.trim());
-      toast(server ? 'Настройки управления сохранены' : 'Нода добавлена. Откройте плагин для установки.', 'success');
+      await hostsApi.worker(hostId, server.id, pluginId, enable);
+      toast('Настройки управления сохранены', 'success');
       refresh();
     } catch (e) {
-      toast(e instanceof Error ? e.message : 'Не удалось сохранить настройки', 'error');
+      setError(e instanceof Error ? e.message : 'Не удалось сохранить настройки');
     } finally { setBusy(false); }
   }
 
-  return <details className="text-sm border-t border-line pt-2">
-    <summary className="cursor-pointer font-semibold">{worker.name} · {assigned ? 'Управление через агент' : 'Настроить через агент'}</summary>
-    <div className="space-y-3 mt-2">
-      <p>Выберите ноду, затем откройте плагин в панели для установки, настройки или обновления.</p>
-      <StatusBadge tone={ready ? 'ok' : 'warn'}>{ready ? 'Исполнитель подключён' : 'Нет связи с исполнителем'}</StatusBadge>
-      {!worker.protocol && servers.length > 0 && <p className="text-muted">Выберите существующую ноду этой машины. Транспорт других плагинов не изменится.</p>}
-      {servers.map(server => <div key={server.id} className="flex flex-wrap gap-2 items-center">
+  return <section aria-label={worker.name} className="text-sm space-y-2 border-t border-line pt-3">
+    <form className="flex flex-wrap gap-3 items-center" onSubmit={e => { e.preventDefault(); void install(); }}>
+      <span className="font-semibold mr-auto">{worker.name}</span>
+      {busy ? <StatusBadge tone="info">Выполняется…</StatusBadge>
+        : installed ? <StatusBadge tone="ok">{assigned ? 'Установлен · агент' : 'Установлен'}</StatusBadge>
+        : !ready ? <StatusBadge tone="warn">Исполнитель недоступен</StatusBadge>
+        : <>
+          {needsAddress && <Field label={pluginId === 'rustdesk' ? 'IP или домен для клиентов' : 'Публичный IP или домен'}
+            required maxLength={253} value={address} disabled={disabled} onChange={e => setAddress(e.target.value)} />}
+          {mail && <Field label="Почтовый домен" required maxLength={253} placeholder="example.org"
+            value={domain} disabled={disabled} onChange={e => setDomain(e.target.value)} />}
+          <Button type="submit" disabled={!canInstall}>Установить</Button>
+        </>}
+    </form>
+    {error && <p role="alert" className="text-bad break-words">{error}</p>}
+    {!!options.length && <details>
+      <summary className="cursor-pointer text-xs text-muted">Настройки подключения</summary>
+      {options.map(server => <div key={server.id} className="flex flex-wrap gap-2 items-center pt-2">
         <span>{server.name} · №{server.id}</span>
-        <Button tone="secondary" disabled={busy || (!server.enabled && (!ready || assigned))} onClick={() => change(server)}>
+        <Button disabled={busy || disabled || (!server.enabled && (!ready || !!assigned))} onClick={() => change(server)}>
           {server.enabled ? 'Вернуть SSH' : 'Перевести на агент'}
         </Button>
       </div>)}
-      {!assigned && ready && <form className="flex flex-wrap gap-2 items-end" onSubmit={e => { e.preventDefault(); void change(); }}>
-        <Field label="Название ноды" required maxLength={64} value={name} onChange={e => setName(e.target.value)} />
-        <Field label="Публичный IP или домен" required value={address} onChange={e => setAddress(e.target.value)} />
-        <Button type="submit" disabled={busy}>Добавить ноду без SSH</Button>
-      </form>}
-    </div>
-  </details>;
+    </details>}
+  </section>;
 }

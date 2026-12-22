@@ -24,7 +24,8 @@ export function workerForProtocol(protocol: string) {
 }
 
 export function pluginWorkers(hostId: number) {
-  const linked = db.prepare(`SELECT id,name,protocol,agent_plugin_id,host_id FROM servers WHERE
+  const linked = db.prepare(`SELECT id,name,protocol,agent_plugin_id,host_id,
+    (coalesce(ssh_key,'')<>'' OR coalesce(ssh_password,'')<>'') AS has_ssh FROM servers WHERE
     (host_id=? OR (host_id IS NULL AND (agent_plugin_id IS NOT NULL OR EXISTS(
       SELECT 1 FROM agent_service_bindings WHERE server_id=servers.id)))) AND remote_panel_id IS NULL ORDER BY id`)
     .all(hostId);
@@ -38,7 +39,7 @@ export function pluginWorkers(hostId: number) {
         pluginId, ...pin, name: service?.name ?? pluginId, protocol: undefined,
         ready: !!service && AgentJobs.supports(hostId, pluginId),
         servers: linked.filter(row => row.host_id === hostId || selected.has(row.id))
-          .map(row => ({ id: row.id, name: row.name, enabled: row.host_id === hostId && selected.get(row.id) === hostId })),
+          .map(row => ({ id: row.id, name: row.name, ...(row.has_ssh ? {hasSsh:true} : {}), enabled: row.host_id === hostId && selected.get(row.id) === hostId })),
       }];
     }
     const current = provider(pluginId);
@@ -48,7 +49,7 @@ export function pluginWorkers(hostId: number) {
       ready: !!current && AgentJobs.supports(hostId, pluginId),
       ...pin,
       servers: linked.filter(row => row.agent_plugin_id === pluginId || row.protocol === current?.protocol)
-        .map(row => ({ id: row.id, name: row.name, enabled: row.host_id === hostId && row.agent_plugin_id === pluginId })),
+        .map(row => ({ id: row.id, name: row.name, ...(row.has_ssh ? {hasSsh:true} : {}), enabled: row.host_id === hostId && row.agent_plugin_id === pluginId })),
     }];
   });
 }

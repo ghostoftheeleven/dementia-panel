@@ -42,7 +42,8 @@ export function agentInventory(hostId: number, serverId?: number) {
     plugins.push({ pluginId: plugin.id, name });
     for (const server of servers) {
       const targets = manifest.kind === 'docker-service'
-        ? db.prepare('SELECT container_name FROM server_plugin_instances WHERE plugin_id=? AND server_id=?')
+        ? db.prepare(`SELECT container_name FROM server_plugin_instances WHERE plugin_id=? AND server_id=?
+            AND NOT (plugin_id IN ('privatebin','librespeed') AND status='error' AND published_port IS NULL)`)
             .all(plugin.id, server.id).map(row => row.container_name)
         : PluginRuntime.agentTargets(plugin.id, plugin.version, server);
       for (const container of targets) {

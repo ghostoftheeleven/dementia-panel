@@ -5,7 +5,7 @@ import { hostsApi } from '../api/hosts';
 import { HostMonitor, InviteAgent } from './HostMonitor';
 import { FeedbackProvider } from './ui/Feedback';
 
-vi.mock('../api/hosts', () => ({ hostsApi: { list: vi.fn(), sshUpgrade: vi.fn(), update: vi.fn(), helper: vi.fn(), invite: vi.fn(), revoke: vi.fn(), setInterval: vi.fn(), link: vi.fn() } }));
+vi.mock('../api/hosts', () => ({ hostsApi: { list: vi.fn(), enableWindowsSirena: vi.fn(), sshUpgrade: vi.fn(), update: vi.fn(), helper: vi.fn(), invite: vi.fn(), revoke: vi.fn(), setInterval: vi.fn(), link: vi.fn() } }));
 
 const local = { id: 0, name: 'Сервер панели', hostname: 'alpha', kind: 'local' as const, lastSeen: new Date().toISOString(), online: true, metrics: null };
 const agent = { ...local, id: 8, kind: 'agent' as const, name: 'beta', online: false, serverIds: [] as number[], intervalSeconds: 20, desiredRevision: 1, appliedRevision: 1 };
@@ -151,4 +151,14 @@ it('не отправляет обновление по SSH без связи, �
   expect(await screen.findByText('Подключить обновления из панели')).toBeVisible();
   expect(screen.queryByText('Обновить агент по SSH')).toBeNull();
   expect(hostsApi.sshUpgrade).not.toHaveBeenCalled();
+});
+
+it('включает Сирену на Windows по ID хоста без создания ноды',async()=>{
+  vi.mocked(hostsApi.list).mockResolvedValue([{...agent,online:true,sirenaAvailable:true,sirenaEnabled:false,
+    metrics:{platform:'windows',arch:'amd64',version:'1.5.0',load1:null,memoryTotalBytes:8,memoryAvailableBytes:2,
+      diskTotalBytes:10,diskFreeBytes:5,uptimeSeconds:3}}]);
+  render(<FeedbackProvider><HostMonitor initiallyOpen servers={[]} /></FeedbackProvider>);
+  fireEvent.click(await screen.findByText('Включить'));
+  fireEvent.click(within(await screen.findByRole('dialog')).getByText('Включить'));
+  await waitFor(()=>expect(hostsApi.enableWindowsSirena).toHaveBeenCalledWith(8));
 });

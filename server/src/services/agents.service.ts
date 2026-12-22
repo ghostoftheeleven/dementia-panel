@@ -194,6 +194,7 @@ export function acceptHeartbeat(secret: string | undefined, input: Record<string
 
 export function listHosts() {
   const local = getLocalHost();
+  const hasSirena = sirenaInstalled();
   const linked = new Map<number, number[]>();
   const ssh = new Map<number, number[]>();
   const links = db.prepare(`SELECT id,host_id,(coalesce(ssh_key,'')<>'' OR coalesce(ssh_password,'')<>'') AS has_ssh
@@ -209,7 +210,7 @@ export function listHosts() {
     ids.push(id);
     linked.set(host_id, ids);
   }
-  const rows = db.prepare("SELECT id,name,hostname,last_seen,metrics_json,agent_release,agent_updating,sirena_snapshot IS NOT NULL AS has_sirena,json_extract(sirena_snapshot,'$.response') AS has_response,interval_seconds,desired_revision,applied_revision FROM hosts WHERE kind='agent' AND revoked_at IS NULL ORDER BY id")
+  const rows = db.prepare("SELECT id,name,hostname,last_seen,metrics_json,agent_release,agent_updating,sirena_enabled,sirena_snapshot IS NOT NULL AS has_sirena,json_extract(sirena_snapshot,'$.response') AS has_response,interval_seconds,desired_revision,applied_revision FROM hosts WHERE kind='agent' AND revoked_at IS NULL ORDER BY id")
     .all() as unknown as (AgentState & { name: string; hostname: string; last_seen: string; metrics_json: string | null; has_sirena: number; has_response: number | null; agent_release: string | null; agent_updating: number })[];
   return [
     ...(local ? [local] : []),
@@ -218,7 +219,7 @@ export function listHosts() {
       return {
         ...sshUpgradeInfo(row.id, metrics?.version, ssh.get(row.id) ?? []),
         ...(row.agent_release ? { update: updateInfo(row.id,row.agent_release,row.agent_updating) } : {}),
-        ...(row.has_sirena ? { sirenaAvailable: true } : {}),
+        ...(row.has_sirena ? { sirenaAvailable: true, ...(hasSirena ? { sirenaEnabled: !!row.sirena_enabled } : {}) } : {}),
         ...(row.has_response === 0 ? { sirenaResponse: false } : {}),
         serverIds: linked.get(row.id) ?? [],
         id: row.id, kind: 'agent', name: row.name, hostname: row.hostname,
