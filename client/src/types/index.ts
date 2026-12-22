@@ -204,6 +204,7 @@ export interface PluginWidgetsResponse {
 }
 
 export interface ServerPluginInstanceInfo {
+  published_port?: number;
   plugin_id: string;
   name: string;
   short_description: string;

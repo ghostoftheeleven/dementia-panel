@@ -15,6 +15,7 @@ vi.mock('../api', () => ({
       nodes: [],
     }),
     getServerPlugins: vi.fn().mockResolvedValue([]),
+    installServerPlugin: vi.fn(),
     getSubscriptionSettings: vi.fn(),
     updateSubscriptionSettings: vi.fn(),
     refreshDirectCountries: vi.fn(),
@@ -243,4 +244,18 @@ describe('ExternalPluginMount', () => {
 
     expect(hostDiv.innerHTML).toContain('marker');
   });
+});
+
+it('сохраняет выбранный порт у работающего Docker-сервиса', async () => {
+  const item = {plugin_id:'privatebin',name:'PrivateBin',version:'1.0.5',short_description:'',container_name:'docker',
+    published_port:18010,status:'running' as const,last_error:null,outputs:[]};
+  vi.mocked(api.getServerPlugins).mockResolvedValueOnce([item]);
+  vi.mocked(api.installServerPlugin).mockResolvedValueOnce({...item,published_port:18011});
+  renderWorkspace({plugin:{...awgPlugin,id:'privatebin',name:'PrivateBin',kind:'docker-service',docker:{image:'privatebin:1'}},
+    activeSection:'main',servers:[{id:7,name:'edge',remote_panel_id:null,host:'edge.example'} as import('../types').Server]});
+  const field = await screen.findByLabelText('Порт на сервере');
+  expect(field).toHaveValue(18010);
+  fireEvent.change(field,{target:{value:'18011'}});
+  fireEvent.click(screen.getByText('Применить порт'));
+  expect(api.installServerPlugin).toHaveBeenCalledWith(7,'privatebin',{HOST_PORT:'18011'});
 });

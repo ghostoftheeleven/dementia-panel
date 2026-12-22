@@ -216,6 +216,9 @@ export function setServerLink(id: number, serverId: number, link: boolean) {
     if (server.host_id !== null && server.host_id !== id) {
       throw new HttpError(409, 'Сервер уже связан с другим агентом');
     }
+    if (!link && db.prepare('SELECT 1 FROM agent_service_bindings WHERE server_id=?').get(serverId)) {
+      throw new HttpError(409, 'Сначала отключите исполнители сервисов на сервере');
+    }
     if (server.agent_plugin_id && !link) throw new HttpError(409, 'Сначала отключите выполнение задач плагина через агента');
     if (server.agent_plugin_id && link && !server.host_id) throw new HttpError(409, 'Подтвердите новый транспорт в настройках плагина');
     if (!link) AgentJobs.cancel(id, serverId);

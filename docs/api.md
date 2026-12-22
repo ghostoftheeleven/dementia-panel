@@ -228,7 +228,7 @@ UUID не входит в списки и обычные ответы API. Пр�
 
 Сеанс администратора и HTTPS обязательны. `GET /api/hosts/:id/management` возвращает также массив `workers` с доступными исполнителями и назначенными серверами. `PUT /api/hosts/:id/servers/:serverId/worker` принимает `{pluginId, enabled}`. Для создания ноды без SSH передайте в `POST /api/servers` поля `agent_host_id`, `agent_plugin_id`, `protocol`, `name` и `host`. Существующие запросы установки и синхронизации автоматически используют выбранный транспорт.
 
-Первый кадр WSS может содержать `pluginTasks` со списком разрешённых плагинов. Администратор не может отправить произвольный payload через HTTP. Операции `inspect/install/sync/apply/poll` формируются в расширениях. Кадр `pluginTask` содержит id, pluginId, operation, payload, expiresAt. Ответ `pluginResult` содержит id, code, stdout, stderr. Максимальный размер кадра 8 МиБ. Не журналируйте содержимое кадров.
+Первый кадр WSS может содержать `pluginTasks` со списком разрешённых плагинов. Администратор не может отправить произвольный payload через HTTP. Для VPN доступны `inspect/install/sync/apply/poll`, для сервисов — `inspect/install/apply/update/remove`. Сервисный кадр также содержит обязательный `workerSha256`. Привязка создаётся отдельно для каждого плагина. Кадр `pluginTask` содержит id, pluginId, operation, payload, expiresAt. Ответ `pluginResult` содержит id, code, stdout, stderr. Максимальный размер кадра 8 МиБ. Не журналируйте содержимое кадров.
 
 ### Перевод SSH-сервера на агент
 

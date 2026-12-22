@@ -1,3 +1,4 @@
+import { assignServiceWorker, isServiceWorker, serviceProvider } from './service-workers.js';
 import { db } from '../db/index.js';
 import type { ServerRow } from '../db/types.js';
 import { workers } from '../extensions/workers.js';
@@ -23,9 +24,23 @@ export function workerForProtocol(protocol: string) {
 }
 
 export function pluginWorkers(hostId: number) {
-  const linked = db.prepare('SELECT id,name,protocol,agent_plugin_id,host_id FROM servers WHERE (host_id=? OR (host_id IS NULL AND agent_plugin_id IS NOT NULL)) AND remote_panel_id IS NULL ORDER BY id')
+  const linked = db.prepare(`SELECT id,name,protocol,agent_plugin_id,host_id FROM servers WHERE
+    (host_id=? OR (host_id IS NULL AND (agent_plugin_id IS NOT NULL OR EXISTS(
+      SELECT 1 FROM agent_service_bindings WHERE server_id=servers.id)))) AND remote_panel_id IS NULL ORDER BY id`)
     .all(hostId);
   return Object.entries(workers).flatMap(([pluginId, pin]) => {
+    if (isServiceWorker(pluginId)) {
+      const service = serviceProvider(pluginId);
+      const selected = new Map(db.prepare('SELECT server_id,host_id FROM agent_service_bindings WHERE plugin_id=?')
+        .all(pluginId).map(row => [row.server_id, row.host_id]));
+      if (!service && !linked.some(row => selected.has(row.id))) return [];
+      return [{
+        pluginId, ...pin, name: service?.name ?? pluginId, protocol: undefined,
+        ready: !!service && AgentJobs.supports(hostId, pluginId),
+        servers: linked.filter(row => row.host_id === hostId || selected.has(row.id))
+          .map(row => ({ id: row.id, name: row.name, enabled: row.host_id === hostId && selected.get(row.id) === hostId })),
+      }];
+    }
     const current = provider(pluginId);
     if (!current && !linked.some(row => row.agent_plugin_id === pluginId)) return [];
     return [{
@@ -45,11 +60,21 @@ export function configureWorker(hostId: number, serverId: number, pluginId: stri
 
 // Conversion already owns the server queue while committing the new link.
 export function setWorkerTransport(hostId: number, serverId: number, pluginId: string, enabled: boolean) {
-  const server = db.prepare('SELECT * FROM servers WHERE id=? AND (host_id=? OR (host_id IS NULL AND agent_plugin_id=?)) AND remote_panel_id IS NULL')
-    .get(serverId, hostId, pluginId) as ServerRow | undefined;
+  const server = db.prepare(`SELECT * FROM servers WHERE id=? AND (host_id=? OR
+    (host_id IS NULL AND (agent_plugin_id=? OR EXISTS(SELECT 1 FROM agent_service_bindings
+      WHERE server_id=servers.id AND plugin_id=?)))) AND remote_panel_id IS NULL`)
+    .get(serverId, hostId, pluginId, pluginId) as ServerRow | undefined;
   if (!server) throw new HttpError(409, 'Сначала свяжите сервер с агентом');
   if (db.prepare("SELECT 1 FROM agent_jobs WHERE server_id=? AND (state IN ('queued','running') OR (state='unknown' AND expires_at>?))")
     .get(serverId, Date.now())) throw new HttpError(409, 'Дождитесь завершения заданий сервера');
+  if (isServiceWorker(pluginId)) {
+    if (enabled && !server.host_id && server.agent_plugin_id) {
+      throw new HttpError(409, 'Сначала подтвердите привязку VPN к новому агенту');
+    }
+    assignServiceWorker(hostId, serverId, pluginId, enabled);
+    LiveService.notify(['servers']);
+    return;
+  }
   if (enabled) {
     if (provider(pluginId)?.protocol !== server.protocol || !AgentJobs.supports(hostId, pluginId)) {
       throw new HttpError(409, 'Разрешите плагин на ноде и дождитесь подключения его исполнителя');

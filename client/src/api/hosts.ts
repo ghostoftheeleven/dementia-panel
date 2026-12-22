@@ -63,7 +63,7 @@ export interface AgentJob {
   serverId: number;
   pluginId: string;
   target: string;
-  action: AgentAction | 'inspect' | 'install' | 'sync' | 'apply' | 'poll';
+  action: AgentAction | 'inspect' | 'install' | 'sync' | 'apply' | 'poll' | 'update' | 'remove';
   state: 'queued' | 'running' | 'succeeded' | 'failed' | 'unknown' | 'cancelled' | 'expired';
   result: 'ok' | 'running' | 'stopped' | 'failed' | 'denied' | 'unknown' | null;
   createdAt: number;

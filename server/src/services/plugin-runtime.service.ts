@@ -1,3 +1,4 @@
+import { serviceAgent } from './service-workers.js';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -130,6 +131,7 @@ export interface PluginServerContext {
   parseId: typeof parseId;
   encryptSecret: typeof encryptSecret;
   decryptSecret: typeof decryptSecret;
+  agent?: ReturnType<typeof serviceAgent>;
   ssh: {
     executeCommand: typeof SshService.executeCommand;
     sudo: typeof SshService.sudo;
@@ -312,7 +314,7 @@ function removeContextKeys(ctx: PluginServerContext, keys: (keyof PluginServerCo
 
 function applySdk5Permissions(ctx: PluginServerContext, permissions: Set<PluginPermission>): void {
   if (!permissions.has('db')) removeContextKeys(ctx, ['db', 'transaction']);
-  if (!permissions.has('ssh')) removeContextKeys(ctx, ['ssh']);
+  if (!permissions.has('ssh')) removeContextKeys(ctx, ['ssh', 'agent']);
   if (!permissions.has('telegram')) removeContextKeys(ctx, ['telegram', 'notify']);
   if (!permissions.has('settings')) removeContextKeys(ctx, ['getSetting', 'setSetting']);
   if (!permissions.has('scheduler')) removeContextKeys(ctx, ['scheduleInterval']);
@@ -668,10 +670,10 @@ export interface UsedServerPort {
 
 function dockerPluginPorts(server: ServerRow, excludePluginId?: string): UsedServerPort[] {
   const rows = db.prepare(`
-    SELECT spi.plugin_id
+    SELECT spi.plugin_id,spi.published_port
     FROM server_plugin_instances spi
     WHERE spi.server_id = ?
-  `).all(server.id) as unknown as { plugin_id: string }[];
+  `).all(server.id) as unknown as { plugin_id: string; published_port: number | null }[];
   const manifestStmt = db.prepare('SELECT manifest_json FROM installed_plugins WHERE id = ?');
   const ports: UsedServerPort[] = [];
   for (const row of rows) {
@@ -687,7 +689,7 @@ function dockerPluginPorts(server: ServerRow, excludePluginId?: string): UsedSer
       if (manifest.kind !== 'docker-service') continue;
       for (const port of manifest.docker?.ports ?? []) {
         ports.push({
-          port: port.host,
+          port: row.published_port ?? port.host,
           protocol: port.protocol ?? 'tcp',
           owner: `плагин «${manifest.name ?? row.plugin_id}»`,
         });
@@ -870,11 +872,15 @@ export class PluginRuntime {
       parseId,
       encryptSecret,
       decryptSecret,
+      agent: serviceAgent(pluginId, version),
       ssh: {
         executeCommand: SshService.executeCommand.bind(SshService),
         sudo: SshService.sudo.bind(SshService),
         shellQuote,
-        getCredentials: ProvisionService.getCredentials.bind(ProvisionService),
+        getCredentials: server => ({
+          ...ProvisionService.getCredentials(server),
+          ...(serviceAgent(pluginId, version).enabled(server) ? { agentOnly: true } : {}),
+        }),
         runExclusive,
       },
       events: { log: EventService.log.bind(EventService) },

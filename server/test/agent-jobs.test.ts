@@ -243,3 +243,71 @@ it('показывает включённые плагины и проверяе
     expect(resolveAgentTarget(1,serverId,id,container)).toBeNull();
   }
 });
+
+it('передаёт операции восьми исполнителей на одной ноде через WSS с отдельными разрешениями', async () => {
+  const { serviceAgent } = await import('../src/services/service-workers.js');
+  const { configureWorker, pluginWorkers } = await import('../src/services/agent-tasks.js');
+  const { workers } = await import('../src/extensions/workers.js');
+  const { PluginService } = await import('../src/services/plugin.service.js');
+  const { getUsedPortsForServer } = await import('../src/services/plugin-runtime.service.js');
+  const { getServer } = await import('./helpers/db.js');
+  const { SshService } = await import('../src/services/ssh.service.js');
+  const ssh = vi.spyOn(SshService, 'executeCommand').mockRejectedValue(new Error('Unexpected SSH'));
+  db.exec('DELETE FROM installed_plugins; DELETE FROM server_plugin_instances');
+  db.prepare("UPDATE servers SET ssh_key=NULL,ssh_password=NULL,agent_plugin_id='amneziawg' WHERE id=?").run(serverId);
+  const versions = { privatebin:'1.0.5', librespeed:'1.0.5', rustdesk:'2.2.4', 'adguard-home':'1.3.4',
+    'caddy-manager':'1.3.9', 'midnight-protocol':'2.5.7', sirena:'1.9.4', 'stalwart-mail':'1.6.8' };
+  const ids = Object.keys(versions);
+  const ws = await open();
+  ws.send(JSON.stringify({type:'auth', token:secret, managed:true, pluginTasks:ids}));
+  await frame(ws);
+  const image = 'test/service:1@sha256:' + 'b'.repeat(64);
+  for (const [id, version] of Object.entries(versions)) {
+    const docker = id === 'privatebin' || id === 'librespeed';
+    const manifest = {id,version,name:id,kind:docker ? 'docker-service' : 'runtime',permissions:['ssh'],
+      ...(docker ? {docker:{image,ports:[{host:8088,container:8080}],output:[{label:'url',value:'http://{{host}}:{{port}}'}]}} : {})};
+    db.prepare("INSERT INTO installed_plugins(id,repo_id,version,manifest_json) VALUES (?,'official',?,?)")
+      .run(id,version,JSON.stringify(manifest));
+    configureWorker(1,serverId,id,true);
+  }
+  expect(getServer(serverId).agent_plugin_id).toBe('amneziawg');
+  expect(pluginWorkers(1).filter(w => w.ready && w.servers.some(s => s.enabled))).toHaveLength(8);
+  const node = getServer(serverId);
+  const exchange = async (id: string, operation: string, task: () => Promise<unknown>, stdout = '') => {
+    const input = frame(ws);
+    const result = task();
+    const req = await input;
+    expect(req).toMatchObject({type:'pluginTask',pluginId:id,operation,workerSha256:workers[id].sha256});
+    ws.send(JSON.stringify({type:'pluginResult',id:req.id,code:0,stdout,stderr:''}));
+    await result;
+    return req.payload;
+  };
+  for (const [id,version] of Object.entries(versions)) {
+    if (id === 'privatebin' || id === 'librespeed') {
+      const port = id === 'privatebin' ? 18100 : 18200;
+      expect(await exchange(id,'install',() => PluginService.installOnServer(serverId,id,{HOST_PORT:port}))).toEqual({port,image});
+      await exchange(id,'apply',() => PluginService.installOnServer(serverId,id,{HOST_PORT:port+1}));
+      expect(await exchange(id,'update',() => PluginService.updateOnServer(serverId,id))).toEqual({port:port+1,image});
+      expect(getUsedPortsForServer(node)).toContainEqual({port:port+1,protocol:'tcp',owner:'плагин «'+id+'»'});
+      await exchange(id,'inspect',() => PluginService.checkOnServer(serverId,id),'running');
+      await exchange(id,'apply',() => PluginService.restartOnServer(serverId,id));
+      await exchange(id,'inspect',() => PluginService.logsOnServer(serverId,id));
+      await exchange(id,'remove',() => PluginService.removeFromServer(serverId,id));
+    } else {
+      const agent = serviceAgent(id,version);
+      expect(agent.enabled(node)).toBe(true);
+      for (const op of ['install','apply','update','inspect','remove']) {
+        await exchange(id,op,() => agent.run(node,op,{value:'private-value'}));
+      }
+    }
+  }
+  expect(JSON.stringify(AgentJobs.list(1))).not.toContain('private-value');
+  expect(ssh).not.toHaveBeenCalled();
+  expect(() => configureWorker(1,serverId,'sirena',false)).toThrow(/SSH/);
+  db.prepare("UPDATE installed_plugins SET enabled=0 WHERE id='sirena'").run();
+  await expect(serviceAgent('sirena').run(node,'inspect',{})).rejects.toMatchObject({status:409});
+  ws.terminate();
+  await vi.waitFor(() => expect(AgentJobs.connected(1)).toBe(false));
+  await expect(serviceAgent('rustdesk').run(node,'update',{})).rejects.toMatchObject({status:409});
+  expect(ssh).not.toHaveBeenCalled();
+}, 20000);

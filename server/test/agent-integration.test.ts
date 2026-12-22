@@ -1,3 +1,6 @@
+import { workers } from '../src/extensions/workers.js';
+import { serviceAgent } from '../src/services/service-workers.js';
+import { configureWorker } from '../src/services/agent-tasks.js';
 import { startConversion, conversionStatus } from '../src/services/agent-conversion.js';
 import { SshService } from '../src/services/ssh.service.js';
 import { PluginRuntime } from '../src/services/plugin-runtime.service.js';
@@ -168,6 +171,24 @@ it.skipIf(process.env.VELAFALL_TEST_RUNNER !== 'github-hosted' || process.env.TE
         expect(AgentJobs.supports(hostId, id)).toBe(false);
       }, {timeout: 45000});
       await expect(AgentJobs.task(hostId, 0, id, 'inspect', {}, () => true)).rejects.toThrow();
+      // Use the published worker and real Docker without pulling an external image.
+      const pin = workers.privatebin;
+      const manifest = {id:'privatebin',version:'1.0.5',kind:'docker-service'};
+      db.prepare("INSERT INTO installed_plugins(id,repo_id,version,manifest_json) VALUES (?,'official',?,?)")
+        .run(manifest.id, manifest.version, JSON.stringify(manifest));
+      db.prepare('UPDATE servers SET ssh_key=NULL,ssh_password=NULL WHERE id=?').run(serverId);
+      execFileSync('sudo', [helper,'enable-plugin',manifest.id,pin.sha256,pin.commit]);
+      try {
+        await vi.waitFor(() => expect(AgentJobs.supports(hostId,manifest.id)).toBe(true), {timeout: 45000});
+        await configureWorker(hostId,serverId,manifest.id,true);
+        const result = await serviceAgent(manifest.id).run(getServer(serverId),'inspect',{});
+        expect(result?.code).toBe(0);
+        expect(result?.stdout.trim()).toBe('missing');
+        expect(await AgentJobs.task(hostId,serverId,manifest.id,'inspect',{},() => true,'0'.repeat(64)))
+          .toMatchObject({code:125});
+      } finally {
+        execFileSync('sudo',[helper,'disable-plugin',manifest.id]);
+      }
     } finally {
       AgentJobs.close();
       server.close();

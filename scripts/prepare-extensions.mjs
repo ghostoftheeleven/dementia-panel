@@ -40,7 +40,7 @@ export function prepare(root, workspace, pkg, commit) {
       copyFileSync(src, dest);
     }
     const workers = {};
-    for (const id of ['amneziawg', 'vless-reality']) {
+    for (const id of ['amneziawg', 'vless-reality', 'rustdesk', 'adguard-home', 'stalwart-mail', 'privatebin', 'librespeed', 'midnight-protocol', 'caddy-manager', 'sirena']) {
       const file = join(pkg, 'plugins', id, 'worker.sh');
       if (!existsSync(file)) continue;
       if (!lstatSync(file).isFile()) throw new Error('Invalid worker ' + id);

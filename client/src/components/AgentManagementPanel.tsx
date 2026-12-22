@@ -10,7 +10,7 @@ const actions: Record<AgentAction, string> = {
   status: 'Проверить', start: 'Запустить', stop: 'Остановить', restart: 'Перезапустить',
 };
 const jobLabels = { ...actions, inspect: 'Проверка ноды', install: 'Установка', apply: 'Применение настроек',
-  sync: 'Синхронизация клиентов', poll: 'Сбор статистики' };
+  sync: 'Синхронизация клиентов', poll: 'Сбор статистики', update: 'Обновление', remove: 'Удаление' };
 const states = {
   queued: 'В очереди', running: 'Выполняется', succeeded: 'Выполнено', failed: 'Ошибка',
   unknown: 'Результат неизвестен', cancelled: 'Отменено', expired: 'Срок истёк',
@@ -35,7 +35,7 @@ function LocalPermission({ plugins, workers }: Pick<AgentManagement, 'plugins' |
   const [target, setTarget] = useState('');
   const choices = plugins?.filter(p => safePlugin.test(p.pluginId)) ?? [];
   const plugin = choices.find(p => p.pluginId === id);
-  const worker = workers?.some(w => w.pluginId === id && w.protocol);
+  const worker = workers?.some(w => w.pluginId === id);
   if (!choices.length) return <p>Установите и включите плагин в панели, чтобы выдать разрешение.</p>;
   return <div className="space-y-2">
     <p>Для управления уже установленной службой без SSH выберите плагин и сверьте имя службы на машине.</p>
@@ -51,7 +51,7 @@ function LocalPermission({ plugins, workers }: Pick<AgentManagement, 'plugins' |
         value={target} onChange={event => setTarget(event.target.value)} />
     </div>
     {plugin && <>
-      <p className="text-muted">{worker ? 'Для установки ноды без SSH отдельно подключите исполнитель плагина.'
+      <p className="text-muted">{worker ? 'Для установки и обновления без SSH подключите исполнитель плагина ниже.'
         : 'Установка и настройка требуют SSH. Агент проверяет состояние, запускает, останавливает и перезапускает службу.'}</p>
       {target && (validTarget(id, target)
         ? <AgentCommand label={'Разрешить · ' + plugin.name} value={'sudo velafall-agent-helper allow ' + id + ' ' + target} />

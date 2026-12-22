@@ -1138,6 +1138,19 @@ const migrations: Array<() => void> = [
     addColumn('servers', 'agent_plugin_id TEXT');
     db.exec('CREATE UNIQUE INDEX server_agent_plugin ON servers(host_id,agent_plugin_id) WHERE agent_plugin_id IS NOT NULL');
   },
+  // v53: transport per service, independent of the existing VPN worker.
+  () => {
+    addColumn('server_plugin_instances', 'published_port INTEGER');
+    db.exec(`
+      CREATE TABLE agent_service_bindings (
+        server_id INTEGER NOT NULL REFERENCES servers(id) ON DELETE CASCADE,
+        plugin_id TEXT NOT NULL,
+        host_id INTEGER NOT NULL,
+        PRIMARY KEY(server_id,plugin_id),
+        UNIQUE(host_id,plugin_id)
+      );
+    `);
+  },
 ];
 
 /** Версия схемы, которую умеет эта сборка панели (число миграций) */

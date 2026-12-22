@@ -26,7 +26,7 @@
     "three": "^0.187.0",
     "topojson-client": "^3.1.0",
     "world-atlas": "^2.0.2",
-    "@velafall/plugin-extensions": "https://codeload.github.com/ghostoftheeleven/velafall-plugins/tar.gz/0c0ef67a1e9a533406fa7ae00bcdf6201fe163f4"
+    "@velafall/plugin-extensions": "https://codeload.github.com/ghostoftheeleven/velafall-plugins/tar.gz/1b08e2a43497e26c55a111d57f23537bc79a31f7"
   },
   "devDependencies": {
     "@tailwindcss/postcss": "^4.3.5",

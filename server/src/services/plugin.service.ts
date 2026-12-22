@@ -21,6 +21,7 @@ export { validateCatalog, validateManifest } from './plugin-manifest.js';
 import { HttpError, readBodyLimited } from '../utils/http.js';
 import { outboundFetch } from '../utils/outbound-fetch.js';
 import { shellQuote } from '../utils/net.js';
+import { serviceAgent, serviceProvider } from './service-workers.js';
 import { SshService } from './ssh.service.js';
 import { ProvisionService, runExclusive } from './provision.service.js';
 import { EventService } from './event.service.js';
@@ -63,6 +64,7 @@ export interface InstalledPluginRow {
 }
 
 export interface ServerPluginInstanceRow {
+  published_port: number | null;
   server_id: number;
   plugin_id: string;
   container_name: string;
@@ -118,6 +120,7 @@ export interface PluginRepoInfo {
 }
 
 export interface ServerPluginInstanceInfo {
+  published_port?: number;
   plugin_id: string;
   name: string;
   short_description: string;
@@ -953,7 +956,7 @@ export class PluginService {
     return installedDocker.map((plugin) => {
       const row = instMap.get(plugin.id);
       const spec = this.installedManifest(plugin.id)?.docker ?? plugin.docker!;
-      const primaryPort = String(spec.ports?.[0]?.host ?? '');
+      const primaryPort = String(row?.published_port ?? spec.ports?.[0]?.host ?? '');
       const env = row ? readInstanceConfig(row.config_json).env : {};
       const outputs = row
         ? (spec.output ?? []).map((o) => ({
@@ -971,6 +974,7 @@ export class PluginService {
 
       return {
         plugin_id: plugin.id,
+        ...(serviceProvider(plugin.id) ? { published_port: Number(primaryPort) } : {}),
         name: plugin.name,
         short_description: plugin.short_description,
         version: plugin.installed_version ?? plugin.version,
@@ -997,15 +1001,24 @@ export class PluginService {
       throw new HttpError(400, 'Этот плагин управляется встроенным модулем панели');
     }
 
-    const spec = this.installedManifest(plugin.id)?.docker ?? plugin.docker;
+    let spec = this.installedManifest(plugin.id)?.docker ?? plugin.docker;
     const isOfficialPlugin = plugin.repo_id === OFFICIAL_REPO_ID;
     const container = containerNameFor(plugin.id);
-    const primaryPort = String(spec.ports?.[0]?.host ?? '');
     const existingRow = db
       .prepare('SELECT config_json FROM server_plugin_instances WHERE server_id = ? AND plugin_id = ?')
       .get(serverId, plugin.id) as { config_json: string } | undefined;
     const previousConfig = existingRow ? readInstanceConfig(existingRow.config_json) : undefined;
-    const inputs = normalizeDockerInputValues(spec.inputs, rawInputs, previousConfig?.inputs);
+    const configurable = isOfficialPlugin && !!serviceProvider(plugin.id);
+    const inputSpec: DockerInputSpec[] | undefined = configurable
+      ? [{ key: 'HOST_PORT', label: 'Порт на сервере', type: 'number', required: true,
+           min: 1024, max: 65535, default: String(spec.ports?.[0]?.host) }] : spec.inputs;
+    const inputs = normalizeDockerInputValues(inputSpec, rawInputs, previousConfig?.inputs);
+    const publishedPort = configurable ? Number(inputs.HOST_PORT) : null;
+    if (publishedPort !== null) {
+      if (!Number.isInteger(publishedPort) || spec.ports?.length !== 1) throw new HttpError(400, 'Проверьте порт сервиса');
+      spec = { ...spec, ports: [{ ...spec.ports[0], host: publishedPort }] };
+    }
+    const primaryPort = String(spec.ports?.[0]?.host ?? '');
     const env = resolveEnv(spec.env, server.host, primaryPort, previousConfig?.env, inputs);
     const instanceConfig: StoredInstanceConfig = { env, inputs };
     const bundled = BUNDLED_PLUGIN_SCRIPTS[plugin.id];
@@ -1111,14 +1124,16 @@ export class PluginService {
 
     await runExclusive(serverId, async () => {
       assertPluginPortsFree(server, spec, plugin.id);
-      if (pullFirst) {
+      const agentResult = await serviceAgent(pluginId).run(server,
+        pullFirst ? 'update' : existingRow ? 'apply' : 'install', { image: spec.image, port: publishedPort });
+      if (!agentResult && pullFirst) {
         const pull = await SshService.executeCommand(credentials, `${sudo}docker pull ${shellQuote(spec.image)}`, { timeoutMs: 300_000 });
         if (pull.code !== 0) {
           const errText = pull.stderr.trim() || `код ${pull.code}`;
           throw new HttpError(502, `Не удалось обновить образ «${spec.image}»: ${errText}`);
         }
       }
-      if (scriptContent !== null) {
+      if (!agentResult && scriptContent !== null) {
         const uploadCmd = `${sudo}mkdir -p ${shellQuote(hostDir)} && ${sudo}tee ${shellQuote(`${hostDir}/app.py`)} >/dev/null && ${sudo}chmod 644 ${shellQuote(`${hostDir}/app.py`)}`;
         const up = await SshService.executeCommand(credentials, uploadCmd, { input: scriptContent, timeoutMs: 30_000 });
         if (up.code !== 0) {
@@ -1130,9 +1145,9 @@ export class PluginService {
         `${sudo}docker rm -f ${shellQuote(container)} >/dev/null 2>&1 || true`,
         `${sudo}${runArgs.join(' ')}`,
       ].join(' && ');
-      const res = await SshService.executeCommand(credentials, cmd, { timeoutMs: 120_000 });
+      const res = agentResult ?? await SshService.executeCommand(credentials, cmd, { timeoutMs: 120_000 });
       if (res.code !== 0) {
-        const errText = res.stderr.trim() || `код ${res.code}`;
+        const errText = agentResult ? `Исполнитель Docker завершился с кодом ${res.code}` : res.stderr.trim() || `код ${res.code}`;
         db.prepare(`
           INSERT INTO server_plugin_instances (server_id, plugin_id, container_name, config_json, status, last_error, updated_at)
           VALUES (?, ?, ?, ?, 'error', ?, datetime('now'))
@@ -1142,15 +1157,16 @@ export class PluginService {
       }
 
       db.prepare(`
-        INSERT INTO server_plugin_instances (server_id, plugin_id, container_name, config_json, status, last_error, updated_at)
-        VALUES (?, ?, ?, ?, 'running', NULL, datetime('now'))
+        INSERT INTO server_plugin_instances (server_id, plugin_id, container_name, config_json, published_port, status, last_error, updated_at)
+        VALUES (?, ?, ?, ?, ?, 'running', NULL, datetime('now'))
         ON CONFLICT(server_id, plugin_id) DO UPDATE SET
           container_name = excluded.container_name,
           config_json = excluded.config_json,
+          published_port = excluded.published_port,
           status = 'running',
           last_error = NULL,
           updated_at = excluded.updated_at
-      `).run(serverId, plugin.id, container, writeInstanceConfig(instanceConfig));
+      `).run(serverId, plugin.id, container, writeInstanceConfig(instanceConfig), publishedPort);
     });
 
     EventService.log(
@@ -1186,9 +1202,10 @@ export class PluginService {
       const sudo = SshService.sudo(credentials);
 
       await runExclusive(serverId, async () => {
-        const res = await SshService.executeCommand(credentials, `${sudo}docker restart ${shellQuote(row.container_name)}`, { timeoutMs: 60_000 });
+        const agentResult = await serviceAgent(pluginId).run(server, 'apply', { restart: true });
+        const res = agentResult ?? await SshService.executeCommand(credentials, `${sudo}docker restart ${shellQuote(row.container_name)}`, { timeoutMs: 60_000 });
         if (res.code !== 0) {
-          const errText = res.stderr.trim() || `код ${res.code}`;
+          const errText = agentResult ? `Исполнитель Docker завершился с кодом ${res.code}` : res.stderr.trim() || `код ${res.code}`;
           db.prepare("UPDATE server_plugin_instances SET status = 'error', last_error = ?, updated_at = datetime('now') WHERE server_id = ? AND plugin_id = ?").run(errText, serverId, pluginId);
           throw new HttpError(502, `Не удалось перезапустить «${plugin.name}»: ${errText}`);
         }
@@ -1213,7 +1230,8 @@ export class PluginService {
     const safeTail = Math.min(500, Math.max(1, Number.isFinite(tail) ? Math.trunc(tail) : 100));
     const credentials = ProvisionService.getCredentials(server);
     const sudo = SshService.sudo(credentials);
-    const res = await runExclusive(serverId, () => SshService.executeCommand(
+    const res = await runExclusive(serverId, async () =>
+      await serviceAgent(pluginId).run(server, 'inspect', { tail: safeTail }) ?? SshService.executeCommand(
       credentials,
       `${sudo}docker logs --tail ${safeTail} ${shellQuote(row.container_name)} 2>&1`,
       { timeoutMs: 30_000 },
@@ -1235,7 +1253,9 @@ export class PluginService {
     const sudo = SshService.sudo(credentials);
 
     await runExclusive(serverId, async () => {
-      const res = await SshService.executeCommand(
+      const agentResult = await serviceAgent(pluginId).run(server, 'inspect', {});
+      if (agentResult?.code) throw new HttpError(502, 'Агент не смог проверить контейнер');
+      const res = agentResult ?? await SshService.executeCommand(
         credentials,
         `${sudo}docker inspect -f '{{.State.Status}}' ${shellQuote(container)} 2>/dev/null || echo missing`,
         { timeoutMs: 20_000 },
@@ -1270,7 +1290,9 @@ export class PluginService {
         const cleanup = hostDir
           ? `${sudo}docker rm -f ${shellQuote(container)} >/dev/null 2>&1 || true; ${sudo}rm -rf ${shellQuote(hostDir)}`
           : `${sudo}docker rm -f ${shellQuote(container)} >/dev/null 2>&1 || true`;
-        await SshService.executeCommand(credentials, cleanup, { timeoutMs: 30_000 });
+        const result = await serviceAgent(pluginId).run(server, 'remove', {});
+        if (result?.code) throw new HttpError(502, 'Агент не смог удалить контейнер');
+        if (!result) await SshService.executeCommand(credentials, cleanup, { timeoutMs: 30_000 });
         db.prepare('DELETE FROM server_plugin_instances WHERE server_id = ? AND plugin_id = ?').run(serverId, pluginId);
       });
 

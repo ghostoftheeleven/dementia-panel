@@ -79,3 +79,27 @@ func TestRunWorker(t *testing.T) {
 		t.Fatal(r.Code)
 	}
 }
+
+func TestServiceTaskPolicy(t *testing.T) {
+	for _, plugin := range []string{"privatebin", "librespeed", "adguard-home", "rustdesk", "stalwart-mail", "sirena", "midnight-protocol", "caddy-manager"} {
+		req := sampleTask()
+		req.PluginID = plugin
+		req.Operation = "install"
+		if req.Valid(time.Now()) {
+			t.Fatal("missing worker pin", plugin)
+		}
+		req.WorkerSHA256 = strings.Repeat("a", 64)
+		for _, op := range []string{"install", "inspect", "apply", "update", "remove"} {
+			req.Operation = op
+			if !req.Valid(time.Now()) {
+				t.Fatal(plugin, op)
+			}
+		}
+		for _, op := range []string{"sync", "poll", "exec"} {
+			req.Operation = op
+			if req.Valid(time.Now()) {
+				t.Fatal(plugin, op)
+			}
+		}
+	}
+}

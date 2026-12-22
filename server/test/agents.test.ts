@@ -282,3 +282,27 @@ it('выдаёт Windows-установщик с хешами обеих арх�
     expect(Buffer.from(await res.arrayBuffer())).toEqual(bytes);
   }
 });
+
+it('создаёт ноду для сервисов без SSH и отдельно назначает второй плагин без VPN', async () => {
+  const id = Number(db.prepare("SELECT id FROM hosts WHERE name='Old'").get()!.id);
+  const capability = vi.spyOn(AgentJobs,'supports').mockReturnValue(true);
+  try {
+    for (const pluginId of ['privatebin','librespeed']) {
+      db.prepare("INSERT INTO installed_plugins(id,repo_id,version,manifest_json) VALUES (?,'official','1.0.5',?)")
+        .run(pluginId,JSON.stringify({id:pluginId,version:'1.0.5',kind:'docker-service'}));
+    }
+    const node = await api('/api/servers','POST',{
+      name:'Services',host:'services.example.org',agent_host_id:id,agent_plugin_id:'privatebin',
+    },tls);
+    expect(node.status).toBe(201);
+    expect(getServer(node.body.id)).toMatchObject({host_id:id,agent_plugin_id:null,ssh_password:null,ssh_key:null});
+    const path = '/api/hosts/'+id+'/servers/'+node.body.id+'/worker';
+    expect((await api(path,'PUT',{pluginId:'librespeed',enabled:true},tls)).status).toBe(200);
+    expect((await api(path,'PUT',{pluginId:'privatebin',enabled:false},tls)).status).toBe(409);
+    expect(db.prepare('SELECT plugin_id FROM agent_service_bindings WHERE server_id=? ORDER BY plugin_id')
+      .all(node.body.id)).toEqual([{plugin_id:'librespeed'},{plugin_id:'privatebin'}]);
+  } finally {
+    db.exec("DELETE FROM installed_plugins WHERE id IN ('privatebin','librespeed')");
+    capability.mockRestore();
+  }
+});

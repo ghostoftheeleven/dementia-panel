@@ -40,9 +40,10 @@ export function PluginWorkerSetup({ hostId, worker, refresh }: {
   return <details className="text-sm border-t border-line pt-2">
     <summary className="cursor-pointer font-semibold">{worker.name} · {assigned ? 'Управление через агент' : 'Настроить через агент'}</summary>
     <div className="space-y-3 mt-2">
-      <p>Для установки и синхронизации нужен агент 1.2 или новее с управлением и Python 3. Выполните на ноде команду установки или обновления исполнителя. Она разрешает плагину менять системные настройки и контейнеры с правами root.</p>
+      <p>Для установки, настройки и обновления нужен Linux-агент {worker.protocol ? '1.2' : '1.3'} или новее с управлением и Python 3. Выполните на ноде команду установки или обновления исполнителя. Она разрешает плагину менять системные настройки и контейнеры с правами root.</p>
       <AgentCommand label={'Установить исполнитель · ' + worker.name} value={'sudo velafall-agent-helper enable-plugin ' + pluginId + ' ' + sha256 + ' ' + commit} />
       <StatusBadge tone={ready ? 'ok' : 'warn'}>{ready ? 'Исполнитель подключён' : 'Нет связи с исполнителем'}</StatusBadge>
+      {!worker.protocol && servers.length > 0 && <p className="text-muted">Выберите существующую ноду этой машины. Транспорт других плагинов не изменится.</p>}
       {servers.map(server => <div key={server.id} className="flex flex-wrap gap-2 items-center">
         <span>{server.name} · №{server.id}</span>
         <Button tone="secondary" disabled={busy || (!server.enabled && (!ready || assigned))} onClick={() => change(server)}>

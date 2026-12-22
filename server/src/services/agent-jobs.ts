@@ -14,7 +14,7 @@ const actions = ['start', 'stop', 'restart', 'status'] as const;
 const results = ['running', 'stopped', 'denied', 'failed', 'unknown'] as const;
 export type AgentAction = typeof actions[number];
 type Result = typeof results[number] | 'ok';
-const taskActions = ['install', 'inspect', 'apply', 'sync', 'poll'] as const;
+const taskActions = ['install', 'inspect', 'apply', 'sync', 'poll', 'update', 'remove'] as const;
 type TaskAction = typeof taskActions[number];
 export interface TaskResult { code: number; stdout: string; stderr: string }
 type PendingTask = {
@@ -282,7 +282,7 @@ export class AgentJobs {
   }
 
   static async task(hostId: number, serverId: number, pluginId: string, operation: string,
-    payload: Record<string, unknown>, authorized: () => boolean): Promise<TaskResult> {
+    payload: Record<string, unknown>, authorized: () => boolean, workerSha256?: string): Promise<TaskResult> {
     const peer = peers.get(hostId);
     if (!peer || !this.supports(hostId, pluginId) || !authorized()) throw new HttpError(409, 'Нет связи с исполнителем плагина на ноде');
     if (!taskActions.includes(operation as TaskAction)) throw new HttpError(400, 'Неизвестная операция плагина');
@@ -290,7 +290,7 @@ export class AgentJobs {
     const now = Date.now();
     const id = randomUUID();
     const expiresAt = now + taskTtl;
-    const frame = JSON.stringify({type: 'pluginTask', id, pluginId, operation, payload, expiresAt});
+    const frame = JSON.stringify({type: 'pluginTask', id, pluginId, operation, payload, expiresAt, workerSha256});
     if (Buffer.byteLength(frame) > frameLimit) throw new HttpError(413, 'Конфигурация превышает лимит агента');
     if (db.prepare("SELECT 1 FROM agent_jobs WHERE host_id=? AND state='unknown' AND expires_at>?").get(hostId, now)) {
       throw new HttpError(409, 'Дождитесь окончания срока предыдущего задания с неизвестным результатом');
@@ -308,7 +308,11 @@ export class AgentJobs {
             reject(new HttpError(409, 'Агент занят. Срок ожидания истёк'));
           }
         }, 30_000);
-        pump(peer);
+        // The previous task may have resolved just before its dispatch lock is released.
+        if (dispatching.has(hostId)) setImmediate(() => {
+          if (peers.get(hostId) === peer) pump(peer);
+        });
+        else pump(peer);
       });
     } finally {
       clearTimeout(timeout);
@@ -338,8 +342,8 @@ export class AgentJobs {
   private static insert(job: AgentJob) {
     const { hostId, serverId, pluginId, target } = job;
     transaction(() => {
-      if (db.prepare("SELECT 1 FROM agent_jobs WHERE host_id=? AND target=? AND action=? AND (target!='plugin' OR server_id=?) AND state IN ('queued','running')")
-        .get(hostId, target, job.action, serverId)) throw new HttpError(409, 'Такое задание уже выполняется или ожидает отправки');
+      if (db.prepare("SELECT 1 FROM agent_jobs WHERE host_id=? AND target=? AND action=? AND (target!='plugin' OR (server_id=? AND plugin_id=?)) AND state IN ('queued','running')")
+        .get(hostId, target, job.action, serverId, pluginId)) throw new HttpError(409, 'Такое задание уже выполняется или ожидает отправки');
       if (db.prepare("SELECT 1 FROM agent_jobs WHERE host_id=? AND state IN ('queued','running') LIMIT 1 OFFSET 19").get(hostId)) {
         throw new HttpError(429, 'Очередь агента заполнена');
       }

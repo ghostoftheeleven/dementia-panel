@@ -176,12 +176,13 @@ func executeTask(ctx context.Context, dir, socket string, t helper.Task) helper.
 
 type request struct {
 	job
-	Operation string          `json:"operation,omitempty"`
-	Payload   json.RawMessage `json:"payload,omitempty"`
+	WorkerSHA256 string          `json:"workerSha256,omitempty"`
+	Operation    string          `json:"operation,omitempty"`
+	Payload      json.RawMessage `json:"payload,omitempty"`
 }
 
 func (r request) task() helper.Task {
-	return helper.Task{Type: r.Type, ID: r.ID, PluginID: r.PluginID, Operation: r.Operation, Payload: r.Payload, ExpiresAt: r.ExpiresAt}
+	return helper.Task{WorkerSHA256: r.WorkerSHA256, Type: r.Type, ID: r.ID, PluginID: r.PluginID, Operation: r.Operation, Payload: r.Payload, ExpiresAt: r.ExpiresAt}
 }
 
 func readFrame(c *websocket.Conn, dest any) error {

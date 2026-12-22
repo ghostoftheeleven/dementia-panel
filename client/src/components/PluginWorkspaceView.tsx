@@ -63,6 +63,7 @@ const DockerPluginInstances: React.FC<{
   ]));
   const inputValuesFor = (serverId: number): Record<string, string | boolean> => ({
     ...defaultInputValues(),
+    ...(instances[serverId]?.published_port ? { HOST_PORT: String(instances[serverId].published_port) } : {}),
     ...(inputDrafts[serverId] ?? {}),
   });
   const setInputValue = (serverId: number, key: string, value: string | boolean) => {
@@ -110,7 +111,7 @@ const DockerPluginInstances: React.FC<{
       const updated = await api.installServerPlugin(
         server.id,
         plugin.id,
-        dockerInputs.length > 0 ? inputValuesFor(server.id) : undefined,
+        dockerInputs.length > 0 || instances[server.id]?.published_port ? inputValuesFor(server.id) : undefined,
       );
       setInstances((prev) => ({ ...prev, [server.id]: updated }));
       toast(`«${plugin.name}» запущен на «${server.name}»`, 'success');
@@ -325,6 +326,20 @@ const DockerPluginInstances: React.FC<{
                   )}
                 </div>
 
+                {item?.published_port && !readOnly && (
+                  <div className="flex items-end gap-2 flex-wrap">
+                    <label className="text-muted">Порт на сервере
+                      <input type="number" min={1024} max={65535} disabled={isBusy}
+                        value={String(inputValuesFor(s.id).HOST_PORT)}
+                        onChange={e => setInputValue(s.id, 'HOST_PORT', e.target.value)}
+                        className="control-field block mt-1 w-32" />
+                    </label>
+                    {item.status !== 'not_installed' &&
+                      <button type="button" className="btn-press rounded-lg bg-soft px-3 py-2 disabled:opacity-50"
+                        disabled={isBusy || Number(inputValuesFor(s.id).HOST_PORT) === item.published_port}
+                        onClick={() => handleInstall(s)}>Применить порт</button>}
+                  </div>
+                )}
                 {(!item || item.status === 'not_installed') && dockerInputs.length > 0 && !readOnly && (
                   <div className="space-y-2.5 pt-3 border-t border-line/70">
                     <div className="text-faint">Параметры установки</div>

@@ -26,16 +26,17 @@ const MaxFrame = 8 << 20
 const taskUnit = "velafall-agent-tasks.socket"
 const lockFile = "/run/velafall-agent-install.lock"
 
-var official = []string{"amneziawg", "vless-reality"}
+var official = []string{"amneziawg", "vless-reality", "rustdesk", "adguard-home", "stalwart-mail", "privatebin", "librespeed", "midnight-protocol", "caddy-manager", "sirena"}
 var revision = regexp.MustCompile("^[0-9a-f]{40}$")
 
 type Task struct {
-	Type      string          `json:"type"`
-	ID        string          `json:"id"`
-	PluginID  string          `json:"pluginId"`
-	Operation string          `json:"operation"`
-	Payload   json.RawMessage `json:"payload"`
-	ExpiresAt int64           `json:"expiresAt"`
+	WorkerSHA256 string          `json:"workerSha256,omitempty"`
+	Type         string          `json:"type"`
+	ID           string          `json:"id"`
+	PluginID     string          `json:"pluginId"`
+	Operation    string          `json:"operation"`
+	Payload      json.RawMessage `json:"payload"`
+	ExpiresAt    int64           `json:"expiresAt"`
 }
 type Result struct {
 	Type   string `json:"type"`
@@ -59,8 +60,20 @@ func supported(id string) bool {
 }
 
 func (t Task) Valid(now time.Time) bool {
+	vpn := t.PluginID == "amneziawg" || t.PluginID == "vless-reality"
+	if !vpn && !fullID.MatchString(t.WorkerSHA256) {
+		return false
+	}
 	switch t.Operation {
-	case "inspect", "install", "apply", "sync", "poll":
+	case "inspect", "install", "apply":
+	case "sync", "poll":
+		if !vpn {
+			return false
+		}
+	case "update", "remove":
+		if vpn {
+			return false
+		}
 	default:
 		return false
 	}
@@ -252,5 +265,11 @@ func serveTask(reader io.Reader) Result {
 	}
 	ctx, cancel := context.WithDeadline(context.Background(), time.UnixMilli(t.ExpiresAt).Add(-5*time.Second))
 	defer cancel()
+	if t.WorkerSHA256 != "" {
+		data, err := os.ReadFile(path)
+		if err != nil || fmt.Sprintf("%x", sha256.Sum256(data)) != t.WorkerSHA256 {
+			return t.Result(125)
+		}
+	}
 	return executeWorker(ctx, t, path)
 }
