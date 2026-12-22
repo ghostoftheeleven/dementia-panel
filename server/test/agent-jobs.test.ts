@@ -225,8 +225,10 @@ it('не повторяет установку после обрыва WSS и в
 it('показывает включённые плагины и проверяет цели docker-service при привязке без SSH', async () => {
   const { agentInventory, resolveAgentTarget } = await import('../src/services/agent-management.js');
   const { getServerCredentials } = await import('../src/services/server-credentials.js');
-  expect(() => getServerCredentials({id:serverId, agent_plugin_id:'amneziawg', host:'test', ssh_user:'root',
-    ssh_port:22, ssh_key:null, ssh_password:null, host_key:null})).toThrow(/нужен SSH/);
+  const { SshService } = await import('../src/services/ssh.service.js');
+  const credentials = getServerCredentials({id:serverId, agent_plugin_id:'amneziawg', host:'test', ssh_user:'root',
+    ssh_port:22, ssh_key:null, ssh_password:null, host_key:null});
+  await expect(SshService.executeCommand(credentials, 'true')).rejects.toThrow(/нужен SSH/);
   for (const id of ['privatebin', 'librespeed']) {
     const container = 'dementia-plg-' + id;
     db.prepare("INSERT INTO installed_plugins(id,repo_id,version,manifest_json) VALUES (?,'official','1.0.0',?)")

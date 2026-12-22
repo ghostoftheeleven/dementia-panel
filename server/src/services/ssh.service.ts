@@ -1,8 +1,10 @@
+import { HttpError } from '../utils/http.js';
 import crypto from 'node:crypto';
 import { StringDecoder } from 'node:string_decoder';
 import { Client, ConnectConfig } from 'ssh2';
 
 export interface SshCredentials {
+  agentOnly?: boolean;
   host: string;
   port?: number;
   username?: string;
@@ -53,6 +55,8 @@ export class SshService {
   }
 
   private static connect(credentials: SshCredentials, readyTimeout: number): Promise<Client> {
+    // Опрос через исполнитель тоже формирует credentials до выбора транспорта.
+    if (credentials.agentOnly) return Promise.reject(new HttpError(409, 'Для этой операции нужен SSH. Сохраните данные подключения к серверу. Управление существующими службами доступно в карточке агента.'));
     return new Promise((resolve, reject) => {
       const conn = new Client();
       let mismatch: HostKeyMismatchError | null = null;

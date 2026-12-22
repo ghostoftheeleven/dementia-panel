@@ -35,6 +35,8 @@ for (const [protocol, plugin] of [['awg','amneziawg'], ['vless','vless-reality']
       ['inspect','install','sync','apply'].map(operation => [plugin,operation]));
     expect(task.mock.calls[2][3].conf).toContain(protocol === 'awg' ? client.publicKey : uuid);
     expect(JSON.stringify(task.mock.calls.map(call => call[3]))).not.toContain('legacy-shell-source');
+    await ProvisionService.fetchServerStats(id);
+    expect(task.mock.calls.at(-1)?.[2]).toBe('poll');
     task.mockRejectedValueOnce(new Error('lost response'));
     expect(await ProvisionService.requestSync(id)).toEqual({success:false,error:'lost response'});
     expect(getServer(id).needs_sync).toBe(1);
