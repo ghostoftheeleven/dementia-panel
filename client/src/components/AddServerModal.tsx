@@ -110,7 +110,7 @@ export const AddServerModal: React.FC<AddServerModalProps> = ({
         <div className="flex items-center justify-between px-6 py-4 border-b border-line">
           <div className="flex items-center gap-2">
             <Server className="w-5 h-5 text-ok" />
-            <h2 className="text-lg font-semibold text-ink">{editing ? 'Настройки сервера' : 'Добавить сервер'}</h2>
+            <h2 className="text-lg font-semibold text-ink">{editing ? 'Настройки сервера' : 'Подключить по SSH'}</h2>
           </div>
           <button
             onClick={onClose}

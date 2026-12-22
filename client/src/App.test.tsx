@@ -1,3 +1,4 @@
+// @vitest-environment-options {"url":"https://panel.example/"}
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { FeedbackProvider } from './components/ui/Feedback';
@@ -28,7 +29,7 @@ vi.mock('./api/hosts', () => ({ hostsApi: { list: vi.fn().mockResolvedValue([]) 
 vi.mock('./live', () => ({ useLiveUpdates: vi.fn().mockReturnValue(false) }));
 
 vi.mock('./components/Navbar', () => ({
-  Navbar: ({ children, activeTab, selectedServerId, activePluginId, activePluginSection, onLogout, onSelectPlugin }: any) => {
+  Navbar: ({ children, activeTab, selectedServerId, activePluginId, activePluginSection, onLogout, onSelectPlugin, onAddServer }: any) => {
     const route = activeTab === 'plugin'
       ? `#/plugins/${activePluginId ?? ''}${activePluginSection ? `/${activePluginSection}` : ''}`
       : activeTab === 'servers' && selectedServerId
@@ -36,6 +37,7 @@ vi.mock('./components/Navbar', () => ({
         : `#/${activeTab}`;
     return (
       <div>
+        <button onClick={onAddServer}>Добавить сервер</button>
         <output data-testid="navbar-route">{route}</output>
         <button type="button" onClick={() => onSelectPlugin('sirena', 'incidents')}>open-plugin</button>
         <button type="button" onClick={() => void onLogout()}>logout-test</button>
@@ -58,7 +60,7 @@ vi.mock('./components/EventsView', () => ({ EventsView: () => <div /> }));
 vi.mock('./components/PluginsView', () => ({ PluginsView: () => <div /> }));
 vi.mock('./components/PluginWorkspaceView', () => ({ PluginWorkspaceView: () => <div>plugin-view</div> }));
 vi.mock('./components/DocumentationView', () => ({ DocumentationView: () => <div /> }));
-vi.mock('./components/AddServerModal', () => ({ AddServerModal: () => null }));
+
 vi.mock('./components/InstallLogsModal', () => ({ InstallLogsModal: () => null }));
 vi.mock('./components/AwgParamsModal', () => ({ AwgParamsModal: () => null }));
 vi.mock('./components/VlessParamsModal', () => ({ VlessParamsModal: () => null }));
@@ -107,6 +109,15 @@ describe('App: deep link при первой проверке сессии', () 
     expect(await screen.findByText('Добавить первый сервер')).toBeVisible();
     expect(screen.getByText('Подключить агента')).toBeVisible();
     expect(screen.queryByText(/AmneziaWG|VLESS|подписки/i)).toBeNull();
+    for (const label of ['Добавить первый сервер', 'Добавить сервер']) {
+      fireEvent.click(screen.getByText(label));
+      expect(screen.getByLabelText('Операционная система')).toHaveValue('linux');
+      expect(screen.getByRole('button', { name: 'Получить скрипт установки' })).toBeVisible();
+      expect(screen.queryByLabelText('Пароль SSH')).toBeNull();
+      fireEvent.click(screen.getByRole('button', { name: 'Закрыть' }));
+    }
+    fireEvent.click(screen.getByText('Подключить по SSH'));
+    expect(screen.getByLabelText('Пароль SSH')).toBeVisible();
   });
 
   it('сохраняет deep link плагина после начального ответа /auth/me', async () => {

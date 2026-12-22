@@ -4,7 +4,7 @@ import { navigationFor, type NavigationPrefs } from './uiPreferences';
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { Navbar, type AppTab } from './components/Navbar';
 import { AddServerModal } from './components/AddServerModal';
-import { HostMonitor } from './components/HostMonitor';
+import { HostMonitor, InviteAgent } from './components/HostMonitor';
 import { InstallLogsModal } from './components/InstallLogsModal';
 import { ProtocolParams } from './extensions/vpn/ProtocolParams';
 import { AddClientModal } from './components/AddClientModal';
@@ -69,7 +69,9 @@ export const App: React.FC = () => {
   const [isCommandPaletteOpen, setIsCommandPaletteOpen] = useState(false);
 
   // Modals state
-  const [isAddServerOpen, setIsAddServerOpen] = useState(false);
+  const [adding, setAdding] = useState<'agent' | 'ssh' | null>(null);
+  const [monitorRevision, setMonitorRevision] = useState(0);
+  const addServer = () => setAdding('agent');
   const [installModalServer, setInstallModalServer] = useState<Server | null>(null);
   const [paramsModalServer, setParamsModalServer] = useState<Server | null>(null);
   const [isAddClientOpen, setIsAddClientOpen] = useState(false);
@@ -156,7 +158,8 @@ export const App: React.FC = () => {
       }
       return;
     }
-    setIsAddServerOpen(false);
+    setAdding(null);
+    setMonitorRevision(0);
     setInstallModalServer(null);
     setParamsModalServer(null);
     setIsAddClientOpen(false);
@@ -321,7 +324,7 @@ export const App: React.FC = () => {
       }}
       onSelectPlugin={(pluginId, section) => openPlugin(pluginId, section)}
       onOpenCommandPalette={() => setIsCommandPaletteOpen(true)}
-      onAddServer={() => setIsAddServerOpen(true)}
+      onAddServer={addServer}
       onAddSubscriber={() => {
         setEditingSubscriber(null);
         setIsAddSubscriberOpen(true);
@@ -392,7 +395,8 @@ export const App: React.FC = () => {
         <React.Suspense fallback={<div className="flex items-center justify-center py-24 text-faint text-sm">Загрузка раздела...</div>}>
         <div className={activeTab === 'servers' && servers.length > 0 ? '' : 'max-w-7xl mx-auto space-y-8'}>
         {activeTab === 'servers' && user.role === 'admin' && !loading && (
-          <HostMonitor key={identity} servers={servers} initiallyOpen={!servers.length} />
+          <HostMonitor key={`${identity}:${monitorRevision}`} servers={servers} initiallyOpen={!servers.length || monitorRevision > 0}
+            onAddSsh={() => setAdding('ssh')} />
         )}
         {activeTab === 'docs' ? (
           <DocumentationView />
@@ -402,7 +406,7 @@ export const App: React.FC = () => {
           </div>
         ) : activeTab === 'overview' || activeTab === 'services' ? (
           user.role === 'admin' && <OverviewView onBackups={() => setSecurityGroup('backups')} key={`${identity}:${activeTab}`} owner={identity!} servicesOnly={activeTab === 'services'}
-            servers={servers} plugins={installedCatalogPlugins} onAddServer={() => setIsAddServerOpen(true)} />
+            servers={servers} plugins={installedCatalogPlugins} onAddServer={addServer} />
         ) : activeTab === 'providers' ? (
           <ProvidersView />
         ) : activeTab === 'plugins' ? (
@@ -498,13 +502,12 @@ export const App: React.FC = () => {
         ) : servers.length === 0 ? (
           <section className="max-w-2xl mx-auto text-center py-14 px-6 bg-card rounded-2xl space-y-5">
             <ServerIcon className="size-8 text-brand mx-auto" />
-            <h1 className="text-3xl font-semibold tracking-tight">Нет серверов для управления</h1>
+            <h1 className="text-3xl font-semibold tracking-tight">Нет настроенных нод</h1>
             {!isOperator && !isGuest && <>
               <p className="text-sm text-muted max-w-md mx-auto">
-                Подключите Linux-сервер по SSH, чтобы управлять VPN и плагинами.
-                Понадобятся адрес сервера, логин и пароль или приватный ключ. Сервисы устанавливаются позже через плагины.
+                Выберите Linux или Windows и выполните скрипт установки на сервере. Подключённые агенты появятся в мониторинге выше.
               </p>
-              <button onClick={() => setIsAddServerOpen(true)}
+              <button onClick={addServer}
                 className="inline-flex items-center gap-2 bg-brand text-on-accent font-semibold text-sm px-5 py-3 rounded-lg btn-press">
                 <Plus size={16} /> Добавить первый сервер
               </button>
@@ -573,11 +576,17 @@ export const App: React.FC = () => {
       )}
 
       {/* Modals */}
+      {adding === 'agent' && user.role === 'admin' && <InviteAgent onClose={() => setAdding(null)} onDone={() => {
+        setAdding(null);
+        setSelectedServerId(null);
+        setActiveTab('servers');
+        setMonitorRevision(n => n + 1);
+      }} />}
       <AddServerModal
-        isOpen={isAddServerOpen || !!editingServer}
+        isOpen={adding === 'ssh' || !!editingServer}
         editingServer={editingServer}
         onClose={() => {
-          setIsAddServerOpen(false);
+          setAdding(null);
           setEditingServer(null);
         }}
         onServerAdded={handleServerAdded}

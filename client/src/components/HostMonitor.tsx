@@ -9,7 +9,7 @@ import { AgentCommand } from './AgentCommand';
 import { AgentManagementPanel } from './AgentManagementPanel';
 import { ModalShell } from './ui/Modal';
 
-function InviteAgent({ onClose }: { onClose: () => void }) {
+export function InviteAgent({ onClose, onDone = onClose }: { onClose: () => void; onDone?: () => void }) {
   const [name, setName] = useState('');
   const [platform, setPlatform] = useState<'linux' | 'windows'>('linux');
   const [url, setUrl] = useState(window.location.origin);
@@ -37,18 +37,19 @@ function InviteAgent({ onClose }: { onClose: () => void }) {
     }
   }
 
-  return <ModalShell label="Подключить агента" onClose={onClose}>
+  return <ModalShell label="Добавить сервер" onClose={onClose}>
     <div className="w-full max-w-xl max-h-[90dvh] overflow-y-auto rounded-2xl bg-card border border-line p-5 space-y-4 text-sm">
       <div className="flex items-center justify-between gap-3">
-        <h2 className="text-xl font-semibold">Подключить агента</h2>
+        <h2 className="text-xl font-semibold">Добавить сервер</h2>
         <IconButton aria-label="Закрыть" onClick={onClose}><X size={18} /></IconButton>
       </div>
       {invitation ? <>
-        <p className="text-muted">{platform === 'windows' ? 'Выполните команду в PowerShell от имени администратора Windows.' : 'Выполните команду на сервере Linux.'} Когда установщик запросит токен, вставьте его отдельно.</p>
+        <p className="text-muted">{platform === 'windows' ? 'Выполните команду в PowerShell от имени администратора Windows.' : 'Скопируйте команду в терминал Linux и выполните её на целевом сервере.'} Когда установщик запросит токен, вставьте его отдельно.</p>
         <AgentCommand label="Команда установки" value={invitation.command} />
         <AgentCommand label="Одноразовый токен" value={invitation.token} />
         <p className="text-warn">Токен виден только в этом окне и действует до {new Date(invitation.expiresAt).toLocaleString('ru-RU')}.</p>
-        <Button tone="primary" onClick={onClose}>Готово</Button>
+        <p className="text-muted">После регистрации сервер появится в разделе «Мониторинг серверов».</p>
+        <Button tone="primary" onClick={onDone}>Готово</Button>
       </> : window.location.protocol !== 'https:' ? (
         <p className="text-warn">Для выдачи одноразового токена откройте панель по HTTPS.</p>
       ) : <form className="space-y-4" onSubmit={(event) => { event.preventDefault(); void invite(); }}>
@@ -61,12 +62,12 @@ function InviteAgent({ onClose }: { onClose: () => void }) {
         </label>
         <p className="text-muted">{platform === 'windows'
           ? 'Windows x64 и ARM64. Служба передаёт метрики по HTTPS. Управление плагинами доступно на Linux.'
-          : 'Агент отправляет метрики без SSH. Управление службами плагинов включается отдельно на сервере.'}</p>
+          : 'Скопируйте скрипт установки агента и выполните его на сервере Linux. Доступ по SSH не нужен.'}</p>
         <Field label="Название сервера" maxLength={100} required value={name} onChange={(e) => setName(e.target.value)} />
         <Field label="Адрес панели" type="url" required pattern="https://.+" value={url} onChange={(e) => setUrl(e.target.value)} />
         <p className="text-xs text-muted">Укажите доступный с сервера HTTPS-адрес панели с доверенным сертификатом, без пути и параметров.</p>
         {error && <p role="alert" className="text-bad">{error}</p>}
-        <Button type="submit" tone="primary" disabled={pending || !name.trim()}>{pending ? 'Создаём…' : 'Создать приглашение'}</Button>
+        <Button type="submit" tone="primary" disabled={pending || !name.trim()}>{pending ? 'Готовим скрипт…' : 'Получить скрипт установки'}</Button>
       </form>}
     </div>
   </ModalShell>;
@@ -180,7 +181,7 @@ function HostRow({ host, refresh, available, names }: {
   </li>;
 }
 
-export function HostMonitor({ initiallyOpen, servers }: { initiallyOpen: boolean; servers: InventoryServer[] }) {
+export function HostMonitor({ initiallyOpen, servers, onAddSsh }: { initiallyOpen: boolean; servers: InventoryServer[]; onAddSsh?: () => void }) {
   const [open, setOpen] = useState(initiallyOpen);
   const [inviting, setInviting] = useState(false);
   const [hosts, setHosts] = useState<MonitoredHost[]>();
@@ -216,14 +217,15 @@ export function HostMonitor({ initiallyOpen, servers }: { initiallyOpen: boolean
         {hosts && !error && <span className="font-mono text-xs">{hosts.filter(h => h.online).length}/{hosts.length}</span>}
         <ChevronDown size={16} className={open ? 'rotate-180' : ''} />
       </Button>
-      <div className="ml-auto flex items-center gap-2">
+      <div className="ml-auto flex flex-wrap items-center gap-2">
+        {onAddSsh && <Button tone="quiet" onClick={onAddSsh}>Подключить по SSH</Button>}
         <IconButton aria-label="Обновить мониторинг" onClick={refresh}><RefreshCw size={16} /></IconButton>
         <Button onClick={() => setInviting(true)}><Plus size={16} /> Подключить агента</Button>
       </div>
     </div>
     {error && <p role="alert" className="py-2 text-sm text-warn">{error}</p>}
     {open && !error && <>
-      <p className="py-2 text-xs text-muted">Агенты передают метрики по HTTPS и могут управлять разрешёнными службами плагинов по WSS.</p>
+      <p className="py-2 text-xs text-muted">Агенты передают метрики по HTTPS. На Linux доступно управление разрешёнными службами плагинов по WSS.</p>
       {hosts?.length ? <ul className="border-t border-line divide-y divide-line">{hosts.map(host => <HostRow key={host.id} host={host} refresh={refresh} available={available} names={names} />)}</ul>
         : <p className="text-sm py-2">{hosts ? 'Нет подключённых серверов мониторинга' : 'Загружаем метрики…'}</p>}
     </>}

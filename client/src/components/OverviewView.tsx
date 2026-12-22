@@ -165,7 +165,7 @@ export default function OverviewView({ onBackups, owner, servers, plugins, onAdd
               : pending ? `Ожидают проверки или установки: ${pending}` : 'Все серверы доступны'}
           </h2>
           {lead && <p className="mb-4 text-sm text-muted">{lead.reason}</p>}
-          {!servers.length && !lead && <p className="mb-4 text-sm text-muted">Добавьте сервер по SSH или подключите хост через агент.</p>}
+          {!servers.length && !lead && <p className="mb-4 text-sm text-muted">Выберите Linux или Windows и скопируйте скрипт установки агента.</p>}
           {(lead || servers.length > 0) && <a onClick={lead?.href === '#/security' ? onBackups : undefined} href={lead?.href ?? '#/servers'} className={actionClass}>
             {lead?.action ?? 'К серверам'} <ArrowUpRight size={16} />
           </a>}
