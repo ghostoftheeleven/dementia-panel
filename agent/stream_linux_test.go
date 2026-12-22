@@ -282,7 +282,7 @@ func TestTaskWSS(t *testing.T) {
 		ok = err != nil
 	}))
 	defer srv.Close()
-	streamWithWorkers(ctx, &websocket.Dialer{TLSClientConfig: srv.Client().Transport.(*http.Transport).TLSClientConfig}, state{srv.URL, "secret", 4}, dir, "", true, socket, func() []string { return []string{"amneziawg"} })
+	streamWithWorkers(ctx, &websocket.Dialer{TLSClientConfig: srv.Client().Transport.(*http.Transport).TLSClientConfig}, state{srv.URL, "secret", 4}, dir, "", true, socket, func() []string { return []string{"amneziawg"} }, nil)
 	select {
 	case ok := <-checked:
 		if !ok {

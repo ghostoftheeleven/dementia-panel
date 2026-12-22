@@ -10,6 +10,7 @@ import (
 	"time"
 	"unsafe"
 
+	"github.com/gorilla/websocket"
 	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/svc"
 )
@@ -83,7 +84,7 @@ func (s service) Execute(_ []string, requests <-chan svc.ChangeRequest, status c
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	done := make(chan struct{})
-	go func() { defer close(done); monitor(ctx, s.client, s.state) }()
+	go func() { defer close(done); monitor(ctx, s.client, s.state, agentStateDir) }()
 	running := svc.Status{State: svc.Running, Accepts: svc.AcceptStop | svc.AcceptShutdown}
 	status <- running
 	for request := range requests {
@@ -103,4 +104,18 @@ func (s service) Execute(_ []string, requests <-chan svc.ChangeRequest, status c
 func runAgent(_ context.Context, c *http.Client, s state, dir string) error {
 	configureSirena(dir)
 	return svc.Run("velafall-agent", service{c, s})
+}
+
+// Windows receives only control pings. All commands still arrive via HTTPS.
+func runStream(ctx context.Context, s state, _ string, wake chan<- struct{}) {
+	reconnect(ctx, func(dial *websocket.Dialer) {
+		c := openChannel(ctx, dial, s, map[string]any{"type": "auth", "token": s.Secret, "managed": false}, wake)
+		if c == nil {
+			return
+		}
+		defer c.Close()
+		stop := context.AfterFunc(ctx, func() { c.Close() })
+		defer stop()
+		_, _, _ = c.ReadMessage()
+	})
 }

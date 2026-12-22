@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"crypto/tls"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -13,6 +14,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -23,7 +25,7 @@ import (
 	"time"
 )
 
-const version = "1.5.0"
+const version = "1.5.1"
 
 type state struct {
 	Panel  string `json:"panel"`
@@ -81,6 +83,25 @@ func client(transport http.RoundTripper) *http.Client {
 	return &http.Client{Timeout: 15 * time.Second, Transport: transport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 }
 
+// Never log the URL, headers or underlying transport error.
+func connectionError(err error) error {
+	var dns *net.DNSError
+	var cert *tls.CertificateVerificationError
+	var network net.Error
+	switch {
+	case errors.As(err, &dns):
+		return errors.New("не удалось определить адрес панели (DNS)")
+	case errors.As(err, &cert):
+		return errors.New("не удалось проверить сертификат панели (TLS)")
+	case errors.As(err, &network) && network.Timeout():
+		return errors.New("истекло время ожидания ответа панели")
+	case errors.Is(err, syscall.ECONNREFUSED):
+		return errors.New("панель отклонила подключение")
+	default:
+		return errors.New("нет соединения с панелью, проверьте адрес и сертификат HTTPS")
+	}
+}
+
 func post(ctx context.Context, c *http.Client, endpoint, secret string, payload, output any) error {
 	body, err := json.Marshal(payload)
 	if err != nil {
@@ -96,7 +117,7 @@ func post(ctx context.Context, c *http.Client, endpoint, secret string, payload,
 	}
 	resp, err := c.Do(req)
 	if err != nil {
-		return errors.New("нет соединения с панелью, проверьте адрес и сертификат HTTPS")
+		return connectionError(err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
@@ -279,22 +300,50 @@ func main() {
 	}
 }
 
-func monitor(ctx context.Context, c *http.Client, s state) {
+func monitor(ctx context.Context, c *http.Client, s state, dir string) {
+	wake := make(chan struct{}, 1)
+	go runStream(ctx, s, dir, wake)
+	monitorLoop(ctx, c, s, wake)
+}
+
+func monitorLoop(ctx context.Context, c *http.Client, s state, wake <-chan struct{}) {
 	current := schedule{IntervalSeconds: 20}
-	ticker := time.NewTicker(20 * time.Second)
-	defer ticker.Stop()
-	for {
-		interval := current.IntervalSeconds
-		if err := heartbeat(ctx, c, s, &current); err != nil && ctx.Err() == nil {
+	retry := time.Second
+	for ctx.Err() == nil {
+		started := time.Now()
+		previous := current
+		var delay time.Duration
+		if err := heartbeat(ctx, c, s, &current); err != nil {
+			if ctx.Err() != nil {
+				return
+			}
 			log.Print(err)
+			delay = retry
+			retry = min(5*time.Second, retry*2)
+		} else {
+			retry = time.Second
+			delay = time.Duration(current.IntervalSeconds)*time.Second - time.Since(started)
+			// Apply a newly received job and acknowledge settings without waiting a full interval.
+			if current.SirenaJob != nil || current.Sirena != previous.Sirena || current.Revision != previous.Revision || current.IntervalSeconds != previous.IntervalSeconds {
+				delay = 0
+			}
 		}
-		if interval != current.IntervalSeconds {
-			ticker.Reset(time.Duration(current.IntervalSeconds) * time.Second)
-		}
+		timer := time.NewTimer(max(0, delay))
 		select {
 		case <-ctx.Done():
+			timer.Stop()
 			return
-		case <-ticker.C:
+		case <-wake:
+			timer.Stop()
+		case <-timer.C:
+		}
+		// Bound repeated wake requests even if a panel misbehaves.
+		if remaining := 250*time.Millisecond - time.Since(started); remaining > 0 {
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(remaining):
+			}
 		}
 	}
 }

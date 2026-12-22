@@ -98,7 +98,6 @@ func runHelper() bool {
 }
 
 func runAgent(ctx context.Context, c *http.Client, s state, dir string) error {
-	go runStream(ctx, s, dir)
-	monitor(ctx, c, s)
+	monitor(ctx, c, s, dir)
 	return nil
 }

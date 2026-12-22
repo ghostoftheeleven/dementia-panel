@@ -51,8 +51,8 @@ afterEach(() => {
 afterAll(() => server.close());
 
 const frame = async (ws: WebSocket) => JSON.parse((await once(ws, 'message'))[0].toString());
-async function open() {
-  const ws = new WebSocket(origin.replace('https:', 'wss:') + '/api/agent/ws', {ca: cert});
+async function open(autoPong = true) {
+  const ws = new WebSocket(origin.replace('https:', 'wss:') + '/api/agent/ws', {ca: cert, autoPong});
   await once(ws, 'open');
   return ws;
 }
@@ -345,4 +345,65 @@ it('передаёт только параметры обновления и з�
   await operation;
   expect(ssh).not.toHaveBeenCalled();
   ws.terminate();
+});
+
+it('отправляет серию сразу после освобождения ноды и каждого ответа без таймера очереди', async () => {
+  AgentJobs.close();
+  vi.useFakeTimers({toFake:['setInterval','clearInterval']});
+  try {
+    AgentJobs.init(resolve);
+    const ws = await connect();
+    let next = frame(ws);
+    await runExclusive(serverId, async () => {
+      enqueue('stop');
+      enqueue('start');
+      enqueue('status');
+    });
+    for (const action of ['stop','start','status']) {
+      const job = await next;
+      expect(job.action).toBe(action);
+      if (action !== 'status') next = frame(ws);
+      ws.send(JSON.stringify({type:'result',id:job.id,result: action === 'stop' ? 'stopped' : 'running'}));
+    }
+    await vi.waitFor(() => expect(latest().state).toBe('succeeded'));
+  } finally {
+    AgentJobs.close();
+    vi.useRealTimers();
+  }
+});
+
+it('ждёт подтверждения связи после сна и принимает новое соединение вместо зависшего', async () => {
+  const ws = await open(false);
+  const initial = once(ws, 'ping');
+  ws.send(JSON.stringify({type:'auth',token:secret,managed:true}));
+  expect((await initial)[0].toString()).toBe('live');
+  const now = Date.now();
+  const clock = vi.spyOn(Date,'now').mockReturnValue(now+11_000);
+  const probe = once(ws,'ping');
+  const next = frame(ws);
+  enqueue();
+  expect((await probe)[0].toString()).toBe('live');
+  expect(latest().state).toBe('queued');
+  ws.pong('live');
+  const job = await next;
+  ws.send(JSON.stringify({type:'result',id:job.id,result:'running'}));
+  await vi.waitFor(() => expect(latest().state).toBe('succeeded'));
+  clock.mockReturnValue(now+23_000);
+  const closed = once(ws,'close');
+  await connect();
+  await closed;
+  expect(AgentJobs.connected(1)).toBe(true);
+});
+
+it('будит только нужный агент для обновления без передачи команды в ping', async () => {
+  const { enqueueControl } = await import('../src/services/agent-controls.js');
+  const ws = await open();
+  const initial = once(ws,'ping');
+  ws.send(JSON.stringify({type:'auth',token:secret,managed:false}));
+  expect((await initial)[0].toString()).toBe('live');
+  db.prepare("UPDATE hosts SET last_seen=?,agent_release='v0.1.0' WHERE id=1").run(new Date().toISOString());
+  const ping = once(ws,'ping');
+  expect(enqueueControl(1,'update').state).toBe('queued');
+  expect((await ping)[0].toString()).toBe('heartbeat');
+  expect(AgentJobs.managed(1)).toBe(false);
 });

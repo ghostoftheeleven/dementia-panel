@@ -321,8 +321,11 @@ export function HostMonitor({ initiallyOpen, servers, onAddSsh }: { initiallyOpe
   }, [revision]);
 
   useEffect(() => {
-    if (!hosts?.some(h => h.kind === 'agent' && h.sshUpgrade?.state === 'running')) return;
-    const poll = window.setTimeout(() => { if (!document.hidden) setRevision(n => n + 1); }, 3000);
+    const waiting = hosts?.some(h => h.kind === 'agent' && h.online &&
+      (h.update?.state === 'queued' || h.desiredRevision !== h.appliedRevision));
+    if (!waiting && !hosts?.some(h => h.kind === 'agent' &&
+      (h.sshUpgrade?.state === 'running' || h.update?.state === 'running'))) return;
+    const poll = window.setTimeout(() => { if (!document.hidden) setRevision(n => n + 1); }, waiting ? 1000 : 3000);
     return () => window.clearTimeout(poll);
   }, [hosts]);
 

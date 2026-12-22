@@ -9,7 +9,7 @@ import { HttpError } from '../utils/http.js';
 import { trackActivity } from './activity.js';
 import { LiveService } from './live.service.js';
 import { MigrationService } from './migration.service.js';
-import { isExclusiveBusy, runExclusive } from './provision-queue.js';
+import { afterExclusive, isExclusiveBusy, runExclusive } from './provision-queue.js';
 
 const actions = ['start', 'stop', 'restart', 'status'] as const;
 const results = ['running', 'stopped', 'denied', 'failed', 'unknown'] as const;
@@ -48,7 +48,9 @@ type Peer = {
   hostId: number;
   hash: string;
   managed: boolean;
-  pong: boolean;
+  lastPong: number;
+  awaitingPong?: boolean;
+  waitingFor?: number | string;
   plugins: string[];
   current?: { job: AgentJob; finish: (result: Result, output?: TaskResult) => void };
 };
@@ -130,7 +132,7 @@ async function dispatch(peer: Peer, job: AgentJob) {
     db.prepare("UPDATE agent_jobs SET state='cancelled',finished_at=? WHERE id=? AND state='queued'").run(Date.now(), id);
     task?.reject(new HttpError(409, 'Разрешение плагина или привязка изменились'));
     notify();
-    return;
+    return true;
   }
   if (!db.prepare("UPDATE agent_jobs SET state='running' WHERE id=? AND state='queued' AND expires_at>?")
     .run(id, Date.now() + (task ? taskTtl - 30_000 : sendWindow)).changes) return;
@@ -152,6 +154,7 @@ async function dispatch(peer: Peer, job: AgentJob) {
       });
     } catch { disconnect(peer); }
   });
+  return true;
 }
 
 function pump(peer: Peer) {
@@ -162,26 +165,54 @@ function pump(peer: Peer) {
     AND NOT EXISTS (SELECT 1 FROM agent_jobs WHERE host_id=? AND state='unknown' AND expires_at>?)
     ORDER BY action IN ('start','stop','restart','status'),created_at,rowid LIMIT 1`).get(hostId, hostId, Date.now()) as unknown as AgentJob | undefined;
   if (!job) return;
+  // A sleeping laptop may still have an open TCP socket. Keep the job queued
+  // until the peer answers instead of losing it as an uncertain delivery.
+  if (Date.now() - peer.lastPong > 5_000) {
+    if (!peer.awaitingPong) {
+      peer.awaitingPong = true;
+      peer.ws.ping('live');
+    }
+    return;
+  }
   const lock = job.serverId || 'agent:' + hostId;
   // Protocol operations already run inside the server lock. Re-acquiring it would deadlock.
   const task = pendingTasks.has(job.id);
-  if (!task && isExclusiveBusy(lock)) return;
+  if (!task && isExclusiveBusy(lock)) {
+    if (peer.waitingFor !== lock) {
+      peer.waitingFor = lock;
+      afterExclusive(lock, () => {
+        if (peer.waitingFor !== lock) return;
+        delete peer.waitingFor;
+        resume(hostId);
+      });
+    }
+    return;
+  }
   dispatching.add(hostId);
   void trackActivity(() => task ? dispatch(peer, job) : runExclusive(lock, () => dispatch(peer, job)))
     .catch(() => disconnect(peer))
-    .finally(() => dispatching.delete(hostId));
+    .then(advanced => {
+      dispatching.delete(hostId);
+      if (advanced || peers.get(hostId) !== peer) resume(hostId);
+    });
+}
+
+function resume(hostId: number) {
+  const peer = peers.get(hostId);
+  if (peer) {
+    try { pump(peer); } catch { disconnect(peer); }
+  }
 }
 
 function tick() {
   const now = Date.now();
-  const ping = now - lastPing >= 20_000;
+  const ping = now - lastPing >= 5_000;
   if (ping) lastPing = now;
   const paused = MigrationService.isBackgroundPaused();
   if (ping) {
     for (const peer of peers.values()) {
-      if (!peer.pong || !authenticated(peer)) { disconnect(peer); continue; }
-      peer.pong = false;
-      peer.ws.ping();
+      if (now - peer.lastPong >= 16_000 || !authenticated(peer)) { disconnect(peer); continue; }
+      peer.ws.ping('live');
     }
   }
   if (paused) return;
@@ -204,7 +235,14 @@ function accept(ws: WebSocket) {
     clearTimeout(timeout);
     if (peer) disconnect(peer);
   });
-  ws.on('pong', () => { if (peer) peer.pong = true; });
+  ws.on('pong', () => {
+    if (!peer) return;
+    peer.lastPong = Date.now();
+    if (peer.awaitingPong) {
+      peer.awaitingPong = false;
+      resume(peer.hostId);
+    }
+  });
   ws.on('message', (raw, binary) => {
     try {
       if (binary || (!peer && raw.toString().length > 16384)) return ws.terminate();
@@ -214,7 +252,7 @@ function accept(ws: WebSocket) {
             !/^[a-f0-9]{64}$/.test(msg.token) || typeof msg.managed !== 'boolean') return ws.terminate();
         const hash = createHash('sha256').update(msg.token).digest('hex');
         const host = db.prepare("SELECT id FROM hosts WHERE secret_hash=? AND revoked_at IS NULL AND kind='agent'").get(hash);
-        if (!host || peers.has(Number(host.id))) return ws.terminate();
+        if (!host) return ws.terminate();
         const plugins = msg.pluginTasks ?? [];
         if (!Array.isArray(plugins) || plugins.length > 32 || plugins.some(id =>
           typeof id !== 'string' || !/^[a-z0-9][a-z0-9-]{0,63}$/.test(id))) return ws.terminate();
@@ -224,15 +262,24 @@ function accept(ws: WebSocket) {
           typeof entry?.container !== 'string' || !/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$/.test(entry.container))) return ws.terminate();
         const approved = reported.map(({ pluginId, container }) => ({ pluginId, container }));
         const hostId = Number(host.id);
+        const previous = peers.get(hostId);
+        if (previous) {
+          if (Date.now() - previous.lastPong < 10_000) return ws.terminate();
+          disconnect(previous);
+        }
         clearTimeout(timeout);
         transaction(() => {
           db.prepare('UPDATE hosts SET management_enabled=?,approved_services=?,auto_plugins=? WHERE id=?')
             .run(Number(msg.managed), JSON.stringify(approved), Number(msg.managed && msg.autoPlugins === true), hostId);
           if (!msg.managed) cancelQueued(hostId);
         });
-        peer = { ws, hostId, hash, plugins, managed: msg.managed, pong: true };
+        peer = { ws, hostId, hash, plugins, managed: msg.managed, lastPong: Date.now() };
         peers.set(hostId, peer);
         ws.send(JSON.stringify({ type: 'ready', hostId }));
+        ws.ping('live');
+        if (db.prepare("SELECT 1 FROM agent_controls WHERE host_id=? AND state='queued'").get(hostId)) {
+          AgentJobs.wake(hostId);
+        }
         notify();
         pump(peer);
         return;
@@ -273,6 +320,15 @@ export class AgentJobs {
     wss.handleUpgrade(req, socket, head, accept);
   }
 
+  // Legacy agents simply echo this control frame. Commands still require authenticated HTTPS.
+  static wake(hostId: number) {
+    const peer = peers.get(hostId);
+    if (!peer || !authenticated(peer)) return;
+    try {
+      peer.ws.ping('heartbeat', false, err => { if (err) disconnect(peer); });
+    } catch { disconnect(peer); }
+  }
+
   static connected(hostId: number) {
     const peer = peers.get(hostId);
     return !!peer && authenticated(peer);
@@ -310,11 +366,7 @@ export class AgentJobs {
             reject(new HttpError(409, 'Агент занят. Срок ожидания истёк'));
           }
         }, 30_000);
-        // The previous task may have resolved just before its dispatch lock is released.
-        if (dispatching.has(hostId)) setImmediate(() => {
-          if (peers.get(hostId) === peer) pump(peer);
-        });
-        else pump(peer);
+        pump(peer);
       });
     } finally {
       clearTimeout(timeout);

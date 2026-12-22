@@ -1,3 +1,4 @@
+import { AgentJobs } from './agent-jobs.js';
 import { cancelControls, enqueueControl, windowsJobs } from './agent-controls.js';
 import { db } from '../db/index.js';
 import { HttpError } from '../utils/http.js';
@@ -75,6 +76,7 @@ export function windowsActions(pluginId: string, version?: string) {
         sirena_snapshot=CASE WHEN ?=0 THEN '{"enabled":false}' ELSE sirena_snapshot END
         WHERE id=? AND kind='agent' AND revoked_at IS NULL AND sirena_snapshot IS NOT NULL
         AND json_extract(metrics_json,'$.platform')='windows'`).run(Number(enabled), Number(enabled), hostId);
+      if (result.changes) AgentJobs.wake(hostId);
       if (result.changes && !enabled) cancelControls(hostId,true);
       if (!result.changes) throw new HttpError(409, 'Обновите Windows-агент с поддержкой Sirena и дождитесь связи');
     },

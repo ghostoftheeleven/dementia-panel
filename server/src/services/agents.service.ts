@@ -169,6 +169,7 @@ export function changeInterval(id: number, interval: unknown) {
     WHERE id=? AND kind='agent' AND revoked_at IS NULL
   `).run(interval, interval, id);
   if (!result.changes) throw new HttpError(404, 'Агент не найден');
+  AgentJobs.wake(id);
 }
 
 export function acceptHeartbeat(secret: string | undefined, input: Record<string, unknown>) {

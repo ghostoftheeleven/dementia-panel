@@ -21,7 +21,6 @@ import (
 )
 
 const helperSocket = "/run/velafall-agent-helper.sock"
-const maxFrame = 4096
 const journalFile = "claims.json"
 
 var (
@@ -185,19 +184,6 @@ func (r request) task() helper.Task {
 	return helper.Task{WorkerSHA256: r.WorkerSHA256, Type: r.Type, ID: r.ID, PluginID: r.PluginID, Operation: r.Operation, Payload: r.Payload, ExpiresAt: r.ExpiresAt}
 }
 
-func readFrame(c *websocket.Conn, dest any) error {
-	kind, payload, err := c.ReadMessage()
-	if err != nil {
-		return err
-	}
-	decoder := json.NewDecoder(bytes.NewReader(payload))
-	decoder.DisallowUnknownFields()
-	if kind != websocket.TextMessage || decoder.Decode(dest) != nil || decoder.Decode(new(any)) != io.EOF {
-		return errors.New("invalid agent frame")
-	}
-	return nil
-}
-
 type approvedService struct {
 	PluginID  string `json:"pluginId"`
 	Container string `json:"container"`
@@ -247,10 +233,10 @@ func listServices(ctx context.Context, socket string) ([]approvedService, error)
 }
 
 func stream(ctx context.Context, dial *websocket.Dialer, s state, dir, socket string, managed bool) {
-	streamWithWorkers(ctx, dial, s, dir, socket, managed, helper.TaskSocket, helper.EnabledPlugins)
+	streamWithWorkers(ctx, dial, s, dir, socket, managed, helper.TaskSocket, helper.EnabledPlugins, nil)
 }
 
-func streamWithWorkers(ctx context.Context, dial *websocket.Dialer, s state, dir, socket string, managed bool, taskSocket string, enabled func() []string) {
+func streamWithWorkers(ctx context.Context, dial *websocket.Dialer, s state, dir, socket string, managed bool, taskSocket string, enabled func() []string, wake chan<- struct{}) {
 	if !validOrigin(s.Panel) {
 		return
 	}
@@ -270,37 +256,16 @@ func streamWithWorkers(ctx context.Context, dial *websocket.Dialer, s state, dir
 			auth["services"] = announced
 		}
 	}
-	c, response, err := dial.DialContext(ctx, "wss://"+strings.TrimPrefix(s.Panel, "https://")+"/api/agent/ws", nil)
-	if err != nil {
-		if response != nil {
-			response.Body.Close()
-		}
+	c := openChannel(ctx, dial, s, auth, wake)
+	if c == nil {
 		return
 	}
 	defer c.Close()
-	closeOnStop := context.AfterFunc(ctx, func() { c.Close() })
-	defer closeOnStop()
-	c.SetReadLimit(maxFrame)
-	c.SetReadDeadline(time.Now().Add(10 * time.Second))
-	c.SetWriteDeadline(time.Now().Add(5 * time.Second))
-	if c.WriteJSON(auth) != nil {
-		return
-	}
-	var ready struct {
-		Type   string `json:"type"`
-		HostID int64  `json:"hostId"`
-	}
-	if readFrame(c, &ready) != nil || ready.Type != "ready" || ready.HostID != s.ID {
-		return
-	}
+	stop := context.AfterFunc(ctx, func() { c.Close() })
+	defer stop()
 	if len(plugins) > 0 {
 		c.SetReadLimit(helper.MaxFrame)
 	}
-	ping := c.PingHandler()
-	c.SetPingHandler(func(data string) error {
-		c.SetReadDeadline(time.Now().Add(65 * time.Second))
-		return ping(data)
-	})
 	// Continue reading ping frames while the sole worker waits for the helper.
 	jobs, cancel := context.WithCancel(ctx)
 	// Detect approval changes separately so a slow local read never blocks a job.
@@ -361,7 +326,6 @@ func streamWithWorkers(ctx context.Context, dial *websocket.Dialer, s state, dir
 		}
 	}()
 	for {
-		c.SetReadDeadline(time.Now().Add(65 * time.Second))
 		var j request
 		if readFrame(c, &j) != nil || !managed || !jobID.MatchString(j.ID) {
 			return
@@ -397,21 +361,8 @@ func helperInstalled() bool {
 	return err == nil && info.Mode()&os.ModeSocket != 0 && info.Sys().(*syscall.Stat_t).Uid == 0
 }
 
-func runStream(ctx context.Context, s state, dir string) {
-	dial := websocket.Dialer{HandshakeTimeout: 10 * time.Second}
-	delay := time.Second
-	for ctx.Err() == nil {
-		started := time.Now()
-		managed := helperInstalled()
-		stream(ctx, &dial, s, dir, helperSocket, managed)
-		if time.Since(started) >= 15*time.Second || managed != helperInstalled() {
-			delay = time.Second
-		}
-		select {
-		case <-ctx.Done():
-			return
-		case <-time.After(delay):
-		}
-		delay = min(delay*2, 30*time.Second)
-	}
+func runStream(ctx context.Context, s state, dir string, wake chan<- struct{}) {
+	reconnect(ctx, func(dial *websocket.Dialer) {
+		streamWithWorkers(ctx, dial, s, dir, helperSocket, helperInstalled(), helper.TaskSocket, helper.EnabledPlugins, wake)
+	})
 }

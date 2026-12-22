@@ -1,3 +1,4 @@
+import { AgentJobs } from './agent-jobs.js';
 import { upgradingViaSsh } from './agent-upgrade-state.js';
 import { randomInt, randomUUID } from 'node:crypto';
 import { db } from '../db/index.js';
@@ -93,6 +94,7 @@ export function enqueueControl(hostId: number, action: string) {
     VALUES(?,?,?,?,'queued',?,?)`).run(id, hostId, action, target, now, now + (update ? 30 : 15) * 60000);
   db.prepare(`DELETE FROM agent_controls WHERE id IN (SELECT id FROM agent_controls WHERE host_id=?
     AND finished_at IS NOT NULL ORDER BY created_at DESC LIMIT -1 OFFSET 100)`).run(hostId);
+  AgentJobs.wake(hostId);
   return active(hostId)!;
 }
 

@@ -11,6 +11,11 @@ export function isExclusiveBusy(serverId: number | string): boolean {
   return (pending.get(serverId) ?? 0) > 0;
 }
 
+// A waiter must not occupy the chain: the active operation may itself need the agent.
+export function afterExclusive(key: number | string, resume: () => void) {
+  void chains.get(key)?.then(resume);
+}
+
 export function runExclusive<T>(serverId: number | string, fn: () => Promise<T>): Promise<T> {
   pending.set(serverId, (pending.get(serverId) ?? 0) + 1);
   const previous = chains.get(serverId) || Promise.resolve();

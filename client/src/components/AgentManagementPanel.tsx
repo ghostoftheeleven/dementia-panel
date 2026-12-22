@@ -142,6 +142,7 @@ function Management({ host, names, busy }: Props) {
   useEffect(() => {
     let cancelled = false;
     let timer: number;
+    let pendingChecks = 0;
     async function load() {
       let delay = 10_000;
       try {
@@ -149,7 +150,8 @@ function Management({ host, names, busy }: Props) {
         if (cancelled) return;
         setData(response);
         setError('');
-        if (response.jobs.some(pending)) delay = 2_000;
+        if (response.jobs.some(pending)) delay = pendingChecks++ < 4 ? 250 : 2_000;
+        else pendingChecks = 0;
       } catch (e) {
         if (!cancelled) setError(e instanceof Error ? e.message : 'Ошибка обновления очереди');
       } finally {
