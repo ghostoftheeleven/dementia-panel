@@ -54,7 +54,7 @@ describe.skipIf(!dockerNodeAvailable)('Нода VLESS на реальном Dock
       inbounds: [{ listen: '127.0.0.1', port: 10808, protocol: 'socks', settings: { udp: false } }],
       outbounds: [{
         protocol: 'vless',
-        settings: { vnext: [{ address: '127.0.0.1', port: s.awg_port, users: [{ id: uuid, encryption: 'none', flow: m.effectiveFlow(p) }] }] },
+        settings: { address: '127.0.0.1', port: s.awg_port, id: uuid, encryption: 'none', flow: m.effectiveFlow(p) },
         streamSettings: {
           ...stream,
           security: 'reality',
@@ -67,7 +67,7 @@ describe.skipIf(!dockerNodeAvailable)('Нода VLESS на реальном Dock
     });
   }
 
-  // Use the exact image deployed by the plugin. A newer client can drop support for the fixture format.
+  // Use the exact image deployed by the plugin. Keep the test client on the same release as the node.
   async function nodeImage() {
     const image = (await ssh("docker inspect --format '{{.Image}}' dementia-xray")).stdout.trim();
     expect(image).toMatch(/^sha256:[a-f0-9]{64}$/);
