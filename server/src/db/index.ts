@@ -1171,6 +1171,48 @@ const migrations: Array<() => void> = [
       CREATE UNIQUE INDEX controls_active ON agent_controls(host_id) WHERE finished_at IS NULL;
     `);
   },
+  // v56: общий реестр карточек. Секреты и настройки транспорта остаются в профильных таблицах.
+  () => {
+    db.exec(`
+      CREATE TABLE server_inventory (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        server_id INTEGER UNIQUE REFERENCES servers(id) ON DELETE CASCADE,
+        agent_id INTEGER REFERENCES hosts(id) ON DELETE CASCADE,
+        CHECK(server_id IS NOT NULL OR agent_id IS NOT NULL)
+      );
+      CREATE INDEX inventory_agent ON server_inventory(agent_id);
+      CREATE UNIQUE INDEX inventory_standalone ON server_inventory(agent_id) WHERE server_id IS NULL;
+      INSERT INTO server_inventory(server_id,agent_id)
+        SELECT id,host_id FROM servers;
+      INSERT INTO server_inventory(agent_id)
+        SELECT id FROM hosts WHERE revoked_at IS NULL
+          AND NOT EXISTS (SELECT 1 FROM server_inventory WHERE agent_id=hosts.id);
+
+      CREATE TRIGGER inventory_enroll AFTER INSERT ON hosts WHEN NEW.revoked_at IS NULL BEGIN
+        INSERT INTO server_inventory(agent_id) VALUES(NEW.id);
+      END;
+      CREATE TRIGGER inventory_revoke AFTER UPDATE OF revoked_at ON hosts WHEN NEW.revoked_at IS NOT NULL BEGIN
+        DELETE FROM server_inventory WHERE server_id IS NULL AND agent_id=NEW.id;
+        UPDATE servers SET host_id=NULL WHERE host_id=NEW.id;
+      END;
+      CREATE TRIGGER inventory_add AFTER INSERT ON servers BEGIN
+        DELETE FROM server_inventory WHERE server_id IS NULL AND agent_id=NEW.host_id;
+        INSERT INTO server_inventory(server_id,agent_id) VALUES(NEW.id,NEW.host_id);
+      END;
+      CREATE TRIGGER inventory_link AFTER UPDATE OF host_id ON servers WHEN NEW.host_id IS NOT OLD.host_id BEGIN
+        DELETE FROM server_inventory WHERE server_id IS NULL AND agent_id=NEW.host_id;
+        UPDATE server_inventory SET agent_id=NEW.host_id WHERE server_id=NEW.id;
+        INSERT INTO server_inventory(agent_id)
+          SELECT id FROM hosts WHERE id=OLD.host_id AND revoked_at IS NULL
+            AND NOT EXISTS (SELECT 1 FROM server_inventory WHERE agent_id=OLD.host_id);
+      END;
+      CREATE TRIGGER inventory_remove AFTER DELETE ON servers WHEN OLD.host_id IS NOT NULL BEGIN
+        INSERT INTO server_inventory(agent_id)
+          SELECT id FROM hosts WHERE id=OLD.host_id AND revoked_at IS NULL
+            AND NOT EXISTS (SELECT 1 FROM server_inventory WHERE agent_id=OLD.host_id);
+      END;
+    `);
+  },
 ];
 
 /** Версия схемы, которую умеет эта сборка панели (число миграций) */

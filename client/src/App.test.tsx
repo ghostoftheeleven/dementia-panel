@@ -52,7 +52,8 @@ vi.mock('./components/LoginView', () => ({
     <button type="button" onClick={() => onLoginSuccess({ id: 2, username: 'second', role: 'admin' })}>login-test</button>
   ),
 }));
-vi.mock('./components/ServersView', () => ({ ServersView: () => <div>servers-view</div> }));
+vi.mock('./components/ServersView', () => ({ ServersView: ({ servers, inventoryEnabled, onAddServer }: React.ComponentProps<typeof import('./components/ServersView').ServersView>) =>
+  inventoryEnabled && !servers.length ? <button onClick={onAddServer}>Добавить первый сервер</button> : <div>servers-view</div> }));
 vi.mock('./components/SecurityView', () => ({ SecurityView: () => <div>security-view</div> }));
 vi.mock('./components/ProvidersView', () => ({ ProvidersView: () => <div /> }));
 vi.mock('./components/UptimeView', () => ({ UptimeView: ({ readOnly }: any) => <div data-testid="uptime-view" data-readonly={String(readOnly)} /> }));
@@ -116,6 +117,7 @@ describe('App: deep link при первой проверке сессии', () 
       expect(screen.queryByLabelText('Пароль SSH')).toBeNull();
       fireEvent.click(screen.getByRole('button', { name: 'Закрыть' }));
     }
+    fireEvent.click(screen.getByText('Добавить сервер'));
     fireEvent.click(screen.getByText('Подключить по SSH'));
     expect(screen.getByLabelText('Пароль SSH')).toBeVisible();
   });

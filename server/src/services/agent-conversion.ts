@@ -35,7 +35,7 @@ function readServer(id: number) {
 // A plain SSH server has no protocol worker to enable. A monitoring-only
 // association must never be treated as conversion of an installed plugin.
 export function managedServers() {
-  const rows = db.prepare(`SELECT s.id FROM servers s JOIN hosts h ON h.id=s.host_id
+  const rows = db.prepare(`SELECT s.id FROM server_inventory i JOIN servers s ON s.id=i.server_id JOIN hosts h ON h.id=i.agent_id
     WHERE h.kind='agent' AND h.revoked_at IS NULL AND s.remote_panel_id IS NULL AND
     (s.agent_plugin_id IS NOT NULL OR (s.deployed_port IS NULL AND h.management_enabled=1))`).all();
   return new Set(rows.map(row => Number(row.id)));

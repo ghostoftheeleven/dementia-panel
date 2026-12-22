@@ -6,26 +6,39 @@ import { Button, Field } from './ui/Controls';
 import { useFeedback } from './ui/feedback-context';
 import { ModalShell } from './ui/Modal';
 
-type Props = { server: Server; onChanged: () => void; disabled?: boolean };
+type StartResult = AgentConversion | { state: 'unknown'; message: string };
+type Props = { server: Server; onChanged: () => void; disabled?: boolean; quick?: boolean };
 
-export function ConvertToAgent({ server, onChanged, disabled }: Props) {
+export function ConvertToAgent({ server, onChanged, disabled, quick }: Props) {
   const [open, setOpen] = useState(false);
+  const [start, setStart] = useState<Promise<StartResult>>();
+  function connect() {
+    // Start only from a user click. Reopening a running job must never reinstall the agent.
+    if (quick && window.location.protocol === 'https:') {
+      setStart(hostsApi.conversion(server.id).then(current =>
+        current.state === 'idle' || current.state === 'failed'
+          ? hostsApi.convert(server.id, window.location.origin) : current
+      ).catch(error => ({ state: 'unknown' as const, message: error instanceof Error ? error.message : 'Проверьте связь с панелью' })));
+    }
+    setOpen(true);
+  }
   if (server.remote_panel_id !== null || server.status === 'installing' || server.installing ||
       (server.agent_managed && !open) || (!server.has_ssh_key && !server.has_ssh_password)) return null;
 
   return <>
-    <button type="button" disabled={disabled} onClick={() => setOpen(true)}
-      className="flex items-center gap-1.5 min-h-9 px-3 py-2 text-xs font-medium text-brand bg-brand-soft rounded-lg hover:underline disabled:opacity-50">
+    <button type="button" disabled={disabled} onClick={connect}
+      title={quick ? 'Установить агент с правами root через сохранённый SSH и подключить к этой панели' : undefined}
+      className="flex items-center gap-1.5 min-h-10 px-3 py-2 text-xs font-medium text-brand bg-brand-soft rounded-lg hover:underline disabled:opacity-50">
       <RadioTower size={15} /> Перевести на агент
     </button>
-    {open && <ConversionDialog key={server.id} server={server} onChanged={onChanged} onClose={() => setOpen(false)} />}
+    {open && <ConversionDialog key={server.id} start={start} server={server} onChanged={onChanged} onClose={() => setOpen(false)} />}
   </>;
 }
 
-function ConversionDialog({ server, onChanged, onClose }: Props & { onClose: () => void }) {
+function ConversionDialog({ server, onChanged, onClose, start }: Props & { start?: Promise<StartResult>; onClose: () => void }) {
   const { toast } = useFeedback();
   const [url, setUrl] = useState(window.location.origin);
-  const [state, setState] = useState<AgentConversion['state'] | 'checking' | 'starting' | 'unknown'>('checking');
+  const [state, setState] = useState<AgentConversion['state'] | 'checking' | 'starting' | 'unknown'>(start ? 'starting' : 'checking');
   const [message, setMessage] = useState('');
   const secure = window.location.protocol === 'https:';
   const busy = state === 'starting' || state === 'running' || state === 'checking' || state === 'succeeded';
@@ -35,6 +48,18 @@ function ConversionDialog({ server, onChanged, onClose }: Props & { onClose: () 
     setState('unknown');
     setMessage(e instanceof Error ? e.message : 'Не удалось проверить состояние установки');
   }
+
+  useEffect(() => {
+    if (!start) return;
+    let cancelled = false;
+    void start.then(result => {
+      if (!cancelled) {
+        setMessage(result.message);
+        setState(result.state);
+      }
+    });
+    return () => { cancelled = true; };
+  }, [start]);
 
   useEffect(() => {
     if (!secure || (state !== 'checking' && state !== 'running')) return;

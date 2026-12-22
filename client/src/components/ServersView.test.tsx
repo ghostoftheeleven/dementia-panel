@@ -1,3 +1,4 @@
+import { hostsApi } from '../api/hosts';
 import { describe, it, expect, vi } from 'vitest';
 import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import type { Bridge, Server, Subscriber } from '../types';
@@ -43,12 +44,14 @@ function setup(
   selectedServerId: number | null = null,
   readOnly = false,
   operator = false,
+  inventoryEnabled = false,
 ) {
   const onSelectServer = vi.fn();
   const onEditParams = vi.fn();
   render(
     <FeedbackProvider>
       <ServersView
+        inventoryEnabled={inventoryEnabled}
         readOnly={readOnly}
         operator={operator}
         servers={servers}
@@ -167,7 +170,7 @@ describe('ServersView', () => {
     setup([
       server(1, { status: 'uninstalled', monitor_status: 'online' }),
       server(2, { status: 'uninstalled', monitor_status: 'online', metrics: { disk_total: 100, disk_free: 9, disk_percent: 91 } as any }),
-      server(3, { status: 'offline', monitor_status: 'offline', monitor_error: 'timeout', metrics: { disk_total: 100, disk_free: 1, disk_percent: 99 } as any }),
+      server(3, { status: 'offline', has_ssh_password: true, monitor_status: 'offline', monitor_error: 'timeout', metrics: { disk_total: 100, disk_free: 1, disk_percent: 99 } as any }),
     ]);
     const list = screen.getByRole('list', { name: 'Список серверов' });
     expect(within(list).getByTitle('В сети')).toHaveClass('bg-ok');
@@ -179,7 +182,7 @@ describe('ServersView', () => {
 
   it('страница выбранного сервера показывает только функционал ядра (SSH, настройки, ресурсы, расположение) без настроек плагинов', () => {
     window.localStorage.clear();
-    const { onSelectServer } = setup([server(1), server(2, { status: 'offline', monitor_status: 'offline', monitor_error: 'timeout' })], 2);
+    const { onSelectServer } = setup([server(1), server(2, { status: 'offline', has_ssh_password: true, monitor_status: 'offline', monitor_error: 'timeout' })], 2);
 
     expect(screen.getByRole('heading', { name: 'node-2' })).toBeInTheDocument();
     expect(screen.getByText(/Ошибка связи: timeout/)).toBeInTheDocument();
@@ -515,4 +518,36 @@ it('считает статусы после тега и открывает вс
   expect(rows.getAllByRole('listitem')).toHaveLength(2);
   expect(rows.queryByText('node-1')).toBeNull();
   expect(rows.getByText('node-3')).toBeVisible();
+});
+
+it('включает агент без SSH в общий список и встраивает привязанный агент в карточку', async () => {
+  window.localStorage.clear();
+  const agent = { kind: 'agent' as const, id: 8, name: 'laptop', hostname: 'pc', lastSeen: new Date().toISOString(),
+    metrics: null, online: true, serverIds: [] as number[], intervalSeconds: 20, desiredRevision: 1, appliedRevision: 1 };
+  const list = vi.spyOn(hostsApi, 'list').mockResolvedValue([agent, { ...agent, id: 9, name: 'machine', serverIds: [1] }]);
+  try {
+    setup([server(1, { agent_managed: true }), server(2, { has_ssh_password: true })], null, false, false, true);
+    const cards = within(screen.getByRole('list', { name: 'Список серверов' }));
+    expect(await cards.findByText('laptop')).toBeVisible();
+    expect(cards.getAllByRole('listitem')).toHaveLength(3);
+    const linked = within(cards.getByRole('listitem', {name: /node-1/}));
+    expect(linked.getByText('Агент')).toBeVisible();
+    expect(linked.queryByText('Отозвать доступ')).toBeNull();
+    fireEvent.click(linked.getByText('Управление агентом'));
+    expect(linked.getByText('Отозвать доступ')).toBeVisible();
+    expect(cards.getByText('Перевести на агент')).toBeVisible();
+    expect(cards.getByText('SSH')).toBeVisible();
+    expect(screen.queryByText('Мониторинг серверов')).toBeNull();
+  } finally { list.mockRestore(); }
+});
+
+it('показывает машины без VPN и SSH, даже когда список нод пуст', async () => {
+  window.localStorage.clear();
+  const list = vi.spyOn(hostsApi, 'list').mockResolvedValue([{ kind: 'local', id: 0, name: 'Сервер панели', hostname: 'panel',
+    lastSeen: new Date().toISOString(), metrics: null, online: true }]);
+  try {
+    setup([], null, false, false, true);
+    expect(await screen.findByText('Сервер панели')).toBeVisible();
+    expect(screen.getByText('1/1')).toBeVisible();
+  } finally { list.mockRestore(); }
 });

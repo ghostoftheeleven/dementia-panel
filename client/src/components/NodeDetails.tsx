@@ -158,7 +158,8 @@ export const NodeDetails: React.FC<NodeDetailsProps> = ({
     }
   };
 
-  const canCopySsh = server.remote_panel_id === null && typeof server.ssh_user === 'string' && typeof server.ssh_port === 'number';
+  const hasSsh = !!(server.has_ssh_key || server.has_ssh_password);
+  const canCopySsh = hasSsh && server.remote_panel_id === null && typeof server.ssh_user === 'string' && typeof server.ssh_port === 'number';
   const handleCopySsh = async () => {
     if (!canCopySsh) return;
     const user = server.ssh_user || 'root';
@@ -220,6 +221,7 @@ export const NodeDetails: React.FC<NodeDetailsProps> = ({
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-2 flex-wrap">
             <h2 className="text-base font-semibold text-ink tracking-tight break-all">{server.name}</h2>
+            {!partner && <span className="text-xs font-medium text-brand">{server.agent_managed ? 'Агент' : hasSsh ? 'SSH' : ''}</span>}
             <span className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-xs font-medium ${SERVER_INDICATOR_BADGE[indicator]}`}>
               <span className="w-1.5 h-1.5 rounded-full bg-current" />
               {SERVER_INDICATOR_LABEL[indicator]}
@@ -264,10 +266,10 @@ export const NodeDetails: React.FC<NodeDetailsProps> = ({
           <span className="text-xs text-warn bg-warn-soft border border-line px-3 py-1.5 rounded-lg">Нода партнёра · {server.remote_panel_name}</span>
         ) : (
           <>
-            <button type="button" disabled={busySsh} onClick={handleTestSsh} className={actionButton}>
+            {hasSsh && <button type="button" disabled={busySsh} onClick={handleTestSsh} className={actionButton}>
               <KeyRound className="w-3.5 h-3.5 text-muted" />
               <span>{busySsh ? 'Проверка SSH…' : 'Тест SSH'}</span>
-            </button>
+            </button>}
             {canReboot && <ConvertToAgent server={server} onChanged={onServerChanged} disabled={busyReboot} />}
             <button type="button" onClick={() => onEditServer(server)} className={actionButton}>
               <Pencil className="w-3.5 h-3.5 text-muted" />
@@ -384,7 +386,7 @@ export const NodeDetails: React.FC<NodeDetailsProps> = ({
 
       {/* Базовые реквизиты сервера */}
       <dl className="grid grid-cols-2 gap-2 text-xs">
-        {server.ssh_port != null && (
+        {hasSsh && server.ssh_port != null && (
           <div className="bg-paper border border-line rounded-lg px-3 py-2">
             <dt className="text-faint">SSH-порт</dt>
             <dd className="font-mono text-ink mt-0.5">{server.ssh_port}</dd>

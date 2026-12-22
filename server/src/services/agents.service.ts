@@ -198,8 +198,8 @@ export function listHosts() {
   const hasSirena = sirenaInstalled();
   const linked = new Map<number, number[]>();
   const ssh = new Map<number, number[]>();
-  const links = db.prepare(`SELECT id,host_id,(coalesce(ssh_key,'')<>'' OR coalesce(ssh_password,'')<>'') AS has_ssh
-    FROM servers WHERE host_id IS NOT NULL AND remote_panel_id IS NULL ORDER BY id`)
+  const links = db.prepare(`SELECT s.id,i.agent_id AS host_id,(coalesce(ssh_key,'')<>'' OR coalesce(ssh_password,'')<>'') AS has_ssh
+    FROM server_inventory i JOIN servers s ON s.id=i.server_id WHERE i.agent_id IS NOT NULL AND s.remote_panel_id IS NULL ORDER BY s.id`)
     .all() as { id: number; host_id: number; has_ssh: number }[];
   for (const { id, host_id, has_ssh } of links) {
     if (has_ssh) {
@@ -211,7 +211,7 @@ export function listHosts() {
     ids.push(id);
     linked.set(host_id, ids);
   }
-  const rows = db.prepare("SELECT id,name,hostname,last_seen,metrics_json,agent_release,agent_updating,sirena_enabled,sirena_snapshot IS NOT NULL AS has_sirena,json_extract(sirena_snapshot,'$.response') AS has_response,interval_seconds,desired_revision,applied_revision FROM hosts WHERE kind='agent' AND revoked_at IS NULL ORDER BY id")
+  const rows = db.prepare("SELECT id,name,hostname,last_seen,metrics_json,agent_release,agent_updating,sirena_enabled,sirena_snapshot IS NOT NULL AS has_sirena,json_extract(sirena_snapshot,'$.response') AS has_response,interval_seconds,desired_revision,applied_revision FROM hosts WHERE kind='agent' AND revoked_at IS NULL AND id IN (SELECT agent_id FROM server_inventory) ORDER BY id")
     .all() as unknown as (AgentState & { name: string; hostname: string; last_seen: string; metrics_json: string | null; has_sirena: number; has_response: number | null; agent_release: string | null; agent_updating: number })[];
   return [
     ...(local ? [local] : []),
@@ -262,6 +262,5 @@ export function revokeAgent(id: number) {
     if (!result.changes) throw new HttpError(404, 'Агент не найден');
     cancelControls(id);
     AgentJobs.revoke(id);
-    db.prepare('UPDATE servers SET host_id=NULL WHERE host_id=?').run(id);
   });
 }

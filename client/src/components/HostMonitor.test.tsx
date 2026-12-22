@@ -1,11 +1,20 @@
+import { useServerInventory } from '../hooks/useServerInventory';
 // @vitest-environment-options {"url":"https://panel.example/"}
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, expect, it, vi } from 'vitest';
 import { hostsApi } from '../api/hosts';
-import { HostMonitor, InviteAgent } from './HostMonitor';
+import { ServerAgent, InviteAgent } from './HostMonitor';
 import { FeedbackProvider } from './ui/Feedback';
 
 vi.mock('../api/hosts', () => ({ hostsApi: { list: vi.fn(), enableWindowsSirena: vi.fn(), sshUpgrade: vi.fn(), update: vi.fn(), helper: vi.fn(), invite: vi.fn(), revoke: vi.fn(), setInterval: vi.fn(), link: vi.fn() } }));
+
+function Cards({ servers }: { servers: Parameters<typeof useServerInventory>[0] }) {
+  const inventory = useServerInventory(servers, true);
+  return <>
+    <button onClick={inventory.refresh}>Обновить мониторинг</button>
+    {inventory.entries.map(host => <ServerAgent key={host.id} {...inventory} host={host} expanded />)}
+  </>;
+}
 
 const local = { id: 0, name: 'Сервер панели', hostname: 'alpha', kind: 'local' as const, lastSeen: new Date().toISOString(), online: true, metrics: null };
 const agent = { ...local, id: 8, kind: 'agent' as const, name: 'beta', online: false, serverIds: [] as number[], intervalSeconds: 20, desiredRevision: 1, appliedRevision: 1 };
@@ -16,7 +25,7 @@ beforeEach(() => {
 
 it('показывает локальный сервер, приглашение и одноразовый токен только до закрытия окна', async () => {
   vi.mocked(hostsApi.invite).mockResolvedValue({ command: 'installer.sh', token: 'secret', expiresAt: new Date(Date.now() + 900000).toISOString() });
-  render(<HostMonitor initiallyOpen servers={[]} />);
+  render(<Cards servers={[]} />);
   expect(await screen.findByText('Сервер панели')).toBeVisible();
   expect(screen.queryByText('Отозвать доступ')).toBeNull();
   const invitation = render(<InviteAgent onClose={() => invitation.unmount()} />);
@@ -32,7 +41,7 @@ it('показывает локальный сервер, приглашение
 it('отзывает доступ только после подтверждения и обновляет список', async () => {
   vi.mocked(hostsApi.list).mockResolvedValueOnce([local, agent]);
   vi.mocked(hostsApi.revoke).mockResolvedValue({ success: true });
-  render(<FeedbackProvider><HostMonitor initiallyOpen servers={[]} /></FeedbackProvider>);
+  render(<FeedbackProvider><Cards servers={[]} /></FeedbackProvider>);
   expect(await screen.findByText('Нет связи')).toBeVisible();
   fireEvent.click(screen.getByText('Отозвать доступ'));
   expect(hostsApi.revoke).not.toHaveBeenCalled();
@@ -45,7 +54,7 @@ it('показывает изменение интервала до подтве
   vi.mocked(hostsApi.list).mockResolvedValueOnce([local, agent])
     .mockResolvedValueOnce([local, { ...agent, intervalSeconds: 60, desiredRevision: 2 }]);
   vi.mocked(hostsApi.setInterval).mockResolvedValue({ success: true });
-  render(<HostMonitor initiallyOpen servers={[]} />);
+  render(<Cards servers={[]} />);
   const field = await screen.findByRole('combobox');
   expect(field).toHaveValue('20');
   fireEvent.change(field, { target: { value: '60' } });
@@ -64,7 +73,7 @@ it('привязывает несколько SSH-записей только п
     .mockResolvedValueOnce([{ ...agent, serverIds: [1, 2] }])
     .mockResolvedValueOnce([{ ...agent, serverIds: [2] }]);
   vi.mocked(hostsApi.link).mockResolvedValue({ success: true });
-  render(<HostMonitor initiallyOpen servers={servers} />);
+  render(<Cards servers={servers} />);
   const field = await screen.findByLabelText('SSH-сервер · beta');
   expect(screen.queryByText(/Partner/)).toBeNull();
   expect(screen.getByText('AWG')).toBeVisible();
@@ -83,7 +92,7 @@ it('показывает PowerShell и режим мониторинга для 
   vi.mocked(hostsApi.list).mockResolvedValue([{ ...agent, metrics: { platform: 'windows', arch: 'amd64', version: '1.2.0',
     memoryAvailableBytes: 1, memoryTotalBytes: 2, diskFreeBytes: 1, diskTotalBytes: 2, load1: null, uptimeSeconds: 100 } }]);
   vi.mocked(hostsApi.invite).mockResolvedValue({ command: 'install.ps1', token: 'secret', expiresAt: new Date(Date.now() + 900000).toISOString() });
-  render(<HostMonitor initiallyOpen servers={[]} />);
+  render(<Cards servers={[]} />);
   expect(await screen.findByText('Агент Windows')).toBeVisible();
   expect(screen.queryByText(/Плагины и задания/)).toBeNull();
   render(<InviteAgent onClose={vi.fn()} />);
@@ -99,7 +108,7 @@ it('показывает сборку и запрашивает обновлен
   vi.mocked(hostsApi.list).mockResolvedValueOnce([{...agent,online:true,update}])
     .mockResolvedValueOnce([{...agent,online:true,update:{...update,state:'queued',requested:update.latest}}]);
   vi.mocked(hostsApi.update).mockResolvedValue({id:'job',state:'queued'});
-  render(<FeedbackProvider><HostMonitor initiallyOpen servers={[]} /></FeedbackProvider>);
+  render(<FeedbackProvider><Cards servers={[]} /></FeedbackProvider>);
   fireEvent.click(await screen.findByText('Обновить агент до v0.3.48'));
   expect(hostsApi.update).not.toHaveBeenCalled();
   fireEvent.click(within(await screen.findByRole('dialog')).getByText('Обновить агент'));
@@ -120,7 +129,7 @@ it('обновляет через выбранный доступ SSH после
     .mockResolvedValue([{ ...legacy, sshUpgrade: { ...sshUpgrade, ...running } }]);
   vi.mocked(hostsApi.sshUpgrade).mockResolvedValue(running);
   const servers = [1, 2, 3].map(id => ({ id, name: 'Узел ' + id, host: 'beta', remote_panel_id: null }));
-  render(<FeedbackProvider><HostMonitor initiallyOpen servers={servers} /></FeedbackProvider>);
+  render(<FeedbackProvider><Cards servers={servers} /></FeedbackProvider>);
   const button = await screen.findByText('Обновить агент по SSH');
   expect(button).toBeDisabled();
   const select = screen.getByLabelText('Сохранённый доступ SSH');
@@ -144,10 +153,10 @@ it('не отправляет обновление по SSH без связи, �
   const win = { ...legacy, metrics: { ...legacy.metrics, platform: 'windows' as const, load1: null } };
   vi.mocked(hostsApi.list).mockResolvedValueOnce([{ ...win, sshUpgrade: { ...sshUpgrade, serverIds: [1] }, online: false }])
     .mockResolvedValue([win]);
-  render(<HostMonitor initiallyOpen servers={[]} />);
+  render(<Cards servers={[]} />);
   expect(await screen.findByText('Обновить агент по SSH')).toBeDisabled();
   expect(screen.getByText(/правами администратора Windows/)).toBeVisible();
-  fireEvent.click(screen.getByLabelText('Обновить мониторинг'));
+  fireEvent.click(screen.getByRole('button', { name: 'Обновить мониторинг' }));
   expect(await screen.findByText('Подключить обновления из панели')).toBeVisible();
   expect(screen.queryByText('Обновить агент по SSH')).toBeNull();
   expect(hostsApi.sshUpgrade).not.toHaveBeenCalled();
@@ -157,7 +166,7 @@ it('включает Сирену на Windows по ID хоста без соз�
   vi.mocked(hostsApi.list).mockResolvedValue([{...agent,online:true,sirenaAvailable:true,sirenaEnabled:false,
     metrics:{platform:'windows',arch:'amd64',version:'1.5.0',load1:null,memoryTotalBytes:8,memoryAvailableBytes:2,
       diskTotalBytes:10,diskFreeBytes:5,uptimeSeconds:3}}]);
-  render(<FeedbackProvider><HostMonitor initiallyOpen servers={[]} /></FeedbackProvider>);
+  render(<FeedbackProvider><Cards servers={[]} /></FeedbackProvider>);
   fireEvent.click(await screen.findByText('Включить'));
   fireEvent.click(within(await screen.findByRole('dialog')).getByText('Включить'));
   await waitFor(()=>expect(hostsApi.enableWindowsSirena).toHaveBeenCalledWith(8));

@@ -4,7 +4,7 @@ import { navigationFor, type NavigationPrefs } from './uiPreferences';
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { Navbar, type AppTab } from './components/Navbar';
 import { AddServerModal } from './components/AddServerModal';
-import { HostMonitor, InviteAgent } from './components/HostMonitor';
+import { InviteAgent } from './components/HostMonitor';
 import { InstallLogsModal } from './components/InstallLogsModal';
 import { ProtocolParams } from './extensions/vpn/ProtocolParams';
 import { AddClientModal } from './components/AddClientModal';
@@ -23,7 +23,7 @@ import { usePanelData } from './hooks/usePanelData';
 import { useHashRoute } from './hooks/useHashRoute';
 import { guestCanOpenTab, operatorCanOpenTab } from './navigation';
 import { parseHashRoute } from './routing';
-import { Server as ServerIcon, Plus, AlertTriangle, Eye, WifiOff } from 'lucide-react';
+import { Server as ServerIcon, AlertTriangle, Eye, WifiOff } from 'lucide-react';
 import { ConnectionLost } from './components/ConnectionLost';
 
 import { defaultPluginSection, type PluginSectionId } from './plugins/menu';
@@ -70,7 +70,7 @@ export const App: React.FC = () => {
 
   // Modals state
   const [adding, setAdding] = useState<'agent' | 'ssh' | null>(null);
-  const [monitorRevision, setMonitorRevision] = useState(0);
+  const [inventoryRevision, setInventoryRevision] = useState(0);
   const addServer = () => setAdding('agent');
   const [installModalServer, setInstallModalServer] = useState<Server | null>(null);
   const [paramsModalServer, setParamsModalServer] = useState<Server | null>(null);
@@ -159,7 +159,7 @@ export const App: React.FC = () => {
       return;
     }
     setAdding(null);
-    setMonitorRevision(0);
+    setInventoryRevision(0);
     setInstallModalServer(null);
     setParamsModalServer(null);
     setIsAddClientOpen(false);
@@ -393,11 +393,7 @@ export const App: React.FC = () => {
 
       <main ref={mainRef} className="flex-1 max-w-[1440px] w-full mx-auto px-4 sm:px-6 pt-5 pb-[max(1.25rem,env(safe-area-inset-bottom))]">
         <React.Suspense fallback={<div className="flex items-center justify-center py-24 text-faint text-sm">Загрузка раздела...</div>}>
-        <div className={activeTab === 'servers' && servers.length > 0 ? '' : 'max-w-7xl mx-auto space-y-8'}>
-        {activeTab === 'servers' && user.role === 'admin' && !loading && (
-          <HostMonitor key={`${identity}:${monitorRevision}`} servers={servers} initiallyOpen={!servers.length || monitorRevision > 0}
-            onAddSsh={() => setAdding('ssh')} />
-        )}
+        <div className={activeTab === 'servers' ? '' : 'max-w-7xl mx-auto space-y-8'}>
         {activeTab === 'docs' ? (
           <DocumentationView />
         ) : loading ? (
@@ -499,24 +495,18 @@ export const App: React.FC = () => {
           }}
             onMigrationChange={loadData}
           />
-        ) : servers.length === 0 ? (
+        ) : servers.length === 0 && user.role !== 'admin' ? (
           <section className="max-w-2xl mx-auto text-center py-14 px-6 bg-card rounded-2xl space-y-5">
             <ServerIcon className="size-8 text-brand mx-auto" />
             <h1 className="text-3xl font-semibold tracking-tight">Нет настроенных нод</h1>
-            {!isOperator && !isGuest && <>
-              <p className="text-sm text-muted max-w-md mx-auto">
-                Выберите Linux или Windows и выполните скрипт установки на сервере. Подключённые агенты появятся в мониторинге выше.
-              </p>
-              <button onClick={addServer}
-                className="inline-flex items-center gap-2 bg-brand text-on-accent font-semibold text-sm px-5 py-3 rounded-lg btn-press">
-                <Plus size={16} /> Добавить первый сервер
-              </button>
-            </>}
           </section>
         ) : (
           /* Карта сети с инспектором (или список) */
           <ServersView
-            key={identity}
+            key={`${identity}:${inventoryRevision}`}
+            inventoryEnabled={user.role === 'admin'}
+            showList={inventoryRevision > 0}
+            onAddServer={addServer}
             owner={identity!}
             readOnly={isGuest}
             operator={isOperator}
@@ -576,11 +566,11 @@ export const App: React.FC = () => {
       )}
 
       {/* Modals */}
-      {adding === 'agent' && user.role === 'admin' && <InviteAgent onClose={() => setAdding(null)} onDone={() => {
+      {adding === 'agent' && user.role === 'admin' && <InviteAgent onAddSsh={() => setAdding('ssh')} onClose={() => setAdding(null)} onDone={() => {
         setAdding(null);
         setSelectedServerId(null);
         setActiveTab('servers');
-        setMonitorRevision(n => n + 1);
+        setInventoryRevision(n => n + 1);
       }} />}
       <AddServerModal
         isOpen={adding === 'ssh' || !!editingServer}

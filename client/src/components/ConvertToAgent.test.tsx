@@ -69,3 +69,19 @@ it('наблюдает за уже начатой установкой без п
   expect(hostsApi.convert).not.toHaveBeenCalled();
   expect(changed).not.toHaveBeenCalled();
 });
+
+it('запускает перевод из списка в одно нажатие с текущим HTTPS-адресом', async () => {
+  vi.mocked(hostsApi.convert).mockResolvedValue(succeeded);
+  render(<ConvertToAgent quick server={server} onChanged={changed} />);
+  fireEvent.click(screen.getByRole('button', {name: label}));
+  await waitFor(() => expect(changed).toHaveBeenCalledOnce());
+  expect(hostsApi.convert).toHaveBeenCalledExactlyOnceWith(14, 'https://panel.example');
+});
+
+it('при быстром переводе продолжает наблюдение за текущей установкой', async () => {
+  vi.mocked(hostsApi.conversion).mockResolvedValueOnce(running).mockResolvedValue(succeeded);
+  render(<ConvertToAgent quick server={server} onChanged={changed} />);
+  fireEvent.click(screen.getByRole('button', {name: label}));
+  await waitFor(() => expect(changed).toHaveBeenCalledOnce());
+  expect(hostsApi.convert).not.toHaveBeenCalled();
+});

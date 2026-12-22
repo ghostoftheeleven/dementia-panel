@@ -1,3 +1,6 @@
+import { useServerInventory } from '../hooks/useServerInventory';
+import { ServerAgent } from './HostMonitor';
+import type { MonitoredHost } from '../api/hosts';
 import { ConvertToAgent } from './ConvertToAgent';
 import { useMetricTime } from '../hooks/useMetricTime';
 import { FilterBar, StatusBadge } from './ui/Controls';
@@ -60,7 +63,7 @@ function readSort(): ServerSort {
   return 'name';
 }
 
-const compareServerNames = (a: Server, b: Server): number =>
+const compareServerNames = (a: Pick<Server,'id'|'name'>, b: Pick<Server,'id'|'name'>): number =>
   nameCollator.compare(a.name, b.name) || a.id - b.id;
 
 const compareMetricDesc = (a: Server, b: Server, key: 'cpu_percent' | 'disk_percent'): number => {
@@ -83,6 +86,9 @@ function compareServers(a: Server, b: Server, sort: ServerSort): number {
 
 interface ServersViewProps {
   owner?: string;
+  inventoryEnabled?: boolean;
+  showList?: boolean;
+  onAddServer?: () => void;
   readOnly?: boolean;
   /** Оператор: чтение нод, без bulk-операций и перезагрузки ОС (POST /api/servers/bulk и /reboot закрыты на сервере) */
   operator?: boolean;
@@ -280,9 +286,25 @@ export const PluginWidgetsRow: React.FC = () => {
  * Список пользователей/клиентов вынесен в отдельный раздел «Пользователи и подписки».
  */
 export const ServersView: React.FC<ServersViewProps> = (props) => {
-  const { servers, bridges, subscribers, selectedServerId, onSelectServer, onServerChanged } = props;
+  const { bridges, subscribers, selectedServerId, onSelectServer, onServerChanged } = props;
   const { bulkMode, setBulkMode, selectedIds, setSelectedIds, bulkTag, setBulkTag, bulkBusy, bulkReport, setBulkReport, toggleSelect, runBulk, retryBulkFailures } = useBulkServers(onServerChanged);
-  const [mode, setMode] = useState<ViewMode>(readMode);
+  const inventory = useServerInventory(props.servers, !!props.inventoryEnabled && !props.readOnly && !props.operator);
+  const servers = props.servers.map(server => {
+    const host = inventory.byServer.get(server.id);
+    // Keep service errors separate from reachability of machines without SSH.
+    if (!host || (!server.agent_managed && (server.has_ssh_key || server.has_ssh_password)) ||
+        server.installing || server.status === 'installing') return server;
+    const indicator = !host.online ? 'bad' : serverIndicator(server) === 'warn' ? 'warn' : 'ok';
+    return { ...server, indicator } as Server;
+  });
+  const [mode, setMode] = useState<ViewMode>(props.showList || !servers.length ? 'overview' : readMode);
+  const changed = () => { inventory.refresh(); onServerChanged(); };
+  const agentCard = (server: Server) => {
+    const host = inventory.byServer.get(server.id);
+    return host && <div className="mx-4 border-t border-line">
+      <ServerAgent key={host.id} {...inventory} host={host} linked onChanged={onServerChanged} />
+    </div>;
+  };
   const [selection, setSelection] = useState<Selection | null>(null);
   const [serverQuery, setServerQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<ServerStatusFilter>('all');
@@ -444,7 +466,7 @@ export const ServersView: React.FC<ServersViewProps> = (props) => {
                 key={activeServer.id}
                 server={activeServer}
                 showResources={false}
-                canManageServer={!props.operator}
+                canManageServer={!props.operator && !props.readOnly}
                 canReboot={!props.readOnly && !props.operator}
                 canSyncServer={props.operator}
                 canEditTags={props.operator}
@@ -453,8 +475,9 @@ export const ServersView: React.FC<ServersViewProps> = (props) => {
                   props.onServerDeleted(id);
                 }}
                 onEditServer={props.onEditServer}
-                onServerChanged={props.onServerChanged}
+                onServerChanged={changed}
               />
+              {agentCard(activeServer)}
             </div>
 
             {hasLocalResources && (
@@ -550,20 +573,26 @@ export const ServersView: React.FC<ServersViewProps> = (props) => {
     return pct > bestPct ? s : best;
   }, null);
 
+  const standalone = bulkMode ? [] : inventory.standalone;
+  const total = standalone.length + servers.length;
+  const online = onlineCount + standalone.filter(h => h.online).length;
   const normalizedServerQuery = serverQuery.trim().toLowerCase();
   const matchesServerQuery = (server: Server): boolean => {
     if (!normalizedServerQuery) return true;
     const countryText = server.country ? `${server.country} ${countryName(server.country)}`.toLowerCase() : '';
-    return [server.name, server.host, countryText].some((value) => value.toLowerCase().includes(normalizedServerQuery));
+    const agent = inventory.byServer.get(server.id);
+    return [server.name, server.host, countryText, agent?.hostname ?? '', agent?.name ?? ''].some((value) => value.toLowerCase().includes(normalizedServerQuery));
   };
   const attentionServer = (server: Server): boolean => ['warn', 'idle', 'installing'].includes(serverIndicator(server));
   const queryMatchedServers = servers.filter(s => (!onlyFavorites || favorites.includes(s.id)) && matchesServerQuery(s)
     && (!tagFilter || s.tags?.some(t => t.toLowerCase() === tagFilter.toLowerCase())));
+  const matchedHosts = standalone.filter(h => !onlyFavorites && !tagFilter &&
+    [h.name, h.hostname].some(value => value.toLowerCase().includes(normalizedServerQuery)));
   const statusCounts: Record<ServerStatusFilter, number> = {
-    all: queryMatchedServers.length,
-    ok: queryMatchedServers.filter((s) => serverIndicator(s) === 'ok').length,
+    all: matchedHosts.length + queryMatchedServers.length,
+    ok: matchedHosts.filter(h => h.online).length + queryMatchedServers.filter((s) => serverIndicator(s) === 'ok').length,
     attention: queryMatchedServers.filter(attentionServer).length,
-    bad: queryMatchedServers.filter((s) => serverIndicator(s) === 'bad').length,
+    bad: matchedHosts.filter(h => !h.online).length + queryMatchedServers.filter((s) => serverIndicator(s) === 'bad').length,
   };
   const visibleServers = queryMatchedServers.filter((server) => {
     if (statusFilter === 'all') return true;
@@ -571,6 +600,20 @@ export const ServersView: React.FC<ServersViewProps> = (props) => {
     if (statusFilter === 'bad') return serverIndicator(server) === 'bad';
     return attentionServer(server);
   }).sort((a, b) => compareServers(a, b, serverSort));
+  const cards: (Server | MonitoredHost)[] = [
+    ...visibleServers,
+    ...matchedHosts.filter(h => statusFilter === 'all' || statusFilter === (h.online ? 'ok' : 'bad')),
+  ];
+  if (matchedHosts.length) {
+    const rank = (s: Server | MonitoredHost) => 'hostname' in s ? (s.online ? 4 : 0) : STATUS_SORT_RANK[serverIndicator(s)];
+    const usage = (s: Server | MonitoredHost) => {
+      if (!('hostname' in s)) return (serverSort === 'cpu' ? s.metrics?.cpu_percent : s.metrics?.disk_percent) ?? -1;
+      const m = s.metrics;
+      return serverSort === 'disk' && m?.diskTotalBytes ? 100 * (1 - m.diskFreeBytes / m.diskTotalBytes) : -1;
+    };
+    cards.sort((a,b) => (serverSort === 'status' ? rank(a) - rank(b) : serverSort === 'name' ? 0 : usage(b) - usage(a))
+      || compareServerNames(a,b));
+  }
   const resetServerFilters = () => {
     setOnlyFavorites(false);
     setServerQuery('');
@@ -600,6 +643,8 @@ export const ServersView: React.FC<ServersViewProps> = (props) => {
         <div className="flex items-center justify-between gap-2 flex-wrap">
           {toggle}
           <div className="flex items-center gap-2 flex-wrap">
+            {props.inventoryEnabled && <button type="button" className="grid place-items-center min-h-10 min-w-10 text-muted hover:text-brand"
+              aria-label="Обновить мониторинг" onClick={changed}><RefreshCw size={16} /></button>}
             {compareButton}
             {!props.readOnly && !props.operator && servers.length > 0 && (
             <button
@@ -726,7 +771,7 @@ export const ServersView: React.FC<ServersViewProps> = (props) => {
           </div>
         )}
 
-        {servers.length >= 2 && (
+        {total >= 2 && (
           <div data-guest-ok className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_auto] xl:grid-cols-[minmax(0,1fr)_auto_auto] items-center">
             <label className="relative flex-1 min-w-0">
               <span className="sr-only">Поиск серверов</span>
@@ -843,20 +888,27 @@ export const ServersView: React.FC<ServersViewProps> = (props) => {
         )}
 
         <div className="flex flex-wrap gap-x-5 gap-y-2 border-y border-line py-3 text-xs text-muted">
-          <span>Вся сеть: доступны <strong className="font-mono text-ink">{onlineCount}/{servers.length}</strong></span>
+          <span>Вся сеть: доступны <strong className="font-mono text-ink">{online}/{total}</strong></span>
           {warningCount > 0 && <span className="text-warn">Мало места: {warningCount}</span>}
           {avgCpu != null && <span>Средний ЦП <strong className={pctTone(avgCpu)}>{avgCpu}%</strong> ({cpuCount} из {servers.length})</span>}
           {avgRam != null && <span>Средняя ОЗУ <strong className={pctTone(avgRam)}>{avgRam}%</strong> ({ramCount} из {servers.length})</span>}
           {maxDiskServer && <span className="wrap-anywhere">Диск (макс.) {Math.round(maxDiskServer.metrics!.disk_percent!)}% на {maxDiskServer.name}</span>}
-          {avgCpu == null && avgRam == null && !maxDiskServer && <span>Нет свежих замеров</span>}
+          {!standalone.length && avgCpu == null && avgRam == null && !maxDiskServer && <span>Нет свежих замеров</span>}
         </div>
 
         {!props.readOnly && !props.operator && <PluginWidgetsRow />}
 
         {/* Карточки серверов */}
-        {visibleServers.length > 0 ? (
+        {inventory.error && <p role="alert" className="text-sm text-warn">{inventory.error}</p>}
+        {inventory.loading && <p role="status" className="text-sm text-muted">Обновляем метрики…</p>}
+        {cards.length > 0 ? (
         <div className="fleet-list" role="list" aria-label="Список серверов">
-          {visibleServers.map((s) => {
+          {cards.map((s) => {
+            if ('hostname' in s) return <div key={'host-' + s.id} role="listitem" aria-label={'Сервер ' + s.name}
+              className="bg-card border border-line rounded-xl px-4 min-w-0">
+              <ServerAgent {...inventory} host={s} onChanged={onServerChanged} />
+            </div>;
+            const agent = inventory.byServer.get(s.id);
             const metrics = freshMetrics(s, now);
             const isSelected = bulkMode && selectedIds.includes(s.id);
             const isRebooting = Boolean(rebootingIds[s.id]);
@@ -866,10 +918,11 @@ export const ServersView: React.FC<ServersViewProps> = (props) => {
               key={s.id}
               role="listitem"
               aria-label={`Сервер ${s.name}: ${statusLabel(s)}`}
-              className={`group flex flex-col lg:flex-row lg:items-center bg-card border rounded-xl transition ${
+              className={`group min-w-0 bg-card border rounded-xl transition ${
                 isSelected ? 'border-brand bg-soft/30' : 'border-line hover:border-muted/50'
               }`}
             >
+            <div className="flex flex-col lg:flex-row lg:items-center">
             <button
               type="button"
               aria-pressed={bulkMode ? isSelected : undefined}
@@ -889,6 +942,8 @@ export const ServersView: React.FC<ServersViewProps> = (props) => {
                         <span aria-hidden="true" title={statusLabel(s)} className={`w-2 h-2 rounded-full shrink-0 ${statusDot(s)}`} />
                       )}
                       <span className="text-sm font-semibold text-ink truncate">{s.name}</span>
+                      {s.remote_panel_id === null && <StatusBadge>{s.agent_managed || (agent && !s.has_ssh_key && !s.has_ssh_password)
+                        ? 'Агент' : agent ? 'SSH · агент метрик' : s.has_ssh_key || s.has_ssh_password ? 'SSH' : 'Нет доступа'}</StatusBadge>}
                     </div>
                     <div className="text-xs font-mono text-faint mt-0.5 pl-4 truncate">{s.host}</div>
                   </div>
@@ -916,7 +971,7 @@ export const ServersView: React.FC<ServersViewProps> = (props) => {
                   <MiniBar label="Диск" percent={metrics.disk_percent} />
                 </div>
               ) : (
-                <span className="text-xs text-muted">{s.metrics ? 'Последний замер устарел или сервер недоступен' : 'Нет измерений'}</span>
+                agent ? <span className="text-xs text-muted truncate">{agent.hostname}</span> : <span className="text-xs text-muted">{s.metrics ? 'Последний замер устарел или сервер недоступен' : 'Нет измерений'}</span>
               ) : (
                 <div className="text-xs text-muted bg-paper border border-line rounded-lg px-3 py-2 truncate">
                   Нода партнёра · {s.remote_panel_name}
@@ -934,7 +989,7 @@ export const ServersView: React.FC<ServersViewProps> = (props) => {
                   {s.probes && s.probes.length > 0 ? (
                     <ProbeBadges probes={s.probes} showRtt />
                   ) : (
-                    s.ssh_port != null && <span className="text-faint font-mono">SSH :{s.ssh_port}</span>
+                    !s.agent_managed && s.ssh_port != null && (s.has_ssh_key || s.has_ssh_password) && <span className="text-faint font-mono">SSH :{s.ssh_port}</span>
                   )}
                 </div>
                 <div className="flex items-center gap-1.5 flex-wrap max-w-full">
@@ -943,10 +998,10 @@ export const ServersView: React.FC<ServersViewProps> = (props) => {
                     onClick={() => setFavorites(ids => ids.includes(s.id) ? ids.filter(id => id !== s.id) : [...ids, s.id])}>
                     <Star size={16} fill={favorites.includes(s.id) ? 'currentColor' : 'none'} />
                   </button>}
+                  {canReboot && <ConvertToAgent quick server={s} onChanged={changed} disabled={isRebooting} />}
                   {canReboot && (
                     <details className="min-w-0">
                       <summary className="py-2 min-h-10 cursor-pointer text-muted">Действия</summary>
-                      <ConvertToAgent server={s} onChanged={onServerChanged} disabled={isRebooting} />
                       <button
                         type="button"
                         disabled={isRebooting}
@@ -972,10 +1027,12 @@ export const ServersView: React.FC<ServersViewProps> = (props) => {
                 </div>
               </div>
             </div>
+            {!bulkMode && agentCard(s)}
+            </div>
             );
           })}
         </div>
-        ) : servers.length > 0 ? (
+        ) : total > 0 ? (
           <div className="bg-card border border-line rounded-2xl p-8 text-center space-y-3">
             <p className="text-sm text-ink">Ничего не найдено</p>
             <p className="text-xs text-muted">Измените поисковый запрос или выберите другой статус.</p>
@@ -987,7 +1044,7 @@ export const ServersView: React.FC<ServersViewProps> = (props) => {
               Сбросить фильтр
             </button>
           </div>
-        ) : null}
+        ) : !inventory.loading && props.inventoryEnabled && <button className="control-field" onClick={props.onAddServer}>Добавить первый сервер</button>}
 
         <ProbesCard readOnly={props.readOnly || props.operator} onChanged={props.onServerChanged} />
         {metricsCompareOpen && canCompareMetrics && (
@@ -1064,7 +1121,7 @@ export const ServersView: React.FC<ServersViewProps> = (props) => {
               <NodeDetails
                 key={mapSelectedServer.id}
                 server={mapSelectedServer}
-                canManageServer={!props.operator}
+                canManageServer={!props.operator && !props.readOnly}
                 canReboot={!props.readOnly && !props.operator}
                 canSyncServer={props.operator}
                 canEditTags={props.operator}
@@ -1075,8 +1132,9 @@ export const ServersView: React.FC<ServersViewProps> = (props) => {
                   props.onServerDeleted(id);
                 }}
                 onEditServer={props.onEditServer}
-                onServerChanged={props.onServerChanged}
+                onServerChanged={changed}
               />
+              {agentCard(mapSelectedServer)}
             </>
           ) : valid?.kind === 'bridge' ? (
             <BridgeInspector bridge={bridges.find((b) => b.id === valid.id)!} servers={servers} onOpenBridges={props.onOpenBridges} />

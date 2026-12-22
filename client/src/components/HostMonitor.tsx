@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Activity, ChevronDown, RefreshCw, X } from 'lucide-react';
+import { ChevronDown, X } from 'lucide-react';
 import { hostsApi, type AgentInvitation, type MonitoredHost } from '../api/hosts';
 import type { Server } from '../types';
 import { formatBytes } from '../utils';
@@ -9,7 +9,7 @@ import { AgentCommand } from './AgentCommand';
 import { AgentManagementPanel } from './AgentManagementPanel';
 import { ModalShell } from './ui/Modal';
 
-export function InviteAgent({ onClose, onDone = onClose }: { onClose: () => void; onDone?: () => void }) {
+export function InviteAgent({ onClose, onDone = onClose, onAddSsh }: { onAddSsh?: () => void;  onClose: () => void; onDone?: () => void }) {
   const [name, setName] = useState('');
   const [plugins, setPlugins] = useState(true);
   const [platform, setPlatform] = useState<'linux' | 'windows'>('linux');
@@ -44,12 +44,16 @@ export function InviteAgent({ onClose, onDone = onClose }: { onClose: () => void
         <h2 className="text-xl font-semibold">Добавить сервер</h2>
         <IconButton aria-label="Закрыть" onClick={onClose}><X size={18} /></IconButton>
       </div>
+      {!invitation && onAddSsh && <div className="flex items-center justify-between flex-wrap gap-2 border-b border-line pb-3">
+        <strong>Подключение через агент</strong>
+        <Button disabled={pending} onClick={onAddSsh}>Подключить по SSH</Button>
+      </div>}
       {invitation ? <>
         <p className="text-muted">{platform === 'windows' ? 'Выполните команду в PowerShell от имени администратора Windows.' : 'Выполните команду на целевом сервере Linux в Bash, Fish или Zsh. Для установки нужен Bash.'} Когда установщик запросит токен, вставьте его отдельно.</p>
         <AgentCommand label="Команда установки" value={invitation.command} />
         <AgentCommand label="Одноразовый токен" value={invitation.token} />
         <p className="text-warn">Токен виден только в этом окне и действует до {new Date(invitation.expiresAt).toLocaleString('ru-RU')}.</p>
-        <p className="text-muted">После регистрации сервер появится в разделе «Мониторинг серверов».</p>
+        <p className="text-muted">После регистрации сервер появится в общем списке серверов.</p>
         <Button tone="primary" onClick={onDone}>Готово</Button>
       </> : window.location.protocol !== 'https:' ? (
         <p className="text-warn">Для выдачи одноразового токена откройте панель по HTTPS.</p>
@@ -81,12 +85,16 @@ export function InviteAgent({ onClose, onDone = onClose }: { onClose: () => void
 
 type InventoryServer = Pick<Server, 'id' | 'name' | 'host' | 'remote_panel_id'>;
 
-function HostRow({ host, refresh, available, names }: {
+export function ServerAgent({ host, refresh, available, names, expanded = false, linked = false, onChanged }: {
+  expanded?: boolean;
+  linked?: boolean;
+  onChanged?: () => void;
   host: MonitoredHost;
   refresh: () => void;
   available: InventoryServer[];
   names: Map<number, string>;
 }) {
+  const [open, setOpen] = useState(expanded);
   const { confirm, toast } = useFeedback();
   const [pending, setPending] = useState(false);
   const [sshSelection, setSshSelection] = useState('');
@@ -107,6 +115,7 @@ function HostRow({ host, refresh, available, names }: {
     try {
       await hostsApi.link(host.id, id, linked);
       setSelected('');
+      onChanged?.();
       refresh();
     } catch (e) {
       toast(e instanceof Error ? e.message : 'Не удалось изменить привязку сервера', 'error');
@@ -182,12 +191,13 @@ function HostRow({ host, refresh, available, names }: {
   async function revoke() {
     if (!await confirm({
       title: 'Отозвать доступ агента?',
-      message: 'Сервер «' + host.name + '» исчезнет из мониторинга. Служба останется на сервере. Для повторного подключения понадобится новое приглашение.',
+      message: 'Агент «' + host.name + '» отключится от панели. Привязанные серверы сохранятся. Служба останется на сервере. Для повторного подключения понадобится новое приглашение.',
       danger: true, confirmLabel: 'Отозвать доступ',
     })) return;
     setPending(true);
     try {
       await hostsApi.revoke(host.id);
+      onChanged?.();
       toast('Доступ агента отозван', 'success');
       refresh();
     } catch (e) {
@@ -196,17 +206,17 @@ function HostRow({ host, refresh, available, names }: {
       setPending(false);
     }
   }
-  return <li className="flex flex-wrap items-center gap-3 py-3 text-sm">
+  return <div className="flex flex-wrap items-center gap-3 py-3 text-sm min-w-0">
     <div className="flex-1 min-w-0 basis-56 space-y-1">
       <div className="flex flex-wrap items-center gap-2">
-        <strong className="break-all">{host.name}</strong>
-        <StatusBadge>{host.kind === 'local' ? 'Панель · Локальный' : windows ? 'Агент Windows' : 'Агент'}</StatusBadge>
-        <StatusBadge tone={host.online ? 'ok' : 'warn'}>{host.online ? 'На связи' : 'Нет связи'}</StatusBadge>
+        {!linked && <strong className="break-all">{host.name}</strong>}
+        {!linked && <StatusBadge>{host.kind === 'local' ? 'Панель · Локальный' : windows ? 'Агент Windows' : 'Агент'}</StatusBadge>}
+        <StatusBadge tone={host.online ? 'ok' : 'warn'}>{linked && 'Агент · '}{host.online ? 'На связи' : 'Нет связи'}</StatusBadge>
       </div>
-      <p className="font-mono break-all text-xs text-muted">{host.hostname} {m && '· ' + m.arch + ' · ' + m.version}</p>
+      <p className="font-mono break-all text-xs text-muted">{linked && host.name + ' · '}{host.hostname} {m && '· ' + m.arch + ' · ' + m.version}</p>
       <p className="text-xs text-muted">Последняя связь · {new Date(host.lastSeen).toLocaleString('ru-RU')}</p>
     </div>
-    {m ? <dl className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+    {m ? <dl className="grid grid-cols-2 min-w-0 sm:grid-cols-4 gap-3 text-xs wrap-anywhere">
       {[
         windows ? ['Режим', host.kind === 'agent' && host.sirenaAvailable ? 'Мониторинг и Sirena' : 'Мониторинг'] : ['Нагрузка за 1 мин', m.load1?.toFixed(2) ?? '—'],
         ['Доступно ОЗУ', formatBytes(m.memoryAvailableBytes) + ' / ' + formatBytes(m.memoryTotalBytes)],
@@ -214,7 +224,11 @@ function HostRow({ host, refresh, available, names }: {
         ['Время работы', Math.floor(m.uptimeSeconds / 3600) + ' ч ' + Math.floor(m.uptimeSeconds % 3600 / 60) + ' мин'],
       ].map(([label, value]) => <div key={label}><dt className="text-muted">{label}</dt><dd className="mt-1 font-mono">{value}</dd></div>)}
     </dl> : <span className="text-muted">Метрик пока нет</span>}
-    {host.kind === 'agent' && <div className="flex items-center flex-wrap gap-3">
+    {host.kind === 'agent' && <Button aria-expanded={open} onClick={() => setOpen(!open)}>
+      Управление агентом <ChevronDown size={16} className={open ? 'rotate-180' : ''} />
+    </Button>}
+    {open && host.kind === 'agent' && <div className="flex flex-wrap basis-full min-w-0 gap-4 border-t border-line pt-3">
+    <div className="flex items-center flex-wrap gap-3">
       <label className="text-xs text-muted">Отправка метрик
         <select className="control-field block mt-1 text-ink" aria-label={'Отправка метрик · ' + host.name}
           value={host.intervalSeconds} disabled={busy} onChange={(e) => void changeInterval(Number(e.target.value))}>
@@ -232,8 +246,8 @@ function HostRow({ host, refresh, available, names }: {
             ? 'Нет подтверждения. Сверьте сборку перед повтором.' : 'Обновление не завершено. Проверьте связь с GitHub и журнал службы.'}</p>}
       </div>}
       <Button tone="danger" disabled={busy} onClick={revoke}>Отозвать доступ</Button>
-    </div>}
-    {host.kind === 'agent' && (available.length > 0 || host.serverIds.length > 0) && (
+    </div>
+    {(available.length > 0 || host.serverIds.length > 0) && (
       <div className="basis-full min-w-0 flex flex-wrap items-center gap-2">
         <p className="basis-full text-xs text-muted">Привяжите только записи этой машины. {windows ? 'Привязка доступна для учёта серверов.' : 'Их плагины появятся в разделе заданий.'} Доступ по SSH сохранится.</p>
         {host.serverIds.map(id => {
@@ -294,63 +308,6 @@ function HostRow({ host, refresh, available, names }: {
           : <Button disabled={busy || !host.online} onClick={enableSirena}>Включить</Button>}
       </div>}
     {host.kind === 'agent' && !windows && <AgentManagementPanel host={host} names={names} busy={busy} />}
-  </li>;
-}
-
-export function HostMonitor({ initiallyOpen, servers, onAddSsh }: { initiallyOpen: boolean; servers: InventoryServer[]; onAddSsh?: () => void }) {
-  const [open, setOpen] = useState(initiallyOpen);
-  const [hosts, setHosts] = useState<MonitoredHost[]>();
-  const [error, setError] = useState('');
-  const [revision, setRevision] = useState(0);
-  const refresh = () => setRevision(n => n + 1);
-  useEffect(() => {
-    let cancelled = false;
-    async function load() {
-      try {
-        const next = await hostsApi.list();
-        if (cancelled) return;
-        setHosts(next);
-        setError('');
-      } catch (e) {
-        if (!cancelled) setError(e instanceof Error ? e.message : 'Не удалось обновить мониторинг');
-      }
-    }
-    void load();
-    const timer = window.setInterval(() => { if (!document.hidden) void load(); }, 20_000);
-    return () => { window.clearInterval(timer); cancelled = true; };
-  }, [revision]);
-
-  useEffect(() => {
-    const waiting = hosts?.some(h => h.kind === 'agent' && h.online &&
-      (h.update?.state === 'queued' || h.desiredRevision !== h.appliedRevision));
-    if (!waiting && !hosts?.some(h => h.kind === 'agent' &&
-      (h.sshUpgrade?.state === 'running' || h.update?.state === 'running'))) return;
-    const poll = window.setTimeout(() => { if (!document.hidden) setRevision(n => n + 1); }, waiting ? 1000 : 3000);
-    return () => window.clearTimeout(poll);
-  }, [hosts]);
-
-  const linked = new Set(hosts?.flatMap(host => host.kind === 'agent' ? host.serverIds : []));
-  const ssh = servers.filter(server => server.remote_panel_id === null);
-  const names = new Map(ssh.map(server => [server.id, server.name]));
-  const available = ssh.filter(server => !linked.has(server.id));
-
-  return <section className="mb-4 bg-card rounded-xl border border-line px-4 py-2">
-    <div className="flex flex-wrap gap-2 items-center">
-      <Button tone="quiet" aria-expanded={open} onClick={() => setOpen(!open)}>
-        <Activity size={17} className="text-brand" /> Мониторинг серверов
-        {hosts && !error && <span className="font-mono text-xs">{hosts.filter(h => h.online).length}/{hosts.length}</span>}
-        <ChevronDown size={16} className={open ? 'rotate-180' : ''} />
-      </Button>
-      <div className="ml-auto flex flex-wrap items-center gap-2">
-        {onAddSsh && <Button tone="quiet" onClick={onAddSsh}>Подключить по SSH</Button>}
-        <IconButton aria-label="Обновить мониторинг" onClick={refresh}><RefreshCw size={16} /></IconButton>
-      </div>
-    </div>
-    {error && <p role="alert" className="py-2 text-sm text-warn">{error}</p>}
-    {open && !error && <>
-      <p className="py-2 text-xs text-muted">Агенты передают метрики по HTTPS. На Linux доступно управление разрешёнными службами плагинов по WSS.</p>
-      {hosts?.length ? <ul className="border-t border-line divide-y divide-line">{hosts.map(host => <HostRow key={host.id} host={host} refresh={refresh} available={available} names={names} />)}</ul>
-        : <p className="text-sm py-2">{hosts ? 'Нет подключённых серверов мониторинга' : 'Загружаем метрики…'}</p>}
-    </>}
-  </section>;
+    </div>}
+  </div>;
 }

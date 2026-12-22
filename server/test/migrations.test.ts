@@ -403,3 +403,30 @@ it('v50 сохраняет две VPN-записи одного адреса, к
   expect(db.prepare('SELECT * FROM hosts').all()).toEqual([]);
   expect(db.prepare('PRAGMA foreign_key_check').all()).toEqual([]);
 });
+
+it('v56 объединяет SSH и агентов по явной связи, сохраняет карточку при конвертации', async () => {
+  const { db, initDatabase } = await openFresh();
+  initDatabase(55);
+  db.exec(`
+    INSERT INTO hosts(name,hostname) VALUES ('one','same'),('two','same');
+    INSERT INTO servers(name,host,host_id) VALUES ('ssh','same',NULL),('vpn','vpn',1);
+  `);
+  initDatabase();
+  const cards = () => db.prepare('SELECT server_id,agent_id FROM server_inventory ORDER BY server_id,agent_id').all()
+    .map(row => [row.server_id,row.agent_id]);
+  const first = () => db.prepare('SELECT id FROM server_inventory WHERE server_id=1').get();
+  const id = first();
+  expect(cards()).toEqual([[null,2],[1,null],[2,1]]);
+  db.exec('UPDATE servers SET host_id=2 WHERE id=1');
+  expect(first()).toEqual(id);
+  expect(cards()).toEqual([[1,2],[2,1]]);
+  db.exec('UPDATE servers SET host_id=2 WHERE id=2');
+  expect(cards()).toEqual([[null,1],[1,2],[2,2]]);
+  db.exec("DELETE FROM servers WHERE id=2; UPDATE hosts SET revoked_at='now' WHERE id=2");
+  expect(cards()).toEqual([[null,1],[1,null]]);
+  db.exec("INSERT INTO hosts(name,hostname) VALUES ('three','same'); INSERT INTO servers(name,host,host_id) VALUES ('new','other',3)");
+  expect(cards()).toEqual([[null,1],[1,null],[3,3]]);
+  db.exec('DELETE FROM servers WHERE id=3');
+  expect(cards()).toEqual([[null,1],[null,3],[1,null]]);
+  expect(db.prepare('PRAGMA foreign_key_check').all()).toEqual([]);
+});
