@@ -107,7 +107,7 @@ describe('App: deep link при первой проверке сессии', () 
     api.getPlugins.mockResolvedValue({ installed_ids: [], catalog: [] });
     renderApp();
     expect(await screen.findByText('Добавить первый сервер')).toBeVisible();
-    expect(screen.getByText('Подключить агента')).toBeVisible();
+    expect(screen.queryByText('Подключить агента')).toBeNull();
     expect(screen.queryByText(/AmneziaWG|VLESS|подписки/i)).toBeNull();
     for (const label of ['Добавить первый сервер', 'Добавить сервер']) {
       fireEvent.click(screen.getByText(label));
@@ -147,7 +147,7 @@ describe('App: deep link при первой проверке сессии', () 
     renderApp();
 
     await waitFor(() => {
-      expect(screen.queryByText('Подключить агента')).toBeNull();
+      expect(screen.queryByText('Подключить по SSH')).toBeNull();
       expect(screen.getByTestId('navbar-route')).toHaveTextContent('#/servers');
       expect(window.location.hash).toBe('#/servers');
     });

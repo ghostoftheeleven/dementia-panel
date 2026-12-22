@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Activity, ChevronDown, Plus, RefreshCw, X } from 'lucide-react';
+import { Activity, ChevronDown, RefreshCw, X } from 'lucide-react';
 import { hostsApi, type AgentInvitation, type MonitoredHost } from '../api/hosts';
 import type { Server } from '../types';
 import { formatBytes } from '../utils';
@@ -45,7 +45,7 @@ export function InviteAgent({ onClose, onDone = onClose }: { onClose: () => void
         <IconButton aria-label="Закрыть" onClick={onClose}><X size={18} /></IconButton>
       </div>
       {invitation ? <>
-        <p className="text-muted">{platform === 'windows' ? 'Выполните команду в PowerShell от имени администратора Windows.' : 'Скопируйте команду в терминал Linux и выполните её на целевом сервере.'} Когда установщик запросит токен, вставьте его отдельно.</p>
+        <p className="text-muted">{platform === 'windows' ? 'Выполните команду в PowerShell от имени администратора Windows.' : 'Выполните команду на целевом сервере Linux в Bash, Fish или Zsh. Для установки нужен Bash.'} Когда установщик запросит токен, вставьте его отдельно.</p>
         <AgentCommand label="Команда установки" value={invitation.command} />
         <AgentCommand label="Одноразовый токен" value={invitation.token} />
         <p className="text-warn">Токен виден только в этом окне и действует до {new Date(invitation.expiresAt).toLocaleString('ru-RU')}.</p>
@@ -279,7 +279,6 @@ function HostRow({ host, refresh, available, names }: {
 
 export function HostMonitor({ initiallyOpen, servers, onAddSsh }: { initiallyOpen: boolean; servers: InventoryServer[]; onAddSsh?: () => void }) {
   const [open, setOpen] = useState(initiallyOpen);
-  const [inviting, setInviting] = useState(false);
   const [hosts, setHosts] = useState<MonitoredHost[]>();
   const [error, setError] = useState('');
   const [revision, setRevision] = useState(0);
@@ -322,7 +321,6 @@ export function HostMonitor({ initiallyOpen, servers, onAddSsh }: { initiallyOpe
       <div className="ml-auto flex flex-wrap items-center gap-2">
         {onAddSsh && <Button tone="quiet" onClick={onAddSsh}>Подключить по SSH</Button>}
         <IconButton aria-label="Обновить мониторинг" onClick={refresh}><RefreshCw size={16} /></IconButton>
-        <Button onClick={() => setInviting(true)}><Plus size={16} /> Подключить агента</Button>
       </div>
     </div>
     {error && <p role="alert" className="py-2 text-sm text-warn">{error}</p>}
@@ -331,6 +329,5 @@ export function HostMonitor({ initiallyOpen, servers, onAddSsh }: { initiallyOpe
       {hosts?.length ? <ul className="border-t border-line divide-y divide-line">{hosts.map(host => <HostRow key={host.id} host={host} refresh={refresh} available={available} names={names} />)}</ul>
         : <p className="text-sm py-2">{hosts ? 'Нет подключённых серверов мониторинга' : 'Загружаем метрики…'}</p>}
     </>}
-    {inviting && <InviteAgent onClose={() => { setInviting(false); setOpen(true); void refresh(); }} />}
   </section>;
 }

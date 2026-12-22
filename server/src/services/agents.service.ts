@@ -62,7 +62,9 @@ async function installerCommand(origin: string, management = false, unattended =
     'echo "$2  $file" | sha256sum -c -',
     'bash "$file" --panel "$1" --sha256-amd64 "$3" --sha256-arm64 "$4"' + (management ? (updates && !plugins ? ' --upgrade' : ' --management') : unattended ? ' --token-stdin' : '') + (plugins ? ' --plugins' : updates ? ' --updates' : ''),
   ].join('; ');
-  return `(if [ "$(id -u)" = 0 ]; then set --; else set -- sudo${unattended ? ' -n' : ''}; fi; "$@" bash -c ${shellQuote(runner)} velafall ${shellQuote(origin)} ${script} ${amd64} ${arm64})`;
+  // The user's shell (including Fish) only has to pass literal arguments to Bash.
+  const launch = `if (( EUID )); then exec sudo${unattended ? ' -n' : ''} bash -c "$@"; fi; exec bash -c "$@"`;
+  return `bash -c ${shellQuote(launch)} velafall ${shellQuote(runner)} velafall ${shellQuote(origin)} ${script} ${amd64} ${arm64}`;
 }
 
 export function sshUpgradeInstaller(origin: string, windows: boolean) {

@@ -2,7 +2,7 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, expect, it, vi } from 'vitest';
 import { hostsApi } from '../api/hosts';
-import { HostMonitor } from './HostMonitor';
+import { HostMonitor, InviteAgent } from './HostMonitor';
 import { FeedbackProvider } from './ui/Feedback';
 
 vi.mock('../api/hosts', () => ({ hostsApi: { list: vi.fn(), sshUpgrade: vi.fn(), update: vi.fn(), helper: vi.fn(), invite: vi.fn(), revoke: vi.fn(), setInterval: vi.fn(), link: vi.fn() } }));
@@ -19,7 +19,7 @@ it('показывает локальный сервер, приглашение
   render(<HostMonitor initiallyOpen servers={[]} />);
   expect(await screen.findByText('Сервер панели')).toBeVisible();
   expect(screen.queryByText('Отозвать доступ')).toBeNull();
-  fireEvent.click(screen.getByText('Подключить агента'));
+  const invitation = render(<InviteAgent onClose={() => invitation.unmount()} />);
   fireEvent.change(screen.getByLabelText('Название сервера'), { target: { value: 'beta' } });
   fireEvent.click(screen.getByText('Получить скрипт установки'));
   expect(await screen.findByText('installer.sh')).toBeVisible();
@@ -86,7 +86,7 @@ it('показывает PowerShell и режим мониторинга для 
   render(<HostMonitor initiallyOpen servers={[]} />);
   expect(await screen.findByText('Агент Windows')).toBeVisible();
   expect(screen.queryByText(/Плагины и задания/)).toBeNull();
-  fireEvent.click(screen.getByText('Подключить агента'));
+  render(<InviteAgent onClose={vi.fn()} />);
   fireEvent.change(screen.getByLabelText('Операционная система'), { target: { value: 'windows' } });
   fireEvent.change(screen.getByLabelText('Название сервера'), { target: { value: 'win' } });
   fireEvent.click(screen.getByText('Получить скрипт установки'));

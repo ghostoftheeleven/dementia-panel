@@ -1,8 +1,11 @@
+import { execFileSync } from 'node:child_process';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { PluginRuntime } from '../src/services/plugin-runtime.service.js';
 import { afterAll, beforeAll, expect, it, vi } from 'vitest';
 import type { Application } from 'express';
 import { createHash, randomBytes } from 'node:crypto';
-import { writeFileSync, readFileSync } from 'node:fs';
+import { writeFileSync, readFileSync, existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { db, initDatabase, setSetting } from '../src/db/index.js';
 import { AgentJobs } from '../src/services/agent-jobs.js';
 import { resolveAgentTarget } from '../src/services/agent-management.js';
@@ -10,7 +13,7 @@ import { ApiKeyService } from '../src/services/api-key.service.js';
 import { ensureAgentAssets } from '../src/services/agent-assets.js';
 import { getServer, insertServer } from './helpers/db.js';
 import { createRemotePanel, newRemote } from './helpers/remote-panel.js';
-import { agentFiles, createInvitation } from '../src/services/agents.service.js';
+import { agentFiles, createInvitation, sshUpgradeInstaller } from '../src/services/agents.service.js';
 import { createAdminApi, type TestEnv } from './helpers/api.js';
 import { startTestServer } from './test-app.js';
 
@@ -431,3 +434,32 @@ it('связывает аудит и ответ Defender с конкретным
     revokeAgent(id);
   }
 });
+
+for (const [shell, flags] of [['bash', ['--noprofile','--norc']], ['fish', ['--no-config']], ['zsh', ['-f']]] as const) {
+  const executable = '/usr/bin/' + shell;
+  it.skipIf(process.platform !== 'linux' || !existsSync(executable))('передаёт установщик и обновление без искажений через '+shell, async () => {
+    const dir = mkdtempSync(join(tmpdir(),'velafall-shell-'));
+    try {
+      // Only execute the launcher. Check the inner script without executing it or contacting any host.
+      writeFileSync(join(dir,'sudo'), '#!/bin/bash\nif [[ $1 == -n ]]; then shift; fi\nexec "$@"\n', {mode:0o700});
+      writeFileSync(join(dir,'bash'), `#!/bin/bash
+if [[ $2 == 'if (( EUID '* ]]; then exec /bin/bash "$@"; fi
+/bin/bash -n "$@" || exit 1
+printf '%s\\n' "$@"
+`, {mode:0o700});
+      const {command} = await createInvitation({...invite,plugins:true});
+      const upgrade = await sshUpgradeInstaller(invite.panelUrl,false);
+      for (const line of [command,upgrade]) {
+        expect(line).toMatch(/^bash -c /);
+        const output = execFileSync(executable,[...flags,'-c',line],{
+          encoding:'utf8',env:{HOME:dir,PATH:dir},timeout:5000,
+        }).trim().split('\n');
+        expect(output[0]).toBe('-c');
+        expect(output[1]).toContain('trap \'rm -f -- "$file"\' EXIT');
+        expect(output[1]).toContain(line === command ? '--plugins' : '--upgrade --updates');
+        expect(output.slice(2)).toEqual(['velafall','https://panel.example.org:9443',
+          ...[agentFiles.script,agentFiles.amd64,agentFiles.arm64].map(file=>createHash('sha256').update(readFileSync(file)).digest('hex'))]);
+      }
+    } finally { rmSync(dir,{recursive:true,force:true}); }
+  });
+}
