@@ -225,7 +225,8 @@ function accept(ws: WebSocket) {
         const hostId = Number(host.id);
         clearTimeout(timeout);
         transaction(() => {
-          db.prepare('UPDATE hosts SET management_enabled=?,approved_services=? WHERE id=?').run(Number(msg.managed), JSON.stringify(approved), hostId);
+          db.prepare('UPDATE hosts SET management_enabled=?,approved_services=?,auto_plugins=? WHERE id=?')
+            .run(Number(msg.managed), JSON.stringify(approved), Number(msg.managed && msg.autoPlugins === true), hostId);
           if (!msg.managed) cancelQueued(hostId);
         });
         peer = { ws, hostId, hash, plugins, managed: msg.managed, pong: true };
@@ -318,6 +319,10 @@ export class AgentJobs {
       clearTimeout(timeout);
       pendingTasks.delete(id);
     }
+  }
+
+  static automatic(hostId: number) {
+    return !!db.prepare('SELECT 1 FROM hosts WHERE id=? AND revoked_at IS NULL AND auto_plugins=1').get(hostId);
   }
 
   static managed(hostId: number) {

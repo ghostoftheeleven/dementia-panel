@@ -14,6 +14,17 @@ createServer({ pfx: readFileSync(pfx), passphrase: 'fixture' }, async (req, res)
   }
   if (req.url === '/api/agent/heartbeat' && secret && req.headers.authorization === 'Bearer ' + secret &&
       body.platform === 'windows' && body.load1 === null && body.memoryTotalBytes && body.diskTotalBytes) {
+    if (body.sirena) {
+      const reading = body.sirena;
+      if (reading.enabled && reading.sampledAt > Date.now() - 60000 && reading.windowMinutes === 15 &&
+          typeof reading.rdp === 'boolean' &&
+          ['firewall','defender'].every(key => typeof reading[key] === 'boolean' || reading[key] === null) &&
+          ['failedLogons','threats'].every(key => reading[key] === null ||
+            (Number.isInteger(reading[key]) && reading[key] >= 0 && reading[key] <= 1000))) {
+        writeFileSync(result + '.sirena', 'ok');
+      }
+      return res.end(JSON.stringify({ok:true, desired:{revision:1,intervalSeconds:10,sirena:true}}));
+    }
     writeFileSync(result, 'ok');
     return res.end('{"ok":true}');
   }

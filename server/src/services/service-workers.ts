@@ -1,3 +1,4 @@
+import { windowsActions } from './sirena-windows.js';
 import { db, getSetting } from '../db/index.js';
 import { workers } from '../extensions/workers.js';
 import { HttpError } from '../utils/http.js';
@@ -54,6 +55,7 @@ export function assignServiceWorker(hostId: number, serverId: number, pluginId: 
 // Never take the worker id from a runtime request. Pin it to the registered module.
 export function serviceAgent(pluginId: string, version?: string) {
   return {
+    ...windowsActions(pluginId, version),
     enabled: (server: NodeRef) => !!binding(server.id, pluginId),
     panelUrl: (_server: NodeRef) => {
       const url = URL.parse(getSetting('public_url') || '');
@@ -81,7 +83,9 @@ export function serviceAgent(pluginId: string, version?: string) {
           AND h.kind='agent' AND h.revoked_at IS NULL`).get(server.id, pluginId, hostId);
       if (!authorized()) throw new HttpError(409, 'Подтвердите привязку исполнителя к агенту');
       const result = await AgentJobs.task(hostId, server.id, pluginId, operation, payload, authorized, workers[pluginId].sha256);
-      if (result.code === 125) throw new HttpError(409, 'Проверьте разрешение и обновите исполнитель плагина на ноде');
+      if (result.code === 125) throw new HttpError(409, AgentJobs.automatic(hostId)
+        ? 'Агент не смог проверить исполнитель. Проверьте доступ к официальному каталогу и версию панели.'
+        : 'Обновите агент один раз в разделе «Плагины и задания»');
       return result;
     },
   };

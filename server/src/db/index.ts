@@ -1151,6 +1151,12 @@ const migrations: Array<() => void> = [
       );
     `);
   },
+  // v54: one-time permission for official plugins and opt-in Sirena telemetry.
+  () => {
+    addColumn('hosts', 'auto_plugins INTEGER NOT NULL DEFAULT 0');
+    addColumn('hosts', 'sirena_enabled INTEGER NOT NULL DEFAULT 0');
+    addColumn('hosts', 'sirena_snapshot TEXT');
+  },
 ];
 
 /** Версия схемы, которую умеет эта сборка панели (число миграций) */

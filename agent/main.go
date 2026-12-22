@@ -23,7 +23,7 @@ import (
 	"time"
 )
 
-const version = "1.3.0"
+const version = "1.4.0"
 
 type state struct {
 	Panel  string `json:"panel"`
@@ -159,7 +159,10 @@ func enroll(ctx context.Context, c *http.Client, dir, panel, token string) error
 	return s.save(dir)
 }
 
+var collectSirena func(context.Context, bool) any
+
 type schedule struct {
+	Sirena          bool  `json:"sirena,omitempty"`
 	Revision        int64 `json:"revision"`
 	IntervalSeconds int   `json:"intervalSeconds"`
 }
@@ -177,6 +180,7 @@ func (s *schedule) apply(next schedule) {
 }
 
 type metrics struct {
+	Sirena                 any      `json:"sirena,omitempty"`
 	AppliedRevision        int64    `json:"appliedRevision"`
 	AppliedIntervalSeconds int      `json:"appliedIntervalSeconds"`
 	Hostname               string   `json:"hostname"`
@@ -195,6 +199,9 @@ func heartbeat(ctx context.Context, c *http.Client, s state, current *schedule) 
 	m, err := sample()
 	if err != nil {
 		return err
+	}
+	if collectSirena != nil {
+		m.Sirena = collectSirena(ctx, current.Sirena)
 	}
 	m.AppliedRevision = current.Revision
 	m.AppliedIntervalSeconds = current.IntervalSeconds

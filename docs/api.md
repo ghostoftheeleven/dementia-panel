@@ -211,7 +211,7 @@ UUID не входит в списки и обычные ответы API. Пр�
 Только сеанс администратора. Гости, операторы и API-ключи доступа не имеют.
 
 - `GET /api/hosts` возвращает массив машин. Удалённая машина включает `serverIds`, `intervalSeconds`, `desiredRevision` и `appliedRevision`. ID 0 зарезервирован для локальной машины.
-- `POST /api/hosts/invitations` по HTTPS принимает `{name,panelUrl}` и возвращает 201 с `{command,token,expiresAt}`. Токен показывается один раз.
+- `POST /api/hosts/invitations` по HTTPS принимает `{name,panelUrl,platform?,plugins?}` (флаг plugins по умолчанию включён в интерфейсе, при отсутствии поля в API доступен только мониторинг) и возвращает 201 с `{command,token,expiresAt}`. Токен показывается один раз.
 - `PATCH /api/hosts/:id` принимает `{intervalSeconds}` со значением 10, 20 или 60.
 - `PUT` и `DELETE /api/hosts/:id/servers/:serverId` привязывают и отвязывают SSH-запись. Чужая привязка или партнёрская запись возвращают 409.
 - `DELETE /api/hosts/:id` отзывает доступ.
@@ -221,14 +221,14 @@ UUID не входит в списки и обычные ответы API. Пр�
 Администратору по HTTPS доступны также следующие операции для зарегистрированной машины с ненулевым ID.
 
 - `GET /api/hosts/:id/management` возвращает `{connected,helper,services,jobs}`. Поле `connected` показывает наличие WSS, `helper` отражает последний сообщённый режим управления. Список включает до 100 последних заданий.
-- `POST /api/hosts/:id/helper` принимает `{panelUrl}` и возвращает `{command}` для обновления агента с сохранением регистрации.
+- `POST /api/hosts/:id/helper` принимает `{panelUrl,platform?}` и возвращает `{command}` для обновления агента с сохранением регистрации.
 - `POST /api/hosts/:id/jobs` принимает `{serverId,pluginId,container,action}` и возвращает 202 с записью задания. Первые три значения возьмите из одной записи `services`. Поле `container` содержит имя контейнера или службы systemd. Значение `serverId: 0` обозначает локальное разрешение без сопоставленной SSH-записи. Допустимые действия — `status`, `start`, `stop`, `restart`. Неизвестное действие даёт 400, недоступная служба, выключенное управление или дубликат дают 409, переполнение очереди — 429. Принятое задание может завершиться ошибкой, например при отсутствии локального разрешения. Проверяйте [статус](database.md#схема-51-очередь-агента) по ID через `management`.
 
 ### Исполнители плагинов
 
 Сеанс администратора и HTTPS обязательны. `GET /api/hosts/:id/management` возвращает также массив `workers` с доступными исполнителями и назначенными серверами. `PUT /api/hosts/:id/servers/:serverId/worker` принимает `{pluginId, enabled}`. Для создания ноды без SSH передайте в `POST /api/servers` поля `agent_host_id`, `agent_plugin_id`, `protocol`, `name` и `host`. Существующие запросы установки и синхронизации автоматически используют выбранный транспорт.
 
-Первый кадр WSS может содержать `pluginTasks` со списком разрешённых плагинов. Администратор не может отправить произвольный payload через HTTP. Для VPN доступны `inspect/install/sync/apply/poll`, для сервисов — `inspect/install/apply/update/remove`. Сервисный кадр также содержит обязательный `workerSha256`. Привязка создаётся отдельно для каждого плагина. Кадр `pluginTask` содержит id, pluginId, operation, payload, expiresAt. Ответ `pluginResult` содержит id, code, stdout, stderr. Максимальный размер кадра 8 МиБ. Не журналируйте содержимое кадров.
+Флаг `autoPlugins` в ответе management и кадре авторизации означает автоматическую проверку и загрузку исполнителей. Первый кадр WSS может содержать `pluginTasks` со списком разрешённых плагинов. Администратор не может отправить произвольный payload через HTTP. Для VPN доступны `inspect/install/sync/apply/poll`, для сервисов — `inspect/install/apply/update/remove`. Для проверки и обновления образа AmneziaWG служит `update`. В автоматическом режиме для всех плагинов обязателен `workerSha256`. Привязка создаётся отдельно для каждого плагина. Кадр `pluginTask` содержит id, pluginId, operation, payload, expiresAt. Ответ `pluginResult` содержит id, code, stdout, stderr. Максимальный размер кадра 8 МиБ. Не журналируйте содержимое кадров.
 
 ### Перевод SSH-сервера на агент
 

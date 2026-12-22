@@ -1,3 +1,4 @@
+import * as tasks from '../src/services/agent-tasks.js';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { db, initDatabase, setSetting } from '../src/db/index.js';
 import { NodeUpdateService } from '../src/services/node-update.service.js';
@@ -25,6 +26,20 @@ afterEach(async () => {
 });
 
 describe('обновление образов нод', () => {
+  it('проверяет и обновляет образ через исполнителя без обращения к SSH', async () => {
+    const id = insertServer();
+    db.prepare("UPDATE servers SET ssh_key=NULL,ssh_password=NULL,agent_plugin_id='amneziawg' WHERE id=?").run(id);
+    const ssh = stubSsh(() => { throw new Error('Вызов SSH'); });
+    const task = vi.spyOn(tasks, 'pluginTask').mockImplementation(async (_server, _plugin, _op, data) =>
+      ({code:0, stdout: images + (data.mode === 'update' ? '---DEMENTIA_UPDATED---\n' : ''), stderr:''}));
+    await NodeUpdateService.operate(id, 'check');
+    await NodeUpdateService.operate(id, 'update');
+    expect(task.mock.calls.map(args => args.slice(1,4))).toEqual(['check','update'].map(mode =>
+      ['amneziawg','update',{mode,port:expect.any(Number)}]));
+    expect(ssh.calls).toHaveLength(0);
+    expect(NodeUpdateService.state(id)?.result).toBe('updated');
+  });
+
   it('не меняет ни одну запись клиента, подписку, ключ или параметр сервера при успешном обновлении', async () => {
     const id = insertServer({ sshUser: 'deploy' });
     const sub = insertSubscriber();

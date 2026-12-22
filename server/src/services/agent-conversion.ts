@@ -120,12 +120,15 @@ async function convert(server: ServerRow, origin: string, pluginId: string | und
         throw new HttpError(409, 'Исполнитель уже назначен другому серверу');
       }
       const ready = () => AgentJobs.connected(id) && AgentJobs.managed(id) && (!pluginId || AgentJobs.supports(id, pluginId));
+      if (AgentJobs.automatic(id) && pluginId && AgentJobs.connected(id) && !AgentJobs.supports(id,pluginId)) {
+        throw new HttpError(409, 'Плагин недоступен на машине. Проверьте локальный запрет.');
+      }
       if (!ready()) {
         progress.message = 'Включение службы управления';
         if ((await exec(installer.manage, {timeoutMs:330000, maxOutputBytes:65536})).code !== 0) {
           throw new HttpError(502, 'Не удалось включить управление. Проверьте службы velafall-agent и velafall-agent-helper на ноде.');
         }
-        if (pluginId) {
+        if (pluginId && !AgentJobs.automatic(id)) {
           ensureCurrent(server);
           progress.message = 'Установка исполнителя плагина';
           const pin = workers[pluginId];

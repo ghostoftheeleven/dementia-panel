@@ -106,7 +106,13 @@ export async function pluginTask(server: ServerRow, pluginId: string, operation:
     'SELECT 1 FROM servers WHERE id=? AND host_id=? AND agent_plugin_id=? AND protocol=? AND remote_panel_id IS NULL')
     .get(server.id, hostId, pluginId, server.protocol);
   onLog?.('Выполнение через агент…\n');
-  const result = await AgentJobs.task(hostId, server.id, pluginId, operation, payload, authorized);
+  // 1.2 agents reject unknown fields. Preserve their original VPN operations only.
+  const automatic = AgentJobs.automatic(hostId);
+  if (!automatic && (operation === 'update' || payload.mode === 'extraPorts')) {
+    throw new HttpError(409, 'Обновите агент один раз в разделе «Плагины и задания»');
+  }
+  const result = await AgentJobs.task(hostId, server.id, pluginId, operation, payload, authorized,
+    automatic ? workers[pluginId].sha256 : undefined);
   if (result.code === 125) throw new HttpError(409, 'Исполнитель на ноде отклонил задание плагина');
   return result;
 }

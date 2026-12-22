@@ -1,0 +1,60 @@
+import { db } from '../db/index.js';
+import { HttpError } from '../utils/http.js';
+
+// Accept only aggregate security indicators. Never retain event messages, names or addresses.
+export function windowsSnapshot(input: unknown, requested: boolean) {
+  const invalid = new HttpError(400, 'Некорректный отчёт Sirena');
+  if (input === undefined) return null;
+  if (!input || typeof input !== 'object' || Array.isArray(input)) throw invalid;
+  const report = input as Record<string, unknown>;
+  if (typeof report.enabled !== 'boolean') throw invalid;
+  if (!requested || !report.enabled) return { enabled: false };
+  function indicator(value: unknown) {
+    if (value !== null && typeof value !== 'boolean') throw invalid;
+    return value;
+  }
+  function count(value: unknown) {
+    if (value !== null && (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 0)) throw invalid;
+    return value;
+  }
+  const sampledAt = count(report.sampledAt);
+  if (!sampledAt || sampledAt > Date.now() + 300_000 || report.windowMinutes !== 15) throw invalid;
+  return {
+    enabled: true, sampledAt, windowMinutes: 15,
+    firewall: indicator(report.firewall), defender: indicator(report.defender), rdp: indicator(report.rdp),
+    failedLogons: count(report.failedLogons), threats: count(report.threats),
+  };
+}
+
+export function sirenaInstalled(version?: string) {
+  const row = db.prepare("SELECT version FROM installed_plugins WHERE id='sirena' AND repo_id='official' AND enabled=1").get();
+  return !!row && (!version || row.version === version);
+}
+
+export function windowsActions(pluginId: string, version?: string) {
+  const check = () => {
+    if (pluginId !== 'sirena' || !version || !sirenaInstalled(version)) throw new HttpError(403, 'Требуется официальный плагин Sirena');
+  };
+  return {
+    windowsHosts() {
+      check();
+      return db.prepare(`SELECT id,name,hostname,last_seen,interval_seconds,sirena_enabled,sirena_snapshot FROM hosts
+        WHERE kind='agent' AND revoked_at IS NULL AND json_extract(metrics_json,'$.platform')='windows' ORDER BY id`)
+        .all().map(row => ({
+          id: row.id, name: row.name, hostname: row.hostname, lastSeen: row.last_seen,
+          online: Date.now() - Date.parse(String(row.last_seen)) < 1000 * (10 + 3 * Number(row.interval_seconds)),
+          enabled: !!row.sirena_enabled,
+          sirena: row.sirena_snapshot ? JSON.parse(String(row.sirena_snapshot)) : null,
+        }));
+    },
+    setWindowsEnabled(hostId: number, enabled: boolean) {
+      check();
+      if (!Number.isSafeInteger(hostId) || typeof enabled !== 'boolean') throw new HttpError(400, 'Проверьте параметры Sirena');
+      const result = db.prepare(`UPDATE hosts SET sirena_enabled=?,
+        sirena_snapshot=CASE WHEN ?=0 THEN '{"enabled":false}' ELSE sirena_snapshot END
+        WHERE id=? AND kind='agent' AND revoked_at IS NULL AND sirena_snapshot IS NOT NULL
+        AND json_extract(metrics_json,'$.platform')='windows'`).run(Number(enabled), Number(enabled), hostId);
+      if (!result.changes) throw new HttpError(409, 'Обновите Windows-агент с поддержкой Sirena и дождитесь связи');
+    },
+  };
+}

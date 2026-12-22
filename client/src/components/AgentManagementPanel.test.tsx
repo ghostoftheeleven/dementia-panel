@@ -58,6 +58,7 @@ it('для старого агента отключает действия и в
   open();
   expect((await screen.findAllByText('Запустить'))[0]).toBeDisabled();
   fireEvent.click(screen.getByText('Настроить управление на сервере'));
+  fireEvent.click(screen.getByText('Отдельные разрешения для существующих служб'));
   expect(screen.getByText('sudo velafall-agent-helper allow amneziawg awg0')).toBeVisible();
   expect(screen.queryByText(/bad;command/)).toBeNull();
   expect(hostsApi.helper).not.toHaveBeenCalled();
@@ -79,10 +80,11 @@ it('управляет службой systemd без SSH по локальном
 it('предлагает создание ноды без SSH только после подключения исполнителя', async () => {
   const worker = {pluginId:'amneziawg',name:'AmneziaWG',protocol:'awg',commit:'a'.repeat(40),
     sha256:'b'.repeat(64),ready:true,servers:[]};
-  vi.mocked(hostsApi.management).mockResolvedValue({...info, workers:[worker]});
+  vi.mocked(hostsApi.management).mockResolvedValue({...info, autoPlugins:true, workers:[worker]});
   vi.mocked(hostsApi.createNode).mockResolvedValue({id:17});
   open();
   fireEvent.click(await screen.findByText(/Настроить через агент/));
+  expect(screen.queryByText(/sudo velafall-agent-helper|Получить команду/)).toBeNull();
   fireEvent.change(screen.getByLabelText('Название ноды'), {target:{value:'Node 17'}});
   fireEvent.change(screen.getByLabelText('Публичный IP или домен'), {target:{value:'node.example.org'}});
   fireEvent.click(screen.getByText('Добавить ноду без SSH'));
@@ -98,6 +100,7 @@ it('готовит локальные разрешения только для �
   ]});
   open();
   fireEvent.click(await screen.findByText('Настроить управление на сервере'));
+  fireEvent.click(screen.getByText('Отдельные разрешения для существующих служб'));
   const select = screen.getByRole('combobox');
   const input = screen.getByLabelText('Имя контейнера или службы');
   fireEvent.change(select, {target: {value:'sirena'}});

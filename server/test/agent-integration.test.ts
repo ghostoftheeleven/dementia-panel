@@ -79,14 +79,14 @@ it.skipIf(process.env.VELAFALL_TEST_RUNNER !== 'github-hosted' || process.env.TE
     await once(server, 'listening');
     try {
       const panelUrl = 'https://127.0.0.1:' + (server.address() as AddressInfo).port;
-      const { token } = await createInvitation({name: 'systemd', panelUrl});
+      const { token, command } = await createInvitation({name: 'systemd', panelUrl, plugins: true});
       execFileSync('sudo', ['install','-m','0644',cert,ca]);
       const dropin = '/run/systemd/system/velafall-agent.service.d';
       execFileSync('sudo', ['mkdir','-p',dropin]);
       execFileSync('sudo', ['tee',dropin + '/test.conf'], { input: '[Service]\nEnvironment=SSL_CERT_FILE=' + ca + '\n' });
       const installer = await conversionInstaller(panelUrl);
       const child = spawn('sudo', ['env','SSL_CERT_FILE=' + ca,'CURL_CA_BUNDLE=' + ca,'bash',
-        '-c',installer.register], {stdio: ['pipe','inherit','inherit']});
+        '-c',command.replace('--plugins', '--plugins --token-stdin')], {stdio: ['pipe','inherit','inherit']});
       child.stdin.end(token + '\n');
       expect((await once(child,'exit'))[0]).toBe(0);
       await vi.waitFor(() => {
@@ -96,7 +96,7 @@ it.skipIf(process.env.VELAFALL_TEST_RUNNER !== 'github-hosted' || process.env.TE
       expect(execFileSync('ps',['-o','user:32=','-p',pid],{encoding:'utf8'}).trim()).toBe('velafall-agent');
       const hostId = Number(db.prepare("SELECT id FROM hosts WHERE name='systemd'").get()?.id);
       await vi.waitFor(() => expect(AgentJobs.connected(hostId)).toBe(true), {timeout: 5000});
-      expect(AgentJobs.managed(hostId)).toBe(false);
+      await vi.waitFor(() => expect(AgentJobs.automatic(hostId)).toBe(true), {timeout: 12000});
       // Upgrade in place, keeping registration and the agent's own service account.
       const upgrade = spawn('sudo', ['env','SSL_CERT_FILE=' + ca,'CURL_CA_BUNDLE=' + ca,'bash',
         '-c', installer.manage],
@@ -150,13 +150,14 @@ it.skipIf(process.env.VELAFALL_TEST_RUNNER !== 'github-hosted' || process.env.TE
         const [code] = await once(process,'close');
         return {code,stdout,stderr:''};
       }));
-      expect(AgentJobs.supports(hostId, id)).toBe(false);
+      expect(AgentJobs.supports(hostId, id)).toBe(true);
+      expect(existsSync('/etc/velafall-agent-workers/amneziawg.sh')).toBe(false);
       try {
         expect(startConversion(serverId, panelUrl).state).toBe('running');
         await vi.waitFor(() => expect(conversionStatus(serverId)).toMatchObject({state:'succeeded'}), {timeout: 100000, interval: 500});
         expect(getServer(serverId)).toEqual({...before,host_id:hostId,agent_plugin_id:id});
         expect(AgentJobs.supports(hostId, id)).toBe(true);
-        const result = await AgentJobs.task(hostId, 0, id, 'inspect', {}, () => true);
+        const result = await AgentJobs.task(hostId, 0, id, 'inspect', {}, () => true, workers[id].sha256);
         expect(result).toMatchObject({code: 0, stdout: '', stderr: ''});
         expect(AgentJobs.list(hostId)[0]).toMatchObject({
           action: 'inspect', pluginId: id, serverId: 0, state: 'succeeded',
@@ -172,18 +173,19 @@ it.skipIf(process.env.VELAFALL_TEST_RUNNER !== 'github-hosted' || process.env.TE
       }, {timeout: 45000});
       await expect(AgentJobs.task(hostId, 0, id, 'inspect', {}, () => true)).rejects.toThrow();
       // Use the published worker and real Docker without pulling an external image.
-      const pin = workers.privatebin;
+      expect(existsSync('/etc/velafall-agent-workers/privatebin.sh')).toBe(false);
       const manifest = {id:'privatebin',version:'1.0.5',kind:'docker-service'};
       db.prepare("INSERT INTO installed_plugins(id,repo_id,version,manifest_json) VALUES (?,'official',?,?)")
         .run(manifest.id, manifest.version, JSON.stringify(manifest));
       db.prepare('UPDATE servers SET ssh_key=NULL,ssh_password=NULL WHERE id=?').run(serverId);
-      execFileSync('sudo', [helper,'enable-plugin',manifest.id,pin.sha256,pin.commit]);
+
       try {
         await vi.waitFor(() => expect(AgentJobs.supports(hostId,manifest.id)).toBe(true), {timeout: 45000});
         await configureWorker(hostId,serverId,manifest.id,true);
         const result = await serviceAgent(manifest.id).run(getServer(serverId),'inspect',{});
         expect(result?.code).toBe(0);
         expect(result?.stdout.trim()).toBe('missing');
+        expect(existsSync('/etc/velafall-agent-workers/privatebin.sh')).toBe(true);
         expect(await AgentJobs.task(hostId,serverId,manifest.id,'inspect',{},() => true,'0'.repeat(64)))
           .toMatchObject({code:125});
       } finally {

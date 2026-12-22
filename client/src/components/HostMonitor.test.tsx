@@ -23,7 +23,7 @@ it('показывает локальный сервер, приглашение
   fireEvent.change(screen.getByLabelText('Название сервера'), { target: { value: 'beta' } });
   fireEvent.click(screen.getByText('Получить скрипт установки'));
   expect(await screen.findByText('installer.sh')).toBeVisible();
-  expect(hostsApi.invite).toHaveBeenCalledWith('beta', 'https://panel.example', 'linux');
+  expect(hostsApi.invite).toHaveBeenCalledWith('beta', 'https://panel.example', 'linux', true);
   expect(screen.getByText('secret')).toBeVisible();
   fireEvent.click(screen.getByText('Готово'));
   expect(screen.queryByText('secret')).toBeNull();
@@ -91,5 +91,5 @@ it('показывает PowerShell и режим мониторинга для 
   fireEvent.change(screen.getByLabelText('Название сервера'), { target: { value: 'win' } });
   fireEvent.click(screen.getByText('Получить скрипт установки'));
   expect(await screen.findByText(/PowerShell/)).toBeVisible();
-  expect(hostsApi.invite).toHaveBeenCalledWith('win', 'https://panel.example', 'windows');
+  expect(hostsApi.invite).toHaveBeenCalledWith('win', 'https://panel.example', 'windows', true);
 });

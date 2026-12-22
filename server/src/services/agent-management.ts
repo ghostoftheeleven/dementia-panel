@@ -3,13 +3,13 @@ import type { ServerRow } from '../db/types.js';
 import { HttpError } from '../utils/http.js';
 import { PluginRuntime } from './plugin-runtime.service.js';
 
-export function assertAgentHost(id: number) {
+export function assertAgentHost(id: number, windows = false) {
   const host = db.prepare("SELECT metrics_json FROM hosts WHERE id=? AND kind='agent' AND revoked_at IS NULL").get(id);
   if (!host) {
     throw new HttpError(404, 'Агент не найден');
   }
-  if (host.metrics_json && JSON.parse(String(host.metrics_json)).platform === 'windows') {
-    throw new HttpError(409, 'Агент Windows поддерживает только мониторинг');
+  if ((!!host.metrics_json && JSON.parse(String(host.metrics_json)).platform === 'windows') !== windows) {
+    throw new HttpError(409, 'Проверьте платформу агента. На Windows доступны мониторинг и Sirena');
   }
 }
 

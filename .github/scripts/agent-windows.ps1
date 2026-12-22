@@ -23,6 +23,11 @@ try {
   & .\install.ps1 -Panel "https://localhost:$port" -Amd64 $hash -Arm64 $hash
   for ($i=0; $i -lt 30 -and !(Test-Path "$dir\result"); $i++) { Start-Sleep 1 }
   if (!(Test-Path "$dir\result")) { throw 'No authenticated Windows heartbeat' }
+  # Existing registration must survive a one-time managed upgrade.
+  function Read-Host($Prompt, [switch]$AsSecureString) { throw 'Upgrade requested another enrollment' }
+  & .\install.ps1 -Panel "https://localhost:$port" -Amd64 $hash -Arm64 $hash -Plugins
+  for ($i=0; $i -lt 50 -and !(Test-Path "$dir\result.sirena"); $i++) { Start-Sleep 1 }
+  if (!(Test-Path "$dir\result.sirena")) { throw 'No authenticated Windows Sirena sample' }
   Stop-Service velafall-agent
 } finally {
   if ($fixture) { Stop-Process -Id $fixture.Id -ErrorAction SilentlyContinue }

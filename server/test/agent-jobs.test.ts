@@ -259,7 +259,7 @@ it('передаёт операции восьми исполнителей на
     'caddy-manager':'1.3.9', 'midnight-protocol':'2.5.7', sirena:'1.9.4', 'stalwart-mail':'1.6.8' };
   const ids = Object.keys(versions);
   const ws = await open();
-  ws.send(JSON.stringify({type:'auth', token:secret, managed:true, pluginTasks:ids}));
+  ws.send(JSON.stringify({type:'auth', token:secret, managed:true, autoPlugins:true, pluginTasks:ids}));
   await frame(ws);
   const image = 'test/service:1@sha256:' + 'b'.repeat(64);
   for (const [id, version] of Object.entries(versions)) {
@@ -271,6 +271,7 @@ it('передаёт операции восьми исполнителей на
     configureWorker(1,serverId,id,true);
   }
   expect(getServer(serverId).agent_plugin_id).toBe('amneziawg');
+  expect(AgentJobs.automatic(1)).toBe(true);
   expect(pluginWorkers(1).filter(w => w.ready && w.servers.some(s => s.enabled))).toHaveLength(8);
   const node = getServer(serverId);
   const exchange = async (id: string, operation: string, task: () => Promise<unknown>, stdout = '') => {
@@ -311,3 +312,37 @@ it('передаёт операции восьми исполнителей на
   await expect(serviceAgent('rustdesk').run(node,'update',{})).rejects.toMatchObject({status:409});
   expect(ssh).not.toHaveBeenCalled();
 }, 20000);
+
+it('передаёт только параметры обновления и запасных портов AmneziaWG с закреплённым исполнителем', async () => {
+  const { workers } = await import('../src/extensions/workers.js');
+  const { PluginRuntime } = await import('../src/services/plugin-runtime.service.js');
+  const { ExtraPortsService } = await import('../src/services/extra-ports.service.js');
+  const { NodeUpdateService } = await import('../src/services/node-update.service.js');
+  const { SshService } = await import('../src/services/ssh.service.js');
+  const ssh = vi.spyOn(SshService, 'executeCommand').mockRejectedValue(new Error('Unexpected SSH'));
+  vi.spyOn(PluginRuntime,'agentProtocol').mockReturnValue('awg');
+  const manifest = {id:'amneziawg',version:'2.6.1',kind:'runtime'};
+  db.prepare("INSERT INTO installed_plugins(id,repo_id,version,manifest_json) VALUES (?,'official',?,?)")
+    .run(manifest.id,manifest.version,JSON.stringify(manifest));
+  db.prepare("UPDATE servers SET protocol='awg',ssh_key=NULL,ssh_password=NULL,agent_plugin_id='amneziawg',extra_ports='[8443]' WHERE id=?").run(serverId);
+  const ws = await open();
+  ws.send(JSON.stringify({type:'auth',token:secret,managed:true,autoPlugins:true,pluginTasks:[manifest.id]}));
+  await frame(ws);
+  const next = frame(ws);
+  const apply = ExtraPortsService.apply(serverId);
+  const request = await next;
+  expect(request).toMatchObject({operation:'apply',workerSha256:workers.amneziawg.sha256});
+  expect(request.payload).toEqual({mode:'extraPorts',name:'amnezia-awg',port:expect.any(Number),ports:[8443],rulesHash:expect.stringMatching(/^[a-f0-9]{64}$/)});
+  ws.send(JSON.stringify({type:'pluginResult',id:request.id,code:0,stdout:'---PORTS 1 172.17.0.2\n',stderr:''}));
+  expect(await apply).toEqual({success:true});
+  const check = frame(ws);
+  const operation = NodeUpdateService.operate(serverId,'check');
+  const message = await check;
+  expect(message.operation).toBe('update');
+  expect(message.payload).toEqual({mode:'check',port:request.payload.port});
+  const image = 'sha256:'+'a'.repeat(64);
+  ws.send(JSON.stringify({type:'pluginResult',id:message.id,code:0,stdout:'---DEMENTIA_IMAGE--- '+image+' '+image+'\n',stderr:''}));
+  await operation;
+  expect(ssh).not.toHaveBeenCalled();
+  ws.terminate();
+});

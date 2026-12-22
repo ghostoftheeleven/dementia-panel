@@ -306,3 +306,48 @@ it('создаёт ноду для сервисов без SSH и отдельн
     capability.mockRestore();
   }
 });
+
+it('включает все исполнители при установке и сохраняет отдельный режим мониторинга', async () => {
+  expect((await createInvitation({...invite,plugins:true})).command).toContain('--plugins');
+  expect((await createInvitation({...invite,plugins:false})).command).not.toContain('--plugins');
+  await expect(createInvitation({...invite,plugins:'false'})).rejects.toMatchObject({status:400});
+});
+
+it('управляет только агрегатами Sirena с зарегистрированного Windows-агента', async () => {
+  const {serviceAgent} = await import('../src/services/service-workers.js');
+  const {acceptHeartbeat,enrollAgent,revokeAgent,listHosts} = await import('../src/services/agents.service.js');
+  writeFileSync(agentFiles.win64, 'test x64');
+  writeFileSync(agentFiles.winArm, 'test arm');
+  const {command, token} = await createInvitation({...invite,platform:'windows',plugins:true});
+  expect(command).toContain('-Plugins');
+  const secret = randomBytes(32).toString('hex');
+  const {id} = enrollAgent({token,secret,hostname:'win'});
+  const beat = (sirena: unknown) => acceptHeartbeat(secret,{hostname:'win',platform:'windows',version:'1.4.0',
+    arch:'amd64',load1:null,memoryTotalBytes:20,memoryAvailableBytes:10,diskTotalBytes:100,diskFreeBytes:50,uptimeSeconds:3,sirena});
+  const sdk = serviceAgent('sirena','1.10.0');
+  expect(beat({enabled:false}).desired.sirena).toBe(false);
+  expect((await api('/api/hosts/'+id+'/helper','POST',{...invite,platform:'windows'},tls)).body.command).toContain('-Plugins');
+  expect(() => sdk.setWindowsEnabled(id,true)).toThrow();
+  db.prepare("INSERT INTO installed_plugins(id,repo_id,version,manifest_json) VALUES ('sirena','official','1.10.0','{}')").run();
+  try {
+    expect(() => serviceAgent('rustdesk','1.10.0').windowsHosts()).toThrow();
+    sdk.setWindowsEnabled(id,true);
+    expect(beat({enabled:false}).desired.sirena).toBe(true);
+    const sample = {enabled:true,sampledAt:Date.now(),windowMinutes:15,defender:true,firewall:null,rdp:false,failedLogons:7,threats:0};
+    expect(() => beat({...sample,threats:-1})).toThrow();
+    beat({...sample,raw:'private'});
+    expect(sdk.windowsHosts().find(h=>h.id===id)?.sirena).toEqual(sample);
+    expect(JSON.stringify(listHosts())).not.toContain('failedLogons');
+    sdk.setWindowsEnabled(id,false);
+    expect(beat(sample).desired.sirena).toBe(false);
+    expect(sdk.windowsHosts().find(h=>h.id===id)?.sirena).toEqual({enabled:false});
+    sdk.setWindowsEnabled(id,true);
+    db.exec("UPDATE installed_plugins SET enabled=0 WHERE id='sirena'");
+    expect(beat(sample).desired.sirena).toBe(false);
+    expect(() => sdk.windowsHosts()).toThrow();
+  } finally {
+    db.exec("DELETE FROM installed_plugins WHERE id='sirena'");
+    revokeAgent(id);
+  }
+  expect(() => beat({enabled:false})).toThrow();
+});

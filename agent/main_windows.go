@@ -100,6 +100,7 @@ func (s service) Execute(_ []string, requests <-chan svc.ChangeRequest, status c
 	return false, 0
 }
 
-func runAgent(_ context.Context, c *http.Client, s state, _ string) error {
+func runAgent(_ context.Context, c *http.Client, s state, dir string) error {
+	configureSirena(dir)
 	return svc.Run("velafall-agent", service{c, s})
 }

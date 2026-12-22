@@ -11,6 +11,7 @@ import { ModalShell } from './ui/Modal';
 
 export function InviteAgent({ onClose, onDone = onClose }: { onClose: () => void; onDone?: () => void }) {
   const [name, setName] = useState('');
+  const [plugins, setPlugins] = useState(true);
   const [platform, setPlatform] = useState<'linux' | 'windows'>('linux');
   const [url, setUrl] = useState(window.location.origin);
   const [invitation, setInvitation] = useState<AgentInvitation>();
@@ -29,7 +30,7 @@ export function InviteAgent({ onClose, onDone = onClose }: { onClose: () => void
     setPending(true);
     setError('');
     try {
-      setInvitation(await hostsApi.invite(name.trim(), url.trim(), platform));
+      setInvitation(await hostsApi.invite(name.trim(), url.trim(), platform, plugins));
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Не удалось создать приглашение');
     } finally {
@@ -60,9 +61,13 @@ export function InviteAgent({ onClose, onDone = onClose }: { onClose: () => void
             <option value="windows">Windows</option>
           </select>
         </label>
-        <p className="text-muted">{platform === 'windows'
-          ? 'Windows x64 и ARM64. Служба передаёт метрики по HTTPS. Управление плагинами доступно на Linux.'
-          : 'Скопируйте скрипт установки агента и выполните его на сервере Linux. Доступ по SSH не нужен.'}</p>
+        <label className="flex items-center gap-2">
+          <input type="checkbox" checked={plugins} disabled={pending} onChange={event => setPlugins(event.target.checked)} />
+          {platform === 'windows' ? 'Поддержка Sirena' : 'Управление плагинами из панели'}
+        </label>
+        <p className="text-muted">{!plugins ? 'Только мониторинг системных метрик по HTTPS.' : platform === 'windows'
+          ? 'Windows x64 и ARM64. Служба получит доступ к чтению журналов событий. Сбор показателей безопасности включается отдельно в Sirena.'
+          : 'Одна установка для всех официальных плагинов. Панель сможет устанавливать и обновлять их с правами root без SSH, включая установку Docker при необходимости. Нужны systemd, Python 3 и доступ к raw.githubusercontent.com.'}</p>
         <Field label="Название сервера" maxLength={100} required value={name} onChange={(e) => setName(e.target.value)} />
         <Field label="Адрес панели" type="url" required pattern="https://.+" value={url} onChange={(e) => setUrl(e.target.value)} />
         <p className="text-xs text-muted">Укажите доступный с сервера HTTPS-адрес панели с доверенным сертификатом, без пути и параметров.</p>
@@ -83,6 +88,7 @@ function HostRow({ host, refresh, available, names }: {
 }) {
   const { confirm, toast } = useFeedback();
   const [busy, setBusy] = useState(false);
+  const [upgrade, setUpgrade] = useState('');
   const [selected, setSelected] = useState('');
   const m = host.metrics;
   const windows = m?.platform === 'windows';
@@ -139,7 +145,7 @@ function HostRow({ host, refresh, available, names }: {
     </div>
     {m ? <dl className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
       {[
-        windows ? ['Режим', 'Мониторинг'] : ['Нагрузка за 1 мин', m.load1?.toFixed(2) ?? '—'],
+        windows ? ['Режим', host.kind === 'agent' && host.sirenaAvailable ? 'Мониторинг и Sirena' : 'Мониторинг'] : ['Нагрузка за 1 мин', m.load1?.toFixed(2) ?? '—'],
         ['Доступно ОЗУ', formatBytes(m.memoryAvailableBytes) + ' / ' + formatBytes(m.memoryTotalBytes)],
         ['Свободно на диске', m.diskTotalBytes ? formatBytes(m.diskFreeBytes) + ' / ' + formatBytes(m.diskTotalBytes) : '—'],
         ['Время работы', Math.floor(m.uptimeSeconds / 3600) + ' ч ' + Math.floor(m.uptimeSeconds % 3600 / 60) + ' мин'],
@@ -177,6 +183,18 @@ function HostRow({ host, refresh, available, names }: {
         </>}
       </div>
     )}
+    {host.kind === 'agent' && windows && <div className="basis-full text-xs text-muted space-y-2">
+      {host.sirenaAvailable ? 'Проверки безопасности включаются в плагине Sirena.' : <>
+        <p>Для поддержки Sirena обновите агент один раз в PowerShell от имени администратора. Служба получит доступ к чтению журналов событий. Повторная регистрация не нужна.</p>
+        {upgrade ? <AgentCommand label="Обновление Windows-агента" value={upgrade} /> :
+          <Button disabled={busy} onClick={async () => {
+            setBusy(true);
+            try { setUpgrade((await hostsApi.helper(host.id, window.location.origin, 'windows')).command); }
+            catch (e) { toast(e instanceof Error ? e.message : 'Не удалось получить команду', 'error'); }
+            finally { setBusy(false); }
+          }}>Получить команду обновления Windows</Button>}
+      </>}
+    </div>}
     {host.kind === 'agent' && !windows && <AgentManagementPanel host={host} names={names} busy={busy} />}
   </li>;
 }

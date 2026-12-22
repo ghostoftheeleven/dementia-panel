@@ -259,6 +259,9 @@ func streamWithWorkers(ctx context.Context, dial *websocket.Dialer, s state, dir
 	var plugins []string
 	if managed {
 		plugins = enabled()
+		if helper.AutomaticPlugins() {
+			auth["autoPlugins"] = true
+		}
 		if len(plugins) > 0 {
 			auth["pluginTasks"] = plugins
 		}

@@ -107,7 +107,7 @@ hostsRouter.get('/:id/management', requireHttps, (req, res) => {
   const id = parseId(req.params.id);
   assertAgentHost(id);
   res.json({ connected: AgentJobs.connected(id), helper: AgentJobs.managed(id),
-    workers: pluginWorkers(id), ...agentInventory(id), jobs: AgentJobs.list(id) });
+    ...(AgentJobs.automatic(id) ? {autoPlugins: true} : {}), workers: pluginWorkers(id), ...agentInventory(id), jobs: AgentJobs.list(id) });
 });
 
 hostsRouter.put('/:id/servers/:serverId/worker', requireHttps, (req, res) => {
@@ -120,8 +120,9 @@ hostsRouter.put('/:id/servers/:serverId/worker', requireHttps, (req, res) => {
 });
 
 hostsRouter.post('/:id/helper', requireHttps, limitPerIp(20), asyncHandler(async (req, res) => {
-  assertAgentHost(parseId(req.params.id));
-  res.json(await managementInstaller(req.body?.panelUrl));
+  const windows = req.body?.platform === 'windows';
+  assertAgentHost(parseId(req.params.id), windows);
+  res.json(await managementInstaller(req.body?.panelUrl, windows));
 }));
 
 hostsRouter.post('/:id/jobs', requireHttps, (req, res) => {

@@ -80,7 +80,7 @@ function Setup({ id, data }: { id: number; data: AgentManagement }) {
   return <details className="text-sm">
     <summary className="cursor-pointer text-brand">Настроить управление на сервере</summary>
     <div className="mt-2 space-y-3">
-      <p>На машине с подключённым агентом обновите его и установите службу управления Docker и systemd. Выполните команду один раз.</p>
+      <p>Обновите агент один раз для всех официальных плагинов. Установщик разрешит панели управлять ими с правами root. Нужны Python 3 и доступ к raw.githubusercontent.com.</p>
       {window.location.protocol !== 'https:' ? <p className="text-warn">Откройте панель по HTTPS для получения команды.</p>
         : command ? <AgentCommand label="Обновление агента и установка службы" value={command} />
         : <form className="flex flex-wrap gap-2 items-end" onSubmit={event => { event.preventDefault(); void prepare(); }}>
@@ -89,6 +89,7 @@ function Setup({ id, data }: { id: number; data: AgentManagement }) {
           <Button disabled={busy} type="submit">{busy ? 'Подготовка…' : 'Получить команду'}</Button>
         </form>}
       {error && <p role="alert" className="text-bad">{error}</p>}
+      <details><summary className="cursor-pointer">Отдельные разрешения для существующих служб</summary>
       <LocalPermission plugins={data.plugins} workers={data.workers} />
       {services.length > 0 && <p>Сверьте имена на машине. Разрешите управление только нужными службами. После пересоздания контейнера разрешение придётся выдать заново.</p>}
       {services.map(service => validTarget(service.pluginId, service.container) &&
@@ -99,6 +100,7 @@ function Setup({ id, data }: { id: number; data: AgentManagement }) {
             <AgentCommand label={'Отозвать · ' + service.name} value={'sudo velafall-agent-helper revoke ' + service.pluginId + ' ' + service.container} />
           </details>
         </div>)}
+      </details>
     </div>
   </details>;
 }
@@ -200,13 +202,17 @@ function Management({ host, names, busy }: Props) {
       <IconButton aria-label="Обновить задания" disabled={submitting} onClick={() => setRefresh(n => n + 1)}><RefreshCw size={16} /></IconButton>
     </div>
     {error ? <p role="alert" className="text-bad">{error}</p> : !data ? <p>Загрузка заданий…</p> : <>
-      <Setup id={host.id} data={data} />
+      {data.autoPlugins
+        ? <p className="text-muted">Управление плагинами включено. {data.workers?.length
+          ? 'Агент автоматически загрузит и проверит исполнитель при первом задании.'
+          : 'Установите нужный плагин из каталога панели.'}</p>
+        : <Setup id={host.id} data={data} />}
       {data.workers?.map(worker => <PluginWorkerSetup key={worker.pluginId} worker={worker}
         hostId={host.id} refresh={() => setRefresh(n => n + 1)} />)}
-      {!data.services.length ? <p className="text-muted">Разрешите управление службой на машине или привяжите запись сервера.</p>
+      {!data.services.length ? data.autoPlugins ? null : <p className="text-muted">Разрешите управление службой на машине или привяжите запись сервера.</p>
         : <div className="divide-y divide-line">
           {!data.connected && data.helper && <p className="text-warn">Агент получит задание после подключения, если срок ещё не истёк.</p>}
-          {data.services.map(service => {
+          {data.services.filter(service => !data.autoPlugins || service.approved).map(service => {
             const disabled = busy || awaitingQueue || submitting || !data.helper || (service.serverId !== 0 && !host.serverIds.includes(service.serverId)) ||
               data.jobs.some(job => pending(job) && job.target === service.container);
             return <div className="flex flex-wrap items-center gap-2 py-2" key={service.serverId + '/' + service.pluginId + '/' + service.container}>

@@ -9,7 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net/http"
+
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -18,8 +18,8 @@ import (
 	"time"
 )
 
-// Provisioning uses a separate socket-activated process. Only local root can
-// install a worker. No URL, script, command or environment comes over WSS.
+// Provisioning uses a separate socket-activated process. Local root must
+// grant permission once or install each worker manually. No URL, script, command or environment comes over WSS.
 const TaskSocket = "/run/velafall-agent-tasks.sock"
 const workerDir = "/etc/velafall-agent-workers"
 const MaxFrame = 8 << 20
@@ -70,7 +70,11 @@ func (t Task) Valid(now time.Time) bool {
 		if !vpn {
 			return false
 		}
-	case "update", "remove":
+	case "update":
+		if !fullID.MatchString(t.WorkerSHA256) {
+			return false
+		}
+	case "remove":
 		if vpn {
 			return false
 		}
@@ -97,8 +101,9 @@ func workerFile(id string) string { return filepath.Join(workerDir, id+".sh") }
 func EnabledPlugins() []string {
 	var ids []string
 	if trusted(workerDir, true) {
+		auto := AutomaticPlugins()
 		for _, id := range official {
-			if trusted(workerFile(id), false) {
+			if auto && automaticAllowed(id) || !auto && trusted(workerFile(id), false) {
 				ids = append(ids, id)
 			}
 		}
@@ -146,6 +151,11 @@ func configureWorker(args []string) error {
 		if !trusted(workerDir, true) {
 			return errors.New("проверьте права каталога обработчиков")
 		}
+		if AutomaticPlugins() {
+			if err = os.WriteFile(denyFile(id), nil, 0600); err != nil {
+				return err
+			}
+		}
 		if err = os.Remove(path); err != nil && !os.IsNotExist(err) {
 			return err
 		}
@@ -168,20 +178,28 @@ func configureWorker(args []string) error {
 	if !trusted(workerDir, true) {
 		return errors.New("проверьте права каталога обработчиков")
 	}
-	url := "https://raw.githubusercontent.com/ghostoftheeleven/velafall-plugins/" + args[3] + "/plugins/" + id + "/worker.sh"
-	client := http.Client{Timeout: 60 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	res, err := client.Get(url)
+	reader, err := officialFile(context.Background(), args[3]+"/plugins/"+id+"/worker.sh")
 	if err != nil {
 		return err
 	}
-	defer res.Body.Close()
-	if res.StatusCode != 200 {
-		return fmt.Errorf("загрузка обработчика: HTTP %d", res.StatusCode)
-	}
-	body, err := verifyWorker(res.Body, args[2])
+	defer reader.Close()
+	body, err := verifyWorker(reader, args[2])
 	if err != nil {
 		return err
 	}
+	if _, err = systemctl(context.Background(), "enable", "--now", taskUnit); err != nil {
+		return fmt.Errorf("запуск %s: %w", taskUnit, err)
+	}
+	if err = saveWorker(path, body); err != nil {
+		return err
+	}
+	if err = os.Remove(denyFile(id)); err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	return nil
+}
+
+func saveWorker(path string, body []byte) error {
 	f, err := os.CreateTemp(workerDir, ".worker-*")
 	if err != nil {
 		return err
@@ -195,9 +213,6 @@ func configureWorker(args []string) error {
 	}
 	if err != nil {
 		return err
-	}
-	if _, err = systemctl(context.Background(), "enable", "--now", taskUnit); err != nil {
-		return fmt.Errorf("запуск %s: %w", taskUnit, err)
 	}
 	return os.Rename(f.Name(), path)
 }
@@ -259,12 +274,17 @@ func serveTask(reader io.Reader) Result {
 		return t.Result(125)
 	}
 	defer guard.Close()
+	ctx, cancel := context.WithDeadline(context.Background(), time.UnixMilli(t.ExpiresAt).Add(-5*time.Second))
+	defer cancel()
+	if AutomaticPlugins() {
+		if err := ensureAutomatic(ctx, t); err != nil {
+			return t.Result(125)
+		}
+	}
 	path := workerFile(t.PluginID)
 	if !trusted(workerDir, true) || !trusted(path, false) {
 		return t.Result(125)
 	}
-	ctx, cancel := context.WithDeadline(context.Background(), time.UnixMilli(t.ExpiresAt).Add(-5*time.Second))
-	defer cancel()
 	if t.WorkerSHA256 != "" {
 		data, err := os.ReadFile(path)
 		if err != nil || fmt.Sprintf("%x", sha256.Sum256(data)) != t.WorkerSHA256 {
