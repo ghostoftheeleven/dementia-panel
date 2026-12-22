@@ -1,6 +1,6 @@
 import { extensionFor } from '../extensions/vpn/providers';
 import React, { useEffect, useState } from 'react';
-import { Copy, Download, Play, Puzzle, RefreshCw, RotateCcw, ScrollText, Trash2 } from 'lucide-react';
+import { Copy, Download, Play, Info, RefreshCw, RotateCcw, ScrollText, Trash2 } from 'lucide-react';
 import type { Bridge, CatalogPluginItem, Server, ServerPluginInstanceInfo, Subscriber } from '../types';
 import { getPluginIcon, getPluginMenu, pluginSectionCount, type PluginSectionId } from '../plugins/menu';
 import { api } from '../api';
@@ -8,6 +8,7 @@ import { useFeedback } from './ui/feedback-context';
 import { Workspace } from '../extensions/vpn/Workspace';
 import { pluginApiFetch } from './plugin-runtime-client';
 import { copyToClipboard } from '../utils';
+import { Button } from './ui/Controls';
 import { ModalShell } from './ui/Modal';
 
 
@@ -570,7 +571,8 @@ export const PluginWorkspaceView: React.FC<PluginWorkspaceViewProps> = (props) =
   const hasExtension = !!extensionFor(plugin.id);
   const externalNodesSection = currentSection === 'nodes' && hasExtension;
   const customRuntimeWorkspace = plugin.kind === 'runtime' && !hasExtension;
-  const externalWorkspace = plugin.has_client_bundle && (currentSection === 'main' || externalNodesSection || customRuntimeWorkspace);
+  const externalWorkspace = plugin.has_client_bundle &&
+    (plugin.kind === 'docker-service' || currentSection === 'main' || externalNodesSection || customRuntimeWorkspace);
 
   const runtime = externalWorkspace ? (
     <ExternalPluginMount
@@ -588,67 +590,43 @@ export const PluginWorkspaceView: React.FC<PluginWorkspaceViewProps> = (props) =
 
   return (
     <div className="module-workspace">
-      {/* Заголовок и собственное меню плагина */}
-      <div className="module-shelf space-y-4">
-
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div className="flex items-start gap-3 min-w-0">
-            <div data-plugin={plugin.id} className="plugin-glyph size-12 rounded-xl flex items-center justify-center shrink-0">
-              {React.createElement(getPluginIcon(plugin), { className: 'size-6' })}
-            </div>
-            <div className="min-w-0">
-              <div className="flex items-center gap-2 flex-wrap">
-                <h2 className="font-semibold text-xl wrap-anywhere">{plugin.name}</h2>
-                <span className="text-xs font-mono px-2 py-0.5 rounded bg-soft text-muted">
-                  v{plugin.installed_version || plugin.version}
-                </span>
-              </div>
-              <p className="text-xs text-muted mt-0.5">{plugin.short_description}</p>
-            </div>
+      <header className="module-heading min-w-0">
+        <div className="flex items-center gap-3 min-w-0">
+          <div data-plugin={plugin.id} className="plugin-glyph size-10 rounded-xl flex items-center justify-center shrink-0">
+            {React.createElement(getPluginIcon(plugin), { className: 'size-5' })}
           </div>
-
-          <button
-            type="button"
-            data-guest-ok
-            onClick={onOpenCatalog}
-            className="inline-flex items-center gap-1.5 text-xs text-muted hover:text-ink bg-paper hover:bg-soft border border-line rounded-lg px-3 py-1.5 transition shrink-0"
-          >
-            <Puzzle className="w-3.5 h-3.5" />
-            <span>О плагине</span>
-          </button>
+          <div className="min-w-0 flex flex-wrap items-baseline gap-x-3">
+            <h2 className="font-semibold text-xl wrap-anywhere text-ink">{plugin.name}</h2>
+            <span className="text-xs font-mono text-faint">v{plugin.installed_version || plugin.version}</span>
+          </div>
+          <Button tone="quiet" className="ml-auto shrink-0" data-guest-ok aria-label="О плагине"
+            title="О плагине" onClick={onOpenCatalog}>
+            <Info className="size-4" /><span className="hidden sm:inline">О плагине</span>
+          </Button>
         </div>
-
         {menu.length > 1 && (
-          <nav
-            aria-label={`Меню плагина ${plugin.name}`}
-            data-guest-ok
-            className="flex items-center gap-1.5 flex-wrap pt-3 border-t border-line"
-          >
-            {menu.map(({ id, label, icon: Icon }) => {
-              const active = currentSection === id;
-              const badge = pluginSectionCount(id, plugin.id, servers, subscribers.length, bridges.length);
-              return (
-                <button
-                  key={id}
-                  type="button"
-                  data-guest-ok
-                  onClick={() => onSelectSection(id)}
-                  aria-current={active ? 'page' : undefined}
-                  className={`max-w-full inline-flex items-center gap-1.5 px-3 min-h-10 rounded-lg text-xs wrap-anywhere transition ${
-                    active
-                      ? 'bg-brand-soft text-brand font-medium border border-brand/40'
-                      : 'text-muted hover:text-ink hover:bg-soft/60 border border-transparent'
-                  }`}
-                >
-                  <Icon className={`w-3.5 h-3.5 ${active ? 'text-brand' : 'text-faint'}`} />
-                  <span>{label}</span>
-                  {badge !== null && <span className="font-mono text-faint ml-0.5">{badge}</span>}
-                </button>
-              );
-            })}
+          <nav aria-label={`Меню плагина ${plugin.name}`} data-guest-ok className="module-sections mt-3">
+            <select className="control-field w-full lg:hidden" aria-label="Раздел плагина" value={currentSection}
+              data-guest-ok onChange={event => onSelectSection(event.target.value)}>
+              {menu.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}
+            </select>
+            <div className="hidden lg:flex flex-wrap gap-x-4">
+              {menu.map(({ id, label, icon: Icon }) => {
+                const badge = pluginSectionCount(id, plugin.id, servers, subscribers.length, bridges.length);
+                return (
+                  <button key={id} type="button" data-guest-ok onClick={() => onSelectSection(id)}
+                    aria-current={currentSection === id ? 'page' : undefined}
+                    className="inline-flex items-center gap-2 min-h-10 text-sm text-muted hover:text-ink wrap-anywhere">
+                    <Icon className="size-4 shrink-0" />
+                    <span>{label}</span>
+                    {badge !== null && <span className="font-mono text-xs">{badge}</span>}
+                  </button>
+                );
+              })}
+            </div>
           </nav>
         )}
-      </div>
+      </header>
 
       <div className="module-content min-w-0 flex-1 space-y-4">
         {/* Содержимое выбранной функции плагина */}
@@ -656,7 +634,7 @@ export const PluginWorkspaceView: React.FC<PluginWorkspaceViewProps> = (props) =
           {hasExtension ? (
             <Workspace {...props} activeSection={currentSection}>{runtime}</Workspace>
           ) : runtime ?? (plugin.kind === 'docker-service' ? (
-            <DockerPluginInstances plugin={plugin} servers={servers} readOnly={readOnly} onOpenServer={onOpenServer} />
+            <DockerPluginInstances key={plugin.id} plugin={plugin} servers={servers} readOnly={readOnly} onOpenServer={onOpenServer} />
           ) : (
             <div className="bg-card border border-line rounded-2xl p-6 text-xs text-muted">
               У этого плагина нет дополнительных разделов интерфейса.

@@ -2,6 +2,7 @@ import { extensionFor, providerMenu, sectionCount } from '../extensions/vpn/prov
 import {
   Activity,
   Clipboard,
+  MonitorCog,
   Gauge,
   Mail,
   ShieldCheck,
@@ -110,6 +111,7 @@ export function getPluginIcon(plugin: Pick<CatalogPluginItem, 'id' | 'kind' | 'c
   if (plugin.id === 'sirena') return Siren;
   if (plugin.id === 'stalwart-mail') return Mail;
   if (plugin.id === 'adguard-home') return ShieldCheck;
+  if (plugin.id === 'rustdesk') return MonitorCog;
   if (plugin.id === 'librespeed') return Gauge;
   if (plugin.id === 'privatebin') return Clipboard;
   if (plugin.id === 'caddy-manager') return Globe;

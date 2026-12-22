@@ -259,3 +259,24 @@ it('сохраняет выбранный порт у работающего Doc
   fireEvent.click(screen.getByText('Применить порт'));
   expect(api.installServerPlugin).toHaveBeenCalledWith(7,'privatebin',{HOST_PORT:'18011'});
 });
+
+it('переключает раздел через компактное меню с учётом роли', () => {
+  const { onSelectSection } = renderWorkspace({activeSection:'nodes',readOnly:true});
+  const select = screen.getByRole('combobox', {name:'Раздел плагина'});
+  expect(select).toHaveValue('nodes');
+  expect(within(select).queryByText('Обновления образов')).toBeNull();
+  fireEvent.change(select,{target:{value:'bridges'}});
+  expect(onSelectSection).toHaveBeenCalledWith('bridges');
+});
+
+for (const id of ['privatebin','librespeed']) {
+  it(`открывает клиентский модуль ${id} в разделе instances без дублирования общей формы`, async () => {
+    const load = vi.mocked(api.getServerPlugins);
+    load.mockClear();
+    renderWorkspace({plugin:{...awgPlugin,id,kind:'docker-service',has_client_bundle:true},
+      activeSection:'instances',servers:[{id:7,remote_panel_id:null} as import('../types').Server]});
+    // В jsdom нет сервера /plugin-assets. Проверяем выбор загрузчика и отсутствие обращения к старому экрану.
+    expect(await screen.findByText(/Ошибка загрузки модуля плагина/)).toBeInTheDocument();
+    expect(load).not.toHaveBeenCalled();
+  });
+}
