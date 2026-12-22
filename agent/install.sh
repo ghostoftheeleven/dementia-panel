@@ -6,14 +6,16 @@ export PATH=/usr/sbin:/usr/bin:/sbin:/bin
 umask 077
 die() { echo "$*" >&2; exit 1; }
 
-panel='' amd64='' arm64='' stdin=0 management=0 plugins=0
+panel='' amd64='' arm64='' stdin=0 management=0 plugins=0 upgrade=0 updates=0
 while (( $# )); do
   case "$1" in
     --panel) panel=${2%/}; shift 2 ;;
     --sha256-amd64) amd64=$2; shift 2 ;;
     --sha256-arm64) arm64=$2; shift 2 ;;
-    --plugins) plugins=1; shift ;;
-    --management) management=1; shift ;;
+    --plugins) plugins=1; updates=1; shift ;;
+    --management) management=1; upgrade=1; shift ;;
+    --upgrade) upgrade=1; shift ;;
+    --updates) updates=1; shift ;;
     --token-stdin) stdin=1; shift ;;
     *) die 'Неизвестный параметр установщика' ;;
   esac
@@ -56,7 +58,8 @@ fi
 owned() {
   [[ -f $1 && ! -L $1 && $(stat -c %u "$1") == 0 ]] && (( (8#$(stat -c %a "$1") & 022) == 0 ))
 }
-if (( management )); then
+if (( upgrade )); then
+  (( management || updates )) || die 'Требуется --updates или --management'
   (( ! stdin )) || die 'При обновлении токен не нужен'
   if ! owned "$marker" || ! owned "$unit" || ! owned "$binary"; then die 'Не найдена штатная установка агента'; fi
   [[ -d $state && ! -L $state && -f $state/agent.json && ! -L $state/agent.json ]] || die 'Нет регистрации агента'
@@ -77,7 +80,7 @@ elif systemctl is-active --quiet "$user.service" || systemctl is-enabled --quiet
 fi
 
 if [[ -e $automatic || -L $automatic ]]; then
-  (( management )) || die 'Отключите автоматическое управление перед повторной регистрацией'
+  (( upgrade )) || die 'Отключите автоматическое управление перед повторной регистрацией'
   owned "$automatic" && [[ $(stat -c %a "$automatic") == 600 ]] || die 'Проверьте разрешение на плагины'
 fi
 
@@ -103,13 +106,27 @@ if (( plugins || management )); then
   fi
 fi
 
+update_dir=/etc/velafall-agent-updates
+update_unit=/etc/systemd/system/velafall-agent-update
+if (( updates )); then
+  if [[ -e $update_dir || -L $update_dir ]]; then
+    [[ -d $update_dir && ! -L $update_dir && $(stat -c %u:%a "$update_dir") == 0:711 ]] || die 'Проверьте права каталога обновлений'
+    for path in "$update_dir/request" "$update_dir/status"; do
+      [[ ! -L $path && ( ! -e $path || ( -f $path && $(stat -c %u:%h "$path") == 0:1 ) ) ]] || die "Проверьте $path"
+    done
+  fi
+  for path in "$update_unit.service" "$update_unit.timer"; do
+    if [[ -e $path || -L $path ]]; then owned "$path" || die "Проверьте $path"; fi
+  done
+  echo 'Панель сможет запрашивать обновления агента из официальных релизов GitHub.' >&2
+fi
 tmp=$(mktemp -d /var/tmp/velafall-agent.XXXXXXXX)
 trap 'rm -rf -- "$tmp"' EXIT
 curl -q --proto '=https' --fail --show-error --silent --connect-timeout 10 --max-time 120 \
   --max-filesize 33554432 --output "$tmp/agent" "$panel/api/agent/binaries/linux-$arch"
 printf '%s  %s\n' "$digest" "$tmp/agent" | sha256sum -c - >/dev/null || die 'Неверный SHA-256 агента'
 
-if (( ! management )); then
+if (( ! upgrade )); then
   if (( stdin )); then
     IFS= read -r token || [[ -n $token ]]
   else
@@ -139,7 +156,7 @@ RestartSec=10s
 UMask=0077
 NoNewPrivileges=yes
 ProtectSystem=strict
-ReadWritePaths=/var/lib/velafall-agent
+ReadWritePaths=/var/lib/velafall-agent -/etc/velafall-agent-updates/request
 ProtectHome=yes
 PrivateDevices=yes
 PrivateTmp=yes
@@ -153,7 +170,64 @@ LockPersonality=yes
 [Install]
 WantedBy=multi-user.target
 UNIT
-if (( ! management )); then
+if (( updates )); then
+  if [[ ! -d $update_dir ]]; then mkdir -m 0711 "$update_dir"; fi
+  install -m 0660 -o root -g "$user" /dev/null "$update_dir/request"
+  rm -f -- "$update_dir/status"
+  cat > "$tmp/update-unit" <<'UNIT'
+[Unit]
+Description=Velafall Agent verified release update
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=root
+ExecStart=/usr/local/bin/velafall-agent self-update
+TimeoutStartSec=10min
+UMask=0077
+NoNewPrivileges=yes
+ProtectHome=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ReadWritePaths=/usr/local/bin /etc/velafall-agent-updates /run
+UNIT
+  cat > "$tmp/update-timer" <<'UNIT'
+[Unit]
+Description=Velafall Agent release requests
+
+[Timer]
+OnActiveSec=1min
+OnUnitInactiveSec=1min
+AccuracySec=5s
+
+[Install]
+WantedBy=timers.target
+UNIT
+  install -m 0644 "$tmp/update-unit" "$update_unit.service"
+  install -m 0644 "$tmp/update-timer" "$update_unit.timer"
+  systemctl daemon-reload
+  systemctl enable --now velafall-agent-update.timer
+fi
+if (( upgrade && ! management && ! plugins )); then
+  # Preserve monitoring-only installations without enabling privileged helpers.
+  stage=$(mktemp -d /usr/local/bin/.velafall.XXXXXXXX)
+  trap 'rm -rf -- "$tmp" "$stage"' EXIT
+  cp -p "$binary" "$stage/old"
+  cp -p "$unit" "$stage/old-unit"
+  install -m 0755 "$tmp/agent" "$stage/new"
+  install -m 0644 "$tmp/unit" "$unit"
+  mv -fT "$stage/new" "$binary"
+  if ! systemctl daemon-reload || ! systemctl restart "$user.service" || ! sleep 1 || ! systemctl is-active --quiet "$user.service"; then
+    mv -fT "$stage/old" "$binary"
+    cp -p "$stage/old-unit" "$unit"
+    systemctl daemon-reload
+    systemctl restart "$user.service"
+    die 'Обновление не удалось, восстановлена предыдущая версия'
+  fi
+  echo 'Агент обновлён без изменения разрешений плагинов'
+  exit 0
+fi
+if (( ! upgrade )); then
   install -d -m 0700 -o "$user" -g "$user" "$state"
   [[ -d /usr/local/bin ]] || install -d -m 0755 /usr/local/bin
   install -m 0755 "$tmp/agent" "$binary"

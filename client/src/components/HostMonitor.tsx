@@ -66,8 +66,9 @@ export function InviteAgent({ onClose, onDone = onClose }: { onClose: () => void
           {platform === 'windows' ? 'Поддержка Sirena' : 'Управление плагинами из панели'}
         </label>
         <p className="text-muted">{!plugins ? 'Только мониторинг системных метрик по HTTPS.' : platform === 'windows'
-          ? 'Windows x64 и ARM64. Служба получит доступ к чтению журналов событий. Сбор показателей безопасности включается отдельно в Sirena.'
+          ? 'Windows x64 и ARM64. Служба получит доступ к журналам событий и заданиям Defender. Мониторинг и запуск проверок доступны в Sirena.'
           : 'Одна установка для всех официальных плагинов. Панель сможет устанавливать и обновлять их с правами root без SSH, включая установку Docker при необходимости. Нужны systemd, Python 3 и доступ к raw.githubusercontent.com.'}</p>
+        <p className="text-xs text-muted">Установка также разрешает обновление агента из панели. Агент получает проверенную сборку из официального релиза GitHub.</p>
         <Field label="Название сервера" maxLength={100} required value={name} onChange={(e) => setName(e.target.value)} />
         <Field label="Адрес панели" type="url" required pattern="https://.+" value={url} onChange={(e) => setUrl(e.target.value)} />
         <p className="text-xs text-muted">Укажите доступный с сервера HTTPS-адрес панели с доверенным сертификатом, без пути и параметров.</p>
@@ -89,6 +90,9 @@ function HostRow({ host, refresh, available, names }: {
   const { confirm, toast } = useFeedback();
   const [busy, setBusy] = useState(false);
   const [upgrade, setUpgrade] = useState('');
+  const [panelUrl,setPanelUrl] = useState(window.location.origin);
+  const update = host.kind === 'agent' ? host.update : undefined;
+  const updating = update?.state === 'queued' || update?.state === 'running';
   const [selected, setSelected] = useState('');
   const m = host.metrics;
   const windows = m?.platform === 'windows';
@@ -115,6 +119,28 @@ function HostRow({ host, refresh, available, names }: {
     } finally {
       setBusy(false);
     }
+  }
+  async function installUpdate() {
+    if (!update?.available || updating || busy) return;
+    if (!await confirm({
+      title: 'Обновить агент?',
+      message: host.name + ' · ' + update.release + ' → ' + update.latest + '. Служба перезапустится. Если новая версия не подтвердит связь с панелью, установщик попробует вернуть прежнюю сборку.',
+      confirmLabel: 'Обновить агент',
+    })) return;
+    setBusy(true);
+    try {
+      await hostsApi.update(host.id);
+      toast('Задание создано. Агент получит его при следующем подключении.', 'success');
+      refresh();
+    } catch (e) {
+      toast(e instanceof Error ? e.message : 'Не удалось обновить агент', 'error');
+    } finally { setBusy(false); }
+  }
+  async function prepareUpdate(onlyUpdates: boolean) {
+    setBusy(true);
+    try { setUpgrade((await hostsApi.helper(host.id, panelUrl.trim(), windows ? 'windows' : 'linux',onlyUpdates)).command); }
+    catch (e) { toast(e instanceof Error ? e.message : 'Не удалось получить команду', 'error'); }
+    finally { setBusy(false); }
   }
   async function revoke() {
     if (!await confirm({
@@ -159,6 +185,15 @@ function HostRow({ host, refresh, available, names }: {
         </select>
       </label>
       {host.desiredRevision !== host.appliedRevision && <StatusBadge tone="warn">Ждём подтверждения агента</StatusBadge>}
+      {update && <div className="space-y-1">
+        <p className="text-xs text-muted">Сборка агента · {update.release}</p>
+        {updating ? <StatusBadge tone="warn">{update.state === 'queued' ? 'Ждём связи с агентом' : 'Обновление агента'} · {update.requested}</StatusBadge>
+          : update.available ? <Button tone="primary" disabled={busy || !host.online} onClick={installUpdate}>Обновить агент до {update.latest}</Button>
+          : <StatusBadge tone="ok">Агент актуален</StatusBadge>}
+        {update.available && !updating && ['failed','denied','expired','cancelled','unknown'].includes(update.state) &&
+          <p role="status" className="text-xs text-warn">{update.state === 'unknown'
+            ? 'Нет подтверждения. Сверьте сборку перед повтором.' : 'Обновление не завершено. Проверьте связь с GitHub и журнал службы.'}</p>}
+      </div>}
       <Button tone="danger" disabled={busy} onClick={revoke}>Отозвать доступ</Button>
     </div>}
     {host.kind === 'agent' && (available.length > 0 || host.serverIds.length > 0) && (
@@ -183,18 +218,19 @@ function HostRow({ host, refresh, available, names }: {
         </>}
       </div>
     )}
-    {host.kind === 'agent' && windows && <div className="basis-full text-xs text-muted space-y-2">
-      {host.sirenaAvailable ? 'Проверки безопасности включаются в плагине Sirena.' : <>
-        <p>Для поддержки Sirena обновите агент один раз в PowerShell от имени администратора. Служба получит доступ к чтению журналов событий. Повторная регистрация не нужна.</p>
-        {upgrade ? <AgentCommand label="Обновление Windows-агента" value={upgrade} /> :
-          <Button disabled={busy} onClick={async () => {
-            setBusy(true);
-            try { setUpgrade((await hostsApi.helper(host.id, window.location.origin, 'windows')).command); }
-            catch (e) { toast(e instanceof Error ? e.message : 'Не удалось получить команду', 'error'); }
-            finally { setBusy(false); }
-          }}>Получить команду обновления Windows</Button>}
-      </>}
-    </div>}
+    {host.kind === 'agent' && m && (!update || (windows && (!host.sirenaAvailable || host.sirenaResponse === false))) &&
+      <details className="basis-full text-sm space-y-2">
+        <summary className="text-brand cursor-pointer">{!update ? 'Подключить обновления из панели' : host.sirenaAvailable ? 'Настроить проверки Defender' : 'Подключить Sirena для Windows'}</summary>
+        <p className="text-xs text-muted">Выполните один раз на этой машине {windows ? 'в PowerShell администратора' : 'в терминале Linux'}. Регистрация сохранится. Для следующих обновлений достаточно кнопки в панели.</p>
+        <Field label="Адрес панели для обновления" type="url" disabled={busy} value={panelUrl} onChange={e => { setPanelUrl(e.target.value); setUpgrade(''); }} />
+        <div className="flex flex-wrap gap-2">
+          {!update && <Button disabled={busy} onClick={() => prepareUpdate(true)}>Только обновления агента</Button>}
+          {windows && <Button disabled={busy} onClick={() => prepareUpdate(false)}>Обновления, аудит и проверки Defender</Button>}
+        </div>
+        {upgrade && <AgentCommand label="Команда обновления" value={upgrade} />}
+      </details>}
+    {host.kind === 'agent' && windows && host.sirenaAvailable &&
+      <p className="basis-full text-xs text-muted">Аудит и проверки защиты доступны в Sirena.</p>}
     {host.kind === 'agent' && !windows && <AgentManagementPanel host={host} names={names} busy={busy} />}
   </li>;
 }

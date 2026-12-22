@@ -5,7 +5,7 @@ import { hostsApi } from '../api/hosts';
 import { HostMonitor } from './HostMonitor';
 import { FeedbackProvider } from './ui/Feedback';
 
-vi.mock('../api/hosts', () => ({ hostsApi: { list: vi.fn(), invite: vi.fn(), revoke: vi.fn(), setInterval: vi.fn(), link: vi.fn() } }));
+vi.mock('../api/hosts', () => ({ hostsApi: { list: vi.fn(), update: vi.fn(), helper: vi.fn(), invite: vi.fn(), revoke: vi.fn(), setInterval: vi.fn(), link: vi.fn() } }));
 
 const local = { id: 0, name: 'Сервер панели', hostname: 'alpha', kind: 'local' as const, lastSeen: new Date().toISOString(), online: true, metrics: null };
 const agent = { ...local, id: 8, kind: 'agent' as const, name: 'beta', online: false, serverIds: [] as number[], intervalSeconds: 20, desiredRevision: 1, appliedRevision: 1 };
@@ -90,6 +90,20 @@ it('показывает PowerShell и режим мониторинга для 
   fireEvent.change(screen.getByLabelText('Операционная система'), { target: { value: 'windows' } });
   fireEvent.change(screen.getByLabelText('Название сервера'), { target: { value: 'win' } });
   fireEvent.click(screen.getByText('Получить скрипт установки'));
-  expect(await screen.findByText(/PowerShell/)).toBeVisible();
+  expect(await screen.findByText(/Выполните команду в PowerShell/)).toBeVisible();
   expect(hostsApi.invite).toHaveBeenCalledWith('win', 'https://panel.example', 'windows', true);
+});
+
+it('показывает сборку и запрашивает обновление агента только после подтверждения', async () => {
+  const update = {release:'v0.3.47',latest:'v0.3.48',state:'idle' as const,available:true};
+  vi.mocked(hostsApi.list).mockResolvedValueOnce([{...agent,online:true,update}])
+    .mockResolvedValueOnce([{...agent,online:true,update:{...update,state:'queued',requested:update.latest}}]);
+  vi.mocked(hostsApi.update).mockResolvedValue({id:'job',state:'queued'});
+  render(<FeedbackProvider><HostMonitor initiallyOpen servers={[]} /></FeedbackProvider>);
+  fireEvent.click(await screen.findByText('Обновить агент до v0.3.48'));
+  expect(hostsApi.update).not.toHaveBeenCalled();
+  fireEvent.click(within(await screen.findByRole('dialog')).getByText('Обновить агент'));
+  expect(await screen.findByText(/Ждём связи с агентом/)).toBeVisible();
+  expect(hostsApi.update).toHaveBeenCalledWith(8);
+  expect(hostsApi.helper).not.toHaveBeenCalled();
 });

@@ -1,0 +1,142 @@
+import { randomInt, randomUUID } from 'node:crypto';
+import { db } from '../db/index.js';
+import { HttpError } from '../utils/http.js';
+import { compareVersions, PANEL_VERSION } from './version.service.js';
+import { MigrationService } from './migration.service.js';
+import { EventService } from './event.service.js';
+
+const actions = ['audit','signatures','quick','full'];
+const terminal = ['succeeded','failed','unknown','denied'];
+const fields = 'id,action,target,state,created_at AS createdAt,expires_at AS expiresAt,finished_at AS finishedAt';
+interface Control {
+  id: string;
+  action: string;
+  target: string | null;
+  state: string;
+  createdAt: number;
+  expiresAt: number;
+  finishedAt: number | null;
+}
+
+function finish(hostId: number, job: Control, state: string) {
+  const result = db.prepare('UPDATE agent_controls SET state=?,finished_at=? WHERE host_id=? AND id=? AND finished_at IS NULL')
+    .run(state, Date.now(), hostId, job.id);
+  if (!result.changes) return;
+  const labels: Record<string,string> = {succeeded:'подтверждено',failed:'ошибка',unknown:'результат неизвестен',
+    cancelled:'отменено',denied:'отказано',expired:'истёк срок ожидания'};
+  const task = job.action === 'update' ? 'Обновление агента ' + job.target?.split(':')[0] : 'Sirena · ' + job.action;
+  EventService.log(state === 'succeeded' ? 'info' : 'warning', 'agent.control',
+    task + ' · хост №' + hostId + ' · ' + labels[state], {kind:'host',id:hostId});
+}
+
+function active(hostId: number) {
+  const job = db.prepare(`SELECT ${fields} FROM agent_controls WHERE host_id=? AND finished_at IS NULL`)
+    .get(hostId) as unknown as Control | undefined;
+  if (job && job.expiresAt <= Date.now()) {
+    finish(hostId, job, job.state === 'queued' ? 'expired' : 'unknown');
+    return;
+  }
+  return job;
+}
+
+export function cancelControls(hostId: number, sirenaOnly = false) {
+  const job = active(hostId);
+  if (job && (!sirenaOnly || job.action !== 'update')) finish(hostId, job, job.state === 'running' ? 'unknown' : 'cancelled');
+}
+
+export function windowsJobs(hostId: number) {
+  active(hostId);
+  return db.prepare(`SELECT ${fields} FROM agent_controls WHERE host_id=? AND action<>'update'
+    ORDER BY created_at DESC,rowid DESC LIMIT 25`).all(hostId);
+}
+
+export function updateInfo(hostId: number, release: string | null, pending: number) {
+  if (!release) return;
+  active(hostId);
+  const last = db.prepare(`SELECT ${fields} FROM agent_controls WHERE host_id=? AND action='update'
+    ORDER BY created_at DESC,rowid DESC LIMIT 1`).get(hostId) as unknown as Control | undefined;
+  return {release, available: compareVersions(PANEL_VERSION, release) > 0, latest: PANEL_VERSION,
+    state: pending ? 'running' : last?.state ?? 'idle', requested: last?.target?.split(':')[0]};
+}
+
+// Source, release, OS and architecture are never accepted from an administrator request.
+export function enqueueControl(hostId: number, action: string) {
+  if (MigrationService.isBackgroundPaused()) throw new HttpError(423, 'Панель переносится');
+  const update = action === 'update';
+  if (!Number.isSafeInteger(hostId) || (!update && !actions.includes(action))) throw new HttpError(400, 'Неизвестное действие агента');
+  const host = db.prepare(`SELECT last_seen,interval_seconds,agent_release,agent_updating,sirena_enabled,
+    sirena_snapshot,json_extract(metrics_json,'$.platform') AS platform FROM hosts
+    WHERE id=? AND kind='agent' AND revoked_at IS NULL`).get(hostId);
+  if (!host) throw new HttpError(404,'Агент не найден');
+  const now = Date.now();
+  if (!(now - Date.parse(String(host.last_seen)) < 1000 * (10 + 3 * Number(host.interval_seconds)))) {
+    throw new HttpError(409,'Дождитесь подключения агента');
+  }
+  if (host.agent_updating || active(hostId) || db.prepare(`SELECT 1 FROM agent_jobs WHERE host_id=?
+    AND (state IN ('running','queued') OR (state='unknown' AND expires_at>?))`).get(hostId,now)) {
+    throw new HttpError(409,'Дождитесь завершения задания на машине');
+  }
+  if (update) {
+    if (!host.agent_release) throw new HttpError(409,'Сначала установите агент с поддержкой обновления');
+    if (compareVersions(PANEL_VERSION,String(host.agent_release)) <= 0) throw new HttpError(409,'Нет более новой сборки агента');
+  } else {
+    const report = host.sirena_snapshot && JSON.parse(String(host.sirena_snapshot));
+    if (host.platform !== 'windows' || !host.sirena_enabled || !report?.enabled ||
+        (action === 'audit' ? typeof report.response !== 'boolean' : report.response !== true)) {
+      throw new HttpError(409,'Проверьте поддержку Sirena и разрешение на действие');
+    }
+  }
+  const id = randomUUID();
+  const target = update ? PANEL_VERSION + ':' + randomInt(1,2147483647) : null;
+  db.prepare(`INSERT INTO agent_controls(id,host_id,action,target,state,created_at,expires_at)
+    VALUES(?,?,?,?,'queued',?,?)`).run(id, hostId, action, target, now, now + (update ? 30 : 15) * 60000);
+  db.prepare(`DELETE FROM agent_controls WHERE id IN (SELECT id FROM agent_controls WHERE host_id=?
+    AND finished_at IS NOT NULL ORDER BY created_at DESC LIMIT -1 OFFSET 100)`).run(hostId);
+  return active(hostId)!;
+}
+
+export function receiveControl(hostId: number, update: unknown, windows: boolean, enabled: boolean, sirena: unknown) {
+  const info = update as Record<string,unknown> | undefined;
+  const release = typeof info?.release === 'string' && /^v\d{1,4}\.\d{1,4}\.\d{1,6}$/.test(info.release) &&
+    ['idle','pending','failed'].includes(String(info.state)) ? info.release : null;
+  db.prepare('UPDATE hosts SET agent_release=?,agent_updating=? WHERE id=?')
+    .run(release, Number(!!release && info?.state === 'pending'), hostId);
+  const job = active(hostId);
+  if (!job) return {};
+  const queued = job.state === 'queued';
+  if (job.action === 'update') {
+    const target = job.target!.split(':')[0];
+    if (release === target && info?.state === 'idle') finish(hostId,job,'succeeded');
+    else if (info?.state === 'failed' && info.target === job.target) finish(hostId,job,'failed');
+    else if (queued && (!release || target !== PANEL_VERSION || compareVersions(target,release) <= 0)) finish(hostId,job,'cancelled');
+    // The local scheduler reads the same request until the release changes. Keep
+    // its nonce stable across heartbeats. Only an administrator can create a retry.
+    else if (release && compareVersions(target,release) > 0 && !MigrationService.isBackgroundPaused()) {
+      if (queued) db.prepare("UPDATE agent_controls SET state='running' WHERE id=?").run(job.id);
+      return {update: job.target};
+    }
+    return {};
+  }
+  if (!windows || !enabled) {
+    cancelControls(hostId,true);
+    return {};
+  }
+  const report = sirena as {enabled?:boolean; response?:boolean; job?:{id:string;action:string;state:string}} | undefined;
+  if (!queued) {
+    const ack = report?.job;
+    if (ack?.id === job.id && ack.action === job.action) {
+      if (terminal.includes(ack.state)) finish(hostId,job,ack.state);
+      else if (ack.state === 'running' && job.action !== 'audit') {
+        db.prepare('UPDATE agent_controls SET expires_at=? WHERE id=?').run(job.createdAt + 365 * 60000,job.id);
+      }
+    }
+    return {};
+  }
+  if (MigrationService.isBackgroundPaused()) return {};
+  if (!report?.enabled || (job.action !== 'audit' && report.response !== true)) {
+    finish(hostId,job,'denied');
+    return {};
+  }
+  db.prepare("UPDATE agent_controls SET state='running' WHERE id=?").run(job.id);
+  return {sirenaJob: {id:job.id,action:job.action,expiresAt:job.expiresAt}};
+}

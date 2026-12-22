@@ -23,7 +23,7 @@ import (
 	"time"
 )
 
-const version = "1.4.0"
+const version = "1.5.0"
 
 type state struct {
 	Panel  string `json:"panel"`
@@ -159,12 +159,21 @@ func enroll(ctx context.Context, c *http.Client, dir, panel, token string) error
 	return s.save(dir)
 }
 
-var collectSirena func(context.Context, bool) any
+var agentStateDir string
+var collectSirena func(context.Context, bool, *sirenaJob) any
+
+type sirenaJob struct {
+	ID        string `json:"id"`
+	Action    string `json:"action"`
+	ExpiresAt int64  `json:"expiresAt"`
+}
 
 type schedule struct {
-	Sirena          bool  `json:"sirena,omitempty"`
-	Revision        int64 `json:"revision"`
-	IntervalSeconds int   `json:"intervalSeconds"`
+	Update          string     `json:"update,omitempty"`
+	SirenaJob       *sirenaJob `json:"sirenaJob,omitempty"`
+	Sirena          bool       `json:"sirena,omitempty"`
+	Revision        int64      `json:"revision"`
+	IntervalSeconds int        `json:"intervalSeconds"`
 }
 
 func (s *schedule) apply(next schedule) {
@@ -180,19 +189,20 @@ func (s *schedule) apply(next schedule) {
 }
 
 type metrics struct {
-	Sirena                 any      `json:"sirena,omitempty"`
-	AppliedRevision        int64    `json:"appliedRevision"`
-	AppliedIntervalSeconds int      `json:"appliedIntervalSeconds"`
-	Hostname               string   `json:"hostname"`
-	Version                string   `json:"version"`
-	Arch                   string   `json:"arch"`
-	UptimeSeconds          uint64   `json:"uptimeSeconds"`
-	MemoryTotalBytes       uint64   `json:"memoryTotalBytes"`
-	MemoryAvailableBytes   uint64   `json:"memoryAvailableBytes"`
-	Platform               string   `json:"platform,omitempty"`
-	Load1                  *float64 `json:"load1"`
-	DiskTotalBytes         uint64   `json:"diskTotalBytes"`
-	DiskFreeBytes          uint64   `json:"diskFreeBytes"`
+	Update                 *agentUpdate `json:"update,omitempty"`
+	Sirena                 any          `json:"sirena,omitempty"`
+	AppliedRevision        int64        `json:"appliedRevision"`
+	AppliedIntervalSeconds int          `json:"appliedIntervalSeconds"`
+	Hostname               string       `json:"hostname"`
+	Version                string       `json:"version"`
+	Arch                   string       `json:"arch"`
+	UptimeSeconds          uint64       `json:"uptimeSeconds"`
+	MemoryTotalBytes       uint64       `json:"memoryTotalBytes"`
+	MemoryAvailableBytes   uint64       `json:"memoryAvailableBytes"`
+	Platform               string       `json:"platform,omitempty"`
+	Load1                  *float64     `json:"load1"`
+	DiskTotalBytes         uint64       `json:"diskTotalBytes"`
+	DiskFreeBytes          uint64       `json:"diskFreeBytes"`
 }
 
 func heartbeat(ctx context.Context, c *http.Client, s state, current *schedule) error {
@@ -201,7 +211,11 @@ func heartbeat(ctx context.Context, c *http.Client, s state, current *schedule) 
 		return err
 	}
 	if collectSirena != nil {
-		m.Sirena = collectSirena(ctx, current.Sirena)
+		m.Sirena = collectSirena(ctx, current.Sirena, current.SirenaJob)
+		current.SirenaJob = nil
+	}
+	if agentStateDir != "" {
+		m.Update = updateStatus(agentStateDir)
 	}
 	m.AppliedRevision = current.Revision
 	m.AppliedIntervalSeconds = current.IntervalSeconds
@@ -214,6 +228,9 @@ func heartbeat(ctx context.Context, c *http.Client, s state, current *schedule) 
 	}
 	if !reply.OK {
 		return errors.New("панель не подтвердила приём метрик")
+	}
+	if agentStateDir != "" {
+		handleUpdate(agentStateDir, reply.Desired.Update)
 	}
 	current.apply(reply.Desired)
 	return nil
@@ -256,6 +273,7 @@ func main() {
 	if s.ID == 0 {
 		log.Fatal("Завершите регистрацию агента")
 	}
+	agentStateDir = *dir
 	if err = runAgent(ctx, c, s, *dir); err != nil {
 		log.Fatal(err)
 	}

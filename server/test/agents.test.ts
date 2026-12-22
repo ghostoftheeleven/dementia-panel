@@ -351,3 +351,83 @@ it('управляет только агрегатами Sirena с зареги�
   }
   expect(() => beat({enabled:false})).toThrow();
 });
+
+it('обновляет агент только до сборки панели, без изменения регистрации и подмены источника', async () => {
+  const {acceptHeartbeat,enrollAgent,revokeAgent,listHosts} = await import('../src/services/agents.service.js');
+  const {PANEL_VERSION} = await import('../src/services/version.service.js');
+  const {token} = await createInvitation({...invite,updates:true});
+  const secret = randomBytes(32).toString('hex');
+  const {id} = enrollAgent({token,secret,hostname:'update'});
+  const path = '/api/hosts/'+id+'/update';
+  const send = () => api(path,'POST',{confirm:true},tls);
+  const heartbeat = (update?:unknown) => acceptHeartbeat(secret,{hostname:'update',version:'1.5.0',update,
+    arch:'amd64',load1:0,memoryTotalBytes:20,memoryAvailableBytes:10,diskTotalBytes:100,diskFreeBytes:50,uptimeSeconds:3}).desired;
+  const old = {release:'v0.1.1',state:'idle'};
+  expect((await send()).status).toBe(409);
+  expect((await api('/api/hosts/'+id+'/helper','POST',{...invite,onlyUpdates:true},tls)).body.command).toContain('--upgrade --updates');
+  heartbeat(old);
+  expect((await api(path,'POST',{confirm:true})).status).toBe(403);
+  expect((await api(path,'POST',{confirm:true},anonymous)).status).toBe(401);
+  expect((await api(path,'POST',{confirm:true,url:'http://example.org'},tls)).status).toBe(400);
+  expect((await send()).status).toBe(202);
+  expect((await send()).status).toBe(409);
+  const requested = heartbeat(old).update;
+  expect(requested?.split(':')[0]).toBe(PANEL_VERSION);
+  expect(heartbeat({...old,state:'pending',target:requested}).update).toBe(requested);
+  expect(heartbeat({...old,state:'failed',target:requested}).update).toBeUndefined();
+  expect(listHosts().find(h=>h.id===id)).toMatchObject({update:{state:'failed',available:true}});
+  expect((await send()).status).toBe(202);
+  expect(heartbeat(old).update).not.toBe(requested);
+  heartbeat({release:PANEL_VERSION,state:'idle'});
+  expect(listHosts().find(h=>h.id===id)).toMatchObject({update:{state:'succeeded',available:false}});
+  expect((await send()).status).toBe(409);
+  heartbeat({release:'v100.1.0',state:'idle'});
+  expect((await send()).status).toBe(409);
+  heartbeat(old);
+  expect((await send()).status).toBe(202);
+  revokeAgent(id);
+  expect(db.prepare('SELECT state FROM agent_controls WHERE host_id=? ORDER BY rowid DESC LIMIT 1').get(id)?.state).toBe('cancelled');
+  expect(() => heartbeat(old)).toThrow();
+});
+
+it('связывает аудит и ответ Defender с конкретным агентом, без повторного запуска и произвольных команд', async () => {
+  const {serviceAgent} = await import('../src/services/service-workers.js');
+  const {acceptHeartbeat,enrollAgent,revokeAgent,issueInvitation} = await import('../src/services/agents.service.js');
+  const {token} = issueInvitation('windows');
+  const secret = randomBytes(32).toString('hex');
+  const {id} = enrollAgent({token,secret,hostname:'win'});
+  const sample = {enabled:true,sampledAt:Date.now(),windowMinutes:15,defender:true,firewall:null,rdp:false,
+    failedLogons:7,threats:0,signatureAgeDays:12,nla:false,secureBoot:true,logClears:1,response:true};
+  const beat = (sirena: unknown) => acceptHeartbeat(secret,{hostname:'win',platform:'windows',version:'1.5.0',
+    arch:'amd64',load1:null,memoryTotalBytes:20,memoryAvailableBytes:10,diskTotalBytes:100,diskFreeBytes:50,uptimeSeconds:3,sirena}).desired;
+  const sdk = serviceAgent('sirena','1.11.0');
+  db.prepare("INSERT INTO installed_plugins(id,repo_id,version,manifest_json) VALUES ('sirena','official','1.11.0','{}')").run();
+  try {
+    beat({enabled:false});
+    expect(()=>sdk.enqueueWindows(id,'audit')).toThrow();
+    sdk.setWindowsEnabled(id,true);
+    beat({...sample,response:false});
+    expect(()=>sdk.enqueueWindows(id,'quick')).toThrow();
+    expect(()=>sdk.enqueueWindows(id,'exec')).toThrow();
+    expect(()=>sdk.enqueueWindows(id,'update')).toThrow();
+    for (const action of ['audit','signatures','quick','full']) {
+      const job = sdk.enqueueWindows(id,action);
+      expect(()=>sdk.enqueueWindows(id,action)).toThrow();
+      expect(beat(sample).sirenaJob).toEqual({id:job.id,action,expiresAt:job.expiresAt});
+      expect(beat({...sample,job:{id:'wrong',action,state:'succeeded'}}).sirenaJob).toBeUndefined();
+      expect(sdk.windowsJobs(id)[0].state).toBe('running');
+      beat({...sample,job:{id:job.id,action,state:'succeeded'}});
+      expect(sdk.windowsJobs(id)[0].state).toBe('succeeded');
+    }
+    const host = sdk.windowsHosts().find(h=>h.id===id);
+    expect(host?.sirena).toMatchObject(sample);
+    expect(host?.sirena).not.toHaveProperty('job');
+    sdk.enqueueWindows(id,'quick');
+    sdk.setWindowsEnabled(id,false);
+    expect(beat(sample).sirenaJob).toBeUndefined();
+    expect(sdk.windowsJobs(id)[0].state).toBe('cancelled');
+  } finally {
+    db.exec("DELETE FROM installed_plugins WHERE id='sirena'");
+    revokeAgent(id);
+  }
+});

@@ -347,6 +347,9 @@ export class AgentJobs {
   private static insert(job: AgentJob) {
     const { hostId, serverId, pluginId, target } = job;
     transaction(() => {
+      if (db.prepare(`SELECT 1 FROM hosts WHERE id=? AND (agent_updating=1 OR EXISTS (
+        SELECT 1 FROM agent_controls WHERE host_id=hosts.id AND action='update' AND finished_at IS NULL AND expires_at>?
+      ))`).get(hostId,Date.now())) throw new HttpError(409,'Дождитесь обновления агента');
       if (db.prepare("SELECT 1 FROM agent_jobs WHERE host_id=? AND target=? AND action=? AND (target!='plugin' OR (server_id=? AND plugin_id=?)) AND state IN ('queued','running')")
         .get(hostId, target, job.action, serverId, pluginId)) throw new HttpError(409, 'Такое задание уже выполняется или ожидает отправки');
       if (db.prepare("SELECT 1 FROM agent_jobs WHERE host_id=? AND state IN ('queued','running') LIMIT 1 OFFSET 19").get(hostId)) {

@@ -1,8 +1,8 @@
 {
   "abi": 1,
-  "version": "1.3.1",
-  "commit": "bc8e2d0dc1f4348103aa7722ea517ed934a4d294",
-  "integrity": "sha512-xldVYHNnP14IRsjbw0nEmIVuAkhyZrU336/LnLKDWyL7B7p7If5bYJR0i7lUaSa0q2d5U3e23ea/f4fVjsSj/Q==",
+  "version": "1.4.0",
+  "commit": "cf8e3fbb1b64361a0b5facd8f5bdff5c18ebad7a",
+  "integrity": "sha512-oKymU9MB7UvAgcz5qLRRvLChMsy/fC2noI2jhUYly4FPKUfwZVGOK2K7Q2vin6I76nxTNVv43G5BHwoZvSTvPQ==",
   "workers": {
     "amneziawg": "71b9b69555a59eed60b6325daf2c7c3bbd8ebb3b4fe766efd7a220ea91890ace",
     "vless-reality": "419cc9e89781e8904e16817f808de3f515a4ca2431ab937ee30f965a9c6b91ef",
@@ -13,6 +13,6 @@
     "librespeed": "5a5bc671c89ecd3313b282ff4da2514b56d88e3bc55b0b643380fa12b9333c9b",
     "midnight-protocol": "2eeb59ac65de619ba518d59d3d45bccfe8e39bea5f8f78530013100412fca987",
     "caddy-manager": "5cd589a0137c1204c7d55ab4de008ef1ad3a5ed50c3dce64094550588bc595ea",
-    "sirena": "9feda28bd4d3ce0d28f6bc041f00f8045107689a39b5c60c16aad8c7f0c7770c"
+    "sirena": "72dc21f8a903045cc38bc73aec59a0192c71122a0fa0b0e25c0131148def9a6d"
   }
 }

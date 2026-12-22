@@ -126,13 +126,13 @@ func TestRefuseRedirectAndInvalidOrigins(t *testing.T) {
 
 func TestScheduleValidation(t *testing.T) {
 	current := schedule{IntervalSeconds: 20}
-	for _, next := range []schedule{{false, -1, 10}, {false, 2, 0}, {false, 3, 5}, {false, 4, 100}, {false, 1 << 53, 60}} {
+	for _, next := range []schedule{{Sirena: false, Revision: -1, IntervalSeconds: 10}, {Sirena: false, Revision: 2, IntervalSeconds: 0}, {Sirena: false, Revision: 3, IntervalSeconds: 5}, {Sirena: false, Revision: 4, IntervalSeconds: 100}, {Sirena: false, Revision: 1 << 53, IntervalSeconds: 60}} {
 		current.apply(next)
 		if current.Revision != 0 || current.IntervalSeconds != 20 {
 			t.Error("invalid schedule applied")
 		}
 	}
-	for _, desired := range []schedule{{false, 1, 10}, {true, 2, 60}, {false, 2, 20}, {false, 1, 60}} {
+	for _, desired := range []schedule{{Sirena: false, Revision: 1, IntervalSeconds: 10}, {Sirena: true, Revision: 2, IntervalSeconds: 60}, {Sirena: false, Revision: 2, IntervalSeconds: 20}, {Sirena: false, Revision: 1, IntervalSeconds: 60}} {
 		current.apply(desired)
 		if current != desired {
 			t.Error("valid revision rejected after change or rollback")

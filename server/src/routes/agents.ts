@@ -1,3 +1,5 @@
+import { enqueueControl } from '../services/agent-controls.js';
+import { EventService } from '../services/event.service.js';
 import { Router, type RequestHandler } from 'express';
 import { getBearerToken, type AuthenticatedRequest } from '../middleware/auth.middleware.js';
 import { RequestLimiter } from '../middleware/rate-limit.js';
@@ -119,10 +121,19 @@ hostsRouter.put('/:id/servers/:serverId/worker', requireHttps, (req, res) => {
   res.json({success: true});
 });
 
+hostsRouter.post('/:id/update', requireHttps, limitPerIp(30), (req: AuthenticatedRequest, res) => {
+  const id = parseId(req.params.id);
+  if (req.body?.confirm !== true || Object.keys(req.body).length !== 1) throw new HttpError(400, 'Подтвердите обновление агента');
+  const job = enqueueControl(id,'update');
+  EventService.log('info','agent.update','Обновление агента №' + id + ' запрошено администратором №' + req.user?.id, {kind:'host',id});
+  LiveService.notify(['servers']);
+  res.status(202).json({id:job.id,state:job.state});
+});
+
 hostsRouter.post('/:id/helper', requireHttps, limitPerIp(20), asyncHandler(async (req, res) => {
   const windows = req.body?.platform === 'windows';
   assertAgentHost(parseId(req.params.id), windows);
-  res.json(await managementInstaller(req.body?.panelUrl, windows));
+  res.json(await managementInstaller(req.body?.panelUrl, windows, req.body?.onlyUpdates === true));
 }));
 
 hostsRouter.post('/:id/jobs', requireHttps, (req, res) => {

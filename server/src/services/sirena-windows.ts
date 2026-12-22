@@ -1,3 +1,4 @@
+import { cancelControls, enqueueControl, windowsJobs } from './agent-controls.js';
 import { db } from '../db/index.js';
 import { HttpError } from '../utils/http.js';
 
@@ -19,7 +20,17 @@ export function windowsSnapshot(input: unknown, requested: boolean) {
   }
   const sampledAt = count(report.sampledAt);
   if (!sampledAt || sampledAt > Date.now() + 300_000 || report.windowMinutes !== 15) throw invalid;
+  const extra: Record<string,boolean|number|null> = {};
+  if (typeof report.response === 'boolean') {
+    extra.response = report.response;
+    for (const key of ['tamperProtection','uac','secureBoot','nla']) extra[key] = indicator(report[key] ?? null);
+    for (const key of ['signatureAgeDays','lastQuickScanDays','lastFullScanDays','lockouts','logClears']) {
+      const value = count(report[key] ?? null);
+      extra[key] = value !== null && value > 36500 ? null : value;
+    }
+  }
   return {
+    ...extra,
     enabled: true, sampledAt, windowMinutes: 15,
     firewall: indicator(report.firewall), defender: indicator(report.defender), rdp: indicator(report.rdp),
     failedLogons: count(report.failedLogons), threats: count(report.threats),
@@ -36,6 +47,16 @@ export function windowsActions(pluginId: string, version?: string) {
     if (pluginId !== 'sirena' || !version || !sirenaInstalled(version)) throw new HttpError(403, 'Требуется официальный плагин Sirena');
   };
   return {
+    windowsJobs(hostId: number) {
+      check();
+      if (!Number.isSafeInteger(hostId)) throw new HttpError(400,'Проверьте хост');
+      return windowsJobs(hostId);
+    },
+    enqueueWindows(hostId: number, action: string) {
+      check();
+      if (action === 'update') throw new HttpError(400,'Неизвестное действие Sirena');
+      return enqueueControl(hostId,action);
+    },
     windowsHosts() {
       check();
       return db.prepare(`SELECT id,name,hostname,last_seen,interval_seconds,sirena_enabled,sirena_snapshot FROM hosts
@@ -54,6 +75,7 @@ export function windowsActions(pluginId: string, version?: string) {
         sirena_snapshot=CASE WHEN ?=0 THEN '{"enabled":false}' ELSE sirena_snapshot END
         WHERE id=? AND kind='agent' AND revoked_at IS NULL AND sirena_snapshot IS NOT NULL
         AND json_extract(metrics_json,'$.platform')='windows'`).run(Number(enabled), Number(enabled), hostId);
+      if (result.changes && !enabled) cancelControls(hostId,true);
       if (!result.changes) throw new HttpError(409, 'Обновите Windows-агент с поддержкой Sirena и дождитесь связи');
     },
   };

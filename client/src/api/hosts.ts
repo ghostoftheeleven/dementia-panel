@@ -5,6 +5,14 @@ export type MonitoredHost = ({
 } | {
   kind: 'agent';
   sirenaAvailable?: boolean;
+  sirenaResponse?: boolean;
+  update?: {
+    release: string;
+    latest: string;
+    available: boolean;
+    requested?: string;
+    state: 'idle' | 'queued' | 'running' | 'succeeded' | 'failed' | 'denied' | 'cancelled' | 'expired' | 'unknown';
+  };
   serverIds: number[];
   intervalSeconds: number;
   desiredRevision: number;
@@ -90,7 +98,7 @@ export const hostsApi = {
     { cache: 'no-store' }, 'Не удалось проверить состояние установки агента'),
   list: () => request<MonitoredHost[]>(hosts, {}, 'Не удалось получить данные мониторинга'),
   invite: (name: string, panelUrl: string, platform: 'linux' | 'windows' = 'linux', plugins = true) => request<AgentInvitation>(hosts + '/invitations',
-    { method: 'POST', ...json({ name, panelUrl, platform, plugins }) }, 'Не удалось создать приглашение'),
+    { method: 'POST', ...json({ name, panelUrl, platform, plugins, updates: true }) }, 'Не удалось создать приглашение'),
   setInterval: (id: number, intervalSeconds: number) => request<{ success: true }>(hosts + '/' + id,
     { method: 'PATCH', ...json({ intervalSeconds }) }, 'Не удалось изменить интервал отправки метрик'),
   link: (id: number, serverId: number, linked: boolean) => request<{ success: true }>(hosts + '/' + id + '/servers/' + serverId,
@@ -103,8 +111,10 @@ export const hostsApi = {
       name, host, protocol: worker.protocol, agent_host_id: id, agent_plugin_id: worker.pluginId,
     })}, 'Не удалось создать ноду'),
   management: (id: number) => request<AgentManagement>(hosts + '/' + id + '/management', {}, 'Не удалось получить задания агента'),
-  helper: (id: number, panelUrl: string, platform: 'linux' | 'windows' = 'linux') => request<{ command: string }>(hosts + '/' + id + '/helper',
-    { method: 'POST', ...json({ panelUrl, platform }) }, 'Не удалось получить команду установки'),
+  update: (id: number) => request<{id:string;state:string}>(hosts + '/' + id + '/update',
+    { method: 'POST', ...json({confirm:true}) }, 'Не удалось запланировать обновление'),
+  helper: (id: number, panelUrl: string, platform: 'linux' | 'windows' = 'linux', onlyUpdates = false) => request<{ command: string }>(hosts + '/' + id + '/helper',
+    { method: 'POST', ...json({ panelUrl, platform, onlyUpdates }) }, 'Не удалось получить команду установки'),
   enqueue: (id: number, { serverId, pluginId, container }: AgentService, action: AgentAction) =>
     request<unknown>(hosts + '/' + id + '/jobs', { method: 'POST', ...json({ serverId, pluginId, container, action }) },
       'Не удалось отправить задание'),

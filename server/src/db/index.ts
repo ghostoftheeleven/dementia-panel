@@ -1157,6 +1157,20 @@ const migrations: Array<() => void> = [
     addColumn('hosts', 'sirena_enabled INTEGER NOT NULL DEFAULT 0');
     addColumn('hosts', 'sirena_snapshot TEXT');
   },
+  // v55: structured heartbeat operations, independent of WSS and SSH.
+  () => {
+    addColumn('hosts', 'agent_release TEXT');
+    addColumn('hosts', 'agent_updating INTEGER NOT NULL DEFAULT 0');
+    db.exec(`
+      CREATE TABLE agent_controls (
+        id TEXT PRIMARY KEY, host_id INTEGER NOT NULL REFERENCES hosts(id) ON DELETE CASCADE,
+        action TEXT NOT NULL, target TEXT, state TEXT NOT NULL,
+        created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL, finished_at INTEGER
+      );
+      CREATE INDEX controls_history ON agent_controls(host_id, created_at DESC);
+      CREATE UNIQUE INDEX controls_active ON agent_controls(host_id) WHERE finished_at IS NULL;
+    `);
+  },
 ];
 
 /** Версия схемы, которую умеет эта сборка панели (число миграций) */

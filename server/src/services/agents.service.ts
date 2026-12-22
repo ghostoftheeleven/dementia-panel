@@ -1,3 +1,4 @@
+import { cancelControls, receiveControl, updateInfo } from './agent-controls.js';
 import { windowsSnapshot, sirenaInstalled } from './sirena-windows.js';
 import path from 'node:path';
 import { createHash, randomBytes } from 'node:crypto';
@@ -33,7 +34,7 @@ export function validateOrigin(value: unknown) {
   }
 }
 
-async function installerCommand(origin: string, management = false, unattended = false, platform: 'linux' | 'windows' = 'linux', plugins = false) {
+async function installerCommand(origin: string, management = false, unattended = false, platform: 'linux' | 'windows' = 'linux', plugins = false, updates = false) {
   await ensureAgentAssets(platform);
   const sha = async (file: string) => {
     const hash = createHash('sha256');
@@ -54,7 +55,7 @@ async function installerCommand(origin: string, management = false, unattended =
       `try { $bytes=$client.DownloadData('${origin}/api/agent/install.ps1') } finally { $client.Dispose() }`,
       "$hash=[BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash($bytes)).Replace('-','')",
       `if ($hash -ne '${script}') { throw 'SHA-256 mismatch' }`,
-      `& ([scriptblock]::Create([Text.Encoding]::UTF8.GetString($bytes).TrimStart([char]0xfeff))) -Panel '${origin}' -Amd64 '${amd64}' -Arm64 '${arm64}'${plugins ? ' -Plugins' : ''} }`,
+      `& ([scriptblock]::Create([Text.Encoding]::UTF8.GetString($bytes).TrimStart([char]0xfeff))) -Panel '${origin}' -Amd64 '${amd64}' -Arm64 '${arm64}'${plugins ? ' -Plugins' : updates ? ' -Updates' : ''} }`,
     ].join('; ');
   }
   const runner = [
@@ -64,7 +65,7 @@ async function installerCommand(origin: string, management = false, unattended =
     'trap \'rm -f -- "$file"\' EXIT',
     'curl -q -fsS --max-time 120 --max-filesize 1048576 -o "$file" "$1/api/agent/install.sh"',
     'echo "$2  $file" | sha256sum -c -',
-    'bash "$file" --panel "$1" --sha256-amd64 "$3" --sha256-arm64 "$4"' + (management ? ' --management' : unattended ? ' --token-stdin' : '') + (plugins ? ' --plugins' : ''),
+    'bash "$file" --panel "$1" --sha256-amd64 "$3" --sha256-arm64 "$4"' + (management ? (updates && !plugins ? ' --upgrade' : ' --management') : unattended ? ' --token-stdin' : '') + (plugins ? ' --plugins' : updates ? ' --updates' : ''),
   ].join('; ');
   return `(if [ "$(id -u)" = 0 ]; then set --; else set -- sudo${unattended ? ' -n' : ''}; fi; "$@" bash -c ${shellQuote(runner)} velafall ${shellQuote(origin)} ${script} ${amd64} ${arm64})`;
 }
@@ -76,8 +77,8 @@ export async function conversionInstaller(origin: string) {
   return { register, manage };
 }
 
-export async function managementInstaller(panelUrl: unknown, windows = false) {
-  return { command: await installerCommand(validateOrigin(panelUrl), true, false, windows ? 'windows' : 'linux', true) };
+export async function managementInstaller(panelUrl: unknown, windows = false, onlyUpdates = false) {
+  return { command: await installerCommand(validateOrigin(panelUrl), true, false, windows ? 'windows' : 'linux', !onlyUpdates, true) };
 }
 
 export async function createInvitation(input: Record<string, unknown>, disconnected?: () => boolean) {
@@ -86,7 +87,7 @@ export async function createInvitation(input: Record<string, unknown>, disconnec
   const platform = input.platform === undefined ? 'linux' : input.platform;
   if (platform !== 'linux' && platform !== 'windows') throw new HttpError(400, 'Выберите Linux или Windows');
   if (input.plugins !== undefined && typeof input.plugins !== 'boolean') throw new HttpError(400, 'Выберите режим агента');
-  const command = await installerCommand(validateOrigin(input.panelUrl), false, false, platform, input.plugins === true);
+  const command = await installerCommand(validateOrigin(input.panelUrl), false, false, platform, input.plugins === true, input.updates === true);
   // Скачивание релиза может длиться дольше HTTP-соединения или начала переноса.
   if (disconnected?.()) throw new HttpError(409, 'Запрос приглашения отменён');
   if (MigrationService.isBackgroundPaused()) throw new HttpError(423, 'Создание приглашения приостановлено на время переноса панели');
@@ -186,6 +187,7 @@ export function acceptHeartbeat(secret: string | undefined, input: Record<string
     .run(checkHostname(input.hostname), JSON.stringify(metrics), new Date().toISOString(), acknowledged,
       report ? JSON.stringify(report) : null, Number(!!report && desired), host.id);
   return { ok: true, desired: { revision: host.desired_revision, intervalSeconds: host.interval_seconds,
+    ...receiveControl(host.id,input.update,metrics.platform === 'windows',!!report && desired,input.sirena),
     ...(report ? { sirena: desired } : {}) } };
 }
 
@@ -199,12 +201,14 @@ export function listHosts() {
     ids.push(id);
     linked.set(host_id, ids);
   }
-  const rows = db.prepare("SELECT id,name,hostname,last_seen,metrics_json,sirena_snapshot IS NOT NULL AS has_sirena,interval_seconds,desired_revision,applied_revision FROM hosts WHERE kind='agent' AND revoked_at IS NULL ORDER BY id")
-    .all() as unknown as (AgentState & { name: string; hostname: string; last_seen: string; metrics_json: string | null; has_sirena: number })[];
+  const rows = db.prepare("SELECT id,name,hostname,last_seen,metrics_json,agent_release,agent_updating,sirena_snapshot IS NOT NULL AS has_sirena,json_extract(sirena_snapshot,'$.response') AS has_response,interval_seconds,desired_revision,applied_revision FROM hosts WHERE kind='agent' AND revoked_at IS NULL ORDER BY id")
+    .all() as unknown as (AgentState & { name: string; hostname: string; last_seen: string; metrics_json: string | null; has_sirena: number; has_response: number | null; agent_release: string | null; agent_updating: number })[];
   return [
     ...(local ? [local] : []),
     ...rows.map(row => ({
+      ...(row.agent_release ? { update: updateInfo(row.id,row.agent_release,row.agent_updating) } : {}),
       ...(row.has_sirena ? { sirenaAvailable: true } : {}),
+      ...(row.has_response === 0 ? { sirenaResponse: false } : {}),
       serverIds: linked.get(row.id) ?? [],
       id: row.id, kind: 'agent', name: row.name, hostname: row.hostname,
       intervalSeconds: row.interval_seconds, desiredRevision: row.desired_revision, appliedRevision: row.applied_revision,
@@ -239,9 +243,10 @@ export function setServerLink(id: number, serverId: number, link: boolean) {
 
 export function revokeAgent(id: number) {
   transaction(() => {
-    const result = db.prepare("UPDATE hosts SET revoked_at=?,metrics_json=NULL,approved_services='[]',management_enabled=0,auto_plugins=0,sirena_enabled=0,sirena_snapshot=NULL WHERE id=? AND kind='agent' AND revoked_at IS NULL")
+    const result = db.prepare("UPDATE hosts SET revoked_at=?,metrics_json=NULL,approved_services='[]',management_enabled=0,agent_release=NULL,agent_updating=0,auto_plugins=0,sirena_enabled=0,sirena_snapshot=NULL WHERE id=? AND kind='agent' AND revoked_at IS NULL")
       .run(new Date().toISOString(), id);
     if (!result.changes) throw new HttpError(404, 'Агент не найден');
+    cancelControls(id);
     AgentJobs.revoke(id);
     db.prepare('UPDATE servers SET host_id=NULL WHERE host_id=?').run(id);
   });

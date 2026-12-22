@@ -1,3 +1,4 @@
+import { PANEL_VERSION } from "../src/services/version.service.js";
 import { workers } from '../src/extensions/workers.js';
 import { serviceAgent } from '../src/services/service-workers.js';
 import { configureWorker } from '../src/services/agent-tasks.js';
@@ -97,6 +98,8 @@ it.skipIf(process.env.VELAFALL_TEST_RUNNER !== 'github-hosted' || process.env.TE
       const hostId = Number(db.prepare("SELECT id FROM hosts WHERE name='systemd'").get()?.id);
       await vi.waitFor(() => expect(AgentJobs.connected(hostId)).toBe(true), {timeout: 5000});
       await vi.waitFor(() => expect(AgentJobs.automatic(hostId)).toBe(true), {timeout: 12000});
+      await vi.waitFor(() => expect(db.prepare("SELECT agent_release FROM hosts WHERE id=?").get(hostId)?.agent_release).toBe(PANEL_VERSION),{timeout:30000});
+      expect(execFileSync("systemctl",["is-active","velafall-agent-update.timer"],{encoding:"utf8"}).trim()).toBe("active");
       // Upgrade in place, keeping registration and the agent's own service account.
       const upgrade = spawn('sudo', ['env','SSL_CERT_FILE=' + ca,'CURL_CA_BUNDLE=' + ca,'bash',
         '-c', installer.manage],
