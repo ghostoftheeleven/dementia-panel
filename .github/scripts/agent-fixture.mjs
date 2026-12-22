@@ -8,7 +8,7 @@ createServer({ pfx: readFileSync(pfx), passphrase: 'fixture' }, async (req, res)
   let raw = '';
   for await (const chunk of req) raw += chunk;
   const body = JSON.parse(raw);
-  if (req.url === '/api/agent/enroll' && body.token === 'test-token' && body.secret) {
+  if (req.url === '/api/agent/enroll' && body.token === 'b'.repeat(64) && body.secret) {
     secret = body.secret;
     return res.end('{"id":42}');
   }
@@ -17,6 +17,7 @@ createServer({ pfx: readFileSync(pfx), passphrase: 'fixture' }, async (req, res)
     writeFileSync(result, 'ok');
     return res.end('{"ok":true}');
   }
+  console.error('Unexpected fixture request', req.url, { tokenLength: body.token?.length, hasSecret: !!body.secret });
   res.writeHead(400).end();
 }).listen(0, '127.0.0.1', function () {
   writeFileSync(ready, String(this.address().port));

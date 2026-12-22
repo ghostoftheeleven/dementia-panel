@@ -18,7 +18,7 @@ try {
   $port = Get-Content "$dir\ready"
   function Read-Host($Prompt, [switch]$AsSecureString) {
     if (!$AsSecureString) { throw 'Missing secure input' }
-    ConvertTo-SecureString test-token -AsPlainText -Force
+    ConvertTo-SecureString ('b' * 64) -AsPlainText -Force
   }
   & .\install.ps1 -Panel "https://localhost:$port" -Amd64 $hash -Arm64 $hash
   for ($i=0; $i -lt 30 -and !(Test-Path "$dir\result"); $i++) { Start-Sleep 1 }

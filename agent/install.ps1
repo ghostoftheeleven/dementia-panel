@@ -34,6 +34,8 @@ if ($actual -ne $hash) { throw 'SHA-256 агента не совпадает.' }
 $token = Read-Host 'Одноразовый токен' -AsSecureString
 $ptr = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($token)
 try {
+  # Hex token must reach stdin without a BOM, independent of the host profile.
+  $OutputEncoding = [Text.Encoding]::ASCII
   [Runtime.InteropServices.Marshal]::PtrToStringBSTR($ptr) | & $exe enroll --panel $Panel --state-dir $dir
   if ($LASTEXITCODE) { throw 'Не удалось зарегистрировать агент.' }
 } finally {
