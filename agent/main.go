@@ -237,7 +237,7 @@ func main() {
 		if !input.Scan() || len(input.Bytes()) > 4096 {
 			log.Fatal("Введите токен приглашения через stdin")
 		}
-		if err := enroll(ctx, c, *dir, strings.TrimSuffix(*panel, "/"), strings.TrimSpace(input.Text())); err != nil {
+		if err := enroll(ctx, c, *dir, strings.TrimSuffix(*panel, "/"), readToken(input.Text())); err != nil {
 			log.Fatal(err)
 		}
 		return
@@ -272,4 +272,9 @@ func monitor(ctx context.Context, c *http.Client, s state) {
 		case <-ticker.C:
 		}
 	}
+}
+
+// Windows PowerShell may prefix redirected input with the UTF-8 byte order mark.
+func readToken(line string) string {
+	return strings.TrimSpace(strings.TrimPrefix(line, "\ufeff"))
 }

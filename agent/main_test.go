@@ -152,3 +152,12 @@ func TestExclusiveRegistration(t *testing.T) {
 		t.Fatal("concurrent registration was allowed")
 	}
 }
+
+func TestPowerShellToken(t *testing.T) {
+	token := strings.Repeat("b", 64)
+	for _, line := range []string{token, "\ufeff" + token, "\ufeff " + token + "\r"} {
+		if readToken(line) != token {
+			t.Fatal("unexpected invitation bytes")
+		}
+	}
+}
