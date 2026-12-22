@@ -1,6 +1,6 @@
 {
   "name": "velafall-panel",
-  "version": "0.3.43",
+  "version": "0.3.44",
   "description": "Self-hosted Linux server, VPN (AmneziaWG/VLESS), SIEM and plugin management panel",
   "private": true,
   "scripts": {

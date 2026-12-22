@@ -1,0 +1,31 @@
+﻿# Disposable GitHub-hosted Windows runner only.
+$ErrorActionPreference = 'Stop'
+if ($env:GITHUB_ACTIONS -ne 'true' -or $env:TEST_RUNNER_TYPE -ne 'github-hosted') { throw 'CI only' }
+$dir = $env:RUNNER_TEMP
+$binary = "$dir\test-agent.exe"
+go build -o $binary .
+if ($LASTEXITCODE) { throw 'go build failed' }
+$hash = (Get-FileHash $binary).Hash
+$cert = New-SelfSignedCertificate -DnsName localhost -CertStoreLocation Cert:\LocalMachine\My
+try {
+  Export-PfxCertificate -Cert $cert -FilePath "$dir\agent.pfx" -Password (ConvertTo-SecureString fixture -AsPlainText -Force) | Out-Null
+  Export-Certificate -Cert $cert -FilePath "$dir\agent.cer" | Out-Null
+  Import-Certificate -FilePath "$dir\agent.cer" -CertStoreLocation Cert:\LocalMachine\Root | Out-Null
+  $fixture = Start-Process node -PassThru -NoNewWindow -ArgumentList @(
+    '..\.github\scripts\agent-fixture.mjs', "$dir\agent.pfx", $binary, "$dir\ready", "$dir\result"
+  )
+  for ($i=0; $i -lt 30 -and !(Test-Path "$dir\ready"); $i++) { Start-Sleep 1 }
+  $port = Get-Content "$dir\ready"
+  function Read-Host($Prompt, [switch]$AsSecureString) {
+    if (!$AsSecureString) { throw 'Missing secure input' }
+    ConvertTo-SecureString test-token -AsPlainText -Force
+  }
+  & .\install.ps1 -Panel "https://localhost:$port" -Amd64 $hash -Arm64 $hash
+  for ($i=0; $i -lt 30 -and !(Test-Path "$dir\result"); $i++) { Start-Sleep 1 }
+  if (!(Test-Path "$dir\result")) { throw 'No authenticated Windows heartbeat' }
+  Stop-Service velafall-agent
+} finally {
+  if ($fixture) { Stop-Process -Id $fixture.Id -ErrorAction SilentlyContinue }
+  Remove-Item "Cert:\LocalMachine\Root\$($cert.Thumbprint)" -ErrorAction SilentlyContinue
+  Remove-Item "Cert:\LocalMachine\My\$($cert.Thumbprint)"
+}

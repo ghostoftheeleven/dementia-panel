@@ -51,7 +51,7 @@ it('обновляет схему v50 с сохранением ключа и н
   expect(beat.body).toEqual({ ok: true, desired: { revision: 3, intervalSeconds: 60 } });
   const { id } = (await api('/api/hosts')).body.find((h: any) => h.hostname === 'old');
   expect((await api(`/api/hosts/${id}/management`, 'GET', undefined, tls)).body)
-    .toEqual({ connected: false, helper: false, workers: [], services: [], jobs: [] });
+    .toEqual({ connected: false, helper: false, workers: [], plugins: [], services: [], jobs: [] });
 });
 
 it('требует сеанс администратора и TLS для приглашения и API агента', async () => {
@@ -99,6 +99,11 @@ it('выдаёт одноразовое приглашение, проверяе
   expect((await beat({}, 'f'.repeat(64))).status).toBe(401);
   expect((await beat({ diskFreeBytes: 9999 })).status).toBe(400);
   expect((await beat({ load1: -1 })).status).toBe(400);
+  expect((await beat({ load1: null })).status).toBe(400);
+  expect((await beat({ platform: 'windows', load1: null })).status).toBe(200);
+  expect((await api('/api/hosts')).body.find((h: { id: number }) => h.id === id).metrics)
+    .toMatchObject({ platform: 'windows', load1: null });
+  expect((await api('/api/hosts/' + id + '/helper', 'POST', invite, tls)).status).toBe(409);
   expect((await beat()).body).toEqual({ ok: true, desired: { revision: 1, intervalSeconds: 20 } });
   const patch = (intervalSeconds: number) => api('/api/hosts/' + id, 'PATCH', { intervalSeconds });
   expect((await patch(0)).status).toBe(400);
@@ -259,5 +264,21 @@ it('добавляет ноду без SSH только с явным выбор
     db.exec("DELETE FROM installed_plugins WHERE id='amneziawg'");
     protocol.mockRestore();
     capability.mockRestore();
+  }
+});
+
+it('выдаёт Windows-установщик с хешами обеих архитектур без токена', async () => {
+  writeFileSync(agentFiles.win64, 'test x64');
+  writeFileSync(agentFiles.winArm, 'test arm');
+  await expect(createInvitation({ ...invite, platform: 'mac' })).rejects.toMatchObject({ status: 400 });
+  const { command, token } = await createInvitation({ ...invite, platform: 'windows' });
+  expect(command).not.toContain(token);
+  expect(command).toContain('https://panel.example.org:9443/api/agent/install.ps1');
+  for (const [route, file] of [['install.ps1', agentFiles.powershell], ['binaries/windows-amd64.exe', agentFiles.win64], ['binaries/windows-arm64.exe', agentFiles.winArm]]) {
+    const bytes = readFileSync(file);
+    expect(command).toContain(createHash('sha256').update(bytes).digest('hex'));
+    const res = await env.request('/api/agent/' + route, { headers: tls });
+    expect(res.status).toBe(200);
+    expect(Buffer.from(await res.arrayBuffer())).toEqual(bytes);
   }
 });

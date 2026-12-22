@@ -11,6 +11,7 @@ import { ModalShell } from './ui/Modal';
 
 function InviteAgent({ onClose }: { onClose: () => void }) {
   const [name, setName] = useState('');
+  const [platform, setPlatform] = useState<'linux' | 'windows'>('linux');
   const [url, setUrl] = useState(window.location.origin);
   const [invitation, setInvitation] = useState<AgentInvitation>();
   const [pending, setPending] = useState(false);
@@ -28,7 +29,7 @@ function InviteAgent({ onClose }: { onClose: () => void }) {
     setPending(true);
     setError('');
     try {
-      setInvitation(await hostsApi.invite(name.trim(), url.trim()));
+      setInvitation(await hostsApi.invite(name.trim(), url.trim(), platform));
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Не удалось создать приглашение');
     } finally {
@@ -43,7 +44,7 @@ function InviteAgent({ onClose }: { onClose: () => void }) {
         <IconButton aria-label="Закрыть" onClick={onClose}><X size={18} /></IconButton>
       </div>
       {invitation ? <>
-        <p className="text-muted">Выполните команду на сервере Linux. Когда установщик запросит токен, вставьте его отдельно.</p>
+        <p className="text-muted">{platform === 'windows' ? 'Выполните команду в PowerShell от имени администратора Windows.' : 'Выполните команду на сервере Linux.'} Когда установщик запросит токен, вставьте его отдельно.</p>
         <AgentCommand label="Команда установки" value={invitation.command} />
         <AgentCommand label="Одноразовый токен" value={invitation.token} />
         <p className="text-warn">Токен виден только в этом окне и действует до {new Date(invitation.expiresAt).toLocaleString('ru-RU')}.</p>
@@ -51,7 +52,16 @@ function InviteAgent({ onClose }: { onClose: () => void }) {
       </> : window.location.protocol !== 'https:' ? (
         <p className="text-warn">Для выдачи одноразового токена откройте панель по HTTPS.</p>
       ) : <form className="space-y-4" onSubmit={(event) => { event.preventDefault(); void invite(); }}>
-        <p className="text-muted">Агент отправляет метрики без SSH. Управление службами плагинов включается отдельно на сервере.</p>
+        <label className="block">Операционная система
+          <select className="control-field block w-full mt-1" disabled={pending} value={platform}
+            onChange={e => setPlatform(e.target.value === 'windows' ? 'windows' : 'linux')}>
+            <option value="linux">Linux</option>
+            <option value="windows">Windows</option>
+          </select>
+        </label>
+        <p className="text-muted">{platform === 'windows'
+          ? 'Windows x64 и ARM64. Служба передаёт метрики по HTTPS. Управление плагинами доступно на Linux.'
+          : 'Агент отправляет метрики без SSH. Управление службами плагинов включается отдельно на сервере.'}</p>
         <Field label="Название сервера" maxLength={100} required value={name} onChange={(e) => setName(e.target.value)} />
         <Field label="Адрес панели" type="url" required pattern="https://.+" value={url} onChange={(e) => setUrl(e.target.value)} />
         <p className="text-xs text-muted">Укажите доступный с сервера HTTPS-адрес панели с доверенным сертификатом, без пути и параметров.</p>
@@ -74,6 +84,7 @@ function HostRow({ host, refresh, available, names }: {
   const [busy, setBusy] = useState(false);
   const [selected, setSelected] = useState('');
   const m = host.metrics;
+  const windows = m?.platform === 'windows';
   const candidate = available.find(server => server.id === Number(selected));
   async function link(id: number, linked: boolean) {
     setBusy(true);
@@ -119,7 +130,7 @@ function HostRow({ host, refresh, available, names }: {
     <div className="flex-1 min-w-0 basis-56 space-y-1">
       <div className="flex flex-wrap items-center gap-2">
         <strong className="break-all">{host.name}</strong>
-        <StatusBadge>{host.kind === 'local' ? 'Панель · Локальный' : 'Агент'}</StatusBadge>
+        <StatusBadge>{host.kind === 'local' ? 'Панель · Локальный' : windows ? 'Агент Windows' : 'Агент'}</StatusBadge>
         <StatusBadge tone={host.online ? 'ok' : 'warn'}>{host.online ? 'На связи' : 'Нет связи'}</StatusBadge>
       </div>
       <p className="font-mono break-all text-xs text-muted">{host.hostname} {m && '· ' + m.arch + ' · ' + m.version}</p>
@@ -127,7 +138,7 @@ function HostRow({ host, refresh, available, names }: {
     </div>
     {m ? <dl className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
       {[
-        ['Нагрузка за 1 мин', m.load1.toFixed(2)],
+        windows ? ['Режим', 'Мониторинг'] : ['Нагрузка за 1 мин', m.load1?.toFixed(2) ?? '—'],
         ['Доступно ОЗУ', formatBytes(m.memoryAvailableBytes) + ' / ' + formatBytes(m.memoryTotalBytes)],
         ['Свободно на диске', m.diskTotalBytes ? formatBytes(m.diskFreeBytes) + ' / ' + formatBytes(m.diskTotalBytes) : '—'],
         ['Время работы', Math.floor(m.uptimeSeconds / 3600) + ' ч ' + Math.floor(m.uptimeSeconds % 3600 / 60) + ' мин'],
@@ -145,7 +156,7 @@ function HostRow({ host, refresh, available, names }: {
     </div>}
     {host.kind === 'agent' && (available.length > 0 || host.serverIds.length > 0) && (
       <div className="basis-full min-w-0 flex flex-wrap items-center gap-2">
-        <p className="basis-full text-xs text-muted">Привяжите только записи этой машины. Их плагины появятся в разделе заданий. Доступ по SSH сохранится.</p>
+        <p className="basis-full text-xs text-muted">Привяжите только записи этой машины. {windows ? 'Привязка доступна для учёта серверов.' : 'Их плагины появятся в разделе заданий.'} Доступ по SSH сохранится.</p>
         {host.serverIds.map(id => {
           const label = names.get(id) ?? 'Сервер №' + id;
           return <span key={id} className="inline-flex items-center gap-1 pl-3 bg-soft rounded-lg max-w-full">
@@ -165,7 +176,7 @@ function HostRow({ host, refresh, available, names }: {
         </>}
       </div>
     )}
-    {host.kind === 'agent' && <AgentManagementPanel host={host} names={names} busy={busy} />}
+    {host.kind === 'agent' && !windows && <AgentManagementPanel host={host} names={names} busy={busy} />}
   </li>;
 }
 

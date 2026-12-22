@@ -24,7 +24,44 @@ const safePlugin = /^[a-z0-9][a-z0-9-]{0,63}$/;
 const safeName = /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$/;
 const pending = (job: AgentJob) => job.state === 'queued' || job.state === 'running';
 
-function Setup({ id, services }: { id: number; services: AgentService[] }) {
+function validTarget(pluginId: string, target: string) {
+  if (!safePlugin.test(pluginId) || !safeName.test(target)) return false;
+  return !target.endsWith('.service') || (target === 'velafall-' + pluginId + '.service' &&
+    !['agent', 'agent-helper', 'panel'].includes(pluginId));
+}
+
+function LocalPermission({ plugins, workers }: Pick<AgentManagement, 'plugins' | 'workers'>) {
+  const [id, setId] = useState('');
+  const [target, setTarget] = useState('');
+  const choices = plugins?.filter(p => safePlugin.test(p.pluginId)) ?? [];
+  const plugin = choices.find(p => p.pluginId === id);
+  const worker = workers?.some(w => w.pluginId === id && w.protocol);
+  if (!choices.length) return <p>Установите и включите плагин в панели, чтобы выдать разрешение.</p>;
+  return <div className="space-y-2">
+    <p>Для управления уже установленной службой без SSH выберите плагин и сверьте имя службы на машине.</p>
+    <div className="grid gap-3 md:grid-cols-2">
+      <label className="min-w-0 text-muted">Плагин панели
+        <select className="control-field mt-1.5 w-full" value={plugin?.pluginId ?? ''}
+          onChange={event => { setId(event.target.value); setTarget(''); }}>
+          <option value="">Выберите плагин</option>
+          {choices.map(p => <option key={p.pluginId} value={p.pluginId}>{p.name}</option>)}
+        </select>
+      </label>
+      <Field label="Имя контейнера или службы" disabled={!plugin} maxLength={128}
+        value={target} onChange={event => setTarget(event.target.value)} />
+    </div>
+    {plugin && <>
+      <p className="text-muted">{worker ? 'Для установки ноды без SSH отдельно подключите исполнитель плагина.'
+        : 'Установка и настройка требуют SSH. Агент проверяет состояние, запускает, останавливает и перезапускает службу.'}</p>
+      {target && (validTarget(id, target)
+        ? <AgentCommand label={'Разрешить · ' + plugin.name} value={'sudo velafall-agent-helper allow ' + id + ' ' + target} />
+        : <p className="text-warn">Проверьте имя контейнера или службы systemd (velafall-{id}.service).</p>)}
+    </>}
+  </div>;
+}
+
+function Setup({ id, data }: { id: number; data: AgentManagement }) {
+  const { services } = data;
   const [url, setUrl] = useState(window.location.origin);
   const [command, setCommand] = useState('');
   const [busy, setBusy] = useState(false);
@@ -52,11 +89,9 @@ function Setup({ id, services }: { id: number; services: AgentService[] }) {
           <Button disabled={busy} type="submit">{busy ? 'Подготовка…' : 'Получить команду'}</Button>
         </form>}
       {error && <p role="alert" className="text-bad">{error}</p>}
-      <p>Привязка SSH необязательна. Установите и включите плагин в панели. На машине разрешите агенту управлять существующей службой. Для Docker подставьте идентификатор плагина и имя контейнера.</p>
-      <AgentCommand label="Контейнер Docker · шаблон" value="sudo velafall-agent-helper allow PLUGIN_ID CONTAINER" />
-      <AgentCommand label="Служба systemd · пример для Sirena" value="sudo velafall-agent-helper allow sirena velafall-sirena.service" />
+      <LocalPermission plugins={data.plugins} workers={data.workers} />
       {services.length > 0 && <p>Сверьте имена на машине. Разрешите управление только нужными службами. После пересоздания контейнера разрешение придётся выдать заново.</p>}
-      {services.map(service => safePlugin.test(service.pluginId) && safeName.test(service.container) &&
+      {services.map(service => validTarget(service.pluginId, service.container) &&
         <div key={service.serverId + '/' + service.pluginId + '/' + service.container}>
           <AgentCommand label={'Разрешить · ' + service.name} value={'sudo velafall-agent-helper allow ' + service.pluginId + ' ' + service.container} />
           <details className="text-muted mt-2">
@@ -165,7 +200,7 @@ function Management({ host, names, busy }: Props) {
       <IconButton aria-label="Обновить задания" disabled={submitting} onClick={() => setRefresh(n => n + 1)}><RefreshCw size={16} /></IconButton>
     </div>
     {error ? <p role="alert" className="text-bad">{error}</p> : !data ? <p>Загрузка заданий…</p> : <>
-      <Setup id={host.id} services={data.services} />
+      <Setup id={host.id} data={data} />
       {data.workers?.map(worker => <PluginWorkerSetup key={worker.pluginId} worker={worker}
         hostId={host.id} refresh={() => setRefresh(n => n + 1)} />)}
       {!data.services.length ? <p className="text-muted">Разрешите управление службой на машине или привяжите запись сервера.</p>
@@ -178,6 +213,9 @@ function Management({ host, names, busy }: Props) {
               <div className="flex-1 min-w-0 basis-44 break-all">
                 <strong>{service.name}</strong> · {service.serverId === 0 ? 'Локальное разрешение' : names.get(service.serverId) ?? '№' + service.serverId}
                 <p className="font-mono text-xs text-muted">{service.container}</p>
+                {data.helper && service.approved === false && <p className="text-xs text-warn">
+                  Агент не подтвердил разрешение. Проверьте команду в разделе «Настроить управление на сервере».
+                </p>}
               </div>
               {(Object.keys(actions) as AgentAction[]).map(action => <Button key={action} disabled={disabled}
                 tone={action === 'stop' ? 'danger' : 'secondary'} onClick={() => submit(service, action)}>{actions[action]}</Button>)}

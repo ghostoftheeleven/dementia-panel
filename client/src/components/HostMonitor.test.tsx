@@ -23,7 +23,7 @@ it('показывает локальный сервер, приглашение
   fireEvent.change(screen.getByLabelText('Название сервера'), { target: { value: 'beta' } });
   fireEvent.click(screen.getByText('Создать приглашение'));
   expect(await screen.findByText('installer.sh')).toBeVisible();
-  expect(hostsApi.invite).toHaveBeenCalledWith('beta', 'https://panel.example');
+  expect(hostsApi.invite).toHaveBeenCalledWith('beta', 'https://panel.example', 'linux');
   expect(screen.getByText('secret')).toBeVisible();
   fireEvent.click(screen.getByText('Готово'));
   expect(screen.queryByText('secret')).toBeNull();
@@ -77,4 +77,19 @@ it('привязывает несколько SSH-записей только п
   fireEvent.click(screen.getByLabelText('Отвязать · AWG'));
   expect(await screen.findByLabelText('SSH-сервер · beta')).toBeVisible();
   expect(hostsApi.link).toHaveBeenCalledWith(8, 1, false);
+});
+
+it('показывает PowerShell и режим мониторинга для Windows без команд Linux', async () => {
+  vi.mocked(hostsApi.list).mockResolvedValue([{ ...agent, metrics: { platform: 'windows', arch: 'amd64', version: '1.2.0',
+    memoryAvailableBytes: 1, memoryTotalBytes: 2, diskFreeBytes: 1, diskTotalBytes: 2, load1: null, uptimeSeconds: 100 } }]);
+  vi.mocked(hostsApi.invite).mockResolvedValue({ command: 'install.ps1', token: 'secret', expiresAt: new Date(Date.now() + 900000).toISOString() });
+  render(<HostMonitor initiallyOpen servers={[]} />);
+  expect(await screen.findByText('Агент Windows')).toBeVisible();
+  expect(screen.queryByText(/Плагины и задания/)).toBeNull();
+  fireEvent.click(screen.getByText('Подключить агента'));
+  fireEvent.change(screen.getByLabelText('Операционная система'), { target: { value: 'windows' } });
+  fireEvent.change(screen.getByLabelText('Название сервера'), { target: { value: 'win' } });
+  fireEvent.click(screen.getByText('Создать приглашение'));
+  expect(await screen.findByText(/PowerShell/)).toBeVisible();
+  expect(hostsApi.invite).toHaveBeenCalledWith('win', 'https://panel.example', 'windows');
 });

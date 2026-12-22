@@ -1,10 +1,12 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, expect, it, vi } from 'vitest';
 import { api } from '../api';
+import { hostsApi, type MonitoredHost } from '../api/hosts';
 import type { Overview, PanelEvent, Server } from '../types';
 import { Inbox } from './Inbox';
 import OverviewView from './OverviewView';
 
+vi.mock('../api/hosts', () => ({ hostsApi: { list: vi.fn() } }));
 vi.mock('../api', () => ({ api: { getEvents: vi.fn(), getOverview: vi.fn() } }));
 vi.mock('./ServersView', () => ({ PluginWidgetsRow: () => null }));
 
@@ -16,6 +18,7 @@ const data: Overview = {
 };
 beforeEach(() => {
   localStorage.clear();
+  vi.mocked(hostsApi.list).mockResolvedValue([]);
   vi.mocked(api.getOverview).mockResolvedValue(data);
   vi.mocked(api.getEvents).mockResolvedValue({ items: [], total: 0 });
 });
@@ -101,4 +104,36 @@ it('для VPN показывает обе линии, различает нул
   expect(screen.getByText('Нет замеров', { selector: 'strong' })).toBeVisible();
   fireEvent.focus(screen.getAllByRole('button', { name: /UTC: 0 / })[0]);
   expect(screen.queryByText('Нет замеров', { selector: 'strong' })).toBeNull();
+});
+
+it('выводит сбой за пределами первой шестёрки и сортирует свежие замеры выше устаревших', async () => {
+  const servers = Array.from({ length: 8 }, (_, id) => ({
+    id, name: `Сервер ${id}`, indicator: id === 7 ? 'bad' : 'ok', agent_managed: id === 6,
+    metrics: { cpu_percent: id === 0 ? 99 : id, recorded_at: id === 0 ? '2021-01-01 10:00:00' : null },
+  })) as Server[];
+  render(<OverviewView {...props} servers={servers} owner="ranking" />);
+  expect(screen.getByRole('link', { name: /^Сервер 7\s*/ })).toBeVisible();
+  expect(screen.queryByRole('link', { name: /^Сервер 6\s*/ })).toBeNull();
+  expect(screen.queryByText('99%')).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'ЦП' }));
+  expect(screen.getByRole('link', { name: /^Сервер 6\s*Агент/ })).toHaveAttribute('href', '#/servers/6');
+  expect(screen.queryByRole('link', { name: /^Сервер 0\s*/ })).toBeNull();
+  await screen.findByText('Пока нет событий');
+});
+
+it('связывает состояние сервисов и проверок с нужными разделами', async () => {
+  render(<OverviewView {...props} owner="links" />);
+  expect(await screen.findByRole('link', { name: /Сервисы\s*Запущено 0 из 1/ })).toHaveAttribute('href', '#/services');
+  expect(screen.getByRole('link', { name: /Мониторинг\s*1 из 2 в норме/ })).toHaveAttribute('href', '#/uptime');
+  expect(screen.getByRole('link', { name: /Резервная копия\s*Нет расписания/ })).toHaveAttribute('href', '#/security');
+});
+
+it('считает агентов отдельно от локальной машины и привязанных серверов', async () => {
+  vi.mocked(hostsApi.list).mockResolvedValue([
+    { kind: 'local', online: true }, { kind: 'agent', name: 'Тула', online: false },
+    { kind: 'agent', name: 'Тверь', online: true, serverIds: [7, 8] },
+  ] as MonitoredHost[]);
+  render(<OverviewView {...props} owner="agents" />);
+  expect((await screen.findByText('Агенты в сети: 1 из 2')).closest('a')).toHaveAttribute('href', '#/servers');
+  expect(screen.getByText('Нет связи: Тула')).toBeVisible();
 });

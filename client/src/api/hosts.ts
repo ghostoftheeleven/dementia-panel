@@ -20,7 +20,8 @@ export type MonitoredHost = ({
     uptimeSeconds: number;
     memoryTotalBytes: number;
     memoryAvailableBytes: number;
-    load1: number;
+    platform?: 'linux' | 'windows';
+    load1: number | null;
     diskTotalBytes: number;
     diskFreeBytes: number;
   };
@@ -40,6 +41,7 @@ export interface AgentInvitation {
 export type AgentAction = 'status' | 'start' | 'stop' | 'restart';
 
 export interface AgentService {
+  approved?: boolean;
   serverId: number;
   pluginId: string;
   container: string;
@@ -72,6 +74,7 @@ export interface AgentManagement {
   connected: boolean;
   helper: boolean;
   workers?: PluginWorker[];
+  plugins?: Pick<AgentService, 'pluginId' | 'name'>[];
   services: AgentService[];
   jobs: AgentJob[];
 }
@@ -84,8 +87,8 @@ export const hostsApi = {
   conversion: (id: number) => request<AgentConversion>(hosts + '/convert/' + id,
     { cache: 'no-store' }, 'Не удалось проверить состояние установки агента'),
   list: () => request<MonitoredHost[]>(hosts, {}, 'Не удалось получить данные мониторинга'),
-  invite: (name: string, panelUrl: string) => request<AgentInvitation>(hosts + '/invitations',
-    { method: 'POST', ...json({ name, panelUrl }) }, 'Не удалось создать приглашение'),
+  invite: (name: string, panelUrl: string, platform: 'linux' | 'windows' = 'linux') => request<AgentInvitation>(hosts + '/invitations',
+    { method: 'POST', ...json({ name, panelUrl, platform }) }, 'Не удалось создать приглашение'),
   setInterval: (id: number, intervalSeconds: number) => request<{ success: true }>(hosts + '/' + id,
     { method: 'PATCH', ...json({ intervalSeconds }) }, 'Не удалось изменить интервал отправки метрик'),
   link: (id: number, serverId: number, linked: boolean) => request<{ success: true }>(hosts + '/' + id + '/servers/' + serverId,

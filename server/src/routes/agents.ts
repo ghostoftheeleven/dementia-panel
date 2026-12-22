@@ -5,7 +5,7 @@ import { acceptHeartbeat, agentFiles, changeInterval, createInvitation, enrollAg
 import { configureWorker, pluginWorkers } from '../services/agent-tasks.js';
 import { conversionStatus, startConversion } from '../services/agent-conversion.js';
 import { AgentJobs } from '../services/agent-jobs.js';
-import { assertAgentHost, agentServices, resolveAgentTarget } from '../services/agent-management.js';
+import { assertAgentHost, agentInventory, resolveAgentTarget } from '../services/agent-management.js';
 import { LiveService } from '../services/live.service.js';
 import { asyncHandler, HttpError, parseId } from '../utils/http.js';
 
@@ -44,6 +44,9 @@ agentRouter.post('/heartbeat', limitPerIp(600), (req, res) => {
 
 const downloads = limitPerIp(20);
 for (const [route, file] of [
+  ['/install.ps1', agentFiles.powershell],
+  ['/binaries/windows-amd64.exe', agentFiles.win64],
+  ['/binaries/windows-arm64.exe', agentFiles.winArm],
   ['/install.sh', agentFiles.script],
   ['/binaries/linux-amd64', agentFiles.amd64],
   ['/binaries/linux-arm64', agentFiles.arm64],
@@ -104,7 +107,7 @@ hostsRouter.get('/:id/management', requireHttps, (req, res) => {
   const id = parseId(req.params.id);
   assertAgentHost(id);
   res.json({ connected: AgentJobs.connected(id), helper: AgentJobs.managed(id),
-    workers: pluginWorkers(id), services: agentServices(id), jobs: AgentJobs.list(id) });
+    workers: pluginWorkers(id), ...agentInventory(id), jobs: AgentJobs.list(id) });
 });
 
 hostsRouter.put('/:id/servers/:serverId/worker', requireHttps, (req, res) => {

@@ -170,7 +170,7 @@ it('получает только проверенные локальные ра
   const approved = { pluginId: 'test-plugin', container: 'alpha' };
   ws.send(JSON.stringify({type:'auth',token:secret, managed:true,services:[approved, {...approved, pluginId:'missing'}]}));
   expect(await frame(ws)).toEqual({type:'ready',hostId:1});
-  expect(agentServices(1)).toEqual([{...approved,name:'test-plugin',serverId:0}]);
+  expect(agentServices(1)).toEqual([{...approved,name:'test-plugin',serverId:0,approved:true}]);
   expect(() => AgentJobs.enqueue(1,0,'test-plugin','start','other')).toThrow();
   const job = AgentJobs.enqueue(1,0,'test-plugin','start','alpha');
   expect(await frame(ws)).toMatchObject({id:job.id,target:'alpha'});
@@ -220,4 +220,24 @@ it('не повторяет установку после обрыва WSS и в
   db.prepare("UPDATE agent_jobs SET state='queued' WHERE id=?").run(req.id);
   AgentJobs.init(resolve);
   expect(latest().state).toBe('cancelled');
+});
+
+it('показывает включённые плагины и проверяет цели docker-service при привязке без SSH', async () => {
+  const { agentInventory, resolveAgentTarget } = await import('../src/services/agent-management.js');
+  const { getServerCredentials } = await import('../src/services/server-credentials.js');
+  expect(() => getServerCredentials({id:serverId, agent_plugin_id:'amneziawg', host:'test', ssh_user:'root',
+    ssh_port:22, ssh_key:null, ssh_password:null, host_key:null})).toThrow(/нужен SSH/);
+  for (const id of ['privatebin', 'librespeed']) {
+    const container = 'dementia-plg-' + id;
+    db.prepare("INSERT INTO installed_plugins(id,repo_id,version,manifest_json) VALUES (?,'official','1.0.0',?)")
+      .run(id, JSON.stringify({id,version:'1.0.0',kind:'docker-service',name:id}));
+    expect(agentInventory(1).plugins).toContainEqual({pluginId:id,name:id});
+    expect(resolveAgentTarget(1,serverId,id,container)).toBeNull();
+    db.prepare('INSERT INTO server_plugin_instances(server_id,plugin_id,container_name) VALUES(?,?,?)').run(serverId,id,container);
+    expect(resolveAgentTarget(1,serverId,id,container)).toBe(container);
+    expect(agentInventory(1).services).toContainEqual({pluginId:id,container,name:id,serverId,approved:false});
+    db.prepare('UPDATE installed_plugins SET enabled=0 WHERE id=?').run(id);
+    expect(agentInventory(1).plugins).not.toContainEqual({pluginId:id,name:id});
+    expect(resolveAgentTarget(1,serverId,id,container)).toBeNull();
+  }
 });

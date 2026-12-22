@@ -69,7 +69,7 @@ docs/              документация
 
 ```bash
 npm install --prefix server && npm install --prefix client
-npm run build:agent           # Linux, Go 1.22+, для сквозного теста агента и локальной выдачи приглашений
+npm run build:agent           # Linux и Windows, Go 1.22+, для сквозного теста агента и локальной выдачи приглашений
 npm run dev:server            # бэкенд :3001 (tsx watch)
 npm run dev:client            # фронтенд :3000, прокси /api, /sub, /ws на :3001
 cd server && npx tsc --noEmit && npm test     # проверка типов и тесты сервера (≈ 1–2 мин)

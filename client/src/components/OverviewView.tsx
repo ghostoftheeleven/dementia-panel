@@ -3,6 +3,7 @@ import { useMetricTime } from '../hooks/useMetricTime';
 import { useState } from 'react';
 import { RefreshCw, Activity, CircleAlert, ArrowDown, ArrowUp, ArrowUpRight, GripVertical, SlidersHorizontal } from 'lucide-react';
 import { api } from '../api';
+import { hostsApi } from '../api/hosts';
 import { useFavorites, usePreference } from '../hooks/usePreference';
 import { usePeriodicRead } from '../hooks/usePeriodicRead';
 import { serverIndicator, serverReachable, freshMetrics, SERVER_INDICATOR_DOT, SERVER_INDICATOR_LABEL } from '../serverHealth';
@@ -12,7 +13,8 @@ import { eventLink } from '../overview';
 import { Traffic } from '../extensions/vpn/Traffic';
 import { FleetLoad } from './FleetLoad';
 import { getPluginIcon } from '../plugins/menu';
-import { Field, StatusBadge } from './ui/Controls';
+import { OverviewServers } from './OverviewServers';
+import { Field } from './ui/Controls';
 import { PluginWidgetsRow } from './ServersView';
 
 type Props = { onBackups?: () => void; owner: string; servers: Server[]; onAddServer: () => void; plugins: CatalogPluginItem[]; servicesOnly: boolean };
@@ -70,6 +72,21 @@ function Services({ data, servers, plugins }: Pick<Props, 'servers' | 'plugins'>
   </div>;
 }
 
+function AgentSummary() {
+  const { data, error, reload } = usePeriodicRead(hostsApi.list);
+  if (error) return <p className="text-sm text-warn">{error} <button className="underline" onClick={reload}>Повторить</button></p>;
+  const agents = data?.filter(host => host.kind === 'agent');
+  if (!agents?.length) return null;
+  const offline = agents.filter(host => !host.online);
+  return <a href="#/servers" className="flex items-center flex-wrap gap-2 text-sm hover:underline">
+    <strong>Агенты в сети: {agents.length - offline.length} из {agents.length}</strong>
+    {offline.length > 0 && <span className="text-bad wrap-anywhere">
+      Нет связи: {offline.slice(0, 3).map(host => host.name).join(', ')}{offline.length > 3 && ` и ещё ${offline.length - 3}`}
+    </span>}
+    <ArrowUpRight size={15} />
+  </a>;
+}
+
 function RecentEvents() {
   const { data, error } = usePeriodicRead(readRecent);
   return <>{error && <p className="text-bad text-xs">{error}</p>}
@@ -115,14 +132,16 @@ export default function OverviewView({ onBackups, owner, servers, plugins, onAdd
   const monitors = data?.monitors;
   const monitorIssue = monitors && monitors.up < monitors.total;
   const backupIssue = backup?.failed || backup?.verificationFailed;
+  const serviceProblems = data?.services.filter(service => ['error', 'missing', 'stopped'].includes(service.status)) ?? [];
   const issues = [
     ...attention.map(server => {
       const indicator = serverIndicator(server);
-      const disk = server.metrics?.disk_percent;
+      const disk = freshMetrics(server, now)?.disk_percent;
       const reason = indicator === 'warn' && disk != null ? `Диск заполнен на ${Math.round(disk)}%`
         : indicator === 'bad' || indicator === 'warn' ? SERVER_INDICATOR_LABEL[indicator] : 'Ждёт применения изменений';
       return { title: server.name, reason, href: `#/servers/${server.id}`, action: 'Открыть сервер' };
     }),
+    ...(serviceProblems.length ? [{ title: 'Сервисы', reason: `Остановлены, отсутствуют или с ошибкой: ${serviceProblems.length}`, href: '#/services', action: 'Проверить сервисы' }] : []),
     ...(monitorIssue ? [{ title: 'Мониторинг', reason: `В норме ${monitors.up} из ${monitors.total}`, href: '#/uptime', action: 'К проверкам' }] : []),
     ...(backupIssue ? [{ title: 'Резервные копии', reason: backup?.failed ? 'Ошибка копирования' : 'Ошибка проверки', href: '#/security', action: 'К настройкам' }] : []),
     ...(updates ? [{ title: 'Обновления плагинов', reason: String(updates), href: '#/plugins', action: 'Открыть каталог' }] : []),
@@ -146,10 +165,11 @@ export default function OverviewView({ onBackups, owner, servers, plugins, onAdd
               : pending ? `Ожидают проверки или установки: ${pending}` : 'Все серверы доступны'}
           </h2>
           {lead && <p className="mb-4 text-sm text-muted">{lead.reason}</p>}
-          {!servers.length && !lead && <p className="mb-4 text-sm text-muted">Подготовьте адрес Linux-сервера, имя пользователя SSH и пароль или приватный ключ.</p>}
-          {lead || servers.length ? <a onClick={lead?.href === '#/security' ? onBackups : undefined} href={lead?.href ?? '#/servers'} className={actionClass}>
+          {!servers.length && !lead && <p className="mb-4 text-sm text-muted">Добавьте сервер по SSH или подключите хост через агент.</p>}
+          {(lead || servers.length > 0) && <a onClick={lead?.href === '#/security' ? onBackups : undefined} href={lead?.href ?? '#/servers'} className={actionClass}>
             {lead?.action ?? 'К серверам'} <ArrowUpRight size={16} />
-          </a> : <button onClick={onAddServer} className={actionClass}>Добавить сервер</button>}
+          </a>}
+          {!servers.length && <button onClick={onAddServer} className={actionClass + ' ml-1'}>Добавить сервер</button>}
         </div>
         {rest.length > 0 && <details className="mt-3 text-sm text-muted">
           <summary className="cursor-pointer py-2">Ещё требуют внимания: {rest.length}</summary>
@@ -182,24 +202,20 @@ export default function OverviewView({ onBackups, owner, servers, plugins, onAdd
       {(backup.failed || backup.verificationFailed) && <p className="text-warn">Открыть настройки и проверить ошибки</p>}
     </a>;
   };
-  const serverList = <section className="bg-card border border-line rounded-2xl p-5 min-w-0">
-    <h2 className="flex justify-between items-center font-semibold text-lg mb-2">
-      Серверы <a href="#/servers" className="text-sm font-medium text-brand">Все серверы ({servers.length})</a>
-    </h2>
-    {servers.slice(0, 6).map(server => {
-      const state = serverIndicator(server);
-      const cpu = freshMetrics(server, now)?.cpu_percent;
-      return <a key={server.id} href={`#/servers/${server.id}`} className={row}>
-        <span className="flex-1 truncate font-medium">{server.name}<span className="block text-xs font-mono text-muted truncate">{server.host}</span></span>
-        <StatusBadge tone={state === 'bad' || state === 'ok' || state === 'warn' ? state : 'neutral'}>{SERVER_INDICATOR_LABEL[state]}</StatusBadge>
-        <span className="hidden sm:flex items-center gap-2 w-1/4 text-xs font-mono text-muted">
-          ЦП <span className="rounded-full bg-line h-1 flex-1 overflow-hidden">
-            {cpu != null && <span className="block h-full bg-brand" style={{ width: `${cpu}%` }} />}
-          </span>{cpu == null ? '—' : `${Math.round(cpu)}%`}
-        </span>
-      </a>;
-    })}
-  </section>;
+  const serverList = <OverviewServers servers={servers} now={now} />;
+  const payment = data?.payments[0];
+  const running = data?.services.filter(service => service.status === 'running').length;
+  const summary = [
+    { label: 'Мониторинг', href: '#/uptime', warning: monitorIssue,
+      value: monitors?.total ? `${monitors.up} из ${monitors.total} в норме` : 'Нет проверок' },
+    { label: 'Сервисы', href: '#/services', warning: serviceProblems.length > 0,
+      value: data?.services.length ? `Запущено ${running} из ${data.services.length}` : 'Нет записей' },
+    { label: 'Резервная копия', href: '#/security', warning: backupIssue, action: onBackups,
+      value: backup?.failed ? 'Ошибка копирования' : backup?.verificationFailed ? 'Ошибка проверки'
+        : backup?.last ? date(backup.last) : backup?.enabled ? 'По расписанию' : 'Нет расписания' },
+    { label: 'Ближайший платёж', href: '#/providers', warning: payment?.days_left != null && payment.days_left < 4,
+      value: payment ? `${payment.days_left === 0 ? 'Сегодня' : payment.next_due} · ${payment.name}` : 'Нет дат' },
+  ];
   return <div className="space-y-5">
     <section aria-label="Обзор сети" className="space-y-4">
       <div className="flex items-center justify-between flex-wrap gap-2">
@@ -215,6 +231,19 @@ export default function OverviewView({ onBackups, owner, servers, plugins, onAdd
           {offlineCount > 1 && ` и ещё с ${offlineCount - 1}`}</span>
         <ArrowUpRight size={16} className="ml-auto shrink-0" />
       </a>}
+      <AgentSummary />
+      {loadError}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-px bg-line border border-line rounded-xl overflow-hidden">
+        {summary.map(item => <a key={item.href} href={item.href} onClick={item.action}
+          className="min-w-0 p-3 sm:px-4 bg-card hover:bg-soft focus-visible:outline-offset-[-2px]">
+          <span className="flex items-center justify-between gap-1 text-xs text-muted">
+            {item.label} <ArrowUpRight size={14} className="shrink-0" />
+          </span>
+          <strong className={`mt-1 block text-sm sm:text-base font-semibold wrap-anywhere ${item.warning ? 'text-warn' : ''}`}>
+            {data ? item.value : error ? 'Нет данных' : 'Загрузка…'}
+          </strong>
+        </a>)}
+      </div>
       {servers.length > 0 && <div className="overview-grid">
         {showGraph ? <section data-block="traffic" className="min-w-0 rounded-2xl bg-card border border-line p-5">
           <h2 className="text-lg font-semibold mb-2">{headings.traffic}</h2>
@@ -234,16 +263,15 @@ export default function OverviewView({ onBackups, owner, servers, plugins, onAdd
               const Icon = getPluginIcon(plugin);
               return <a key={plugin.id} href={`#/plugins/${plugin.id}`} className={row}>
                 <span data-plugin={plugin.id} className="plugin-glyph size-10 shrink-0 rounded-lg grid place-items-center"><Icon size={20} /></span>
-                <span className="flex-1 truncate">{plugin.name}<span className="block text-muted text-xs truncate">{plugin.short_description}</span></span>
+                <span className="flex-1 truncate">{plugin.name}<span className="block text-muted text-xs truncate">{plugin.installed_version ? `v${plugin.installed_version}` : plugin.short_description}
+                  {plugin.update_available && <span className="text-warn"> → v{plugin.version}</span>}
+                  {plugin.enabled === false && <span className="text-warn"> Отключён</span>}</span></span>
                 <ArrowUpRight size={16} className="shrink-0 text-muted" />
               </a>;
             })}
           </div>
         </section>
       </div>
-      {!!monitors?.total && <a href="#/uptime" className={`inline-block text-sm ${monitorIssue ? 'text-warn' : 'text-muted hover:text-ink'}`}>
-        Мониторинг: в норме {monitors.up} из {monitors.total}
-      </a>}
     </section>
     <div className="flex items-center justify-between gap-3 border-t border-line pt-3">
       <h2 className="font-semibold">Сводка</h2>
@@ -251,7 +279,6 @@ export default function OverviewView({ onBackups, owner, servers, plugins, onAdd
         <SlidersHorizontal size={15} />{edit ? 'Готово' : 'Настроить'}
       </button>
     </div>
-    {loadError}
     {edit && <section className="bg-paper rounded-xl border border-line p-4">
       <button className="flex items-center gap-2 min-h-10 text-sm text-brand" onClick={reload}>
         <RefreshCw size={15} /> Обновить сводку

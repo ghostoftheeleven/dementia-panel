@@ -8,12 +8,13 @@ import { PANEL_VERSION, RELEASES_REPO } from './version.service.js';
 
 export const AGENT_DIST = fileURLToPath(new URL(`../../../agent/dist/${PANEL_VERSION}/`, import.meta.url));
 const maxBytes = 24 * 1024 * 1024;
-const names = ['linux-amd64', 'linux-arm64'];
-let pending: Promise<void> | undefined;
+type Platform = 'linux' | 'windows';
+const pending = new Map<Platform, Promise<void>>();
 
 // Only an administrator creating an invitation may populate this cache.
 // Startup, upgrades and requests from anonymous clients never depend on GitHub.
-export async function provisionAgentAssets(dir: string) {
+export async function provisionAgentAssets(dir: string, platform: Platform = 'linux') {
+  const names = platform === 'windows' ? ['windows-amd64.exe', 'windows-arm64.exe'] : ['linux-amd64', 'linux-arm64'];
   const missing = names.filter(name => !existsSync(path.join(dir, name)));
   if (!missing.length) return;
   const response = await fetch(`https://api.github.com/repos/${RELEASES_REPO}/releases/tags/${PANEL_VERSION}`, {
@@ -52,9 +53,12 @@ export async function provisionAgentAssets(dir: string) {
   }
 }
 
-export function ensureAgentAssets() {
-  pending ??= provisionAgentAssets(AGENT_DIST).catch(() => {
+export function ensureAgentAssets(platform: Platform = 'linux') {
+  const current = pending.get(platform);
+  if (current) return current;
+  const download = provisionAgentAssets(AGENT_DIST, platform).catch(() => {
     throw new HttpError(503, 'Не удалось получить проверенную сборку агента для этой версии панели. Проверьте доступ к релизу GitHub или выполните npm run build:agent в каталоге панели.');
-  }).finally(() => { pending = undefined; });
-  return pending;
+  }).finally(() => { pending.delete(platform); });
+  pending.set(platform, download);
+  return download;
 }

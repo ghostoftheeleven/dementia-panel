@@ -91,3 +91,31 @@ it('предлагает создание ноды без SSH только по�
   fireEvent.click(dialog.getByText('Использовать агент'));
   await waitFor(() => expect(hostsApi.createNode).toHaveBeenCalledWith(8,worker,'Node 17','node.example.org'));
 });
+
+it('готовит локальные разрешения только для выбранного плагина и допустимой цели', async () => {
+  vi.mocked(hostsApi.management).mockResolvedValue({...info, services: [], plugins: [
+    {pluginId: 'sirena', name: 'Sirena'}, {pluginId: 'privatebin', name: 'PrivateBin'},
+  ]});
+  open();
+  fireEvent.click(await screen.findByText('Настроить управление на сервере'));
+  const select = screen.getByRole('combobox');
+  const input = screen.getByLabelText('Имя контейнера или службы');
+  fireEvent.change(select, {target: {value:'sirena'}});
+  for (const value of ['sshd.service', 'abc;id', 'velafall-panel.service']) {
+    fireEvent.change(input, {target: {value}});
+    expect(screen.queryByText(/sudo velafall-agent-helper allow/)).toBeNull();
+  }
+  fireEvent.change(input, {target: {value:'velafall-sirena.service'}});
+  expect(screen.getByText('sudo velafall-agent-helper allow sirena velafall-sirena.service')).toBeVisible();
+  fireEvent.change(select, {target: {value:'privatebin'}});
+  expect(input).toHaveValue('');
+  fireEvent.change(input, {target: {value:'dementia-plg-privatebin'}});
+  expect(screen.getByText('sudo velafall-agent-helper allow privatebin dementia-plg-privatebin')).toBeVisible();
+  expect(hostsApi.enqueue).not.toHaveBeenCalled();
+});
+
+it('отличает обнаруженную службу от подтверждённого разрешения', async () => {
+  vi.mocked(hostsApi.management).mockResolvedValue({ ...info, services: [{ ...service, approved: false }] });
+  open();
+  expect(await screen.findByText(/Агент не подтвердил разрешение/)).toBeVisible();
+});

@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -42,6 +43,9 @@ func TestRegistrationAndHeartbeat(t *testing.T) {
 			var m metrics
 			if json.NewDecoder(r.Body).Decode(&m) != nil || r.Header.Get("Authorization") != "Bearer "+s.Secret || s.ID != 42 || m.MemoryTotalBytes == 0 || m.MemoryTotalBytes < m.MemoryAvailableBytes || m.DiskTotalBytes == 0 || m.DiskTotalBytes < m.DiskFreeBytes || m.Hostname == "" || m.Arch == "" || m.Version != version {
 				t.Error("wrong heartbeat")
+			}
+			if (runtime.GOOS == "windows") != (m.Platform == "windows" && m.Load1 == nil) {
+				t.Error("wrong platform metrics")
 			}
 			if beat.Add(1) == 1 {
 				if m.AppliedRevision != 0 || m.AppliedIntervalSeconds != 20 {
@@ -85,7 +89,7 @@ func TestRegistrationAndHeartbeat(t *testing.T) {
 		t.Fatal("invitation stored")
 	}
 	info, err := os.Stat(file)
-	if err != nil || info.Mode().Perm() != 0600 {
+	if err != nil || (runtime.GOOS != "windows" && info.Mode().Perm() != 0600) {
 		t.Fatal("unsafe permissions")
 	}
 	if err = enroll(ctx, c, dir, server.URL, token); err == nil || attempts.Load() != 2 {
@@ -133,5 +137,18 @@ func TestScheduleValidation(t *testing.T) {
 		if current != desired {
 			t.Error("valid revision rejected after change or rollback")
 		}
+	}
+}
+
+func TestExclusiveRegistration(t *testing.T) {
+	dir := t.TempDir()
+	lock, err := lockRegistration(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Close()
+	if other, err := lockRegistration(dir); err == nil {
+		other.Close()
+		t.Fatal("concurrent registration was allowed")
 	}
 }

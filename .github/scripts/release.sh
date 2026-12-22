@@ -41,5 +41,5 @@ fi
 
 printf '%s\n' "$NOTES" > "${RUNNER_TEMP:-/tmp}/release-notes.md"
 npm run build:agent
-gh release create "$TAG" --target "${SHA:?нужен SHA коммита}" --title "$TAG" --notes-file "${RUNNER_TEMP:-/tmp}/release-notes.md" --latest "agent/dist/$TAG/linux-amd64" "agent/dist/$TAG/linux-arm64"
+gh release create "$TAG" --target "${SHA:?нужен SHA коммита}" --title "$TAG" --notes-file "${RUNNER_TEMP:-/tmp}/release-notes.md" --latest "agent/dist/$TAG/linux-amd64" "agent/dist/$TAG/linux-arm64" "agent/dist/$TAG/windows-amd64.exe" "agent/dist/$TAG/windows-arm64.exe"
 echo "Опубликован релиз $TAG"

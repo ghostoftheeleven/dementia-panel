@@ -18,6 +18,18 @@ jobs:
       - run: npm run build:agent
       - run: shellcheck -S error agent/*.sh
 
+  agent-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: go test .
+        working-directory: agent
+      - shell: powershell
+        working-directory: agent
+        env:
+          TEST_RUNNER_TYPE: ${{ runner.environment }}
+        run: ../.github/scripts/agent-windows.ps1
+
   server:
     runs-on: ubuntu-latest
     defaults:

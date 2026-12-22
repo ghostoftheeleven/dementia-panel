@@ -15,6 +15,9 @@ const credential = (v: unknown): v is string => typeof v === 'string' && /^[a-f0
 
 export const agentFiles = {
   script: fileURLToPath(new URL('../../../agent/install.sh', import.meta.url)),
+  powershell: fileURLToPath(new URL('../../../agent/install.ps1', import.meta.url)),
+  win64: path.join(AGENT_DIST, 'windows-amd64.exe'),
+  winArm: path.join(AGENT_DIST, 'windows-arm64.exe'),
   amd64: path.join(AGENT_DIST, 'linux-amd64'),
   arm64: path.join(AGENT_DIST, 'linux-arm64'),
 };
@@ -29,18 +32,30 @@ export function validateOrigin(value: unknown) {
   }
 }
 
-async function installerCommand(origin: string, management = false, unattended = false) {
-  await ensureAgentAssets();
+async function installerCommand(origin: string, management = false, unattended = false, platform: 'linux' | 'windows' = 'linux') {
+  await ensureAgentAssets(platform);
   const sha = async (file: string) => {
     const hash = createHash('sha256');
     for await (const chunk of createReadStream(file)) hash.update(chunk);
     return hash.digest('hex');
   };
   const [script, amd64, arm64] = await Promise.all([
-    sha(agentFiles.script), sha(agentFiles.amd64), sha(agentFiles.arm64),
+    sha(platform === 'windows' ? agentFiles.powershell : agentFiles.script),
+    sha(platform === 'windows' ? agentFiles.win64 : agentFiles.amd64),
+    sha(platform === 'windows' ? agentFiles.winArm : agentFiles.arm64),
   ]).catch(() => { throw new HttpError(503, 'Файлы агента недоступны на панели'); });
 
   // Все загрузки проверяются до запуска. Токен вводится в установщике, не попадает в argv.
+  if (platform === 'windows') {
+    return [
+      "& { $ErrorActionPreference='Stop'",
+      "$client=New-Object Net.WebClient",
+      `try { $bytes=$client.DownloadData('${origin}/api/agent/install.ps1') } finally { $client.Dispose() }`,
+      "$hash=[BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash($bytes)).Replace('-','')",
+      `if ($hash -ne '${script}') { throw 'SHA-256 mismatch' }`,
+      `& ([scriptblock]::Create([Text.Encoding]::UTF8.GetString($bytes).TrimStart([char]0xfeff))) -Panel '${origin}' -Amd64 '${amd64}' -Arm64 '${arm64}' }`,
+    ].join('; ');
+  }
   const runner = [
     'set -eu',
     'export PATH=/usr/sbin:/usr/bin:/sbin:/bin',
@@ -67,7 +82,9 @@ export async function managementInstaller(panelUrl: unknown) {
 export async function createInvitation(input: Record<string, unknown>, disconnected?: () => boolean) {
   const name = typeof input.name === 'string' ? input.name.trim() : '';
   if (!name || name.length > 100 || /\p{Cc}/u.test(name)) throw new HttpError(400, 'Укажите имя сервера до 100 символов');
-  const command = await installerCommand(validateOrigin(input.panelUrl));
+  const platform = input.platform === undefined ? 'linux' : input.platform;
+  if (platform !== 'linux' && platform !== 'windows') throw new HttpError(400, 'Выберите Linux или Windows');
+  const command = await installerCommand(validateOrigin(input.panelUrl), false, false, platform);
   // Скачивание релиза может длиться дольше HTTP-соединения или начала переноса.
   if (disconnected?.()) throw new HttpError(409, 'Запрос приглашения отменён');
   if (MigrationService.isBackgroundPaused()) throw new HttpError(423, 'Создание приглашения приостановлено на время переноса панели');
@@ -118,9 +135,13 @@ function parseMetrics(input: Record<string, unknown>) {
     if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 0) throw error;
     return value;
   };
+  const windows = input.platform === 'windows';
+  if (input.platform !== undefined && !windows && input.platform !== 'linux') throw error;
   if (typeof version !== 'string' || !/^[a-zA-Z0-9.+_-]{1,64}$/.test(version) ||
-      (arch !== 'amd64' && arch !== 'arm64') || typeof load1 !== 'number' || !Number.isFinite(load1) || load1 < 0) throw error;
+      (arch !== 'amd64' && arch !== 'arm64') ||
+      (windows ? load1 !== null : typeof load1 !== 'number' || !Number.isFinite(load1) || load1 < 0)) throw error;
   const metrics = {
+    ...(windows ? { platform: 'windows' } : {}),
     version, arch, load1, uptimeSeconds: count(input.uptimeSeconds),
     memoryTotalBytes: count(input.memoryTotalBytes), memoryAvailableBytes: count(input.memoryAvailableBytes),
     diskTotalBytes: count(input.diskTotalBytes), diskFreeBytes: count(input.diskFreeBytes),
