@@ -22,7 +22,7 @@ AmneziaWG быстрее на чистом UDP и остаётся проток�
 | Параметры | `reality_sni`, `reality_dest` (`домен:порт`), `reality_short_ids` (JSON), `xray_flow`, `xray_fingerprint`, `xray_transport` (`tcp`/`xhttp`), `xhttp_path`, `xhttp_mode`; проверка — `validateVlessParams` |
 | Вход через CDN | `cdn_*` (миграция v16), `CdnService` — см. [ниже](#cdn) |
 | Клиент | `client_uuid` (секрет, как приватный ключ: не отдаётся в API и гостю); `client_ip`, ключи — пустые строки |
-| Контейнер | `dementia-xray`, конфиг `/opt/dementia-xray/config.json`, образ `ghcr.io/xtls/xray-core:latest` |
+| Контейнер | `dementia-xray`, конфиг `/opt/dementia-xray/config.json`, версию и digest образа `ghcr.io/xtls/xray-core` задаёт плагин. Сквозной тест использует ID установленного образа для клиента |
 
 Один сервер в панели — один протокол. Чтобы держать оба на одном хосте, добавьте его дважды с разными портами
 (AWG — UDP, VLESS — TCP; совпадение номера порта между протоколами допустимо).

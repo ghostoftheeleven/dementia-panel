@@ -67,9 +67,16 @@ describe.skipIf(!dockerNodeAvailable)('Нода VLESS на реальном Dock
     });
   }
 
+  // Use the exact image deployed by the plugin. A newer client can drop support for the fixture format.
+  async function nodeImage() {
+    const image = (await ssh("docker inspect --format '{{.Image}}' dementia-xray")).stdout.trim();
+    expect(image).toMatch(/^sha256:[a-f0-9]{64}$/);
+    return image;
+  }
+
   async function startClient(): Promise<void> {
     await ssh(`docker rm -f ${CLIENT} >/dev/null 2>&1; mkdir -p ${CLIENT_DIR} && cat > ${CLIENT_DIR}/client.json`, clientConfig());
-    const run = await ssh(`docker run -d --name ${CLIENT} --network host -v ${CLIENT_DIR}:/etc/xray:ro ghcr.io/xtls/xray-core:latest run -c /etc/xray/client.json`);
+    const run = await ssh(`docker run -d --name ${CLIENT} --network host -v ${CLIENT_DIR}:/etc/xray:ro ${await nodeImage()} run -c /etc/xray/client.json`);
     expect(run.code, run.stderr).toBe(0);
     for (let i = 0; i < 20; i++) {
       // Оболочка root на узле — ash: /dev/tcp есть только в bash
@@ -204,11 +211,12 @@ describe.skipIf(!dockerNodeAvailable)('Нода VLESS на реальном Dock
   }, 300000);
 
   it('удаление ноды не трогает чужой контейнер с тем же именем', async () => {
+    const image = await nodeImage();
     const removed = await m.ProvisionService.teardown(serverId);
     expect(removed.success).toBe(true);
     expect((await ssh("docker ps -a --format '{{.Names}}'")).stdout).not.toMatch(/^dementia-xray$/m);
     // Контейнер с именем панели, но без метки — чужой
-    await ssh('docker create --name dementia-xray ghcr.io/xtls/xray-core:latest version >/dev/null');
+    await ssh(`docker create --name dementia-xray ${image} version >/dev/null`);
     expect((await m.ProvisionService.teardown(serverId)).success).toBe(true);
     expect((await ssh("docker ps -a --format '{{.Names}}'")).stdout).toMatch(/^dementia-xray$/m);
     await ssh('docker rm -f dementia-xray >/dev/null 2>&1');
