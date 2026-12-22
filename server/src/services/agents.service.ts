@@ -19,7 +19,7 @@ export const agentFiles = {
   arm64: path.join(AGENT_DIST, 'linux-arm64'),
 };
 
-function validateOrigin(value: unknown) {
+export function validateOrigin(value: unknown) {
   const error = new HttpError(400, 'Укажите HTTPS-адрес панели без пути, логина и пароля');
   if (typeof value !== 'string' || !/^https:\/\/[a-z0-9.[\]:-]+\/?$/i.test(value)) throw error;
   try {
@@ -29,7 +29,7 @@ function validateOrigin(value: unknown) {
   }
 }
 
-async function installerCommand(origin: string, management = false) {
+async function installerCommand(origin: string, management = false, unattended = false) {
   await ensureAgentAssets();
   const sha = async (file: string) => {
     const hash = createHash('sha256');
@@ -48,9 +48,16 @@ async function installerCommand(origin: string, management = false) {
     'trap \'rm -f -- "$file"\' EXIT',
     'curl -q -fsS --max-time 120 --max-filesize 1048576 -o "$file" "$1/api/agent/install.sh"',
     'echo "$2  $file" | sha256sum -c -',
-    'bash "$file" --panel "$1" --sha256-amd64 "$3" --sha256-arm64 "$4"' + (management ? ' --management' : ''),
+    'bash "$file" --panel "$1" --sha256-amd64 "$3" --sha256-arm64 "$4"' + (management ? ' --management' : unattended ? ' --token-stdin' : ''),
   ].join('; ');
-  return `(if [ "$(id -u)" = 0 ]; then set --; else set -- sudo; fi; "$@" bash -c ${shellQuote(runner)} velafall ${shellQuote(origin)} ${script} ${amd64} ${arm64})`;
+  return `(if [ "$(id -u)" = 0 ]; then set --; else set -- sudo${unattended ? ' -n' : ''}; fi; "$@" bash -c ${shellQuote(runner)} velafall ${shellQuote(origin)} ${script} ${amd64} ${arm64})`;
+}
+
+export async function conversionInstaller(origin: string) {
+  const panel = validateOrigin(origin);
+  const register = await installerCommand(panel, false, true);
+  const manage = await installerCommand(panel, true, true);
+  return { register, manage };
 }
 
 export async function managementInstaller(panelUrl: unknown) {
@@ -64,11 +71,15 @@ export async function createInvitation(input: Record<string, unknown>, disconnec
   // Скачивание релиза может длиться дольше HTTP-соединения или начала переноса.
   if (disconnected?.()) throw new HttpError(409, 'Запрос приглашения отменён');
   if (MigrationService.isBackgroundPaused()) throw new HttpError(423, 'Создание приглашения приостановлено на время переноса панели');
+  return { ...issueInvitation(name), command };
+}
+
+export function issueInvitation(name: string) {
   const token = randomBytes(32).toString('hex');
   const expiresAt = new Date(Date.now() + 15 * 60_000).toISOString();
   db.prepare('DELETE FROM agent_invitations WHERE expires_at <= ?').run(new Date().toISOString());
   db.prepare('INSERT INTO agent_invitations(token_hash,name,expires_at) VALUES (?,?,?)').run(digest(token), name, expiresAt);
-  return { token, expiresAt, command };
+  return { token, expiresAt };
 }
 
 function checkHostname(hostname: unknown) {

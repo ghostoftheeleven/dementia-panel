@@ -221,6 +221,7 @@ export interface Server extends ProtocolFields {
   host: string;
   ssh_port?: number;
   ssh_user?: string;
+  agent_managed?: boolean;
   has_ssh_password: boolean;
   has_ssh_key: boolean;
   host_key?: string | null;

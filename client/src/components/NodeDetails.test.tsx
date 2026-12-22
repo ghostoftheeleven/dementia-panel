@@ -101,6 +101,7 @@ describe('NodeDetails', () => {
   it('копирует SSH-команду локального сервера без пароля и ключа', async () => {
     renderDetails(server({ ssh_port: 2222 }));
 
+    expect(screen.getByRole('button', { name: 'Перевести на агент' })).toBeEnabled();
     fireEvent.click(screen.getByRole('button', { name: 'Скопировать команду SSH' }));
     await waitFor(() => expect(utilsMock.copyToClipboard).toHaveBeenCalledWith('ssh -p 2222 deploy@203.0.113.10'));
     expect(await screen.findByText('Команда SSH скопирована')).toBeInTheDocument();
@@ -137,6 +138,7 @@ describe('NodeDetails', () => {
 
     expect(screen.queryByRole('button', { name: 'Настройки сервера' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Тест SSH' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Перевести на агент' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Перезагрузить ОС' })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Синхронизировать' }));
 

@@ -3,6 +3,7 @@ import { getBearerToken, type AuthenticatedRequest } from '../middleware/auth.mi
 import { RequestLimiter } from '../middleware/rate-limit.js';
 import { acceptHeartbeat, agentFiles, changeInterval, createInvitation, enrollAgent, listHosts, managementInstaller, revokeAgent, setServerLink } from '../services/agents.service.js';
 import { configureWorker, pluginWorkers } from '../services/agent-tasks.js';
+import { conversionStatus, startConversion } from '../services/agent-conversion.js';
 import { AgentJobs } from '../services/agent-jobs.js';
 import { assertAgentHost, agentServices, resolveAgentTarget } from '../services/agent-management.js';
 import { LiveService } from '../services/live.service.js';
@@ -65,6 +66,14 @@ hostsRouter.use((req: AuthenticatedRequest, res, next) => {
 
 hostsRouter.get('/', (_req, res) => {
   res.json(listHosts());
+});
+
+hostsRouter.get('/convert/:serverId', requireHttps, (req, res) => {
+  res.json(conversionStatus(parseId(req.params.serverId)));
+});
+
+hostsRouter.post('/convert/:serverId', requireHttps, limitPerIp(20), (req, res) => {
+  res.status(202).json(startConversion(parseId(req.params.serverId), req.body?.panelUrl));
 });
 
 hostsRouter.post('/invitations', requireHttps, limitPerIp(20), asyncHandler(async (req, res) => {

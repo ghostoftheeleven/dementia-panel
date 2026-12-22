@@ -26,6 +26,11 @@ export type MonitoredHost = ({
   };
 };
 
+export interface AgentConversion {
+  state: 'idle' | 'running' | 'succeeded' | 'failed';
+  message: string;
+}
+
 export interface AgentInvitation {
   command: string;
   token: string;
@@ -74,6 +79,10 @@ export interface AgentManagement {
 const hosts = API_BASE + '/hosts';
 
 export const hostsApi = {
+  convert: (id: number, panelUrl: string) => request<AgentConversion>(hosts + '/convert/' + id,
+    { method: 'POST', ...json({ panelUrl }) }, 'Не удалось перевести сервер на агент'),
+  conversion: (id: number) => request<AgentConversion>(hosts + '/convert/' + id,
+    { cache: 'no-store' }, 'Не удалось проверить состояние установки агента'),
   list: () => request<MonitoredHost[]>(hosts, {}, 'Не удалось получить данные мониторинга'),
   invite: (name: string, panelUrl: string) => request<AgentInvitation>(hosts + '/invitations',
     { method: 'POST', ...json({ name, panelUrl }) }, 'Не удалось создать приглашение'),

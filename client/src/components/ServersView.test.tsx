@@ -96,23 +96,25 @@ describe('ServersView', () => {
 
   it('оператору скрыты bulk-операции и перезагрузка ОС, а открытие ноды остаётся доступным', () => {
     window.localStorage.clear();
-    const { onSelectServer } = setup([server(1)], null, false, true);
+    const { onSelectServer } = setup([server(1, { has_ssh_password: true })], null, false, true);
     const list = screen.getByRole('list', { name: 'Список серверов' });
 
     expect(screen.queryByRole('button', { name: 'Выбрать' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Перезагрузить сервер node-1' })).toBeNull();
+    expect(screen.queryByText('Перевести на агент')).toBeNull();
     fireEvent.click(within(list).getByText('node-1'));
     expect(onSelectServer).toHaveBeenCalledWith(1);
   });
 
   it('администратору bulk-операции и перезагрузка ОС по-прежнему видны', () => {
     window.localStorage.clear();
-    setup([server(1)]);
+    setup([server(1, { has_ssh_key: true })]);
     expect(screen.getByRole('button', { name: 'Выбрать' })).toBeInTheDocument();
     const actions = screen.getByText('Действия');
     expect(actions.closest('details')).not.toHaveAttribute('open');
     fireEvent.click(actions);
     expect(screen.getByRole('button', { name: 'Перезагрузить сервер node-1' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Перевести на агент' })).toBeEnabled();
   });
 
   it('без SSH-полей в ответе сервера не рисует артефакт «SSH :»', () => {

@@ -18,6 +18,10 @@ function provider(id: string) {
   if (protocol) return { protocol, name: String(manifest.name || id) };
 }
 
+export function workerForProtocol(protocol: string) {
+  return Object.keys(workers).find(id => provider(id)?.protocol === protocol);
+}
+
 export function pluginWorkers(hostId: number) {
   const linked = db.prepare('SELECT id,name,protocol,agent_plugin_id,host_id FROM servers WHERE (host_id=? OR (host_id IS NULL AND agent_plugin_id IS NOT NULL)) AND remote_panel_id IS NULL ORDER BY id')
     .all(hostId);
@@ -35,10 +39,16 @@ export function pluginWorkers(hostId: number) {
 }
 
 export function configureWorker(hostId: number, serverId: number, pluginId: string, enabled: boolean) {
+  if (isExclusiveBusy(serverId)) throw new HttpError(409, 'Дождитесь завершения заданий сервера');
+  return setWorkerTransport(hostId, serverId, pluginId, enabled);
+}
+
+// Conversion already owns the server queue while committing the new link.
+export function setWorkerTransport(hostId: number, serverId: number, pluginId: string, enabled: boolean) {
   const server = db.prepare('SELECT * FROM servers WHERE id=? AND (host_id=? OR (host_id IS NULL AND agent_plugin_id=?)) AND remote_panel_id IS NULL')
     .get(serverId, hostId, pluginId) as ServerRow | undefined;
   if (!server) throw new HttpError(409, 'Сначала свяжите сервер с агентом');
-  if (isExclusiveBusy(serverId) || db.prepare("SELECT 1 FROM agent_jobs WHERE server_id=? AND (state IN ('queued','running') OR (state='unknown' AND expires_at>?))")
+  if (db.prepare("SELECT 1 FROM agent_jobs WHERE server_id=? AND (state IN ('queued','running') OR (state='unknown' AND expires_at>?))")
     .get(serverId, Date.now())) throw new HttpError(409, 'Дождитесь завершения заданий сервера');
   if (enabled) {
     if (provider(pluginId)?.protocol !== server.protocol || !AgentJobs.supports(hostId, pluginId)) {

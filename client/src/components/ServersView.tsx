@@ -1,3 +1,4 @@
+import { ConvertToAgent } from './ConvertToAgent';
 import { useMetricTime } from '../hooks/useMetricTime';
 import { FilterBar, StatusBadge } from './ui/Controls';
 import React, { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
@@ -945,6 +946,7 @@ export const ServersView: React.FC<ServersViewProps> = (props) => {
                   {canReboot && (
                     <details className="min-w-0">
                       <summary className="py-2 min-h-10 cursor-pointer text-muted">Действия</summary>
+                      <ConvertToAgent server={s} onChanged={onServerChanged} disabled={isRebooting} />
                       <button
                         type="button"
                         disabled={isRebooting}

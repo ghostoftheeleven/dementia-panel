@@ -1,0 +1,180 @@
+import { createHash } from 'node:crypto';
+import { setTimeout as sleep } from 'node:timers/promises';
+import { db, transaction } from '../db/index.js';
+import type { ServerRow } from '../db/types.js';
+import { workers } from '../extensions/workers.js';
+import { HttpError } from '../utils/http.js';
+import { shellQuote } from '../utils/net.js';
+import { trackActivity } from './activity.js';
+import { AgentJobs } from './agent-jobs.js';
+import { setWorkerTransport, workerForProtocol } from './agent-tasks.js';
+import { conversionInstaller, issueInvitation, validateOrigin } from './agents.service.js';
+import { EventService } from './event.service.js';
+import { LiveService } from './live.service.js';
+import { MigrationService } from './migration.service.js';
+import { isExclusiveBusy, runExclusive } from './provision-queue.js';
+import { getServerCredentials } from './server-credentials.js';
+import { HostKeyMismatchError, SshService, type SshExecFn } from './ssh.service.js';
+
+interface Progress {
+  state: 'idle' | 'running' | 'succeeded' | 'failed';
+  message: string;
+}
+const conversions = new Map<number, Progress>();
+const activeHosts = new Set<number>();
+
+function readServer(id: number) {
+  const row = db.prepare('SELECT * FROM servers WHERE id=? AND remote_panel_id IS NULL').get(id) as ServerRow | undefined;
+  if (!row) throw new HttpError(404, 'Локальный сервер не найден');
+  return row;
+}
+
+// A plain SSH server has no protocol worker to enable. A monitoring-only
+// association must never be treated as conversion of an installed plugin.
+export function managedServers() {
+  const rows = db.prepare(`SELECT s.id FROM servers s JOIN hosts h ON h.id=s.host_id
+    WHERE h.kind='agent' AND h.revoked_at IS NULL AND s.remote_panel_id IS NULL AND
+    (s.agent_plugin_id IS NOT NULL OR (s.deployed_port IS NULL AND h.management_enabled=1))`).all();
+  return new Set(rows.map(row => Number(row.id)));
+}
+
+export function conversionStatus(id: number): Progress {
+  readServer(id);
+  const job = conversions.get(id);
+  if (job?.state === 'running') return job;
+  if (managedServers().has(id)) return {state:'succeeded',message:'Агент подключён, данные SSH сохранены'};
+  return job?.state === 'failed' ? job : {state:'idle', message:''};
+}
+
+function ensureCurrent(server: ServerRow) {
+  const row = readServer(server.id);
+  if (MigrationService.isBackgroundPaused()) throw new HttpError(423, 'Панель переносится');
+  for (const field of ['host', 'ssh_port', 'ssh_user', 'ssh_key', 'ssh_password', 'host_id',
+    'protocol', 'agent_plugin_id', 'deployed_port', 'container_name'] as const) {
+    if (server[field] !== row[field]) throw new HttpError(409, 'Настройки сервера изменились. Проверьте их перед повтором.');
+  }
+  if (row.status === 'installing') throw new HttpError(409, 'Дождитесь окончания установки');
+}
+
+// Check an existing registration on the same SSH connection. Only its digest
+// and numeric id leave the machine. Never select a host by IP or hostname.
+const inspect = `set -eu
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+test -d /run/systemd/system
+command -v curl >/dev/null
+if test ! -e /var/lib/velafall-agent/agent.json; then echo new; exit 0; fi
+test -f /etc/velafall-agent.installed
+runuser -u velafall-agent -- /usr/bin/python3 -I -c 'import json, hashlib, sys
+with open("/var/lib/velafall-agent/agent.json") as f: data=json.load(f)
+if data["panel"] != sys.argv[1]: sys.exit(42)
+print(data["id"], hashlib.sha256(data["secret"].encode()).hexdigest())' "$1"`;
+
+async function establish(server: ServerRow, origin: string, exec: SshExecFn, sudo: string,
+  register: string, progress: Progress, pluginId?: string): Promise<number> {
+  const check = await exec(sudo + 'bash -c ' + shellQuote(inspect) + ' velafall ' + shellQuote(origin), {timeoutMs: 20000, maxOutputBytes:4096});
+  if (check.code === 42) throw new HttpError(409, 'Агент настроен на другой адрес панели. Регистрация сохранена.');
+  if (check.code !== 0) throw new HttpError(409, 'Проверьте systemd, curl, Python 3 и доступ root или sudo без пароля');
+  if (pluginId && (await exec('test -x /usr/bin/python3')).code !== 0) throw new HttpError(409, 'Для исполнителя требуется Python 3');
+  ensureCurrent(server);
+  const match = /^(\d+) ([0-9a-f]{64})$/.exec(check.stdout.trim());
+  if (match && Number(match[1]) > 0) {
+    const id = Number(match[1]);
+    const host = db.prepare("SELECT 1 FROM hosts WHERE id=? AND secret_hash=? AND kind='agent' AND revoked_at IS NULL").get(id, match[2]);
+    if (!host || (server.host_id && server.host_id !== id)) throw new HttpError(409, 'Регистрация агента не соответствует серверу. Проверьте привязку.');
+    return id;
+  }
+  if (server.host_id || (!match && check.stdout.trim() !== 'new')) throw new HttpError(409, 'Не удалось подтвердить привязку существующего агента');
+  progress.message = 'Установка и регистрация агента';
+  const {token} = issueInvitation(server.name);
+  const hash = createHash('sha256').update(token).digest('hex');
+  try {
+    // An interrupted registration may have reached the panel before the node
+    // saved its id. The enrollment endpoint still requires the original secret.
+    if (match) db.prepare(`UPDATE agent_invitations SET host_id=(
+      SELECT id FROM hosts WHERE kind='agent' AND secret_hash=? AND revoked_at IS NULL
+    ) WHERE token_hash=?`).run(match[2], hash);
+    const result = await exec(register, {input: token + '\n', timeoutMs: 330000, maxOutputBytes: 65536});
+    const invite = db.prepare('SELECT host_id FROM agent_invitations WHERE token_hash=?').get(hash);
+    if (result.code !== 0 || !invite?.host_id) throw new HttpError(502, 'Регистрация не завершена. Проверьте доступность HTTPS-адреса панели и доверие к сертификату на ноде.');
+    return Number(invite.host_id);
+  } finally {
+    db.prepare('DELETE FROM agent_invitations WHERE token_hash=?').run(hash);
+  }
+}
+
+async function convert(server: ServerRow, origin: string, pluginId: string | undefined, progress: Progress) {
+  const installer = await conversionInstaller(origin);
+  ensureCurrent(server);
+  progress.message = 'Проверка SSH и регистрации на ноде';
+  const credentials = getServerCredentials(server);
+  const sudo = SshService.sudo(credentials);
+  await SshService.withConnection(credentials, async exec => {
+    const id = await establish(server, origin, exec, sudo, installer.register, progress, pluginId);
+    if (activeHosts.has(id)) throw new HttpError(409, 'На этой машине уже идёт перевод на агент');
+    activeHosts.add(id);
+    try {
+      ensureCurrent(server);
+      if (db.prepare("SELECT 1 FROM agent_jobs WHERE host_id=? AND (state IN ('queued','running') OR (state='unknown' AND expires_at>?))")
+        .get(id, Date.now())) throw new HttpError(409, 'Дождитесь завершения заданий агента');
+      if (pluginId && db.prepare('SELECT 1 FROM servers WHERE host_id=? AND agent_plugin_id=? AND id<>?').get(id, pluginId, server.id)) {
+        throw new HttpError(409, 'Исполнитель уже назначен другому серверу');
+      }
+      const ready = () => AgentJobs.connected(id) && AgentJobs.managed(id) && (!pluginId || AgentJobs.supports(id, pluginId));
+      if (!ready()) {
+        progress.message = 'Включение службы управления';
+        if ((await exec(installer.manage, {timeoutMs:330000, maxOutputBytes:65536})).code !== 0) {
+          throw new HttpError(502, 'Не удалось включить управление. Проверьте службы velafall-agent и velafall-agent-helper на ноде.');
+        }
+        if (pluginId) {
+          ensureCurrent(server);
+          progress.message = 'Установка исполнителя плагина';
+          const pin = workers[pluginId];
+          const args = [pluginId, pin.sha256, pin.commit].map(shellQuote).join(' ');
+          const result = await exec(sudo + '/usr/local/bin/velafall-agent-helper enable-plugin ' + args, {timeoutMs:90000, maxOutputBytes:65536});
+          if (result.code !== 0) throw new HttpError(502, 'Исполнитель не установлен. Проверьте Python 3 и доступ ноды к raw.githubusercontent.com.');
+        }
+      }
+      progress.message = 'Ожидание подтверждения по WSS';
+      const deadline = Date.now() + 75000;
+      while (!ready()) {
+        if (Date.now() >= deadline) throw new HttpError(504, 'Нет подтверждения агента. Проверьте WSS на /api/agent/ws.');
+        if (!db.prepare('SELECT 1 FROM hosts WHERE id=? AND revoked_at IS NULL').get(id)) throw new HttpError(409, 'Регистрация агента отозвана');
+        await sleep(500);
+      }
+      transaction(() => {
+        ensureCurrent(server);
+        db.prepare('UPDATE servers SET host_id=? WHERE id=?').run(id, server.id);
+        if (pluginId) setWorkerTransport(id, server.id, pluginId, true);
+      });
+    } finally { activeHosts.delete(id); }
+  });
+}
+
+export function startConversion(id: number, panelUrl: unknown): Progress {
+  const origin = validateOrigin(panelUrl);
+  const server = readServer(id);
+  if (conversions.get(id)?.state === 'running' || isExclusiveBusy(id)) throw new HttpError(409, 'На сервере уже выполняется операция');
+  if (!server.ssh_key && !server.ssh_password) throw new HttpError(409, 'Нет данных SSH');
+  if (managedServers().has(id)) throw new HttpError(409, 'Сервер уже переведён на агент');
+  ensureCurrent(server);
+  const pluginId = server.deployed_port != null ? workerForProtocol(server.protocol) : undefined;
+  if (server.deployed_port != null && !pluginId) throw new HttpError(409, 'Установите и включите официальный плагин протокола ноды');
+  const job: Progress = {state:'running',message:'Подготовка проверенной сборки агента'};
+  conversions.set(id, job);
+  void trackActivity(() => runExclusive(id, () => convert(server, origin, pluginId, job))).then(() => {
+    job.state = 'succeeded';
+    job.message = 'Агент подключён, данные SSH сохранены';
+  }, error => {
+    job.state = 'failed';
+    // No remote stdout/stderr, tokens or SSH library diagnostics in API and logs.
+    job.message = error instanceof HttpError ? error.message : error instanceof HostKeyMismatchError ?
+      'Изменился ключ SSH-хоста. Проверьте подлинность сервера.' : 'Не удалось выполнить операцию по SSH. Проверьте подключение и права.';
+  }).finally(() => {
+    const cleanup = setTimeout(() => { if (conversions.get(id) === job) conversions.delete(id); }, 3600000);
+    cleanup.unref();
+    LiveService.notify(['servers']);
+    EventService.log(job.state === 'succeeded' ? 'info' : 'warning', 'server.updated',
+      'Перевод на агент. ' + job.message, {kind:'server',id});
+  }).catch(() => console.error('[Agent] Не удалось записать итог перевода на агент'));
+  return job;
+}

@@ -1,3 +1,4 @@
+import { ConvertToAgent } from './ConvertToAgent';
 import { providerFor } from '../extensions/vpn/providers';
 import React, { useState } from 'react';
 import {
@@ -267,6 +268,7 @@ export const NodeDetails: React.FC<NodeDetailsProps> = ({
               <KeyRound className="w-3.5 h-3.5 text-muted" />
               <span>{busySsh ? 'Проверка SSH…' : 'Тест SSH'}</span>
             </button>
+            {canReboot && <ConvertToAgent server={server} onChanged={onServerChanged} disabled={busyReboot} />}
             <button type="button" onClick={() => onEditServer(server)} className={actionButton}>
               <Pencil className="w-3.5 h-3.5 text-muted" />
               <span>Настройки сервера</span>

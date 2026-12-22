@@ -1,4 +1,7 @@
-import { workers } from '../src/extensions/workers.js';
+import { startConversion, conversionStatus } from '../src/services/agent-conversion.js';
+import { SshService } from '../src/services/ssh.service.js';
+import { PluginRuntime } from '../src/services/plugin-runtime.service.js';
+import { getServer, insertServer } from './helpers/db.js';
 import { AgentJobs } from '../src/services/agent-jobs.js';
 import { resolveAgentTarget } from '../src/services/agent-management.js';
 import { execFileSync, spawn } from 'node:child_process';
@@ -11,7 +14,7 @@ import path from 'node:path';
 import { expect, it, vi } from 'vitest';
 import { db, initDatabase } from '../src/db/index.js';
 import { AGENT_DIST } from '../src/services/agent-assets.js';
-import { createInvitation } from '../src/services/agents.service.js';
+import { createInvitation, conversionInstaller } from '../src/services/agents.service.js';
 import { createTestApp } from './test-app.js';
 
 const agent = path.join(AGENT_DIST, 'linux-' + (process.arch === 'x64' ? 'amd64' : process.arch));
@@ -78,10 +81,9 @@ it.skipIf(process.env.VELAFALL_TEST_RUNNER !== 'github-hosted' || process.env.TE
       const dropin = '/run/systemd/system/velafall-agent.service.d';
       execFileSync('sudo', ['mkdir','-p',dropin]);
       execFileSync('sudo', ['tee',dropin + '/test.conf'], { input: '[Service]\nEnvironment=SSL_CERT_FILE=' + ca + '\n' });
-      const digest = execFileSync('sha256sum', [agent], {encoding:'utf8'}).split(' ')[0];
+      const installer = await conversionInstaller(panelUrl);
       const child = spawn('sudo', ['env','SSL_CERT_FILE=' + ca,'CURL_CA_BUNDLE=' + ca,'bash',
-        path.resolve(AGENT_DIST, '../../install.sh'), '--panel', panelUrl, '--sha256-amd64', digest, '--token-stdin'],
-        {stdio: ['pipe','inherit','inherit']});
+        '-c',installer.register], {stdio: ['pipe','inherit','inherit']});
       child.stdin.end(token + '\n');
       expect((await once(child,'exit'))[0]).toBe(0);
       await vi.waitFor(() => {
@@ -94,7 +96,7 @@ it.skipIf(process.env.VELAFALL_TEST_RUNNER !== 'github-hosted' || process.env.TE
       expect(AgentJobs.managed(hostId)).toBe(false);
       // Upgrade in place, keeping registration and the agent's own service account.
       const upgrade = spawn('sudo', ['env','SSL_CERT_FILE=' + ca,'CURL_CA_BUNDLE=' + ca,'bash',
-        path.resolve(AGENT_DIST, '../../install.sh'), '--panel', panelUrl, '--sha256-amd64', digest, '--management'],
+        '-c', installer.manage],
         {stdio: 'inherit'});
       expect((await once(upgrade, 'exit'))[0]).toBe(0);
       await vi.waitFor(() => expect(AgentJobs.managed(hostId)).toBe(true), {timeout: 12000});
@@ -127,23 +129,39 @@ it.skipIf(process.env.VELAFALL_TEST_RUNNER !== 'github-hosted' || process.env.TE
       expect(db.prepare('SELECT * FROM servers').all()).toEqual([]);
       for (const target of [container, unit]) permission('revoke', target);
       execFileSync('docker', ['rm',container]);
-      // Fetch the pinned local worker as a node administrator. Only the inspect
-      // request, response and capability announcement go through the panel.
+      // Reuse the registered host through the conversion service. Only replace
+      // SSH with a local shell on this disposable VM. TLS, systemd and WSS are real.
       const id = 'amneziawg';
       const helper = '/usr/local/bin/velafall-agent-helper';
-      const { sha256, commit } = workers[id];
+      const serverId = insertServer({host:'127.0.0.1'});
+      const before = getServer(serverId);
+      db.prepare("INSERT INTO installed_plugins(id,repo_id,version,manifest_json) VALUES (?,'official','2.6.0',?)")
+        .run(id, JSON.stringify({id,version:'2.6.0',kind:'runtime'}));
+      const provider = vi.spyOn(PluginRuntime,'agentProtocol').mockReturnValue('awg');
+      const ssh = vi.spyOn(SshService,'withConnection').mockImplementation((_credentials, fn) => fn(async (command, options) => {
+        const process = spawn('sudo', ['env','SSL_CERT_FILE='+ca,'CURL_CA_BUNDLE='+ca,'bash','-c',command]);
+        let stdout = '';
+        process.stdout.on('data', chunk => { stdout += chunk; });
+        process.stderr.resume();
+        process.stdin.end(typeof options === 'object' ? options.input : undefined);
+        const [code] = await once(process,'close');
+        return {code,stdout,stderr:''};
+      }));
       expect(AgentJobs.supports(hostId, id)).toBe(false);
-      const enable = spawn('sudo', [helper, 'enable-plugin', id, sha256, commit], {stdio: 'inherit'});
-      expect((await once(enable, 'exit'))[0]).toBe(0);
       try {
-        await vi.waitFor(() => expect(AgentJobs.supports(hostId, id)).toBe(true), {timeout: 45000});
+        expect(startConversion(serverId, panelUrl).state).toBe('running');
+        await vi.waitFor(() => expect(conversionStatus(serverId)).toMatchObject({state:'succeeded'}), {timeout: 100000, interval: 500});
+        expect(getServer(serverId)).toEqual({...before,host_id:hostId,agent_plugin_id:id});
+        expect(AgentJobs.supports(hostId, id)).toBe(true);
         const result = await AgentJobs.task(hostId, 0, id, 'inspect', {}, () => true);
         expect(result).toMatchObject({code: 0, stdout: '', stderr: ''});
         expect(AgentJobs.list(hostId)[0]).toMatchObject({
           action: 'inspect', pluginId: id, serverId: 0, state: 'succeeded',
         });
       } finally {
-        execFileSync('sudo', [helper, 'disable-plugin', id]);
+        provider.mockRestore();
+        ssh.mockRestore();
+        if (existsSync('/etc/velafall-agent-workers')) execFileSync('sudo', [helper, 'disable-plugin', id]);
       }
       await vi.waitFor(() => {
         expect(AgentJobs.connected(hostId)).toBe(true);

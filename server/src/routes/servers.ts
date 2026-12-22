@@ -1,3 +1,4 @@
+import { managedServers } from '../services/agent-conversion.js';
 import { Router } from 'express';
 import { db, transaction } from '../db/index.js';
 import { SshService } from '../services/ssh.service.js';
@@ -21,7 +22,8 @@ serversRouter.use(vpnServerRoutes);
 
 // GET all servers (опциональная фильтрация по ?tag=...)
 serversRouter.get('/', (req, res) => {
-  const serialized = listServers();
+  const managed = managedServers();
+  const serialized = listServers().map(server => ({ ...server, agent_managed: managed.has(server.id) }));
   const tagFilter = typeof req.query.tag === 'string' ? req.query.tag.trim().toLowerCase() : '';
   if (tagFilter) {
     return res.json(serialized.filter((s) => s.tags.some((t) => t.toLowerCase() === tagFilter)));
@@ -76,7 +78,7 @@ serversRouter.put('/:id/tags', (req, res) => {
   const tags = normalizeServerTags(req.body?.tags);
   db.prepare('UPDATE servers SET tags = ? WHERE id = ?').run(JSON.stringify(tags), id);
   LiveService.notify(['servers']);
-  res.json(serializeServer(selectServerWithCounts(id)));
+  res.json({ ...serializeServer(selectServerWithCounts(id)), agent_managed: managedServers().has(id) });
 });
 
 // GET comparison of resource metrics for several local servers (registered before /:id)
@@ -108,7 +110,7 @@ serversRouter.get('/metrics/compare', (req, res) => {
 serversRouter.get('/:id', (req, res) => {
   const id = parseId(req.params.id);
   getServerOr404(id);
-  res.json(serializeServer(selectServerWithCounts(id)));
+  res.json({ ...serializeServer(selectServerWithCounts(id)), agent_managed: managedServers().has(id) });
 });
 
 // GET server resource metrics history (CPU, RAM, disk, swap, uptime)
@@ -190,7 +192,7 @@ serversRouter.put('/:id/country', (req, res) => {
     db.prepare('UPDATE servers SET country = ? WHERE id = ?').run(country, id);
     EventService.log('info', 'server.updated', `Изменена страна ноды «${server.name}»`, { kind: 'server', id });
   }
-  res.json(serializeServer(selectServerWithCounts(id)));
+  res.json({ ...serializeServer(selectServerWithCounts(id)), agent_managed: managedServers().has(id) });
 });
 
 // POST test SSH connection
