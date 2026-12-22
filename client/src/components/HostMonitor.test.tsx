@@ -5,7 +5,7 @@ import { hostsApi } from '../api/hosts';
 import { HostMonitor } from './HostMonitor';
 import { FeedbackProvider } from './ui/Feedback';
 
-vi.mock('../api/hosts', () => ({ hostsApi: { list: vi.fn(), update: vi.fn(), helper: vi.fn(), invite: vi.fn(), revoke: vi.fn(), setInterval: vi.fn(), link: vi.fn() } }));
+vi.mock('../api/hosts', () => ({ hostsApi: { list: vi.fn(), sshUpgrade: vi.fn(), update: vi.fn(), helper: vi.fn(), invite: vi.fn(), revoke: vi.fn(), setInterval: vi.fn(), link: vi.fn() } }));
 
 const local = { id: 0, name: 'Сервер панели', hostname: 'alpha', kind: 'local' as const, lastSeen: new Date().toISOString(), online: true, metrics: null };
 const agent = { ...local, id: 8, kind: 'agent' as const, name: 'beta', online: false, serverIds: [] as number[], intervalSeconds: 20, desiredRevision: 1, appliedRevision: 1 };
@@ -106,4 +106,49 @@ it('показывает сборку и запрашивает обновлен
   expect(await screen.findByText(/Ждём связи с агентом/)).toBeVisible();
   expect(hostsApi.update).toHaveBeenCalledWith(8);
   expect(hostsApi.helper).not.toHaveBeenCalled();
+});
+
+const legacy = { ...agent, online: true, serverIds: [1, 2, 3], metrics: {
+  platform: 'linux' as const, arch: 'amd64', version: '1.4.0', memoryAvailableBytes: 1,
+  memoryTotalBytes: 2, diskFreeBytes: 1, diskTotalBytes: 2, load1: 0, uptimeSeconds: 100,
+} };
+const sshUpgrade = { state: 'idle' as const, serverIds: [1, 2], message: '' };
+
+it('обновляет через выбранный доступ SSH после подтверждения и показывает ход операции', async () => {
+  const running = { state: 'running' as const, message: 'Ожидание нового агента' };
+  vi.mocked(hostsApi.list).mockResolvedValueOnce([{ ...legacy, sshUpgrade }])
+    .mockResolvedValue([{ ...legacy, sshUpgrade: { ...sshUpgrade, ...running } }]);
+  vi.mocked(hostsApi.sshUpgrade).mockResolvedValue(running);
+  const servers = [1, 2, 3].map(id => ({ id, name: 'Узел ' + id, host: 'beta', remote_panel_id: null }));
+  render(<FeedbackProvider><HostMonitor initiallyOpen servers={servers} /></FeedbackProvider>);
+  const button = await screen.findByText('Обновить агент по SSH');
+  expect(button).toBeDisabled();
+  const select = screen.getByLabelText('Сохранённый доступ SSH');
+  expect(within(select).queryByText(/Узел 3/)).toBeNull();
+  fireEvent.change(select, { target: { value: '2' } });
+  fireEvent.change(screen.getByLabelText('Адрес панели при регистрации'), { target: { value: 'https://other.example' } });
+  fireEvent.click(button);
+  expect(hostsApi.sshUpgrade).not.toHaveBeenCalled();
+  const dialog = within(await screen.findByRole('dialog'));
+  expect(dialog.getByText(/Узел 2/)).toBeVisible();
+  fireEvent.click(dialog.getByText('Обновить по SSH'));
+  await waitFor(() => expect(hostsApi.sshUpgrade).toHaveBeenCalledWith(8, 2, 'https://other.example'));
+  await waitFor(() => expect(screen.getByText('Отозвать доступ')).toBeDisabled());
+  expect(screen.getByText('Ожидание нового агента')).toBeVisible();
+  expect(screen.queryByText('Обновить агент по SSH')).toBeNull();
+  expect(hostsApi.helper).not.toHaveBeenCalled();
+  expect(hostsApi.update).not.toHaveBeenCalled();
+});
+
+it('не отправляет обновление по SSH без связи, сохраняет вариант вручную при отсутствии SSH', async () => {
+  const win = { ...legacy, metrics: { ...legacy.metrics, platform: 'windows' as const, load1: null } };
+  vi.mocked(hostsApi.list).mockResolvedValueOnce([{ ...win, sshUpgrade: { ...sshUpgrade, serverIds: [1] }, online: false }])
+    .mockResolvedValue([win]);
+  render(<HostMonitor initiallyOpen servers={[]} />);
+  expect(await screen.findByText('Обновить агент по SSH')).toBeDisabled();
+  expect(screen.getByText(/правами администратора Windows/)).toBeVisible();
+  fireEvent.click(screen.getByLabelText('Обновить мониторинг'));
+  expect(await screen.findByText('Подключить обновления из панели')).toBeVisible();
+  expect(screen.queryByText('Обновить агент по SSH')).toBeNull();
+  expect(hostsApi.sshUpgrade).not.toHaveBeenCalled();
 });

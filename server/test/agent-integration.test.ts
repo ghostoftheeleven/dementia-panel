@@ -18,7 +18,7 @@ import path from 'node:path';
 import { expect, it, vi } from 'vitest';
 import { db, initDatabase } from '../src/db/index.js';
 import { AGENT_DIST } from '../src/services/agent-assets.js';
-import { createInvitation, conversionInstaller } from '../src/services/agents.service.js';
+import { createInvitation, conversionInstaller, sshUpgradeInstaller } from '../src/services/agents.service.js';
 import { createTestApp } from './test-app.js';
 
 const agent = path.join(AGENT_DIST, 'linux-' + (process.arch === 'x64' ? 'amd64' : process.arch));
@@ -100,6 +100,11 @@ it.skipIf(process.env.VELAFALL_TEST_RUNNER !== 'github-hosted' || process.env.TE
       await vi.waitFor(() => expect(AgentJobs.automatic(hostId)).toBe(true), {timeout: 12000});
       await vi.waitFor(() => expect(db.prepare("SELECT agent_release FROM hosts WHERE id=?").get(hostId)?.agent_release).toBe(PANEL_VERSION),{timeout:30000});
       expect(execFileSync("systemctl",["is-active","velafall-agent-update.timer"],{encoding:"utf8"}).trim()).toBe("active");
+      // Execute the same non-interactive installer used with a saved SSH login.
+      const bootstrap = spawn('sudo', ['env','SSL_CERT_FILE=' + ca,'CURL_CA_BUNDLE=' + ca,'bash',
+        '-c',await sshUpgradeInstaller(panelUrl,false)],{stdio:'inherit'});
+      expect((await once(bootstrap,'exit'))[0]).toBe(0);
+      await vi.waitFor(() => expect(AgentJobs.automatic(hostId)).toBe(true), {timeout: 12000});
       // Upgrade in place, keeping registration and the agent's own service account.
       const upgrade = spawn('sudo', ['env','SSL_CERT_FILE=' + ca,'CURL_CA_BUNDLE=' + ca,'bash',
         '-c', installer.manage],

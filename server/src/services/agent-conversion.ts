@@ -1,3 +1,6 @@
+import { inspectWindows, windowsCommand } from './agent-windows-installer.js';
+import { compareVersions, PANEL_VERSION } from './version.service.js';
+import { sshUpgrades, upgradingViaSsh, type UpgradeProgress } from './agent-upgrade-state.js';
 import { createHash } from 'node:crypto';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { db, transaction } from '../db/index.js';
@@ -8,7 +11,7 @@ import { shellQuote } from '../utils/net.js';
 import { trackActivity } from './activity.js';
 import { AgentJobs } from './agent-jobs.js';
 import { setWorkerTransport, workerForProtocol } from './agent-tasks.js';
-import { conversionInstaller, issueInvitation, validateOrigin } from './agents.service.js';
+import { sshUpgradeInstaller, conversionInstaller, issueInvitation, validateOrigin } from './agents.service.js';
 import { EventService } from './event.service.js';
 import { LiveService } from './live.service.js';
 import { MigrationService } from './migration.service.js';
@@ -156,7 +159,7 @@ async function convert(server: ServerRow, origin: string, pluginId: string | und
 export function startConversion(id: number, panelUrl: unknown): Progress {
   const origin = validateOrigin(panelUrl);
   const server = readServer(id);
-  if (conversions.get(id)?.state === 'running' || isExclusiveBusy(id)) throw new HttpError(409, 'На сервере уже выполняется операция');
+  if ((server.host_id && upgradingViaSsh(server.host_id)) || conversions.get(id)?.state === 'running' || isExclusiveBusy(id)) throw new HttpError(409, 'На сервере уже выполняется операция');
   if (!server.ssh_key && !server.ssh_password) throw new HttpError(409, 'Нет данных SSH');
   if (managedServers().has(id)) throw new HttpError(409, 'Сервер уже переведён на агент');
   ensureCurrent(server);
@@ -179,5 +182,89 @@ export function startConversion(id: number, panelUrl: unknown): Progress {
     EventService.log(job.state === 'succeeded' ? 'info' : 'warning', 'server.updated',
       'Перевод на агент. ' + job.message, {kind:'server',id});
   }).catch(() => console.error('[Agent] Не удалось записать итог перевода на агент'));
+  return job;
+}
+
+// The 1.4.0 agent cannot request its own replacement. Only use an explicitly
+// selected SSH association and never create a new registration on this path.
+function upgradeTarget(server: ServerRow, hostId: number) {
+  ensureCurrent(server);
+  if (server.host_id !== hostId || (!server.ssh_key && !server.ssh_password)) {
+    throw new HttpError(409, 'Выберите привязанный сервер с сохранёнными данными SSH');
+  }
+  const host = db.prepare(`SELECT secret_hash,agent_release,agent_updating,last_seen,interval_seconds,
+    json_extract(metrics_json,'$.version') AS version,json_extract(metrics_json,'$.platform') AS platform
+    FROM hosts WHERE id=? AND kind='agent' AND revoked_at IS NULL`).get(hostId);
+  if (!host) throw new HttpError(404,'Агент не найден');
+  if (host.version !== '1.4.0' || host.agent_release) throw new HttpError(409,'Этот способ доступен только для агента 1.4.0');
+  if (!(Date.now()-Date.parse(String(host.last_seen)) < 1000*(10+3*Number(host.interval_seconds)))) {
+    throw new HttpError(409,'Дождитесь подключения агента');
+  }
+  if (host.agent_updating || db.prepare(`SELECT 1 FROM agent_jobs WHERE host_id=? AND
+    (state IN ('queued','running') OR (state='unknown' AND expires_at>?)) UNION ALL
+    SELECT 1 FROM agent_controls WHERE host_id=? AND finished_at IS NULL AND expires_at>?`)
+    .get(hostId,Date.now(),hostId,Date.now())) throw new HttpError(409,'Дождитесь завершения заданий агента');
+  return {windows:host.platform === 'windows', digest:host.secret_hash};
+}
+
+async function upgradeRegistered(server: ServerRow, hostId: number, origin: string, job: UpgradeProgress) {
+  const target = upgradeTarget(server,hostId);
+  const installer = await sshUpgradeInstaller(origin,target.windows);
+  upgradeTarget(server,hostId);
+  const credentials = getServerCredentials(server);
+  job.message = 'Проверка SSH и регистрации агента';
+  await SshService.withConnection(credentials,async exec => {
+    const checked = target.windows ? await windowsCommand(exec,inspectWindows(origin),20000)
+      : await exec(SshService.sudo(credentials)+'bash -c '+shellQuote(inspect)+' velafall '+shellQuote(origin),
+        {timeoutMs:20000,maxOutputBytes:4096});
+    if (checked.code === 42) throw new HttpError(409,'Адрес панели отличается от указанного при регистрации агента');
+    if (checked.code !== 0) throw new HttpError(409,target.windows
+      ? 'Проверьте PowerShell и права администратора SSH'
+      : 'Проверьте systemd, curl, Python 3 и доступ root или sudo без пароля');
+    const current = upgradeTarget(server,hostId);
+    if (current.windows !== target.windows || current.digest !== target.digest || checked.stdout.trim() !== hostId+' '+current.digest) {
+      throw new HttpError(409,'Регистрация агента не соответствует серверу. Проверьте привязку.');
+    }
+    job.message = 'Обновление агента и перезапуск службы';
+    const result = target.windows ? await windowsCommand(exec,installer,330000)
+      : await exec(installer,{timeoutMs:330000,maxOutputBytes:65536});
+    if (result.code !== 0) throw new HttpError(502,'Установщик не завершил обновление. Проверьте права SSH и доступность панели с сервера.');
+  });
+  job.message = 'Ожидание подтверждения от новой службы';
+  const deadline = Date.now()+90000;
+  while (Date.now() < deadline) {
+    const host = db.prepare(`SELECT secret_hash,agent_release,json_extract(metrics_json,'$.version') AS version,
+      json_extract(metrics_json,'$.platform') AS platform FROM hosts WHERE id=? AND kind='agent' AND revoked_at IS NULL`).get(hostId);
+    if (!host || host.secret_hash !== target.digest) throw new HttpError(409,'Регистрация агента изменилась');
+    if (host.agent_release === PANEL_VERSION && (host.platform === 'windows') === target.windows &&
+        compareVersions('v'+host.version,'v1.4.0') > 0) return;
+    await sleep(500);
+  }
+  throw new HttpError(504,'Новая служба не подтвердила связь. Проверьте версию перед повтором.');
+}
+
+export function startSshUpgrade(hostId: number, serverId: number, panelUrl: unknown) {
+  const origin = validateOrigin(panelUrl);
+  const server = readServer(serverId);
+  if (activeHosts.has(hostId) || isExclusiveBusy(serverId)) throw new HttpError(409,'На сервере уже выполняется операция');
+  upgradeTarget(server,hostId);
+  const job: UpgradeProgress = {state:'running',message:'Подготовка проверенной сборки агента'};
+  sshUpgrades.set(hostId,job);
+  activeHosts.add(hostId);
+  void trackActivity(() => runExclusive(serverId,() => upgradeRegistered(server,hostId,origin,job))).then(() => {
+    job.state = 'succeeded';
+    job.message = 'Агент обновлён. Следующие обновления доступны без SSH.';
+  }, error => {
+    job.state = 'failed';
+    job.message = error instanceof HttpError ? error.message : error instanceof HostKeyMismatchError ?
+      'Изменился ключ SSH-хоста. Проверьте подлинность сервера.' : 'Не удалось подтвердить обновление по SSH. Проверьте связь и версию агента.';
+  }).finally(() => {
+    activeHosts.delete(hostId);
+    const cleanup = setTimeout(() => { if (sshUpgrades.get(hostId) === job) sshUpgrades.delete(hostId); },3600000);
+    cleanup.unref();
+    LiveService.notify(['servers']);
+    EventService.log(job.state === 'succeeded' ? 'info' : 'warning','agent.update',
+      'Обновление по SSH. '+job.message,{kind:'host',id:hostId});
+  }).catch(() => console.error('[Agent] Не удалось записать итог обновления'));
   return job;
 }

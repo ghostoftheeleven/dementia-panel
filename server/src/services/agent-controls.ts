@@ -1,3 +1,4 @@
+import { upgradingViaSsh } from './agent-upgrade-state.js';
 import { randomInt, randomUUID } from 'node:crypto';
 import { db } from '../db/index.js';
 import { HttpError } from '../utils/http.js';
@@ -72,7 +73,7 @@ export function enqueueControl(hostId: number, action: string) {
   if (!(now - Date.parse(String(host.last_seen)) < 1000 * (10 + 3 * Number(host.interval_seconds)))) {
     throw new HttpError(409,'Дождитесь подключения агента');
   }
-  if (host.agent_updating || active(hostId) || db.prepare(`SELECT 1 FROM agent_jobs WHERE host_id=?
+  if (upgradingViaSsh(hostId) || host.agent_updating || active(hostId) || db.prepare(`SELECT 1 FROM agent_jobs WHERE host_id=?
     AND (state IN ('running','queued') OR (state='unknown' AND expires_at>?))`).get(hostId,now)) {
     throw new HttpError(409,'Дождитесь завершения задания на машине');
   }

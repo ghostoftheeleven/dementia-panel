@@ -88,7 +88,12 @@ function HostRow({ host, refresh, available, names }: {
   names: Map<number, string>;
 }) {
   const { confirm, toast } = useFeedback();
-  const [busy, setBusy] = useState(false);
+  const [pending, setPending] = useState(false);
+  const [sshSelection, setSshSelection] = useState('');
+  const sshUpgrade = host.kind === 'agent' ? host.sshUpgrade : undefined;
+  const busy = pending || sshUpgrade?.state === 'running';
+  const sshIds = host.kind === 'agent' ? sshUpgrade?.serverIds.filter(id => host.serverIds.includes(id)) ?? [] : [];
+  const sshId = sshIds.length === 1 ? sshIds[0] : sshIds.find(id => id === Number(sshSelection));
   const [upgrade, setUpgrade] = useState('');
   const [panelUrl,setPanelUrl] = useState(window.location.origin);
   const update = host.kind === 'agent' ? host.update : undefined;
@@ -98,7 +103,7 @@ function HostRow({ host, refresh, available, names }: {
   const windows = m?.platform === 'windows';
   const candidate = available.find(server => server.id === Number(selected));
   async function link(id: number, linked: boolean) {
-    setBusy(true);
+    setPending(true);
     try {
       await hostsApi.link(host.id, id, linked);
       setSelected('');
@@ -106,18 +111,18 @@ function HostRow({ host, refresh, available, names }: {
     } catch (e) {
       toast(e instanceof Error ? e.message : 'Не удалось изменить привязку сервера', 'error');
     } finally {
-      setBusy(false);
+      setPending(false);
     }
   }
   async function changeInterval(seconds: number) {
-    setBusy(true);
+    setPending(true);
     try {
       await hostsApi.setInterval(host.id, seconds);
       refresh();
     } catch (e) {
       toast(e instanceof Error ? e.message : 'Не удалось изменить интервал отправки метрик', 'error');
     } finally {
-      setBusy(false);
+      setPending(false);
     }
   }
   async function installUpdate() {
@@ -127,20 +132,37 @@ function HostRow({ host, refresh, available, names }: {
       message: host.name + ' · ' + update.release + ' → ' + update.latest + '. Служба перезапустится. Если новая версия не подтвердит связь с панелью, установщик попробует вернуть прежнюю сборку.',
       confirmLabel: 'Обновить агент',
     })) return;
-    setBusy(true);
+    setPending(true);
     try {
       await hostsApi.update(host.id);
       toast('Задание создано. Агент получит его при следующем подключении.', 'success');
       refresh();
     } catch (e) {
       toast(e instanceof Error ? e.message : 'Не удалось обновить агент', 'error');
-    } finally { setBusy(false); }
+    } finally { setPending(false); }
+  }
+  async function installBySsh() {
+    if (!host.online || !sshId || busy || update) return;
+    if (!await confirm({
+      title: 'Обновить агент по SSH?',
+      message: 'Хост «' + host.name + '» · ' + (names.get(sshId) ?? 'сервер') + ' №' + sshId +
+        '. Панель использует сохранённый доступ SSH, проверит регистрацию и перезапустит службу агента. Следующие обновления будут доступны без SSH.',
+      confirmLabel: 'Обновить по SSH',
+    })) return;
+    setPending(true);
+    try {
+      await hostsApi.sshUpgrade(host.id, sshId, panelUrl.trim());
+      toast('Обновление по SSH запрошено', 'success');
+      refresh();
+    } catch (e) {
+      toast(e instanceof Error ? e.message : 'Не удалось запустить обновление по SSH', 'error');
+    } finally { setPending(false); }
   }
   async function prepareUpdate(onlyUpdates: boolean) {
-    setBusy(true);
+    setPending(true);
     try { setUpgrade((await hostsApi.helper(host.id, panelUrl.trim(), windows ? 'windows' : 'linux',onlyUpdates)).command); }
     catch (e) { toast(e instanceof Error ? e.message : 'Не удалось получить команду', 'error'); }
-    finally { setBusy(false); }
+    finally { setPending(false); }
   }
   async function revoke() {
     if (!await confirm({
@@ -148,7 +170,7 @@ function HostRow({ host, refresh, available, names }: {
       message: 'Сервер «' + host.name + '» исчезнет из мониторинга. Служба останется на сервере. Для повторного подключения понадобится новое приглашение.',
       danger: true, confirmLabel: 'Отозвать доступ',
     })) return;
-    setBusy(true);
+    setPending(true);
     try {
       await hostsApi.revoke(host.id);
       toast('Доступ агента отозван', 'success');
@@ -156,7 +178,7 @@ function HostRow({ host, refresh, available, names }: {
     } catch (e) {
       toast(e instanceof Error ? e.message : 'Не удалось отозвать доступ агента', 'error');
     } finally {
-      setBusy(false);
+      setPending(false);
     }
   }
   return <li className="flex flex-wrap items-center gap-3 py-3 text-sm">
@@ -218,9 +240,29 @@ function HostRow({ host, refresh, available, names }: {
         </>}
       </div>
     )}
+    {sshUpgrade && sshUpgrade.state !== 'idle' &&
+      <p className="basis-full" role="status"><StatusBadge tone={sshUpgrade.state === 'failed' ? 'bad' : sshUpgrade.state === 'running' ? 'warn' : 'ok'}>
+        {sshUpgrade.message}
+      </StatusBadge></p>}
+    {m?.version === '1.4.0' && !update && sshIds.length > 0 && sshUpgrade?.state !== 'running' && sshUpgrade?.state !== 'succeeded' &&
+      <form className="basis-full min-w-0 flex flex-wrap items-end gap-3" onSubmit={e => { e.preventDefault(); void installBySsh(); }}>
+        <label className="min-w-0 flex-1 basis-52 text-muted">Сохранённый доступ SSH
+          <select className="control-field mt-1.5 w-full text-ink" value={sshId ?? ''} disabled={busy}
+            onChange={e => setSshSelection(e.target.value)}>
+            {sshIds.length > 1 && <option value="">Выберите сервер</option>}
+            {sshIds.map(id => <option key={id} value={id}>{names.get(id) ?? 'Сервер'} · №{id}</option>)}
+          </select>
+        </label>
+        <div className="min-w-0 flex-1 basis-60">
+          <Field label="Адрес панели при регистрации" type="url" required pattern="https://.+" disabled={busy}
+            value={panelUrl} onChange={e => { setPanelUrl(e.target.value); setUpgrade(''); }} />
+        </div>
+        <Button type="submit" tone="primary" disabled={!host.online || !sshId || busy}>Обновить агент по SSH</Button>
+        <p className="basis-full text-xs text-muted">{!host.online && 'Дождитесь подключения агента. '}{windows ? 'Нужен доступ по SSH с правами администратора Windows и PowerShell.' : 'Нужен доступ по SSH от root или sudo без пароля.'} Права плагинов сохранятся.</p>
+      </form>}
     {host.kind === 'agent' && m && (!update || (windows && (!host.sirenaAvailable || host.sirenaResponse === false))) &&
       <details className="basis-full text-sm space-y-2">
-        <summary className="text-brand cursor-pointer">{!update ? 'Подключить обновления из панели' : host.sirenaAvailable ? 'Настроить проверки Defender' : 'Подключить Sirena для Windows'}</summary>
+        <summary className="text-brand cursor-pointer">{!update ? sshIds.length ? 'Обновить вручную' : 'Подключить обновления из панели' : host.sirenaAvailable ? 'Настроить проверки Defender' : 'Подключить Sirena для Windows'}</summary>
         <p className="text-xs text-muted">Выполните один раз на этой машине {windows ? 'в PowerShell администратора' : 'в терминале Linux'}. Регистрация сохранится. Для следующих обновлений достаточно кнопки в панели.</p>
         <Field label="Адрес панели для обновления" type="url" disabled={busy} value={panelUrl} onChange={e => { setPanelUrl(e.target.value); setUpgrade(''); }} />
         <div className="flex flex-wrap gap-2">
@@ -258,6 +300,12 @@ export function HostMonitor({ initiallyOpen, servers, onAddSsh }: { initiallyOpe
     const timer = window.setInterval(() => { if (!document.hidden) void load(); }, 20_000);
     return () => { window.clearInterval(timer); cancelled = true; };
   }, [revision]);
+
+  useEffect(() => {
+    if (!hosts?.some(h => h.kind === 'agent' && h.sshUpgrade?.state === 'running')) return;
+    const poll = window.setTimeout(() => { if (!document.hidden) setRevision(n => n + 1); }, 3000);
+    return () => window.clearTimeout(poll);
+  }, [hosts]);
 
   const linked = new Set(hosts?.flatMap(host => host.kind === 'agent' ? host.serverIds : []));
   const ssh = servers.filter(server => server.remote_panel_id === null);

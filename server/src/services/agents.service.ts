@@ -1,3 +1,5 @@
+import { windowsInstaller } from './agent-windows-installer.js';
+import { sshUpgradeInfo } from './agent-upgrade-state.js';
 import { cancelControls, receiveControl, updateInfo } from './agent-controls.js';
 import { windowsSnapshot, sirenaInstalled } from './sirena-windows.js';
 import path from 'node:path';
@@ -49,14 +51,7 @@ async function installerCommand(origin: string, management = false, unattended =
 
   // Все загрузки проверяются до запуска. Токен вводится в установщике, не попадает в argv.
   if (platform === 'windows') {
-    return [
-      "& { $ErrorActionPreference='Stop'",
-      "$client=New-Object Net.WebClient",
-      `try { $bytes=$client.DownloadData('${origin}/api/agent/install.ps1') } finally { $client.Dispose() }`,
-      "$hash=[BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash($bytes)).Replace('-','')",
-      `if ($hash -ne '${script}') { throw 'SHA-256 mismatch' }`,
-      `& ([scriptblock]::Create([Text.Encoding]::UTF8.GetString($bytes).TrimStart([char]0xfeff))) -Panel '${origin}' -Amd64 '${amd64}' -Arm64 '${arm64}'${plugins ? ' -Plugins' : updates ? ' -Updates' : ''} }`,
-    ].join('; ');
+    return windowsInstaller(origin,script,amd64,arm64,plugins,updates);
   }
   const runner = [
     'set -eu',
@@ -68,6 +63,10 @@ async function installerCommand(origin: string, management = false, unattended =
     'bash "$file" --panel "$1" --sha256-amd64 "$3" --sha256-arm64 "$4"' + (management ? (updates && !plugins ? ' --upgrade' : ' --management') : unattended ? ' --token-stdin' : '') + (plugins ? ' --plugins' : updates ? ' --updates' : ''),
   ].join('; ');
   return `(if [ "$(id -u)" = 0 ]; then set --; else set -- sudo${unattended ? ' -n' : ''}; fi; "$@" bash -c ${shellQuote(runner)} velafall ${shellQuote(origin)} ${script} ${amd64} ${arm64})`;
+}
+
+export function sshUpgradeInstaller(origin: string, windows: boolean) {
+  return installerCommand(validateOrigin(origin), true, true, windows ? 'windows' : 'linux', false, true);
 }
 
 export async function conversionInstaller(origin: string) {
@@ -194,9 +193,16 @@ export function acceptHeartbeat(secret: string | undefined, input: Record<string
 export function listHosts() {
   const local = getLocalHost();
   const linked = new Map<number, number[]>();
-  const links = db.prepare('SELECT id,host_id FROM servers WHERE host_id IS NOT NULL AND remote_panel_id IS NULL ORDER BY id')
-    .all() as { id: number; host_id: number }[];
-  for (const { id, host_id } of links) {
+  const ssh = new Map<number, number[]>();
+  const links = db.prepare(`SELECT id,host_id,(coalesce(ssh_key,'')<>'' OR coalesce(ssh_password,'')<>'') AS has_ssh
+    FROM servers WHERE host_id IS NOT NULL AND remote_panel_id IS NULL ORDER BY id`)
+    .all() as { id: number; host_id: number; has_ssh: number }[];
+  for (const { id, host_id, has_ssh } of links) {
+    if (has_ssh) {
+      const candidates = ssh.get(host_id) ?? [];
+      candidates.push(id);
+      ssh.set(host_id, candidates);
+    }
     const ids = linked.get(host_id) ?? [];
     ids.push(id);
     linked.set(host_id, ids);
@@ -205,17 +211,21 @@ export function listHosts() {
     .all() as unknown as (AgentState & { name: string; hostname: string; last_seen: string; metrics_json: string | null; has_sirena: number; has_response: number | null; agent_release: string | null; agent_updating: number })[];
   return [
     ...(local ? [local] : []),
-    ...rows.map(row => ({
-      ...(row.agent_release ? { update: updateInfo(row.id,row.agent_release,row.agent_updating) } : {}),
-      ...(row.has_sirena ? { sirenaAvailable: true } : {}),
-      ...(row.has_response === 0 ? { sirenaResponse: false } : {}),
-      serverIds: linked.get(row.id) ?? [],
-      id: row.id, kind: 'agent', name: row.name, hostname: row.hostname,
-      intervalSeconds: row.interval_seconds, desiredRevision: row.desired_revision, appliedRevision: row.applied_revision,
-      lastSeen: row.last_seen,
-      online: Date.now() - Date.parse(row.last_seen) < 1000 * (10 + 3 * (row.desired_revision === row.applied_revision ? row.interval_seconds : 60)),
-      metrics: row.metrics_json ? JSON.parse(row.metrics_json) : null,
-    })),
+    ...rows.map(row => {
+      const metrics = row.metrics_json ? JSON.parse(row.metrics_json) : null;
+      return {
+        ...sshUpgradeInfo(row.id, metrics?.version, ssh.get(row.id) ?? []),
+        ...(row.agent_release ? { update: updateInfo(row.id,row.agent_release,row.agent_updating) } : {}),
+        ...(row.has_sirena ? { sirenaAvailable: true } : {}),
+        ...(row.has_response === 0 ? { sirenaResponse: false } : {}),
+        serverIds: linked.get(row.id) ?? [],
+        id: row.id, kind: 'agent', name: row.name, hostname: row.hostname,
+        intervalSeconds: row.interval_seconds, desiredRevision: row.desired_revision, appliedRevision: row.applied_revision,
+        lastSeen: row.last_seen,
+        online: Date.now() - Date.parse(row.last_seen) < 1000 * (10 + 3 * (row.desired_revision === row.applied_revision ? row.interval_seconds : 60)),
+        metrics,
+      };
+    }),
   ];
 }
 

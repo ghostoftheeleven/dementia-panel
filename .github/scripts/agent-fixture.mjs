@@ -6,6 +6,7 @@ let secret, initialSample;
 const auditID = '80808080-1234-4789-abcd-000000000001';
 createServer({ pfx: readFileSync(pfx), passphrase: 'fixture' }, async (req, res) => {
   if (req.url === '/api/agent/binaries/windows-amd64.exe') return res.end(readFileSync(binary));
+  if (req.url === '/api/agent/install.ps1') return res.end(readFileSync('install.ps1'));
   let raw = '';
   for await (const chunk of req) raw += chunk;
   const body = JSON.parse(raw);

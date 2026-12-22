@@ -217,11 +217,16 @@ if (( upgrade && ! management && ! plugins )); then
   install -m 0755 "$tmp/agent" "$stage/new"
   install -m 0644 "$tmp/unit" "$unit"
   mv -fT "$stage/new" "$binary"
-  if ! systemctl daemon-reload || ! systemctl restart "$user.service" || ! sleep 1 || ! systemctl is-active --quiet "$user.service"; then
+  # The running helper uses the same binary. Leave monitoring-only hosts unchanged.
+  restart_agent_services() {
+    systemctl daemon-reload || return 1
+    if owned "$helper_marker"; then systemctl try-restart "$service" || return 1; fi
+    systemctl restart "$user.service"
+  }
+  if ! restart_agent_services || ! sleep 1 || ! systemctl is-active --quiet "$user.service"; then
     mv -fT "$stage/old" "$binary"
     cp -p "$stage/old-unit" "$unit"
-    systemctl daemon-reload
-    systemctl restart "$user.service"
+    restart_agent_services
     die 'Обновление не удалось, восстановлена предыдущая версия'
   fi
   echo 'Агент обновлён без изменения разрешений плагинов'

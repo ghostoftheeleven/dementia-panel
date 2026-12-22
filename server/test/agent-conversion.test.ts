@@ -1,9 +1,10 @@
+import { PANEL_VERSION } from '../src/services/version.service.js';
 import { createHash, randomBytes } from 'node:crypto';
 import type { Application } from 'express';
 import { afterAll, afterEach, beforeAll, expect, it, vi } from 'vitest';
 import { db, initDatabase } from '../src/db/index.js';
 import { AgentJobs } from '../src/services/agent-jobs.js';
-import { enrollAgent } from '../src/services/agents.service.js';
+import { acceptHeartbeat, issueInvitation, enrollAgent } from '../src/services/agents.service.js';
 import { PluginRuntime } from '../src/services/plugin-runtime.service.js';
 import { SshService, type SshExecFn } from '../src/services/ssh.service.js';
 import { insertServer, getServer } from './helpers/db.js';
@@ -35,6 +36,8 @@ beforeAll(async () => {
   const { agentFiles } = await import('../src/services/agents.service.js');
   writeFileSync(agentFiles.amd64,'linux-test');
   writeFileSync(agentFiles.arm64,'linux-test-arm');
+  writeFileSync(agentFiles.win64,'windows-test');
+  writeFileSync(agentFiles.winArm,'windows-test-arm');
   for (const id of ['amneziawg','vless-reality']) {
     db.prepare("INSERT INTO installed_plugins(id,repo_id,version,manifest_json) VALUES (?,'official','1.0.0',?)")
       .run(id, JSON.stringify({id,version:'1.0.0',kind:'runtime'}));
@@ -134,4 +137,90 @@ it('не принимает чужую регистрацию с совпада�
   await vi.waitFor(async () => expect((await status(id)).state).toBe('failed'));
   expect(getServer(id)).toEqual(before);
   expect(exec).toHaveBeenCalledTimes(1);
+});
+
+function legacy(windows=false) {
+  const key = secret();
+  const {id} = enrollAgent({token:issueInvitation('Legacy').token,secret:key,hostname:'legacy'});
+  const serverId = insertServer({sshUser:'deploy'});
+  db.prepare('UPDATE servers SET host_id=? WHERE id=?').run(id,serverId);
+  const metrics = {hostname:'legacy',platform:windows?'windows':'linux',version:'1.4.0',arch:'amd64',
+    uptimeSeconds:1,memoryTotalBytes:100,memoryAvailableBytes:30,diskTotalBytes:200,diskFreeBytes:50,load1:windows?null:0};
+  acceptHeartbeat(key,metrics);
+  const url = '/api/hosts/'+id+'/ssh-upgrade';
+  const input = {panelUrl,serverId,confirm:true};
+  const get = async () => (await api('/api/hosts')).body.find((h:{id:number})=>h.id===id);
+  return {id,serverId,key,get,url,input,start:()=>api(url,'POST',input,tls),
+    confirm:()=>acceptHeartbeat(key,{...metrics,version:'1.5.0',update:{release:PANEL_VERSION,state:'idle'}})};
+}
+
+for (const windows of [false,true]) {
+  it('обновляет 1.4.0 по привязанному SSH с подтверждением службы '+(windows?'Windows':'Linux'),async()=>{
+    const h = legacy(windows);
+    const before = getServer(h.serverId);
+    const commands:string[] = [];
+    let release!:()=>void;
+    const wait = new Promise<void>(resolve=>{release=resolve;});
+    const ssh = mockShell(async (command,options)=>{
+      const input = typeof options === 'object' ? options.input : undefined;
+      commands.push(input ?? command);
+      if (commands.length===1) return ok(h.id+' '+hash(h.key)+'\n');
+      await wait;
+      return ok();
+    });
+    expect((await h.get()).sshUpgrade).toMatchObject({serverIds:[h.serverId],state:'idle'});
+    expect((await h.start()).status).toBe(202);
+    await vi.waitFor(()=>expect(commands).toHaveLength(2));
+    expect((await h.start()).status).toBe(409);
+    expect(ssh).toHaveBeenCalledTimes(1);
+    expect(ssh.mock.calls[0][0].username).toBe('deploy');
+    expect(commands[0]).toContain('agent.json');
+    expect(commands[1]).toContain(windows?' -Updates':' --upgrade --updates');
+    expect(commands[1]).toContain(windows?'SHA256':'sha256sum');
+    expect(commands.join(' ')).not.toMatch(/--token-stdin|--management|-Plugins|--plugins/);
+    expect(commands.join(' ')).not.toContain(h.key);
+    release();
+    await vi.waitFor(async()=>expect((await h.get()).sshUpgrade.message).toMatch(/Ожидание/));
+    h.confirm();
+    await vi.waitFor(async()=>expect((await h.get()).sshUpgrade.state).toBe('succeeded'));
+    expect((await h.get()).update.release).toBe(PANEL_VERSION);
+    expect(getServer(h.serverId)).toEqual(before);
+    expect((await h.start()).status).toBe(409);
+  });
+}
+
+it('не пробует SSH без подтверждения, при посторонней привязке, занятом хосте или отсутствии доступа',async()=>{
+  const h = legacy();
+  const ssh = mockShell(async()=>ok());
+  expect((await api(h.url,'POST',h.input)).status).toBe(403);
+  expect((await api(h.url,'POST',h.input,{...tls,Authorization:''})).status).toBe(401);
+  for(const field of [{confirm:false},{command:'extra'},{panelUrl:'http://panel.invalid'}]) {
+    expect((await api(h.url,'POST',{...h.input,...field},tls)).status).toBe(400);
+  }
+  expect((await api(h.url,'POST',{...h.input,serverId:insertServer()},tls)).status).toBe(409);
+  db.prepare('UPDATE hosts SET agent_updating=1 WHERE id=?').run(h.id);
+  expect((await h.start()).status).toBe(409);
+  db.prepare('UPDATE hosts SET agent_updating=0 WHERE id=?').run(h.id);
+  db.prepare('UPDATE servers SET ssh_password=NULL,ssh_key=NULL WHERE id=?').run(h.serverId);
+  expect((await h.get()).sshUpgrade).toBeUndefined();
+  expect((await h.start()).status).toBe(409);
+  expect(ssh).not.toHaveBeenCalled();
+});
+
+it('при несовпадении регистрации, смене привязки и сбое SSH не устанавливает агент и не выдаёт диагностику',async()=>{
+  for (const mode of ['registration','link','error']) {
+    const h=legacy();
+    let calls=0;
+    const ssh=mockShell(async()=>{
+      calls++;
+      if(mode==='error') throw new Error(h.key);
+      if(mode==='link') db.prepare('UPDATE servers SET host_id=NULL WHERE id=?').run(h.serverId);
+      return ok(h.id+' '+hash(mode==='registration'?secret():h.key));
+    });
+    expect((await h.start()).status).toBe(202);
+    await vi.waitFor(async()=>expect((await h.get()).sshUpgrade.state).toBe('failed'));
+    expect(JSON.stringify(await h.get())).not.toContain(h.key);
+    expect(calls).toBe(1);
+    ssh.mockRestore();
+  }
 });

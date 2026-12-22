@@ -4,6 +4,7 @@ export type MonitoredHost = ({
   kind: 'local';
 } | {
   kind: 'agent';
+  sshUpgrade?: AgentConversion & { serverIds: number[] };
   sirenaAvailable?: boolean;
   sirenaResponse?: boolean;
   update?: {
@@ -113,6 +114,8 @@ export const hostsApi = {
   management: (id: number) => request<AgentManagement>(hosts + '/' + id + '/management', {}, 'Не удалось получить задания агента'),
   update: (id: number) => request<{id:string;state:string}>(hosts + '/' + id + '/update',
     { method: 'POST', ...json({confirm:true}) }, 'Не удалось запланировать обновление'),
+  sshUpgrade: (id: number, serverId: number, panelUrl: string) => request<AgentConversion>(hosts + '/' + id + '/ssh-upgrade',
+    { method: 'POST', ...json({ confirm: true, serverId, panelUrl }) }, 'Не удалось запустить обновление по SSH'),
   helper: (id: number, panelUrl: string, platform: 'linux' | 'windows' = 'linux', onlyUpdates = false) => request<{ command: string }>(hosts + '/' + id + '/helper',
     { method: 'POST', ...json({ panelUrl, platform, onlyUpdates }) }, 'Не удалось получить команду установки'),
   enqueue: (id: number, { serverId, pluginId, container }: AgentService, action: AgentAction) =>

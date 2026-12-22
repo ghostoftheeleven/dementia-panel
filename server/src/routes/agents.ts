@@ -5,7 +5,7 @@ import { getBearerToken, type AuthenticatedRequest } from '../middleware/auth.mi
 import { RequestLimiter } from '../middleware/rate-limit.js';
 import { acceptHeartbeat, agentFiles, changeInterval, createInvitation, enrollAgent, listHosts, managementInstaller, revokeAgent, setServerLink } from '../services/agents.service.js';
 import { configureWorker, pluginWorkers } from '../services/agent-tasks.js';
-import { conversionStatus, startConversion } from '../services/agent-conversion.js';
+import { conversionStatus, startConversion, startSshUpgrade } from '../services/agent-conversion.js';
 import { AgentJobs } from '../services/agent-jobs.js';
 import { assertAgentHost, agentInventory, resolveAgentTarget } from '../services/agent-management.js';
 import { LiveService } from '../services/live.service.js';
@@ -119,6 +119,16 @@ hostsRouter.put('/:id/servers/:serverId/worker', requireHttps, (req, res) => {
   if (typeof pluginId !== 'string' || typeof enabled !== 'boolean') throw new HttpError(400, 'Укажите плагин и режим управления');
   configureWorker(id, parseId(req.params.serverId), pluginId, enabled);
   res.json({success: true});
+});
+
+hostsRouter.post('/:id/ssh-upgrade', requireHttps, limitPerIp(20), (req: AuthenticatedRequest, res) => {
+  const id = parseId(req.params.id);
+  if (req.body?.confirm !== true || !Number.isSafeInteger(req.body.serverId) || Object.keys(req.body).length !== 3) {
+    throw new HttpError(400,'Выберите сервер и подтвердите обновление по SSH');
+  }
+  const job = startSshUpgrade(id,req.body.serverId,req.body.panelUrl);
+  EventService.log('info','agent.update',`Обновление агента №${id} через SSH сервера №${req.body.serverId} запрошено администратором №${req.user?.id}`,{kind:'host',id});
+  res.status(202).json(job);
 });
 
 hostsRouter.post('/:id/update', requireHttps, limitPerIp(30), (req: AuthenticatedRequest, res) => {
