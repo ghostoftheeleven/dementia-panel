@@ -167,7 +167,10 @@ UUID не входит в списки и обычные ответы API. Пр�
 - `GET /api/servers` и `/api/servers/:id` включают `node_update` с результатом проверки/обновления (null, если проверки не было или это партнёрская нода).
 
 ## API-ключи
-`GET /api/api-keys`, `POST /api/api-keys`, `DELETE /api/api-keys/:id` доступны администратору. Ключ показывается только при создании и передаётся как `Bearer dpk_…`. Области: `subscribers:read` (чтение подписчиков без поля `token`), `subscribers:token` (чтение с `token`), `subscribers:write` (включая реальный `POST /api/subscribers/:id/reset-token`), `servers:read`, `uptime:read` (включая реальный `GET /api/uptime/:id/checks`).
+`GET /api/api-keys`, `POST /api/api-keys`, `DELETE /api/api-keys/:id` доступны администратору. Ключ показывается только при создании и передаётся как `Bearer dpk_…`. Области: `subscribers:read` (чтение подписчиков без поля `token`), `subscribers:token` (чтение с `token`), `subscribers:write` (включая реальный `POST /api/subscribers/:id/reset-token`), `servers:read`, `uptime:read` (включая реальный `GET /api/uptime/:id/checks`), `metrics:read` (`GET /api/metrics`).
+
+## Метрики `/api/metrics`
+`GET /api/metrics` доступен сессии администратора или API-ключу с областью `metrics:read`. Отвечает текстом Prometheus (`text/plain; version=0.0.4`) без кеширования: `velafall_up`, `velafall_panel_info{version}`, `velafall_uptime_seconds`, `velafall_db_bytes{file="main"|"wal"}`, `velafall_servers{status}`, `velafall_subscribers{state}`, `velafall_uptime_monitors{status}`, `velafall_uptime_incidents_open`, `velafall_agent_jobs{state}`, `velafall_plugins_installed`, `velafall_backup_last_success_timestamp_seconds`. Только агрегаты: адреса, имена серверов, конфигурации и секреты не передаются. Гость и оператор получают 403.
 
 ## Мониторинг (Uptime)
 - `GET /api/uptime` — список мониторов с аптаймом за 24ч/7д/30д, последними проверками и настройками статус-страницы (администратор и оператор, гостю закрыто по умолчанию).
@@ -228,7 +231,7 @@ UUID не входит в списки и обычные ответы API. Пр�
 
 Сеанс администратора и HTTPS обязательны. `GET /api/hosts/:id/management` возвращает также массив `workers` с доступными исполнителями и назначенными серверами. `PUT /api/hosts/:id/servers/:serverId/worker` принимает `{pluginId, enabled}`. Для создания ноды без SSH передайте в `POST /api/servers` поля `agent_host_id`, `agent_plugin_id`, `protocol`, `name` и `host`. Существующие запросы установки и синхронизации автоматически используют выбранный транспорт.
 
-Флаг `autoPlugins` в ответе management и кадре авторизации означает автоматическую проверку и загрузку исполнителей. Первый кадр WSS может содержать `pluginTasks` со списком разрешённых плагинов. Администратор не может отправить произвольный payload через HTTP. Для VPN доступны `inspect/install/sync/apply/poll`, для сервисов — `inspect/install/apply/update/remove`. Для проверки и обновления образа AmneziaWG служит `update`. В автоматическом режиме для всех плагинов обязателен `workerSha256`. Привязка создаётся отдельно для каждого плагина. Кадр `pluginTask` содержит id, pluginId, operation, payload, expiresAt. Ответ `pluginResult` содержит id, code, stdout, stderr. Максимальный размер кадра 8 МиБ. Не журналируйте содержимое кадров.
+Флаг `autoPlugins` в ответе management и кадре авторизации означает автоматическую проверку и загрузку исполнителей. Первый кадр WSS может содержать `pluginTasks` со списком разрешённых плагинов. Администратор не может отправить произвольный payload через HTTP. Для VPN доступны `inspect/install/sync/apply/poll`, для сервисов — `inspect/install/apply/update/remove`. Для проверки и обновления образа AmneziaWG служит `update`. Поле `workerSha256` передаётся в автоматическом режиме, а также для агентов версии `>= 1.3.0` в ручном режиме (включая операции `update` и запасные порты). Привязка создаётся отдельно для каждого плагина. Кадр `pluginTask` содержит id, pluginId, operation, payload, expiresAt. Ответ `pluginResult` содержит id, code, stdout, stderr. Максимальный размер кадра 8 МиБ. Не журналируйте содержимое кадров.
 
 ### Перевод SSH-сервера на агент
 

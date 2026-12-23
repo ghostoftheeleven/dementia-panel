@@ -199,8 +199,9 @@ export const MigrationCard: React.FC<{ publicUrl: string | null; onStateChange?:
               Код переноса уже выдан и действует до {expires}, но показывается только один раз. При выдаче нового кода прежний перестанет действовать.
             </p>
           )}
-          <label className="block text-xs font-medium text-muted">Пароль администратора для подтверждения</label>
+          <label htmlFor="migration-admin-password" className="block text-xs font-medium text-muted">Пароль администратора для подтверждения</label>
           <input
+            id="migration-admin-password"
             type="password"
             required
             autoComplete="current-password"

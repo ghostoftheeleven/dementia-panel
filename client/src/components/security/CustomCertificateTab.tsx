@@ -41,10 +41,11 @@ export const CustomCertificateTab: React.FC<TabProps> = ({ sslStatus, setMessage
   return (
         <form onSubmit={handleSaveCustom} className="space-y-4">
           <div>
-            <label className="block text-xs font-medium text-muted mb-1">
+            <label htmlFor="custom-cert-domain" className="block text-xs font-medium text-muted mb-1">
               Домен или IP (для идентификации)
             </label>
             <input
+              id="custom-cert-domain"
               type="text"
               placeholder="например: mydomain.com или 194.87.1.1"
               value={customDomain}
@@ -54,10 +55,11 @@ export const CustomCertificateTab: React.FC<TabProps> = ({ sslStatus, setMessage
           </div>
 
           <div>
-            <label className="block text-xs font-medium text-muted mb-1">
+            <label htmlFor="custom-cert-pem" className="block text-xs font-medium text-muted mb-1">
               Сертификат (fullchain.pem)
             </label>
             <textarea
+              id="custom-cert-pem"
               rows={4}
               required
               placeholder="-----BEGIN CERTIFICATE----- ... -----END CERTIFICATE-----"
@@ -68,10 +70,11 @@ export const CustomCertificateTab: React.FC<TabProps> = ({ sslStatus, setMessage
           </div>
 
           <div>
-            <label className="block text-xs font-medium text-muted mb-1">
+            <label htmlFor="custom-cert-key" className="block text-xs font-medium text-muted mb-1">
               Приватный ключ (privkey.pem)
             </label>
             <textarea
+              id="custom-cert-key"
               rows={4}
               required
               placeholder="-----BEGIN PRIVATE KEY----- ... -----END PRIVATE KEY-----"

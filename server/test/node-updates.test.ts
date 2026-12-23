@@ -4,6 +4,7 @@ import { db, initDatabase, setSetting } from '../src/db/index.js';
 import { NodeUpdateService } from '../src/services/node-update.service.js';
 import { ProvisionService } from '../src/services/provision.service.js';
 import { AuthService } from '../src/services/auth.service.js';
+import { HttpError } from '../src/utils/http.js';
 import { createAdminApi } from './helpers/api.js';
 import { insertClient, insertServer, insertSubscriber } from './helpers/db.js';
 import { stubSsh } from './helpers/ssh-stub.js';
@@ -82,6 +83,18 @@ describe('обновление образов нод', () => {
     expect(NodeUpdateService.state(id)?.result).toBe('error');
     expect(JSON.stringify(NodeUpdateService.overview())).not.toContain('PRIVATE_SECRET');
     expect(db.prepare('SELECT * FROM clients').all()).toEqual(before);
+  });
+
+  it('сохраняет безопасный текст и статус HttpError от транспорта вместо общего сообщения об откате', async () => {
+    const id = insertServer();
+    db.prepare("UPDATE servers SET ssh_key=NULL,ssh_password=NULL,agent_plugin_id='amneziawg' WHERE id=?").run(id);
+    const expected = 'Обновите агент один раз в разделе «Управление агентом»';
+    vi.spyOn(tasks, 'pluginTask').mockRejectedValue(new HttpError(409, expected));
+    await expect(NodeUpdateService.operate(id, 'update')).rejects.toMatchObject({ status: 409, message: expected });
+    expect(NodeUpdateService.state(id)).toMatchObject({ result: 'error', error: expected });
+    expect(db.prepare("SELECT message FROM events WHERE type = 'node.update_failed'").get()).toMatchObject({
+      message: expect.stringContaining(expected),
+    });
   });
 
   it('отмечает подтверждённый откат, оставляя клиентов и ключи неизменными', async () => {

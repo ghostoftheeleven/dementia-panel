@@ -347,6 +347,97 @@ it('передаёт только параметры обновления и з�
   ws.terminate();
 });
 
+it('проверяет поддержку workerSha256 в ручном и автоматическом режимах агента', async () => {
+  const { workers } = await import('../src/extensions/workers.js');
+  const { PluginRuntime } = await import('../src/services/plugin-runtime.service.js');
+  const { ExtraPortsService } = await import('../src/services/extra-ports.service.js');
+  const { NodeUpdateService } = await import('../src/services/node-update.service.js');
+  const { pluginTask } = await import('../src/services/agent-tasks.js');
+  const { getServer } = await import('./helpers/db.js');
+  const { SshService } = await import('../src/services/ssh.service.js');
+  const ssh = vi.spyOn(SshService, 'executeCommand').mockRejectedValue(new Error('Unexpected SSH'));
+  vi.spyOn(PluginRuntime, 'agentProtocol').mockReturnValue('awg');
+  db.exec('DELETE FROM installed_plugins; DELETE FROM node_updates');
+  const manifest = { id: 'amneziawg', version: '2.7.0', kind: 'runtime' };
+  db.prepare("INSERT INTO installed_plugins(id,repo_id,version,manifest_json) VALUES (?,'official',?,?)")
+    .run(manifest.id, manifest.version, JSON.stringify(manifest));
+  db.prepare("UPDATE servers SET protocol='awg',ssh_key=NULL,ssh_password=NULL,agent_plugin_id='amneziawg',extra_ports='[8443]' WHERE id=?").run(serverId);
+  const oldImage = 'sha256:' + 'a'.repeat(64);
+  const newImage = 'sha256:' + 'b'.repeat(64);
+  const images = '---DEMENTIA_IMAGE--- ' + oldImage + ' ' + newImage + '\n';
+
+  // 1 & 2: ручной режим (после «Перевести на агент»), агент 1.6.0
+  let ws = await open();
+  ws.send(JSON.stringify({ type: 'auth', token: secret, managed: true, pluginTasks: [manifest.id] }));
+  await frame(ws);
+  db.prepare("UPDATE hosts SET metrics_json=? WHERE id=1").run(JSON.stringify({ version: '1.6.0' }));
+
+  const portsFrame = frame(ws);
+  const portsApply = ExtraPortsService.apply(serverId);
+  const portsReq = await portsFrame;
+  expect(portsReq).toMatchObject({ operation: 'apply', workerSha256: workers.amneziawg.sha256 });
+  expect(portsReq.payload).toMatchObject({ mode: 'extraPorts', name: 'amnezia-awg', ports: [8443] });
+  ws.send(JSON.stringify({ type: 'pluginResult', id: portsReq.id, code: 0, stdout: '---PORTS 1 172.17.0.2\n', stderr: '' }));
+  expect(await portsApply).toEqual({ success: true });
+
+  const updateFrame = frame(ws);
+  const updateOp = NodeUpdateService.operate(serverId, 'update');
+  const updateReq = await updateFrame;
+  expect(updateReq).toMatchObject({ operation: 'update', workerSha256: workers.amneziawg.sha256 });
+  const reapplyFrame = frame(ws);
+  ws.send(JSON.stringify({ type: 'pluginResult', id: updateReq.id, code: 0, stdout: images + '---DEMENTIA_UPDATED---\n', stderr: '' }));
+  const reapplyReq = await reapplyFrame;
+  expect(reapplyReq).toMatchObject({ operation: 'apply', workerSha256: workers.amneziawg.sha256 });
+  expect(reapplyReq.payload).toMatchObject({ mode: 'extraPorts', name: 'amnezia-awg', ports: [8443] });
+  ws.send(JSON.stringify({ type: 'pluginResult', id: reapplyReq.id, code: 0, stdout: '---PORTS 1 172.17.0.2\n', stderr: '' }));
+  await updateOp;
+  expect(NodeUpdateService.state(serverId)?.result).toBe('updated');
+
+  const manualDenyMsg = 'Исполнитель на ноде устарел или отклонил задание. Обновите исполнитель или включите управление плагинами в разделе «Управление агентом».';
+  const denyFrame = frame(ws);
+  const denyOp = NodeUpdateService.operate(serverId, 'update');
+  const denyReq = await denyFrame;
+  expect(denyReq.workerSha256).toBe(workers.amneziawg.sha256);
+  ws.send(JSON.stringify({ type: 'pluginResult', id: denyReq.id, code: 125, stdout: '', stderr: '' }));
+  await expect(denyOp).rejects.toMatchObject({ status: 409, message: manualDenyMsg });
+  expect(NodeUpdateService.state(serverId)).toMatchObject({ result: 'error', error: manualDenyMsg });
+
+  // 3: ручной режим, агент 1.2.0 и отсутствие версии (NULL) — update отклоняется без WSS-кадра, sync работает без workerSha256
+  const upgradeMsg = 'Обновите агент один раз в разделе «Управление агентом»';
+  for (const metrics of [JSON.stringify({ version: '1.2.0' }), null]) {
+    db.prepare('UPDATE hosts SET metrics_json=? WHERE id=1').run(metrics);
+    await expect(NodeUpdateService.operate(serverId, 'update')).rejects.toMatchObject({ status: 409, message: upgradeMsg });
+    expect(NodeUpdateService.state(serverId)).toMatchObject({ result: 'error', error: upgradeMsg });
+    expect(db.prepare("SELECT COUNT(*) AS n FROM agent_jobs WHERE state='queued'").get()).toEqual({ n: 0 });
+  }
+  db.prepare('UPDATE hosts SET metrics_json=? WHERE id=1').run(JSON.stringify({ version: '1.2.0' }));
+  const syncFrame = frame(ws);
+  const syncTask = pluginTask(getServer(serverId), 'amneziawg', 'sync', { conf: '' });
+  const syncReq = await syncFrame;
+  expect(syncReq.operation).toBe('sync');
+  expect(syncReq.workerSha256).toBeUndefined();
+  ws.send(JSON.stringify({ type: 'pluginResult', id: syncReq.id, code: 0, stdout: '', stderr: '' }));
+  expect((await syncTask)?.code).toBe(0);
+
+  ws.terminate();
+  await vi.waitFor(() => expect(AgentJobs.connected(1)).toBe(false));
+
+  // 4: автоматический режим, код 125
+  ws = await open();
+  ws.send(JSON.stringify({ type: 'auth', token: secret, managed: true, autoPlugins: true, pluginTasks: [manifest.id] }));
+  await frame(ws);
+  const autoDenyMsg = 'Агент не смог проверить исполнитель. Проверьте доступ к официальному каталогу и версию панели.';
+  const autoDenyFrame = frame(ws);
+  const autoDenyOp = NodeUpdateService.operate(serverId, 'update');
+  const autoDenyReq = await autoDenyFrame;
+  expect(autoDenyReq.workerSha256).toBe(workers.amneziawg.sha256);
+  ws.send(JSON.stringify({ type: 'pluginResult', id: autoDenyReq.id, code: 125, stdout: '', stderr: '' }));
+  await expect(autoDenyOp).rejects.toMatchObject({ status: 409, message: autoDenyMsg });
+  expect(NodeUpdateService.state(serverId)).toMatchObject({ result: 'error', error: autoDenyMsg });
+  expect(ssh).not.toHaveBeenCalled();
+  ws.terminate();
+});
+
 it('отправляет серию сразу после освобождения ноды и каждого ответа без таймера очереди', async () => {
   AgentJobs.close();
   vi.useFakeTimers({toFake:['setInterval','clearInterval']});

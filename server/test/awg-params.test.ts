@@ -5,6 +5,7 @@ import {
   parseHeaderRange,
   parseServerConfig,
   renderAwgLines,
+  sanitizeRemoteParams,
   validateAwgParams,
 } from '../src/utils/awg-params.js';
 import { parseScanOutput } from '../src/services/provision.service.js';
@@ -83,6 +84,46 @@ describe('параметры AmneziaWG 3.x', () => {
     expect(renderAwgLines(p, 'client')).toContain('I1 = <r 32>');
     expect(renderAwgLines(p, 'server')).not.toMatch(/^I1\s*=/m);
     expect(renderAwgLines(p, 'server')).toContain('HeaderProtectionKey');
+  });
+
+  it('на случайных входных данных sanitizeRemoteParams либо отклоняет их, либо возвращает согласованные параметры', () => {
+    let seed = 0xc0ffee;
+    const rand = () => {
+      seed = (seed + 0x6d2b79f5) | 0;
+      let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+    const pick = <T,>(items: T[]): T => items[Math.floor(rand() * items.length)];
+    const values: unknown[] = [null, undefined, '', 0, 1, -1, 65535, 65536, 1.5, NaN, Infinity, '12', '-3', 'abc', '1'.repeat(10),
+      [], {}, true, '12-34', '456-123', '1111111-1222222', 'A'.repeat(44), '<r 32>'];
+    const keys = ['awg_version', 'jc', 'jmin', 'jmax', 's1', 's2', 's3', 's4', 'h1', 'h2', 'h3', 'h4',
+      'i1', 'i2', 'i3', 'i4', 'i5', 'header_protection_key', 'extra_params'];
+    for (let i = 0; i < 500; i++) {
+      const raw: Record<string, unknown> = {};
+      for (const key of keys) if (rand() < 0.6) raw[key] = pick(values);
+      let params;
+      try {
+        params = sanitizeRemoteParams(raw);
+      } catch (err) {
+        expect(err).toBeInstanceOf(Error);
+        continue;
+      }
+      for (const key of ['jc', 'jmin', 'jmax', 's1', 's2'] as const) {
+        expect(Number.isInteger(params[key])).toBe(true);
+        expect(params[key]).toBeGreaterThanOrEqual(0);
+        expect(params[key]).toBeLessThanOrEqual(65535);
+      }
+      for (const key of ['s3', 's4'] as const) {
+        expect(params[key] === null || (Number.isInteger(params[key]) && (params[key] as number) <= 65535)).toBe(true);
+      }
+      for (const key of ['h1', 'h2', 'h3', 'h4'] as const) expect(params[key]).toMatch(/^\d+(?:-\d+)?$/);
+      for (const key of ['i1', 'i2', 'i3', 'i4', 'i5'] as const) expect(params[key] === null || typeof params[key] === 'string').toBe(true);
+      expect(params.header_protection_key === null || (typeof params.header_protection_key === 'string' && params.header_protection_key.length > 0)).toBe(true);
+      expect([1, 3]).toContain(params.awg_version);
+      expect(typeof params.extra_params).toBe('object');
+      for (const value of Object.values(params.extra_params)) expect(value).toMatch(/^[\w.,:-]{1,64}$/);
+    }
   });
 });
 

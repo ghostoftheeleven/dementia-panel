@@ -722,7 +722,7 @@ export interface NotificationSettings {
   quiet_end_hour: number;
 }
 
-export type ApiKeyScope = 'subscribers:read' | 'subscribers:token' | 'subscribers:write' | 'servers:read' | 'uptime:read';
+export type ApiKeyScope = 'subscribers:read' | 'subscribers:token' | 'subscribers:write' | 'servers:read' | 'uptime:read' | 'metrics:read';
 
 export interface ApiKeyInfo {
   id: number;

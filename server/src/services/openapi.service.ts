@@ -109,6 +109,13 @@ export function buildOpenApiSpec(panelVersion: string): OpenApiSpec {
           description: 'Агрегированные сведения для экрана обзора: состояние нод, пользователей, копий и фоновых задач.',
         }),
       },
+      '/api/metrics': {
+        get: operation('Метрики панели', {
+          tag: 'Система',
+          description: 'Сводные показатели в формате Prometheus 0.0.4: процесс, БД, ноды, подписчики, мониторы, задания агента и плагины. Только агрегаты, без секретов; доступно администратору или API-ключу с metrics:read.',
+          contentType: 'text/plain',
+        }),
+      },
       '/api/servers': {
         get: operation('Список серверов', {
           tag: 'Серверы',

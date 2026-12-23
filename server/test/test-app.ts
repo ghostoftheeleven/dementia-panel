@@ -25,6 +25,7 @@ import { backupsRouter } from '../src/routes/backups.js';
 import { nodeUpdatesRouter } from '../src/routes/node-updates.js';
 import { providersRouter } from '../src/routes/providers.js';
 import { uptimeRouter } from '../src/routes/uptime.js';
+import { metricsRouter } from '../src/routes/metrics.js';
 import { UptimeService } from '../src/services/uptime.service.js';
 import { pluginsRouter } from '../src/routes/plugins.js';
 import { PluginRuntime } from '../src/services/plugin-runtime.service.js';
@@ -94,6 +95,7 @@ export function createTestApp() {
   protectedApi.use('/node-updates', nodeUpdatesRouter);
   protectedApi.use('/providers', providersRouter);
   protectedApi.use('/uptime', uptimeRouter);
+  protectedApi.use('/metrics', metricsRouter);
   protectedApi.use('/version', versionRouter);
   protectedApi.use('/plugins', pluginsRouter);
   protectedApi.use('/p', PluginRuntime.router());

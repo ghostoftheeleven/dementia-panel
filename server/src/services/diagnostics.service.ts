@@ -3,6 +3,7 @@ import { dbFile } from '../config.js';
 import { db, getSetting } from '../db/index.js';
 import { HttpError } from '../utils/http.js';
 import { trackActivity } from './activity.js';
+import { BackupService } from './backup.service.js';
 import { MigrationService } from './migration.service.js';
 import { SslService } from './ssl.service.js';
 import { PANEL_VERSION } from './version.service.js';
@@ -124,6 +125,7 @@ export function sanitizeDiagnosticMessage(message: string): string {
 
 export function buildDiagnosticsReport(): DiagnosticsReport {
   const schema = db.prepare('PRAGMA user_version').get() as { user_version: number } | undefined;
+  const backups = BackupService.getSettings();
   const plugins = db.prepare('SELECT id, version, enabled FROM installed_plugins ORDER BY id').all() as Array<{
     id: string;
     version: string;
@@ -171,8 +173,8 @@ export function buildDiagnosticsReport(): DiagnosticsReport {
     })),
     features: {
       https_active: SslService.isActive(),
-      backup_enabled: getSetting('backup_enabled') === '1',
-      backup_provider: getSetting('backup_provider') === 'google' ? 'google' : 'yandex',
+      backup_enabled: backups.enabled,
+      backup_provider: backups.provider,
       probes_enabled: getSetting('probe_enabled') === '1',
       status_page_enabled: getSetting('uptime_status_page_enabled') === '1',
       migration_paused: MigrationService.isBackgroundPaused(),

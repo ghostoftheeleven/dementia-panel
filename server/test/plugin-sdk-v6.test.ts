@@ -17,6 +17,8 @@ const RUNTIME_IDS = [
   'sdk6-readonly',
   'sdk6-no-caps',
   'sdk6-health-services',
+  'sdk6-health-timeout',
+  'sdk6-backup-timeout',
   'sdk6-tasks',
   'sdk6-lifecycle',
   'sdk6-history',
@@ -314,8 +316,32 @@ describe('Plugin SDK v6: health, services, tasks и lifecycle', () => {
     expect(ran).toBe(1);
   });
 
-  it('вызывает onEnable при загрузке и onDisable/onUnload при выгрузке, не прерываясь на ошибках хуков', async () => {
+  it('не зависает на проверке здоровья и возвращает bad по таймауту', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => {});
+    await loadRuntime('sdk6-health-timeout', `export function register(ctx) {
+  ctx.health.register(() => new Promise(() => {}));
+}\n`, { sdk_version: 6, permissions: ['health:register'] });
+
+    const report = await PluginRuntime.checkPluginHealth('sdk6-health-timeout', 25);
+    expect(report.status).toBe('bad');
+    expect(report.message).toContain('не завершилась');
+    await PluginRuntime.unloadPlugin('sdk6-health-timeout');
+  });
+
+  it('не блокирует резервное копирование зависшим backup-хуком', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    await loadRuntime('sdk6-backup-timeout', `export function register(ctx) {
+  ctx.registerBackupHook(() => new Promise(() => {}));
+}\n`, { sdk_version: 6, permissions: ['backups'] });
+
+    const started = Date.now();
+    await expect(PluginRuntime.runBackupHooks(25)).resolves.toBeUndefined();
+    expect(Date.now() - started).toBeLessThan(1000);
+    expect(db.prepare("SELECT 1 FROM events WHERE type = 'plugin.backup_hook.failed'").get()).toBeTruthy();
+    await PluginRuntime.unloadPlugin('sdk6-backup-timeout');
+  });
+
+  it('вызывает onEnable при загрузке и onDisable/onUnload при выгрузке, не прерываясь на ошибках хуков', async () => {    vi.spyOn(console, 'error').mockImplementation(() => {});
     await loadRuntime('sdk6-lifecycle', `export function register(ctx) {
   globalThis.__sdk6LifecycleEvents = ['register'];
 }

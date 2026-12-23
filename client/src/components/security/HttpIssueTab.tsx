@@ -50,8 +50,9 @@ export const HttpIssueTab: React.FC<TabProps> = ({ setMessage, onReload }) => {
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
-              <label className="block text-xs font-medium text-muted mb-1">Домен</label>
+              <label htmlFor="http-issue-domain" className="block text-xs font-medium text-muted mb-1">Домен</label>
               <input
+                id="http-issue-domain"
                 type="text"
                 required
                 placeholder="panel.example.com"
@@ -61,8 +62,9 @@ export const HttpIssueTab: React.FC<TabProps> = ({ setMessage, onReload }) => {
               />
             </div>
             <div>
-              <label className="block text-xs font-medium text-muted mb-1">Email</label>
+              <label htmlFor="http-issue-email" className="block text-xs font-medium text-muted mb-1">Email</label>
               <input
+                id="http-issue-email"
                 type="email"
                 required
                 placeholder="admin@example.com"

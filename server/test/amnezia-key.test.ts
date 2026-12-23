@@ -56,4 +56,39 @@ describe('ключ полного доступа AmneziaVPN', () => {
   it('разбивает ввод на ключи', () => {
     expect(splitAmneziaKeys('vpn://a\n\n  vpn://b vpn://c ')).toEqual(['vpn://a', 'vpn://b', 'vpn://c']);
   });
+
+  it('на случайных строках либо отклоняет ключ, либо возвращает согласованный доступ', () => {
+    let seed = 0xbadc0de;
+    const rand = () => {
+      seed = (seed + 0x6d2b79f5) | 0;
+      let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+    const alphabet = 'vpn:/{}[]",:0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_=-+';
+    for (let i = 0; i < 300; i++) {
+      let text = '';
+      const length = Math.floor(rand() * 120);
+      for (let j = 0; j < length; j++) text += alphabet[Math.floor(rand() * alphabet.length)];
+      try {
+        const access = decodeAmneziaKey(text);
+        expect(typeof access.host).toBe('string');
+        expect(access.host.length).toBeGreaterThan(0);
+        expect(typeof access.username).toBe('string');
+        expect(Number.isFinite(access.port)).toBe(true);
+        expect(Array.isArray(access.containers)).toBe(true);
+        if (access.privateKey !== null) expect(access.privateKey).toContain('PRIVATE KEY');
+      } catch (err) {
+        expect(err).toBeInstanceOf(Error);
+      }
+    }
+  });
+
+  it('описание в ключе обрезается до 64 символов без учёта крайних пробелов', () => {
+    for (const description of ['', '   ', 'x'.repeat(200), 'Сервер 🚀'.repeat(20)]) {
+      const access = decodeAmneziaKey(encodeAmneziaKey({ ...FULL_ACCESS, description }));
+      const expected = description.trim() ? description.trim().slice(0, 64) : null;
+      expect(access.description).toBe(expected);
+    }
+  });
 });

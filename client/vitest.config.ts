@@ -8,5 +8,7 @@ export default defineConfig({
     maxWorkers: 2,
     testTimeout: 20_000,
     setupFiles: './src/test/setup.ts',
+    // jsdom создаётся один раз на воркер, а не на каждый файл (изоляция файлов сохраняется)
+    pool: 'vmThreads',
   },
 });

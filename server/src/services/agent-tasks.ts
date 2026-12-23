@@ -7,6 +7,7 @@ import { AgentJobs } from './agent-jobs.js';
 import { PluginRuntime } from './plugin-runtime.service.js';
 import { isExclusiveBusy } from './provision-queue.js';
 import { LiveService } from './live.service.js';
+import { compareVersions } from './version.service.js';
 
 function provider(id: string) {
   if (!Object.hasOwn(workers, id)) return;
@@ -94,6 +95,14 @@ export function hasPluginTask(server: ServerRow, pluginId: string): boolean {
   return server.agent_plugin_id === pluginId;
 }
 
+function supportsWorkerSha(hostId: number): boolean {
+  if (AgentJobs.automatic(hostId)) return true;
+  const row = db.prepare("SELECT json_extract(metrics_json,'$.version') AS version FROM hosts WHERE id=? AND revoked_at IS NULL")
+    .get(hostId) as { version?: unknown } | undefined;
+  return typeof row?.version === 'string' && /^\d+\.\d+\.\d+$/.test(row.version)
+    && compareVersions('v' + row.version, 'v1.3.0') >= 0;
+}
+
 export async function pluginTask(server: ServerRow, pluginId: string, operation: string,
   payload: Record<string, unknown>, onLog?: (chunk: string) => void) {
   // A stale row may not silently change transport between inspect and apply.
@@ -109,11 +118,16 @@ export async function pluginTask(server: ServerRow, pluginId: string, operation:
   onLog?.('Выполнение через агент…\n');
   // 1.2 agents reject unknown fields. Preserve their original VPN operations only.
   const automatic = AgentJobs.automatic(hostId);
-  if (!automatic && (operation === 'update' || payload.mode === 'extraPorts')) {
-    throw new HttpError(409, 'Обновите агент один раз в разделе «Плагины и задания»');
+  const shaCapable = automatic || supportsWorkerSha(hostId);
+  if (!shaCapable && (operation === 'update' || payload.mode === 'extraPorts')) {
+    throw new HttpError(409, 'Обновите агент один раз в разделе «Управление агентом»');
   }
   const result = await AgentJobs.task(hostId, server.id, pluginId, operation, payload, authorized,
-    automatic ? workers[pluginId].sha256 : undefined);
-  if (result.code === 125) throw new HttpError(409, 'Исполнитель на ноде отклонил задание плагина');
+    shaCapable ? workers[pluginId].sha256 : undefined);
+  if (result.code === 125) {
+    throw new HttpError(409, automatic
+      ? 'Агент не смог проверить исполнитель. Проверьте доступ к официальному каталогу и версию панели.'
+      : 'Исполнитель на ноде устарел или отклонил задание. Обновите исполнитель или включите управление плагинами в разделе «Управление агентом».');
+  }
   return result;
 }

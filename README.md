@@ -1,12 +1,14 @@
 # Velafall Panel
 
+English overview: [README.en.md](README.en.md).
+
 С v0.3.39 установщики автоматически переводят Dementia и Demension на Velafall. Обновляйте работающую панель через интерфейс или обычной командой установки. Служба называется `velafall`, база — `data/velafall.db`, переменные — `VELAFALL_*`. На Linux прежний каталог остаётся ссылкой на `/opt/velafall-panel`. На Windows существующий каталог сохраняется. [Подробности обновления](docs/releases.md).
 
 На компьютере кнопка под знаком Velafall разворачивает меню. Чтобы перейти к новой стандартной сводке со старой персональной раскладки, откройте «Настроить» → «Сбросить расположение». Сброс заменяет порядок, ширину и видимость блоков только для текущего профиля.
 
 Velafall управляет Linux-серверами через агент или SSH. В «Добавить сервер» можно один раз разрешить [установку и обновление официальных плагинов](docs/node-management.md#установка-через-агент). Агент Windows поддерживает мониторинг и Sirena. [Агент для Linux и Windows](https://github.com/ghostoftheeleven/velafall-agent) поставляется в отдельном репозитории и обновляется независимо от релизов панели: передаёт метрики по HTTPS и по выбору администратора принимает задания по WSS без входящих соединений на ноде. Через [локального помощника](docs/node-management.md#управление-службами-плагинов) можно проверить состояние, запустить, остановить или перезапустить разрешённую службу плагина без SSH. Для AmneziaWG и VLESS Reality доступны [установка и синхронизация через агент](docs/node-management.md#установка-через-агент) и [независимые выпуски расширений](docs/vpn-extensions.md). На вкладке «Серверы» администратор автоматически видит метрики Linux-машины панели. При обновлении существующие ноды сохраняют доступ по SSH. Для перехода откройте [«Перевести на агент»](docs/node-management.md#перевод-с-ssh-на-агент) в действиях сервера.
 
-Базовое ядро мониторит серверы, Uptime, провайдеров, безопасность и зашифрованные резервные копии, а весь прикладной функционал — **AmneziaWG**, **VLESS Reality**, **Сирена (мини-SIEM)**, **Caddy Manager**, **AdGuard Home**, **Stalwart Mail**, **Midnight Protocol**, **RustDesk Server** и сторонние Docker-сервисы — подключается через **Каталог плагинов (Plugin SDK v5)**.
+Базовое ядро мониторит серверы, Uptime, провайдеров, безопасность и зашифрованные резервные копии, а весь прикладной функционал — **AmneziaWG**, **VLESS Reality**, **Сирена (мини-SIEM)**, **Caddy Manager**, **AdGuard Home**, **Stalwart Mail**, **Midnight Protocol**, **RustDesk Server** и сторонние Docker-сервисы — подключается через **Каталог плагинов (Plugin SDK v5+, панель поддерживает v6)**.
 
 ---
 
@@ -120,3 +122,4 @@ npm run dev:client   # Фронтенд :3000
 | Подписки, мосты, пробы, партнёры | [docs/subscriptions.md](docs/subscriptions.md), [docs/bridges.md](docs/bridges.md), [docs/probes.md](docs/probes.md), [docs/partners.md](docs/partners.md) |
 | Безопасность, бэкапы, Cloudflare, перенос, Windows | [docs/security.md](docs/security.md), [docs/backups.md](docs/backups.md), [docs/cloudflare.md](docs/cloudflare.md), [docs/migration.md](docs/migration.md), [docs/windows.md](docs/windows.md) |
 | HTTP API, тесты и история версий | [docs/api.md](docs/api.md), [docs/testing.md](docs/testing.md), [CHANGELOG.md](CHANGELOG.md) |
+| Совместимость панели, плагинов и агента | [docs/compatibility.md](docs/compatibility.md) |

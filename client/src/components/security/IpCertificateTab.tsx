@@ -59,10 +59,11 @@ export const IpCertificateTab: React.FC<TabProps> = ({ setMessage, onReload }) =
           </div>
 
           <div>
-            <label className="block text-xs font-medium text-muted mb-1">
+            <label htmlFor="ip-cert-target" className="block text-xs font-medium text-muted mb-1">
               IP-адрес сервера
             </label>
             <input
+              id="ip-cert-target"
               type="text"
               required
               placeholder="например: 194.87.12.34"

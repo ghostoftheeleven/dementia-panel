@@ -286,6 +286,13 @@ function normalizePluginMenuItems(items: PluginMenuItem[]): Required<PluginMenuI
 
 const DASHBOARD_WIDGET_TONES: ReadonlySet<string> = new Set(['ok', 'warn', 'bad', 'info']);
 export const DASHBOARD_WIDGET_TIMEOUT_MS = 1200;
+/**
+ * Предел на одну фоновую операцию плагина (хук копирования, задача расписания, lifecycle).
+ * Код плагина исполняется в процессе панели и не прерывается, но зависание перестаёт блокировать операцию.
+ */
+export const PLUGIN_CALL_TIMEOUT_MS = 60_000;
+/** Проверка здоровья — интерактивная, поэтому предел короче */
+export const PLUGIN_HEALTH_TIMEOUT_MS = 10_000;
 const MAX_DASHBOARD_WIDGETS_PER_PLUGIN = 8;
 
 function normalizeDashboardWidget(raw: unknown): DashboardWidgetDefinition | null {
@@ -456,10 +463,14 @@ async function callPluginLifecycleHook(pluginId: string, state: LoadedPluginStat
   const hook = state.lifecycleHooks[name];
   if (typeof hook !== 'function') return;
   try {
-    await hook();
+    // Зависший хук не должен задерживать выгрузку или остановку панели.
+    await withTimeout(Promise.resolve().then(hook), PLUGIN_CALL_TIMEOUT_MS);
   } catch (err) {
-    const message = err instanceof Error ? err.message : 'неизвестная ошибка';
-    console.error(`[PLUGIN:${pluginId}] Ошибка ${name}:`, err);
+    const timedOut = isTimeout(err);
+    const message = timedOut
+      ? `не завершился за ${Math.round(PLUGIN_CALL_TIMEOUT_MS / 1000)} с`
+      : err instanceof Error ? err.message : 'неизвестная ошибка';
+    console.error(`[PLUGIN:${pluginId}] Ошибка ${name}${timedOut ? ' (таймаут)' : ''}:`, err);
     try {
       EventService.log('warning', 'plugin.lifecycle.failed', `Хук ${name} плагина «${pluginId}» завершился ошибкой: ${message}`, { kind: 'plugin', id: pluginId }, { silent: true });
     } catch {
@@ -494,6 +505,10 @@ function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
       },
     );
   });
+}
+
+function isTimeout(err: unknown): boolean {
+  return err instanceof Error && err.message === 'timeout';
 }
 
 function cancelScheduledCallbacks(state: LoadedPluginState): void {
@@ -976,12 +991,18 @@ export class PluginRuntime {
         callback.timer = setInterval(() => {
           if (schedulerLifecycle.cancelled || callback.cancelled || MigrationService.isBackgroundPaused() || callback.running > 0) return;
           callback.running += 1;
-          void Promise.resolve()
-            .then(() => (schedulerLifecycle.cancelled || callback.cancelled ? undefined : fn()))
-            .catch((err) => console.error(`[PLUGIN:${pluginId}]`, err))
-            .finally(() => {
-              callback.running -= 1;
-            });
+          const work = Promise.resolve()
+            .then(() => (schedulerLifecycle.cancelled || callback.cancelled ? undefined : fn()));
+          // Счётчик снимается только по завершении самой задачи: зависшая задача не даёт запустить вторую.
+          work.catch((err) => console.error(`[PLUGIN:${pluginId}]`, err)).finally(() => {
+            callback.running -= 1;
+          });
+          // Сторож не прерывает код плагина, но сообщает о зависании в журнал.
+          withTimeout(work, PLUGIN_CALL_TIMEOUT_MS).catch((err) => {
+            if (err instanceof Error && err.message === 'timeout') {
+              console.error(`[PLUGIN:${pluginId}] Фоновая задача не завершилась за ${PLUGIN_CALL_TIMEOUT_MS / 1000} с`);
+            }
+          });
         }, ms);
         scheduledCallbacks.push(callback);
       },
@@ -1060,18 +1081,22 @@ export class PluginRuntime {
   }
 
   /** Plugin SDK v6: выполняет зарегистрированную проверку здоровья плагина, изолируя её ошибку */
-  static async checkPluginHealth(pluginId: string): Promise<PluginHealthReport> {
+  static async checkPluginHealth(pluginId: string, timeoutMs = PLUGIN_HEALTH_TIMEOUT_MS): Promise<PluginHealthReport> {
     const state = loaded.get(pluginId);
     const check = state?.healthChecks.at(-1);
     if (!state || !check) {
       throw new HttpError(404, 'Плагин не загружен или не зарегистрировал проверку здоровья');
     }
     try {
-      const report = normalizeHealthReport(await check());
+      const report = normalizeHealthReport(await withTimeout(Promise.resolve().then(check), timeoutMs));
       if (report) return report;
       console.error(`[PLUGIN:${pluginId}] Проверка здоровья вернула некорректный ответ`);
       return { status: 'bad', message: 'Проверка здоровья плагина вернула некорректный ответ' };
     } catch (err) {
+      if (isTimeout(err)) {
+        console.error(`[PLUGIN:${pluginId}] Проверка здоровья не завершилась за ${timeoutMs} мс`);
+        return { status: 'bad', message: `Проверка здоровья не завершилась за ${Math.round(timeoutMs / 1000)} с` };
+      }
       const message = err instanceof Error ? err.message : 'неизвестная ошибка';
       console.error(`[PLUGIN:${pluginId}] Ошибка проверки здоровья:`, err);
       return { status: 'bad', message: `Ошибка проверки здоровья: ${message}` };
@@ -1188,16 +1213,20 @@ export class PluginRuntime {
   }
 
   /** Backup hooks всех загруженных runtime-плагинов: выполняются последовательно, ошибка одного не отменяет резервную копию */
-  static async runBackupHooks(): Promise<void> {
+  static async runBackupHooks(timeoutMs = PLUGIN_CALL_TIMEOUT_MS): Promise<void> {
     for (const [pluginId, state] of loaded.entries()) {
       for (const handler of state.backupHooks) {
         try {
-          await handler();
+          // Зависший хук не должен останавливать создание резервной копии: код плагина продолжится в фоне.
+          await withTimeout(Promise.resolve().then(handler), timeoutMs);
         } catch (err) {
-          const message = err instanceof Error ? err.message : 'неизвестная ошибка';
-          console.error(`[PLUGIN:${pluginId}] Ошибка backup hook:`, err);
+          const timedOut = isTimeout(err);
+          const message = timedOut
+            ? `не завершился за ${Math.round(timeoutMs / 1000)} с и пропущен`
+            : err instanceof Error ? err.message : 'неизвестная ошибка';
+          console.error(`[PLUGIN:${pluginId}] Ошибка backup hook${timedOut ? ' (таймаут)' : ''}:`, err);
           try {
-            EventService.log('warning', 'plugin.backup_hook.failed', `Хук резервного копирования плагина «${pluginId}» завершился ошибкой: ${message}`);
+            EventService.log('warning', 'plugin.backup_hook.failed', `Хук резервного копирования плагина «${pluginId}» ${timedOut ? message : `завершился ошибкой: ${message}`}`);
           } catch {
             // журнал событий не должен мешать резервному копированию
           }

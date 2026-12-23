@@ -46,7 +46,7 @@ export const TwoFactorCard: React.FC = () => {
       )}
       {!setup && (
         <form onSubmit={(e) => { e.preventDefault(); void run(async () => { await api.disableTotp(managePassword); setManagePassword(''); setRecoveryCodes([]); }); }} className="pt-3 border-t border-line space-y-2">
-          <label className="block text-xs text-muted">Пароль для отключения или перевыпуска кодов</label>
+          <p className="block text-xs text-muted">Пароль для отключения или перевыпуска кодов</p>
           <input aria-label="Пароль для управления 2FA" type="password" required value={managePassword} onChange={(e) => setManagePassword(e.target.value)} className={inputClass} />
           <div className="flex gap-2">
             <button disabled={loading} className="px-3 py-2 rounded-full bg-bad-soft text-bad text-xs">Отключить 2FA</button>

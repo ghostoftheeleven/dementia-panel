@@ -100,6 +100,7 @@ describe('OpenAPI и диагностический экспорт', () => {
       '/api/plugins/{id}/rollback',
       '/api/settings/openapi.json',
       '/api/settings/diagnostics',
+      '/api/metrics',
     ]) {
       expect(res.body.paths, path).toHaveProperty(path);
     }
@@ -185,6 +186,22 @@ describe('OpenAPI и диагностический экспорт', () => {
   it('закрывает диагностику для гостя и оператора', async () => {
     expect((await requestAs('/api/settings/diagnostics', guestToken)).status).toBe(403);
     expect((await requestAs('/api/settings/diagnostics', operatorToken)).status).toBe(403);
+  });
+
+  it('показывает фактическое хранилище копий, а не только Google и Яндекс', async () => {
+    const previousProvider = db.prepare("SELECT value FROM settings WHERE key = 'backup_provider'").get() as { value: string } | undefined;
+    const previousEnabled = db.prepare("SELECT value FROM settings WHERE key = 'backup_enabled'").get() as { value: string } | undefined;
+    setSetting('backup_provider', 's3');
+    setSetting('backup_enabled', '1');
+    try {
+      const res = await admin.api('/api/settings/diagnostics');
+      expect(res.status).toBe(200);
+      expect(res.body.features.backup_provider).toBe('s3');
+      expect(res.body.features.backup_enabled).toBe(true);
+    } finally {
+      setSetting('backup_provider', previousProvider?.value ?? null);
+      setSetting('backup_enabled', previousEnabled?.value ?? null);
+    }
   });
 
   it('возвращает статистику БД и выполняет обслуживание только для администратора', async () => {

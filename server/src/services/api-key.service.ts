@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import { db } from '../db/index.js';
 import { HttpError } from '../utils/http.js';
 
-export type ApiKeyScope = 'subscribers:read' | 'subscribers:token' | 'subscribers:write' | 'servers:read' | 'uptime:read';
+export type ApiKeyScope = 'subscribers:read' | 'subscribers:token' | 'subscribers:write' | 'servers:read' | 'uptime:read' | 'metrics:read';
 
 export const API_KEY_SCOPES: readonly ApiKeyScope[] = [
   'subscribers:read',
@@ -10,6 +10,7 @@ export const API_KEY_SCOPES: readonly ApiKeyScope[] = [
   'subscribers:write',
   'servers:read',
   'uptime:read',
+  'metrics:read',
 ];
 
 export interface ApiKeyInfo {
@@ -91,6 +92,10 @@ const SCOPE_RULES: Record<ApiKeyScope, { methods: Set<string>; patterns: RegExp[
   'uptime:read': {
     methods: new Set(['GET', 'HEAD']),
     patterns: [/^\/api\/uptime$/, /^\/api\/uptime\/\d+\/checks$/],
+  },
+  'metrics:read': {
+    methods: new Set(['GET', 'HEAD']),
+    patterns: [/^\/api\/metrics$/],
   },
 };
 
