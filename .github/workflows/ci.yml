@@ -161,5 +161,8 @@ jobs:
       - run: npm ci
       - run: bash test/docker/nodes.sh up
       - run: npm test
+        env:
+          # Файлы real-docker делят одни и те же контейнеры нод: параллельный прогон гоняет их друг с другом
+          VELAFALL_TEST_SERIAL: '1'
       - if: always()
         run: bash test/docker/nodes.sh down
