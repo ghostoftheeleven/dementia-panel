@@ -137,3 +137,18 @@ it('считает агентов отдельно от локальной ма�
   expect((await screen.findByText('Агенты в сети: 1 из 2')).closest('a')).toHaveAttribute('href', '#/servers');
   expect(screen.getByText('Нет связи: Тула')).toBeVisible();
 });
+
+it('не дублирует сервис в разделе сервисов, если он уже есть в data.services и plugin_badges', async () => {
+  vi.mocked(api.getOverview).mockResolvedValue({
+    ...data,
+    services: [{ server_id: 7, plugin_id: 'caddy-manager', updated_at: '2026-12-15 10:00:00', status: 'running' }],
+  });
+  const plugins = [{ id: 'caddy-manager', name: 'Caddy', installed_version: '1.0.0', has_client_bundle: true }] as import('../types').CatalogPluginItem[];
+  const servers = [{ id: 7, name: 'Riga', indicator: 'ok', plugin_badges: ['Caddy', 'Сирена SIEM'] }] as Server[];
+  render(<OverviewView {...props} servers={servers} plugins={plugins} servicesOnly owner="dedupe" />);
+  expect(await screen.findByText('Показано: 2. Версия относится к плагину панели. Отметка runtime-плагина не подтверждает работу контейнера.')).toBeVisible();
+  expect(screen.getAllByText('Caddy')).toHaveLength(1);
+  expect(screen.getByText('Работает')).toBeVisible();
+  expect(screen.getByText('Сирена SIEM')).toBeVisible();
+  expect(screen.getAllByText('Отмечен плагином')).toHaveLength(1);
+});

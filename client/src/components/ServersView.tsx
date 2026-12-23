@@ -302,7 +302,7 @@ export const ServersView: React.FC<ServersViewProps> = (props) => {
   const agentCard = (server: Server) => {
     const host = inventory.byServer.get(server.id);
     return host && <div className="mx-4 border-t border-line">
-      <ServerAgent key={host.id} {...inventory} host={host} linked onChanged={onServerChanged} />
+      <ServerAgent key={host.id} {...inventory} host={host} linked serverName={server.name} onChanged={onServerChanged} />
     </div>;
   };
   const [selection, setSelection] = useState<Selection | null>(null);
@@ -466,6 +466,7 @@ export const ServersView: React.FC<ServersViewProps> = (props) => {
                 key={activeServer.id}
                 server={activeServer}
                 showResources={false}
+                showServices={false}
                 canManageServer={!props.operator && !props.readOnly}
                 canReboot={!props.readOnly && !props.operator}
                 canSyncServer={props.operator}
@@ -971,7 +972,7 @@ export const ServersView: React.FC<ServersViewProps> = (props) => {
                   <MiniBar label="Диск" percent={metrics.disk_percent} />
                 </div>
               ) : (
-                agent ? <span className="text-xs text-muted truncate">{agent.hostname}</span> : <span className="text-xs text-muted">{s.metrics ? 'Последний замер устарел или сервер недоступен' : 'Нет измерений'}</span>
+                <span className="text-xs text-muted">{s.metrics ? 'Последний замер устарел или сервер недоступен' : 'Нет измерений'}</span>
               ) : (
                 <div className="text-xs text-muted bg-paper border border-line rounded-lg px-3 py-2 truncate">
                   Нода партнёра · {s.remote_panel_name}

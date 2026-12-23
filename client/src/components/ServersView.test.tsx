@@ -551,3 +551,79 @@ it('показывает машины без VPN и SSH, даже когда с�
     expect(screen.getByText('1/1')).toBeVisible();
   } finally { list.mockRestore(); }
 });
+
+it('на странице сервера и в списке не дублирует метрики агента и установленные сервисы', async () => {
+  window.localStorage.clear();
+  const metrics = {
+    platform: 'linux' as const,
+    arch: 'amd64',
+    version: '1.6.0',
+    load1: 2.01,
+    memoryTotalBytes: 961.5 * 1024 * 1024,
+    memoryAvailableBytes: 480.3 * 1024 * 1024,
+    diskTotalBytes: 9.7 * 1024 * 1024 * 1024,
+    diskFreeBytes: 4.1 * 1024 * 1024 * 1024,
+    uptimeSeconds: 754560,
+  };
+  const linkedAgent = {
+    kind: 'agent' as const,
+    id: 10,
+    name: 'ru-tgc',
+    hostname: 'host-ru',
+    lastSeen: new Date().toISOString(),
+    metrics,
+    online: true,
+    serverIds: [1],
+    intervalSeconds: 20,
+    desiredRevision: 1,
+    appliedRevision: 1,
+  };
+  const standaloneAgent = { ...linkedAgent, id: 11, name: 'standalone-box', hostname: 'host-solo', serverIds: [] as number[] };
+  const list = vi.spyOn(hostsApi, 'list').mockResolvedValue([linkedAgent, standaloneAgent]);
+  try {
+    const view = render(
+      <FeedbackProvider>
+        <ServersView
+          inventoryEnabled
+          servers={[server(1, { name: 'ru-tgc', agent_managed: true, plugin_badges: ['Caddy', 'Сирена SIEM'] })]}
+          bridges={[]}
+          subscribers={[]}
+          clients={[]}
+          selectedServerId={1}
+          onSelectServer={vi.fn()}
+          onInstallServer={vi.fn()}
+          onEditParams={vi.fn()}
+          onServerDeleted={vi.fn()}
+          onEditServer={vi.fn()}
+          onServerChanged={vi.fn()}
+          onAddClient={vi.fn()}
+          onShowQr={vi.fn()}
+          onClientUpdated={vi.fn()}
+          onClientDeleted={vi.fn()}
+          onOpenBridges={vi.fn()}
+        />
+      </FeedbackProvider>,
+    );
+    expect(await screen.findByText('Агент · На связи')).toBeVisible();
+    expect(screen.getByRole('region', { name: 'Ресурсы сервера' })).toBeVisible();
+    expect(screen.getAllByText('Установленные сервисы')).toHaveLength(1);
+    for (const label of ['Нагрузка за 1 мин', 'Доступно ОЗУ', 'Свободно на диске', 'Время работы']) {
+      expect(screen.queryByText(label)).toBeNull();
+    }
+    view.unmount();
+
+    setup([server(1, { name: 'ru-tgc', agent_managed: true, plugin_badges: ['Caddy'] })], null, false, false, true);
+    const cards = within(screen.getByRole('list', { name: 'Список серверов' }));
+    const linkedCard = within(await cards.findByRole('listitem', { name: /ru-tgc/ }));
+    expect(linkedCard.getByText('Агент · На связи')).toBeVisible();
+    for (const label of ['Нагрузка за 1 мин', 'Доступно ОЗУ', 'Свободно на диске', 'Время работы']) {
+      expect(linkedCard.queryByText(label)).toBeNull();
+    }
+    expect(linkedCard.queryByText('host-ru')).toBeNull();
+    expect(linkedCard.getByText('host-ru · amd64 · 1.6.0')).toBeVisible();
+
+    const soloCard = within(await cards.findByRole('listitem', { name: /standalone-box/ }));
+    expect(soloCard.getByText('Нагрузка за 1 мин')).toBeVisible();
+    expect(soloCard.getByText('Доступно ОЗУ')).toBeVisible();
+  } finally { list.mockRestore(); }
+});

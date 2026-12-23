@@ -37,8 +37,11 @@ function Services({ data, servers, plugins }: Pick<Props, 'servers' | 'plugins'>
   const pluginById = new Map(plugins.map(p => [p.id, p]));
   const hosts = new Map(servers.map(s => [s.id, s]));
   const labels: Record<string, string> = { running: 'Работает', error: 'Ошибка', stopped: 'Остановлен', missing: 'Не найден', installed: 'Установлен' };
+  const existingKeys = new Set<string>();
   const rows = data.services.map(item => {
     const plugin = pluginById.get(item.plugin_id);
+    existingKeys.add(`${item.server_id}:${item.plugin_id.toLowerCase()}`);
+    if (plugin?.name) existingKeys.add(`${item.server_id}:${plugin.name.toLowerCase()}`);
     // Сервис, объявленный runtime-плагином, может быть не привязан к серверу (server_id = null): ссылка на «№null» уводила бы не туда
     const serverName = item.server_id === null ? null : hosts.get(item.server_id)?.name;
     return { id: item.server_id, name: plugin?.name ?? item.plugin_id, version: plugin?.installed_version,
@@ -49,6 +52,9 @@ function Services({ data, servers, plugins }: Pick<Props, 'servers' | 'plugins'>
   for (const server of servers) {
     for (const name of server.plugin_badges ?? []) {
       const plugin = plugins.find(p => p.name === name);
+      if (existingKeys.has(`${server.id}:${name.toLowerCase()}`) || (plugin && existingKeys.has(`${server.id}:${plugin.id.toLowerCase()}`))) {
+        continue;
+      }
       rows.push({ id: server.id, name, version: plugin?.installed_version, status: 'Отмечен плагином', time: '—', where: server.name,
         href: plugin?.has_client_bundle ? `#/plugins/${plugin.id}` : `#/servers/${server.id}` });
     }

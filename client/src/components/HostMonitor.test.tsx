@@ -178,3 +178,55 @@ it('включает Сирену на Windows по ID хоста без соз�
   fireEvent.click(within(await screen.findByRole('dialog')).getByText('Включить'));
   await waitFor(()=>expect(hostsApi.enableWindowsSirena).toHaveBeenCalledWith(8));
 });
+
+it('скрывает дублирующиеся метрики железа и имя сервера в привязанном ServerAgent, но оставляет их для отдельного хоста', () => {
+  const hostWithMetrics = {
+    ...agent,
+    online: true,
+    metrics: {
+      platform: 'linux' as const,
+      arch: 'amd64',
+      version: '1.6.0',
+      load1: 1.25,
+      memoryTotalBytes: 1024 * 1024 * 1024,
+      memoryAvailableBytes: 512 * 1024 * 1024,
+      diskTotalBytes: 10 * 1024 * 1024 * 1024,
+      diskFreeBytes: 4 * 1024 * 1024 * 1024,
+      uptimeSeconds: 7200,
+    },
+  };
+  const baseProps = { refresh: vi.fn(), available: [], names: new Map<number, string>() };
+
+  const { unmount } = render(
+    <FeedbackProvider>
+      <ServerAgent {...baseProps} host={hostWithMetrics} linked serverName="beta" />
+    </FeedbackProvider>,
+  );
+  expect(screen.getByText('Агент · На связи')).toBeVisible();
+  expect(screen.getByText('alpha · amd64 · 1.6.0')).toBeVisible();
+  expect(screen.queryByText(/beta ·/)).toBeNull();
+  expect(screen.getByRole('button', { name: /Управление агентом/ })).toBeVisible();
+  for (const label of ['Нагрузка за 1 мин', 'Доступно ОЗУ', 'Свободно на диске', 'Время работы', 'Метрик пока нет']) {
+    expect(screen.queryByText(label)).toBeNull();
+  }
+  unmount();
+
+  const { unmount: unmountEmpty } = render(
+    <FeedbackProvider>
+      <ServerAgent {...baseProps} host={agent} linked serverName="other" />
+    </FeedbackProvider>,
+  );
+  expect(screen.getByText('beta · alpha')).toBeVisible();
+  expect(screen.queryByText('Метрик пока нет')).toBeNull();
+  unmountEmpty();
+
+  render(
+    <FeedbackProvider>
+      <ServerAgent {...baseProps} host={hostWithMetrics} />
+    </FeedbackProvider>,
+  );
+  expect(screen.getByText('Нагрузка за 1 мин')).toBeVisible();
+  expect(screen.getByText('Доступно ОЗУ')).toBeVisible();
+  expect(screen.getByText('Свободно на диске')).toBeVisible();
+  expect(screen.getByText('Время работы')).toBeVisible();
+});

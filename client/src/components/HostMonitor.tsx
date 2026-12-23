@@ -85,9 +85,10 @@ export function InviteAgent({ onClose, onDone = onClose, onAddSsh }: { onAddSsh?
 
 type InventoryServer = Pick<Server, 'id' | 'name' | 'host' | 'remote_panel_id'>;
 
-export function ServerAgent({ host, refresh, available, names, expanded = false, linked = false, onChanged }: {
+export function ServerAgent({ host, refresh, available, names, expanded = false, linked = false, serverName, onChanged }: {
   expanded?: boolean;
   linked?: boolean;
+  serverName?: string;
   onChanged?: () => void;
   host: MonitoredHost;
   refresh: () => void;
@@ -213,17 +214,17 @@ export function ServerAgent({ host, refresh, available, names, expanded = false,
         {!linked && <StatusBadge>{host.kind === 'local' ? 'Панель · Локальный' : windows ? 'Агент Windows' : 'Агент'}</StatusBadge>}
         <StatusBadge tone={host.online ? 'ok' : 'warn'}>{linked && 'Агент · '}{host.online ? 'На связи' : 'Нет связи'}</StatusBadge>
       </div>
-      <p className="font-mono break-all text-xs text-muted">{linked && host.name + ' · '}{host.hostname} {m && '· ' + m.arch + ' · ' + m.version}</p>
+      <p className="font-mono break-all text-xs text-muted">{linked && host.name !== serverName && host.name + ' · '}{host.hostname} {m && '· ' + m.arch + ' · ' + m.version}</p>
       <p className="text-xs text-muted">Последняя связь · {new Date(host.lastSeen).toLocaleString('ru-RU')}</p>
     </div>
-    {m ? <dl className="grid grid-cols-2 min-w-0 sm:grid-cols-4 gap-3 text-xs wrap-anywhere">
+    {!linked && (m ? <dl className="grid grid-cols-2 min-w-0 sm:grid-cols-4 gap-3 text-xs wrap-anywhere">
       {[
         windows ? ['Режим', host.kind === 'agent' && host.sirenaAvailable ? 'Мониторинг и Sirena' : 'Мониторинг'] : ['Нагрузка за 1 мин', m.load1?.toFixed(2) ?? '—'],
         ['Доступно ОЗУ', formatBytes(m.memoryAvailableBytes) + ' / ' + formatBytes(m.memoryTotalBytes)],
         ['Свободно на диске', m.diskTotalBytes ? formatBytes(m.diskFreeBytes) + ' / ' + formatBytes(m.diskTotalBytes) : '—'],
         ['Время работы', Math.floor(m.uptimeSeconds / 3600) + ' ч ' + Math.floor(m.uptimeSeconds % 3600 / 60) + ' мин'],
       ].map(([label, value]) => <div key={label}><dt className="text-muted">{label}</dt><dd className="mt-1 font-mono">{value}</dd></div>)}
-    </dl> : <span className="text-muted">Метрик пока нет</span>}
+    </dl> : <span className="text-muted">Метрик пока нет</span>)}
     {host.kind === 'agent' && <Button aria-expanded={open} onClick={() => setOpen(!open)}>
       Управление агентом <ChevronDown size={16} className={open ? 'rotate-180' : ''} />
     </Button>}

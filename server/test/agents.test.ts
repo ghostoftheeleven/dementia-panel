@@ -493,3 +493,66 @@ printf '%s\\n' "$@"
     } finally { rmSync(dir,{recursive:true,force:true}); }
   });
 }
+
+it('записывает метрики агента в server_metrics для привязанного agent-only сервера и не перезаписывает SSH-сервер', async () => {
+  const { acceptHeartbeat, enrollAgent, revokeAgent } = await import('../src/services/agents.service.js');
+  const { token } = await createInvitation(invite);
+  const secret = 'e'.repeat(64);
+  const { id } = enrollAgent({ token, secret, hostname: 'metrics-host' });
+  const agentOnlyId = Number(db.prepare(
+    "INSERT INTO servers(name,host,ssh_port,ssh_user,awg_port,subnet,protocol,status,host_id) VALUES('agent-only','203.0.113.50',22,'root',51820,'10.9.0.1/24','awg','online',?)"
+  ).run(id).lastInsertRowid);
+  const sshServerId = Number(db.prepare(
+    "INSERT INTO servers(name,host,ssh_port,ssh_user,ssh_password,awg_port,subnet,protocol,status,host_id) VALUES('ssh-node','203.0.113.51',22,'root','secret-pass',51820,'10.10.0.1/24','awg','online',?)"
+  ).run(id).lastInsertRowid);
+
+  try {
+    const baseMetrics = {
+      hostname: 'metrics-host',
+      version: '1.6.0',
+      arch: 'amd64',
+      load1: 1.5,
+      uptimeSeconds: 3600,
+      memoryTotalBytes: 1000,
+      memoryAvailableBytes: 400,
+      diskTotalBytes: 2000,
+      diskFreeBytes: 500,
+    };
+
+    acceptHeartbeat(secret, baseMetrics);
+    const agentRows = db.prepare('SELECT * FROM server_metrics WHERE server_id=?').all(agentOnlyId) as Array<Record<string, unknown>>;
+    expect(agentRows).toHaveLength(1);
+    expect(agentRows[0]).toMatchObject({
+      cpu_percent: null,
+      cpu_cores: null,
+      load_1m: 1.5,
+      ram_total: 1000,
+      ram_used: 600,
+      ram_free: 400,
+      ram_percent: 60,
+      disk_total: 2000,
+      disk_used: 1500,
+      disk_free: 500,
+      disk_percent: 75,
+      uptime_seconds: 3600,
+      swap_total: null,
+      swap_used: null,
+      swap_free: null,
+      swap_percent: null,
+    });
+    expect(db.prepare('SELECT count(*) AS n FROM server_metrics WHERE server_id=?').get(sshServerId)?.n).toBe(0);
+
+    // Повторный heartbeat в течение 55 секунд троттлится
+    acceptHeartbeat(secret, { ...baseMetrics, memoryAvailableBytes: 200 });
+    expect(db.prepare('SELECT count(*) AS n FROM server_metrics WHERE server_id=?').get(agentOnlyId)?.n).toBe(1);
+
+    // После устаревания последней записи новая метрика сохраняется
+    db.prepare("UPDATE server_metrics SET recorded_at = datetime('now', '-60 seconds') WHERE server_id=?").run(agentOnlyId);
+    acceptHeartbeat(secret, { ...baseMetrics, memoryAvailableBytes: 200 });
+    expect(db.prepare('SELECT count(*) AS n FROM server_metrics WHERE server_id=?').get(agentOnlyId)?.n).toBe(2);
+  } finally {
+    revokeAgent(id);
+    db.prepare('DELETE FROM server_metrics WHERE server_id IN (?, ?)').run(agentOnlyId, sshServerId);
+    db.prepare('DELETE FROM servers WHERE id IN (?, ?)').run(agentOnlyId, sshServerId);
+  }
+});

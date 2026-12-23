@@ -191,4 +191,37 @@ describe('NodeDetails', () => {
     await waitFor(() => expect(apiMock.rebootServer).toHaveBeenCalledWith(1));
     expect(await screen.findByText('Команда перезагрузки отправлена на ноду')).toBeInTheDocument();
   });
+
+  it('скрывает плитку установленных сервисов при showServices={false} и убирает пустой dl без SSH', () => {
+    const { unmount } = render(
+      <FeedbackProvider>
+        <NodeDetails
+          server={server({ plugin_badges: ['Caddy', 'Сирена SIEM'] })}
+          showResources={false}
+          showServices={false}
+          onServerDeleted={vi.fn()}
+          onEditServer={vi.fn()}
+          onServerChanged={vi.fn()}
+        />
+      </FeedbackProvider>,
+    );
+    expect(screen.getByText('SSH-порт')).toBeInTheDocument();
+    expect(screen.queryByText('Установленные сервисы')).toBeNull();
+    unmount();
+
+    const { container } = render(
+      <FeedbackProvider>
+        <NodeDetails
+          server={server({ has_ssh_password: false, has_ssh_key: false, ssh_port: undefined, plugin_badges: ['Caddy'] })}
+          showResources={false}
+          showServices={false}
+          onServerDeleted={vi.fn()}
+          onEditServer={vi.fn()}
+          onServerChanged={vi.fn()}
+        />
+      </FeedbackProvider>,
+    );
+    expect(screen.queryByText('Установленные сервисы')).toBeNull();
+    expect(container.querySelector('dl')).toBeNull();
+  });
 });

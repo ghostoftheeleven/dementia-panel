@@ -319,7 +319,7 @@ export const ProvidersView: React.FC = () => {
 
       {data && (
         <>
-          {nextPayment && <p className="text-sm text-muted wrap-anywhere">
+          {nextPayment && !(analytics && analytics.calendar.length > 0) && <p className="text-sm text-muted wrap-anywhere">
             Ближайший платёж <strong className="text-ink">{nextPayment.name}</strong>, {dueLabel(nextPayment)}
           </p>}
           <ProviderCosts items={data.items} analytics={analytics} onSaveBudgets={saveBudgets} onExportCsv={exportCsv} />

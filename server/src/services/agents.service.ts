@@ -12,6 +12,7 @@ import { ensureAgentAssets } from './agent-assets.js';
 import { MigrationService } from './migration.service.js';
 import { AgentJobs } from './agent-jobs.js';
 import { getLocalHost } from './local-host.js';
+import { ServerMetricsService } from './server-metrics.service.js';
 
 const digest = (data: string) => createHash('sha256').update(data).digest('hex');
 const credential = (v: unknown): v is string => typeof v === 'string' && /^[a-f0-9]{64}$/.test(v);
@@ -170,6 +171,54 @@ export function changeInterval(id: number, interval: unknown) {
   AgentJobs.wake(id);
 }
 
+function roundPercent(used: number, total: number): number | null {
+  if (total <= 0) return null;
+  return Math.round(Math.min(100, Math.max(0, (used / total) * 100)) * 10) / 10;
+}
+
+function recordAgentServerMetrics(hostId: number, metrics: ReturnType<typeof parseMetrics>): void {
+  const servers = db.prepare(`
+    SELECT id, name FROM servers
+    WHERE host_id = ? AND remote_panel_id IS NULL
+      AND COALESCE(ssh_key, '') = '' AND COALESCE(ssh_password, '') = ''
+  `).all(hostId) as Array<{ id: number; name: string }>;
+  if (!servers.length) return;
+
+  const ramTotal = metrics.memoryTotalBytes;
+  const ramFree = metrics.memoryAvailableBytes;
+  const ramUsed = Math.max(0, ramTotal - ramFree);
+  const diskTotal = metrics.diskTotalBytes;
+  const diskFree = metrics.diskFreeBytes;
+  const diskUsed = Math.max(0, diskTotal - diskFree);
+
+  const snapshot = {
+    cpu_percent: null,
+    load_1m: metrics.load1 as number | null,
+    cpu_cores: null,
+    ram_total: ramTotal,
+    ram_used: ramUsed,
+    ram_free: ramFree,
+    ram_percent: roundPercent(ramUsed, ramTotal),
+    disk_total: diskTotal,
+    disk_used: diskUsed,
+    disk_free: diskFree,
+    disk_percent: roundPercent(diskUsed, diskTotal),
+    swap_total: null,
+    swap_used: null,
+    swap_free: null,
+    swap_percent: null,
+    uptime_seconds: metrics.uptimeSeconds,
+  };
+
+  for (const server of servers) {
+    const recent = db.prepare(
+      "SELECT 1 FROM server_metrics WHERE server_id = ? AND recorded_at > datetime('now', '-55 seconds') LIMIT 1"
+    ).get(server.id);
+    if (recent) continue;
+    ServerMetricsService.record(server.id, server.name, snapshot);
+  }
+}
+
 export function acceptHeartbeat(secret: string | undefined, input: Record<string, unknown>) {
   if (!credential(secret)) throw new HttpError(401, 'Неверный ключ агента');
   const host = db.prepare("SELECT id,interval_seconds,desired_revision,sirena_enabled FROM hosts WHERE kind='agent' AND secret_hash=? AND revoked_at IS NULL").get(digest(secret)) as AgentState | undefined;
@@ -186,6 +235,7 @@ export function acceptHeartbeat(secret: string | undefined, input: Record<string
     sirena_snapshot=?,sirena_enabled=? WHERE id=?`)
     .run(checkHostname(input.hostname), JSON.stringify(metrics), new Date().toISOString(), acknowledged,
       report ? JSON.stringify(report) : null, Number(!!report && desired), host.id);
+  recordAgentServerMetrics(host.id, metrics);
   return { ok: true, desired: { revision: host.desired_revision, intervalSeconds: host.interval_seconds,
     ...receiveControl(host.id,input.update,metrics.platform === 'windows',!!report && desired,input.sirena),
     ...(report ? { sirena: desired } : {}) } };

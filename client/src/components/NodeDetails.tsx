@@ -25,6 +25,8 @@ interface NodeDetailsProps {
   server: Server;
   /** Показывать блок ресурсов внутри карточки (false — когда NodeResources вынесен в отдельный блок) */
   showResources?: boolean;
+  /** Показывать плитку «Установленные сервисы» (false — когда они уже показаны в боковой колонке) */
+  showServices?: boolean;
   /** Локальные админ-действия над сервером (настройки, SSH-тест, удаление, перезагрузка) */
   canManageServer?: boolean;
   /** Перезагрузка ОС доступна только администратору; оператору сервер отвечает 403 */
@@ -50,6 +52,7 @@ const actionButton =
 export const NodeDetails: React.FC<NodeDetailsProps> = ({
   server,
   showResources = true,
+  showServices = true,
   canManageServer = true,
   canReboot = true,
   canSyncServer = false,
@@ -205,6 +208,7 @@ export const NodeDetails: React.FC<NodeDetailsProps> = ({
 
   const partner = server.remote_panel_id !== null;
   const badges = server.plugin_badges ?? [];
+  const showSshPort = hasSsh && server.ssh_port != null;
   const indicator = serverIndicator(server);
   const initialTags = server.tags ?? [];
   const tagsDirty = tagDraft.length !== initialTags.length || tagDraft.some((tag, index) => tag !== initialTags[index]);
@@ -385,20 +389,24 @@ export const NodeDetails: React.FC<NodeDetailsProps> = ({
       )}
 
       {/* Базовые реквизиты сервера */}
-      <dl className="grid grid-cols-2 gap-2 text-xs">
-        {hasSsh && server.ssh_port != null && (
-          <div className="bg-paper border border-line rounded-lg px-3 py-2">
-            <dt className="text-faint">SSH-порт</dt>
-            <dd className="font-mono text-ink mt-0.5">{server.ssh_port}</dd>
-          </div>
-        )}
-        <div className="bg-paper border border-line rounded-lg px-3 py-2">
-          <dt className="text-faint">Установленные сервисы</dt>
-          <dd className="text-ink mt-0.5">
-            {badges.length > 0 ? badges.join(', ') : <span className="text-faint">нет</span>}
-          </dd>
-        </div>
-      </dl>
+      {(showSshPort || showServices) && (
+        <dl className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
+          {showSshPort && (
+            <div className="bg-paper border border-line rounded-lg px-3 py-2">
+              <dt className="text-faint">SSH-порт</dt>
+              <dd className="font-mono text-ink mt-0.5">{server.ssh_port}</dd>
+            </div>
+          )}
+          {showServices && (
+            <div className="bg-paper border border-line rounded-lg px-3 py-2">
+              <dt className="text-faint">Установленные сервисы</dt>
+              <dd className="text-ink mt-0.5">
+                {badges.length > 0 ? badges.join(', ') : <span className="text-faint">нет</span>}
+              </dd>
+            </div>
+          )}
+        </dl>
+      )}
 
       {server.probes && server.probes.length > 0 && (
         <div className="flex flex-wrap items-center gap-2 text-xs text-muted">

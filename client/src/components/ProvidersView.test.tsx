@@ -7,6 +7,7 @@ import type { ProviderItem, ProvidersData } from '../types';
 vi.mock('../api', () => ({
   api: {
     getProviders: vi.fn(),
+    getProviderAnalytics: vi.fn(),
     saveProvider: vi.fn(),
     getProviderPassword: vi.fn(),
     saveProviderSettings: vi.fn(),
@@ -127,4 +128,40 @@ it('разделяет валюты и показывает стоимость �
   render(<ProvidersView />);
   expect(await screen.findAllByText(/в год/, { selector: 'p' })).toHaveLength(2);
   expect(screen.getByText(/за клиента/)).toHaveTextContent(/50.*за клиента.*100.*за ТБ/);
+});
+
+it('скрывает строку ближайшего платежа, когда показан календарь платежей', async () => {
+  const upcoming = item({ amount: 500, pay_day: 15, next_due: '2026-12-25', days_left: 2 });
+  vi.mocked(api.getProviders).mockResolvedValue(data([upcoming]));
+  vi.mocked(api.getProviderAnalytics).mockResolvedValueOnce({
+    budgets: { RUB: null, USD: null, EUR: null },
+    currency_summary: [],
+    calendar: [{
+      date: '2026-12-25',
+      days_left: 2,
+      target_type: 'node',
+      target_id: 1,
+      name: 'Нода Хельсинки',
+      amount: 500,
+      charge_amount: 500,
+      currency: 'RUB',
+      is_annual: false,
+    }],
+    monthly_trend: [],
+    price_history: [],
+  });
+  const { unmount } = render(<ProvidersView />);
+  expect(await screen.findByText('Календарь платежей (90 дней)')).toBeVisible();
+  expect(screen.queryByText(/Ближайший платёж/)).toBeNull();
+  unmount();
+
+  vi.mocked(api.getProviderAnalytics).mockResolvedValueOnce({
+    budgets: { RUB: null, USD: null, EUR: null },
+    currency_summary: [],
+    calendar: [],
+    monthly_trend: [],
+    price_history: [],
+  });
+  render(<ProvidersView />);
+  expect(await screen.findByText(/Ближайший платёж/)).toBeVisible();
 });
