@@ -3,7 +3,8 @@ import { upgradingViaSsh } from './agent-upgrade-state.js';
 import { randomInt, randomUUID } from 'node:crypto';
 import { db } from '../db/index.js';
 import { HttpError } from '../utils/http.js';
-import { compareVersions, PANEL_VERSION } from './version.service.js';
+import { getAgentRelease, isSupportedAgentRelease } from './agent-assets.js';
+import { compareVersions } from './version.service.js';
 import { MigrationService } from './migration.service.js';
 import { EventService } from './event.service.js';
 
@@ -53,11 +54,12 @@ export function windowsJobs(hostId: number) {
 }
 
 export function updateInfo(hostId: number, release: string | null, pending: number) {
-  if (!release) return;
+  if (!isSupportedAgentRelease(release)) return;
   active(hostId);
+  const latest = getAgentRelease();
   const last = db.prepare(`SELECT ${fields} FROM agent_controls WHERE host_id=? AND action='update'
     ORDER BY created_at DESC,rowid DESC LIMIT 1`).get(hostId) as unknown as Control | undefined;
-  return {release, available: compareVersions(PANEL_VERSION, release) > 0, latest: PANEL_VERSION,
+  return {release, available: compareVersions(latest, release) > 0, latest,
     state: pending ? 'running' : last?.state ?? 'idle', requested: last?.target?.split(':')[0]};
 }
 
@@ -78,9 +80,11 @@ export function enqueueControl(hostId: number, action: string) {
     AND (state IN ('running','queued') OR (state='unknown' AND expires_at>?))`).get(hostId,now)) {
     throw new HttpError(409,'Дождитесь завершения задания на машине');
   }
+  const latest = getAgentRelease();
   if (update) {
     if (!host.agent_release) throw new HttpError(409,'Сначала установите агент с поддержкой обновления');
-    if (compareVersions(PANEL_VERSION,String(host.agent_release)) <= 0) throw new HttpError(409,'Нет более новой сборки агента');
+    if (!isSupportedAgentRelease(host.agent_release)) throw new HttpError(409,'Обновите агент до выпуска velafall-agent по SSH или командой установщика');
+    if (compareVersions(latest,String(host.agent_release)) <= 0) throw new HttpError(409,'Нет более новой сборки агента');
   } else {
     const report = host.sirena_snapshot && JSON.parse(String(host.sirena_snapshot));
     if (host.platform !== 'windows' || !host.sirena_enabled || !report?.enabled ||
@@ -89,7 +93,7 @@ export function enqueueControl(hostId: number, action: string) {
     }
   }
   const id = randomUUID();
-  const target = update ? PANEL_VERSION + ':' + randomInt(1,2147483647) : null;
+  const target = update ? latest + ':' + randomInt(1,2147483647) : null;
   db.prepare(`INSERT INTO agent_controls(id,host_id,action,target,state,created_at,expires_at)
     VALUES(?,?,?,?,'queued',?,?)`).run(id, hostId, action, target, now, now + (update ? 30 : 15) * 60000);
   db.prepare(`DELETE FROM agent_controls WHERE id IN (SELECT id FROM agent_controls WHERE host_id=?
@@ -109,9 +113,10 @@ export function receiveControl(hostId: number, update: unknown, windows: boolean
   const queued = job.state === 'queued';
   if (job.action === 'update') {
     const target = job.target!.split(':')[0];
+    const latest = getAgentRelease();
     if (release === target && info?.state === 'idle') finish(hostId,job,'succeeded');
     else if (info?.state === 'failed' && info.target === job.target) finish(hostId,job,'failed');
-    else if (queued && (!release || target !== PANEL_VERSION || compareVersions(target,release) <= 0)) finish(hostId,job,'cancelled');
+    else if (queued && (!release || !isSupportedAgentRelease(release) || target !== latest || compareVersions(target,release) <= 0)) finish(hostId,job,'cancelled');
     // The local scheduler reads the same request until the release changes. Keep
     // its nonce stable across heartbeats. Only an administrator can create a retry.
     else if (release && compareVersions(target,release) > 0 && !MigrationService.isBackgroundPaused()) {

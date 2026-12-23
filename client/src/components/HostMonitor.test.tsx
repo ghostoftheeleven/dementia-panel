@@ -162,6 +162,13 @@ it('не отправляет обновление по SSH без связи, �
   expect(hostsApi.sshUpgrade).not.toHaveBeenCalled();
 });
 
+it('показывает обновление по SSH для прежнего агента 1.5.1 с sshUpgrade', async () => {
+  const old = { ...legacy, metrics: { ...legacy.metrics, version: '1.5.1' }, sshUpgrade: { ...sshUpgrade, serverIds: [1] } };
+  vi.mocked(hostsApi.list).mockResolvedValue([old]);
+  render(<Cards servers={[{ id: 1, name: 'Узел 1', host: 'beta', remote_panel_id: null }]} />);
+  expect(await screen.findByText('Обновить агент по SSH')).toBeEnabled();
+});
+
 it('включает Сирену на Windows по ID хоста без создания ноды',async()=>{
   vi.mocked(hostsApi.list).mockResolvedValue([{...agent,online:true,sirenaAvailable:true,sirenaEnabled:false,
     metrics:{platform:'windows',arch:'amd64',version:'1.5.0',load1:null,memoryTotalBytes:8,memoryAvailableBytes:2,

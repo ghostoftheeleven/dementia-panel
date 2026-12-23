@@ -273,7 +273,7 @@ export function ServerAgent({ host, refresh, available, names, expanded = false,
       <p className="basis-full" role="status"><StatusBadge tone={sshUpgrade.state === 'failed' ? 'bad' : sshUpgrade.state === 'running' ? 'warn' : 'ok'}>
         {sshUpgrade.message}
       </StatusBadge></p>}
-    {m?.version === '1.4.0' && !update && sshIds.length > 0 && sshUpgrade?.state !== 'running' && sshUpgrade?.state !== 'succeeded' &&
+    {!update && sshIds.length > 0 && sshUpgrade && sshUpgrade.state !== 'running' && sshUpgrade.state !== 'succeeded' &&
       <form className="basis-full min-w-0 flex flex-wrap items-end gap-3" onSubmit={e => { e.preventDefault(); void installBySsh(); }}>
         <label className="min-w-0 flex-1 basis-52 text-muted">Сохранённый доступ SSH
           <select className="control-field mt-1.5 w-full text-ink" value={sshId ?? ''} disabled={busy}

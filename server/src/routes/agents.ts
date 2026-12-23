@@ -4,7 +4,8 @@ import { EventService } from '../services/event.service.js';
 import { Router, type RequestHandler } from 'express';
 import { getBearerToken, type AuthenticatedRequest } from '../middleware/auth.middleware.js';
 import { RequestLimiter } from '../middleware/rate-limit.js';
-import { acceptHeartbeat, agentFiles, changeInterval, createInvitation, enrollAgent, listHosts, managementInstaller, revokeAgent, setServerLink } from '../services/agents.service.js';
+import { getServingAgentFile, refreshAgentRelease, type AgentFileName } from '../services/agent-assets.js';
+import { acceptHeartbeat, changeInterval, createInvitation, enrollAgent, listHosts, managementInstaller, revokeAgent, setServerLink } from '../services/agents.service.js';
 import { configureWorker, pluginWorkers } from '../services/agent-tasks.js';
 import { conversionStatus, startConversion, startSshUpgrade } from '../services/agent-conversion.js';
 import { AgentJobs } from '../services/agent-jobs.js';
@@ -46,16 +47,17 @@ agentRouter.post('/heartbeat', limitPerIp(600), (req, res) => {
 });
 
 const downloads = limitPerIp(20);
-for (const [route, file] of [
-  ['/install.ps1', agentFiles.powershell],
-  ['/binaries/windows-amd64.exe', agentFiles.win64],
-  ['/binaries/windows-arm64.exe', agentFiles.winArm],
-  ['/install.sh', agentFiles.script],
-  ['/binaries/linux-amd64', agentFiles.amd64],
-  ['/binaries/linux-arm64', agentFiles.arm64],
-]) {
+const assetRoutes: [string, AgentFileName][] = [
+  ['/install.ps1', 'install.ps1'],
+  ['/binaries/windows-amd64.exe', 'windows-amd64.exe'],
+  ['/binaries/windows-arm64.exe', 'windows-arm64.exe'],
+  ['/install.sh', 'install.sh'],
+  ['/binaries/linux-amd64', 'linux-amd64'],
+  ['/binaries/linux-arm64', 'linux-arm64'],
+];
+for (const [route, name] of assetRoutes) {
   agentRouter.get(route, downloads, (_req, res, next) => {
-    res.type('application/octet-stream').sendFile(file, { acceptRanges: false }, error => {
+    res.type('application/octet-stream').sendFile(getServingAgentFile(name), { acceptRanges: false }, error => {
       if (!error) return;
       if (res.headersSent) res.destroy();
       else next(new HttpError(404, 'Файл агента недоступен'));
@@ -70,7 +72,8 @@ hostsRouter.use((req: AuthenticatedRequest, res, next) => {
   next();
 });
 
-hostsRouter.get('/', (_req, res) => {
+hostsRouter.get('/', (req, res) => {
+  void refreshAgentRelease(req.query.refresh === '1').catch(() => {});
   res.json(listHosts());
 });
 

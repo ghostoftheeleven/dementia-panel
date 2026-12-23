@@ -216,7 +216,7 @@ UUID не входит в списки и обычные ответы API. Пр�
 - `PUT` и `DELETE /api/hosts/:id/servers/:serverId` привязывают и отвязывают SSH-запись. Чужая привязка или партнёрская запись возвращают 409.
 - `DELETE /api/hosts/:id` отзывает доступ.
 
-Отдельный [протокол агента](../agent/README.md) использует HTTPS и исходящий с ноды WSS на `/api/agent/ws`. Публичные файлы доступны по `GET /api/agent/install.sh` и `GET /api/agent/binaries/linux-{amd64,arm64}`. Для Windows используются `GET /api/agent/install.ps1` и `GET /api/agent/binaries/windows-{amd64,arm64}.exe`. При создании приглашения поле `platform` выбирает систему (`linux` по умолчанию или `windows`). Windows отправляет `platform: "windows"` и `load1: null` по HTTPS без WSS. Регистрация и отправка замеров ограничены по IP. На время экспорта записи блокируются.
+Отдельный [протокол агента](https://github.com/ghostoftheeleven/velafall-agent#протокол) использует HTTPS и исходящий с ноды WSS на `/api/agent/ws`. Публичные файлы загружаются панелью из релизов `ghostoftheeleven/velafall-agent` (с проверкой SHA-256) в `data/agent/<version>/` и доступны по `GET /api/agent/install.sh` и `GET /api/agent/binaries/linux-{amd64,arm64}`. Для Windows используются `GET /api/agent/install.ps1` и `GET /api/agent/binaries/windows-{amd64,arm64}.exe`. При создании приглашения поле `platform` выбирает систему (`linux` по умолчанию или `windows`). Windows отправляет `platform: "windows"` и `load1: null` по HTTPS без WSS. Регистрация и отправка замеров ограничены по IP. На время экспорта записи блокируются.
 
 Администратору по HTTPS доступны также следующие операции для зарегистрированной машины с ненулевым ID.
 

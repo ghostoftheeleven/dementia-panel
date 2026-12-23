@@ -1,4 +1,3 @@
-import { PANEL_VERSION } from '../src/services/version.service.js';
 import { createHash, randomBytes } from 'node:crypto';
 import type { Application } from 'express';
 import { afterAll, afterEach, beforeAll, expect, it, vi } from 'vitest';
@@ -11,8 +10,15 @@ import { insertServer, getServer } from './helpers/db.js';
 import { createAdminApi, type TestEnv } from './helpers/api.js';
 import { startTestServer } from './test-app.js';
 
+const mockAgentRelease = 'v1.6.0';
 vi.mock('../src/services/agent-assets.js', () => ({
-  AGENT_DIST: process.env.VELAFALL_DATA_DIR!, ensureAgentAssets: async () => {},
+  AGENT_MIN_RELEASE: 'v1.6.0',
+  isSupportedAgentRelease: (tag: unknown) => typeof tag === 'string' && /^v1\.(\d+)\.\d+$/.test(tag) && Number(tag.split('.')[1]) >= 6,
+  getAgentRelease: () => mockAgentRelease,
+  refreshAgentRelease: vi.fn(async () => mockAgentRelease),
+  agentFilePath: (name: string) => process.env.VELAFALL_DATA_DIR! + '/' + name,
+  getServingAgentFile: (name: string) => process.env.VELAFALL_DATA_DIR! + '/' + name,
+  ensureAgentAssets: async () => ({ release: mockAgentRelease, dir: process.env.VELAFALL_DATA_DIR! }),
 }));
 
 let env: TestEnv;
@@ -33,11 +39,14 @@ beforeAll(async () => {
   (env.server.listeners('request')[0] as Application).set('trust proxy','loopback');
   api = createAdminApi(env,'conversion').api;
   const { writeFileSync } = await import('node:fs');
-  const { agentFiles } = await import('../src/services/agents.service.js');
-  writeFileSync(agentFiles.amd64,'linux-test');
-  writeFileSync(agentFiles.arm64,'linux-test-arm');
-  writeFileSync(agentFiles.win64,'windows-test');
-  writeFileSync(agentFiles.winArm,'windows-test-arm');
+  const { join } = await import('node:path');
+  const dir = process.env.VELAFALL_DATA_DIR!;
+  writeFileSync(join(dir, 'install.sh'), '#!/usr/bin/env bash\necho install\n');
+  writeFileSync(join(dir, 'install.ps1'), '# install\n');
+  writeFileSync(join(dir, 'linux-amd64'), 'linux-test');
+  writeFileSync(join(dir, 'linux-arm64'), 'linux-test-arm');
+  writeFileSync(join(dir, 'windows-amd64.exe'), 'windows-test');
+  writeFileSync(join(dir, 'windows-arm64.exe'), 'windows-test-arm');
   for (const id of ['amneziawg','vless-reality']) {
     db.prepare("INSERT INTO installed_plugins(id,repo_id,version,manifest_json) VALUES (?,'official','1.0.0',?)")
       .run(id, JSON.stringify({id,version:'1.0.0',kind:'runtime'}));
@@ -139,24 +148,24 @@ it('не принимает чужую регистрацию с совпада�
   expect(exec).toHaveBeenCalledTimes(1);
 });
 
-function legacy(windows=false) {
+function legacy(windows=false, version='1.4.0', agentRelease?: string) {
   const key = secret();
   const {id} = enrollAgent({token:issueInvitation('Legacy').token,secret:key,hostname:'legacy'});
   const serverId = insertServer({sshUser:'deploy'});
   db.prepare('UPDATE servers SET host_id=? WHERE id=?').run(id,serverId);
-  const metrics = {hostname:'legacy',platform:windows?'windows':'linux',version:'1.4.0',arch:'amd64',
+  const metrics = {hostname:'legacy',platform:windows?'windows':'linux',version,arch:'amd64',
     uptimeSeconds:1,memoryTotalBytes:100,memoryAvailableBytes:30,diskTotalBytes:200,diskFreeBytes:50,load1:windows?null:0};
-  acceptHeartbeat(key,metrics);
+  acceptHeartbeat(key,{...metrics,...(agentRelease?{update:{release:agentRelease,state:'idle'}}:{})});
   const url = '/api/hosts/'+id+'/ssh-upgrade';
   const input = {panelUrl,serverId,confirm:true};
   const get = async () => (await api('/api/hosts')).body.find((h:{id:number})=>h.id===id);
-  return {id,serverId,key,get,url,input,start:()=>api(url,'POST',input,tls),
-    confirm:()=>acceptHeartbeat(key,{...metrics,version:'1.5.0',update:{release:PANEL_VERSION,state:'idle'}})};
+  return {id,serverId,key,get,url,input,start:()=>api(url,'POST',input,{...tls,'X-Forwarded-For':`198.51.100.${id}`}),
+    confirm:()=>acceptHeartbeat(key,{...metrics,version:'1.6.0',update:{release:mockAgentRelease,state:'idle'}})};
 }
 
-for (const windows of [false,true]) {
-  it('обновляет 1.4.0 по привязанному SSH с подтверждением службы '+(windows?'Windows':'Linux'),async()=>{
-    const h = legacy(windows);
+for (const [windows, version, oldRelease] of [[false,'1.4.0',undefined],[true,'1.4.0',undefined],[false,'1.5.1','v0.3.53'],[true,'1.5.1','v0.3.53']] as const) {
+  it('обновляет ' + version + ' по привязанному SSH с подтверждением службы '+(windows?'Windows':'Linux'),async()=>{
+    const h = legacy(windows, version, oldRelease);
     const before = getServer(h.serverId);
     const commands:string[] = [];
     let release!:()=>void;
@@ -183,7 +192,7 @@ for (const windows of [false,true]) {
     await vi.waitFor(async()=>expect((await h.get()).sshUpgrade.message).toMatch(/Ожидание/));
     h.confirm();
     await vi.waitFor(async()=>expect((await h.get()).sshUpgrade.state).toBe('succeeded'));
-    expect((await h.get()).update.release).toBe(PANEL_VERSION);
+    expect((await h.get()).update.release).toBe(mockAgentRelease);
     expect(getServer(h.serverId)).toEqual(before);
     expect((await h.start()).status).toBe(409);
   });

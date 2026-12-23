@@ -5,26 +5,16 @@ import { windowsSnapshot, sirenaInstalled } from './sirena-windows.js';
 import path from 'node:path';
 import { createHash, randomBytes } from 'node:crypto';
 import { createReadStream } from 'node:fs';
-import { fileURLToPath } from 'node:url';
 import { db, transaction } from '../db/index.js';
 import { HttpError } from '../utils/http.js';
 import { shellQuote } from '../utils/net.js';
-import { AGENT_DIST, ensureAgentAssets } from './agent-assets.js';
+import { ensureAgentAssets } from './agent-assets.js';
 import { MigrationService } from './migration.service.js';
 import { AgentJobs } from './agent-jobs.js';
 import { getLocalHost } from './local-host.js';
 
 const digest = (data: string) => createHash('sha256').update(data).digest('hex');
 const credential = (v: unknown): v is string => typeof v === 'string' && /^[a-f0-9]{64}$/.test(v);
-
-export const agentFiles = {
-  script: fileURLToPath(new URL('../../../agent/install.sh', import.meta.url)),
-  powershell: fileURLToPath(new URL('../../../agent/install.ps1', import.meta.url)),
-  win64: path.join(AGENT_DIST, 'windows-amd64.exe'),
-  winArm: path.join(AGENT_DIST, 'windows-arm64.exe'),
-  amd64: path.join(AGENT_DIST, 'linux-amd64'),
-  arm64: path.join(AGENT_DIST, 'linux-arm64'),
-};
 
 export function validateOrigin(value: unknown) {
   const error = new HttpError(400, 'Укажите HTTPS-адрес панели без пути, логина и пароля');
@@ -36,22 +26,22 @@ export function validateOrigin(value: unknown) {
   }
 }
 
-async function installerCommand(origin: string, management = false, unattended = false, platform: 'linux' | 'windows' = 'linux', plugins = false, updates = false) {
-  await ensureAgentAssets(platform);
+async function prepareInstallerCommand(origin: string, management = false, unattended = false, platform: 'linux' | 'windows' = 'linux', plugins = false, updates = false): Promise<{ command: string; release: string }> {
+  const { release, dir } = await ensureAgentAssets(platform);
   const sha = async (file: string) => {
     const hash = createHash('sha256');
     for await (const chunk of createReadStream(file)) hash.update(chunk);
     return hash.digest('hex');
   };
   const [script, amd64, arm64] = await Promise.all([
-    sha(platform === 'windows' ? agentFiles.powershell : agentFiles.script),
-    sha(platform === 'windows' ? agentFiles.win64 : agentFiles.amd64),
-    sha(platform === 'windows' ? agentFiles.winArm : agentFiles.arm64),
+    sha(path.join(dir, platform === 'windows' ? 'install.ps1' : 'install.sh')),
+    sha(path.join(dir, platform === 'windows' ? 'windows-amd64.exe' : 'linux-amd64')),
+    sha(path.join(dir, platform === 'windows' ? 'windows-arm64.exe' : 'linux-arm64')),
   ]).catch(() => { throw new HttpError(503, 'Файлы агента недоступны на панели'); });
 
   // Все загрузки проверяются до запуска. Токен вводится в установщике, не попадает в argv.
   if (platform === 'windows') {
-    return windowsInstaller(origin,script,amd64,arm64,plugins,updates);
+    return { command: windowsInstaller(origin,script,amd64,arm64,plugins,updates), release };
   }
   const runner = [
     'set -eu',
@@ -64,7 +54,15 @@ async function installerCommand(origin: string, management = false, unattended =
   ].join('; ');
   // The user's shell (including Fish) only has to pass literal arguments to Bash.
   const launch = `if (( EUID )); then exec sudo${unattended ? ' -n' : ''} bash -c "$@"; fi; exec bash -c "$@"`;
-  return `bash -c ${shellQuote(launch)} velafall ${shellQuote(runner)} velafall ${shellQuote(origin)} ${script} ${amd64} ${arm64}`;
+  return { command: `bash -c ${shellQuote(launch)} velafall ${shellQuote(runner)} velafall ${shellQuote(origin)} ${script} ${amd64} ${arm64}`, release };
+}
+
+async function installerCommand(origin: string, management = false, unattended = false, platform: 'linux' | 'windows' = 'linux', plugins = false, updates = false) {
+  return (await prepareInstallerCommand(origin, management, unattended, platform, plugins, updates)).command;
+}
+
+export function prepareSshUpgradeInstaller(origin: string, windows: boolean) {
+  return prepareInstallerCommand(validateOrigin(origin), true, true, windows ? 'windows' : 'linux', false, true);
 }
 
 export function sshUpgradeInstaller(origin: string, windows: boolean) {
@@ -217,9 +215,10 @@ export function listHosts() {
     ...(local ? [local] : []),
     ...rows.map(row => {
       const metrics = row.metrics_json ? JSON.parse(row.metrics_json) : null;
+      const update = updateInfo(row.id, row.agent_release, row.agent_updating);
       return {
-        ...sshUpgradeInfo(row.id, metrics?.version, ssh.get(row.id) ?? []),
-        ...(row.agent_release ? { update: updateInfo(row.id,row.agent_release,row.agent_updating) } : {}),
+        ...sshUpgradeInfo(row.id, metrics?.version, row.agent_release, ssh.get(row.id) ?? []),
+        ...(update ? { update } : {}),
         ...(row.has_sirena ? { sirenaAvailable: true, ...(hasSirena ? { sirenaEnabled: !!row.sirena_enabled } : {}) } : {}),
         ...(row.has_response === 0 ? { sirenaResponse: false } : {}),
         serverIds: linked.get(row.id) ?? [],

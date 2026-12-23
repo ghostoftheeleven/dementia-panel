@@ -397,13 +397,22 @@ it('ждёт подтверждения связи после сна и прин
 
 it('будит только нужный агент для обновления без передачи команды в ping', async () => {
   const { enqueueControl } = await import('../src/services/agent-controls.js');
+  const { setSetting } = await import('../src/db/index.js');
+  const { resetAgentReleaseCache } = await import('../src/services/agent-assets.js');
   const ws = await open();
   const initial = once(ws,'ping');
   ws.send(JSON.stringify({type:'auth',token:secret,managed:false}));
   expect((await initial)[0].toString()).toBe('live');
-  db.prepare("UPDATE hosts SET last_seen=?,agent_release='v0.1.0' WHERE id=1").run(new Date().toISOString());
-  const ping = once(ws,'ping');
-  expect(enqueueControl(1,'update').state).toBe('queued');
-  expect((await ping)[0].toString()).toBe('heartbeat');
-  expect(AgentJobs.managed(1)).toBe(false);
+  db.prepare("UPDATE hosts SET last_seen=?,agent_release='v1.6.0' WHERE id=1").run(new Date().toISOString());
+  setSetting('agent_latest_release', 'v1.6.1');
+  resetAgentReleaseCache();
+  try {
+    const ping = once(ws,'ping');
+    expect(enqueueControl(1,'update').state).toBe('queued');
+    expect((await ping)[0].toString()).toBe('heartbeat');
+    expect(AgentJobs.managed(1)).toBe(false);
+  } finally {
+    setSetting('agent_latest_release', null);
+    resetAgentReleaseCache();
+  }
 });

@@ -13,13 +13,29 @@ import { ApiKeyService } from '../src/services/api-key.service.js';
 import { ensureAgentAssets } from '../src/services/agent-assets.js';
 import { getServer, insertServer } from './helpers/db.js';
 import { createRemotePanel, newRemote } from './helpers/remote-panel.js';
-import { agentFiles, createInvitation, sshUpgradeInstaller } from '../src/services/agents.service.js';
+import { createInvitation, sshUpgradeInstaller } from '../src/services/agents.service.js';
 import { createAdminApi, type TestEnv } from './helpers/api.js';
 import { startTestServer } from './test-app.js';
 
+const mockAgentDir = process.env.VELAFALL_DATA_DIR!;
+const agentFiles = {
+  script: join(mockAgentDir, 'install.sh'),
+  powershell: join(mockAgentDir, 'install.ps1'),
+  win64: join(mockAgentDir, 'windows-amd64.exe'),
+  winArm: join(mockAgentDir, 'windows-arm64.exe'),
+  amd64: join(mockAgentDir, 'linux-amd64'),
+  arm64: join(mockAgentDir, 'linux-arm64'),
+};
+let mockAgentRelease = 'v1.6.0';
+
 vi.mock('../src/services/agent-assets.js', () => ({
-  AGENT_DIST: process.env.VELAFALL_DATA_DIR!,
-  ensureAgentAssets: vi.fn(async () => {}),
+  AGENT_MIN_RELEASE: 'v1.6.0',
+  isSupportedAgentRelease: (tag: unknown) => typeof tag === 'string' && /^v1\.(\d+)\.\d+$/.test(tag) && Number(tag.split('.')[1]) >= 6,
+  getAgentRelease: () => mockAgentRelease,
+  refreshAgentRelease: vi.fn(async () => mockAgentRelease),
+  agentFilePath: (name: string) => process.env.VELAFALL_DATA_DIR! + '/' + name,
+  getServingAgentFile: (name: string) => process.env.VELAFALL_DATA_DIR! + '/' + name,
+  ensureAgentAssets: vi.fn(async () => ({ release: mockAgentRelease, dir: process.env.VELAFALL_DATA_DIR! })),
 }));
 
 let env: TestEnv;
@@ -40,6 +56,8 @@ beforeAll(async () => {
   const app = env.server.listeners('request')[0] as Application;
   app.set('trust proxy', 'loopback');
   api = createAdminApi(env, 'admin_agents').api;
+  writeFileSync(agentFiles.script, '#!/usr/bin/env bash\necho install\n');
+  writeFileSync(agentFiles.powershell, '# install\n');
   writeFileSync(agentFiles.amd64, 'test amd64');
   writeFileSync(agentFiles.arm64, 'test arm64');
 });
@@ -136,7 +154,10 @@ it('отменяет приглашение, если во время загру
   const count = () => db.prepare('SELECT count(*) AS n FROM agent_invitations').get()?.n;
   const before = count();
   await expect(createInvitation(invite, () => true)).rejects.toMatchObject({ status: 409 });
-  vi.mocked(ensureAgentAssets).mockImplementationOnce(async () => { setSetting('migration_state', 'migrated'); });
+  vi.mocked(ensureAgentAssets).mockImplementationOnce(async () => {
+    setSetting('migration_state', 'migrated');
+    return { release: mockAgentRelease, dir: mockAgentDir };
+  });
   try {
     expect((await api('/api/hosts/invitations', 'POST', invite, tls)).status).toBe(423);
     expect(count()).toBe(before);
@@ -355,42 +376,51 @@ it('управляет только агрегатами Sirena с зареги�
   expect(() => beat({enabled:false})).toThrow();
 });
 
-it('обновляет агент только до сборки панели, без изменения регистрации и подмены источника', async () => {
+it('обновляет агент только до актуального релиза velafall-agent, без изменения регистрации и подмены источника', async () => {
   const {acceptHeartbeat,enrollAgent,revokeAgent,listHosts} = await import('../src/services/agents.service.js');
-  const {PANEL_VERSION} = await import('../src/services/version.service.js');
-  const {token} = await createInvitation({...invite,updates:true});
-  const secret = randomBytes(32).toString('hex');
-  const {id} = enrollAgent({token,secret,hostname:'update'});
-  const path = '/api/hosts/'+id+'/update';
-  const send = () => api(path,'POST',{confirm:true},tls);
-  const heartbeat = (update?:unknown) => acceptHeartbeat(secret,{hostname:'update',version:'1.5.0',update,
-    arch:'amd64',load1:0,memoryTotalBytes:20,memoryAvailableBytes:10,diskTotalBytes:100,diskFreeBytes:50,uptimeSeconds:3}).desired;
-  const old = {release:'v0.1.1',state:'idle'};
-  expect((await send()).status).toBe(409);
-  expect((await api('/api/hosts/'+id+'/helper','POST',{...invite,onlyUpdates:true},tls)).body.command).toContain('--upgrade --updates');
-  heartbeat(old);
-  expect((await api(path,'POST',{confirm:true})).status).toBe(403);
-  expect((await api(path,'POST',{confirm:true},anonymous)).status).toBe(401);
-  expect((await api(path,'POST',{confirm:true,url:'http://example.org'},tls)).status).toBe(400);
-  expect((await send()).status).toBe(202);
-  expect((await send()).status).toBe(409);
-  const requested = heartbeat(old).update;
-  expect(requested?.split(':')[0]).toBe(PANEL_VERSION);
-  expect(heartbeat({...old,state:'pending',target:requested}).update).toBe(requested);
-  expect(heartbeat({...old,state:'failed',target:requested}).update).toBeUndefined();
-  expect(listHosts().find(h=>h.id===id)).toMatchObject({update:{state:'failed',available:true}});
-  expect((await send()).status).toBe(202);
-  expect(heartbeat(old).update).not.toBe(requested);
-  heartbeat({release:PANEL_VERSION,state:'idle'});
-  expect(listHosts().find(h=>h.id===id)).toMatchObject({update:{state:'succeeded',available:false}});
-  expect((await send()).status).toBe(409);
-  heartbeat({release:'v100.1.0',state:'idle'});
-  expect((await send()).status).toBe(409);
-  heartbeat(old);
-  expect((await send()).status).toBe(202);
-  revokeAgent(id);
-  expect(db.prepare('SELECT state FROM agent_controls WHERE host_id=? ORDER BY rowid DESC LIMIT 1').get(id)?.state).toBe('cancelled');
-  expect(() => heartbeat(old)).toThrow();
+  const previousRelease = mockAgentRelease;
+  mockAgentRelease = 'v1.6.1';
+  try {
+    const {token} = await createInvitation({...invite,updates:true});
+    const secret = randomBytes(32).toString('hex');
+    const {id} = enrollAgent({token,secret,hostname:'update'});
+    const path = '/api/hosts/'+id+'/update';
+    const send = () => api(path,'POST',{confirm:true},tls);
+    const heartbeat = (update?:unknown) => acceptHeartbeat(secret,{hostname:'update',version:'1.6.0',update,
+      arch:'amd64',load1:0,memoryTotalBytes:20,memoryAvailableBytes:10,diskTotalBytes:100,diskFreeBytes:50,uptimeSeconds:3}).desired;
+    const old = {release:'v1.6.0',state:'idle'};
+    expect((await send()).status).toBe(409);
+    expect((await api('/api/hosts/'+id+'/helper','POST',{...invite,onlyUpdates:true},tls)).body.command).toContain('--upgrade --updates');
+    // Старый агент из релиза панели не обновляется через self-update, а отправляется на миграцию.
+    heartbeat({release:'v0.3.53',state:'idle'});
+    expect((await send()).status).toBe(409);
+    expect(listHosts().find(h=>h.id===id)?.update).toBeUndefined();
+    heartbeat(old);
+    expect((await api(path,'POST',{confirm:true})).status).toBe(403);
+    expect((await api(path,'POST',{confirm:true},anonymous)).status).toBe(401);
+    expect((await api(path,'POST',{confirm:true,url:'http://example.org'},tls)).status).toBe(400);
+    expect((await send()).status).toBe(202);
+    expect((await send()).status).toBe(409);
+    const requested = heartbeat(old).update;
+    expect(requested?.split(':')[0]).toBe('v1.6.1');
+    expect(heartbeat({...old,state:'pending',target:requested}).update).toBe(requested);
+    expect(heartbeat({...old,state:'failed',target:requested}).update).toBeUndefined();
+    expect(listHosts().find(h=>h.id===id)).toMatchObject({update:{state:'failed',available:true}});
+    expect((await send()).status).toBe(202);
+    expect(heartbeat(old).update).not.toBe(requested);
+    heartbeat({release:'v1.6.1',state:'idle'});
+    expect(listHosts().find(h=>h.id===id)).toMatchObject({update:{state:'succeeded',available:false}});
+    expect((await send()).status).toBe(409);
+    heartbeat({release:'v100.1.0',state:'idle'});
+    expect((await send()).status).toBe(409);
+    heartbeat(old);
+    expect((await send()).status).toBe(202);
+    revokeAgent(id);
+    expect(db.prepare('SELECT state FROM agent_controls WHERE host_id=? ORDER BY rowid DESC LIMIT 1').get(id)?.state).toBe('cancelled');
+    expect(() => heartbeat(old)).toThrow();
+  } finally {
+    mockAgentRelease = previousRelease;
+  }
 });
 
 it('связывает аудит и ответ Defender с конкретным агентом, без повторного запуска и произвольных команд', async () => {

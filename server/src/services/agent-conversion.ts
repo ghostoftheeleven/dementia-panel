@@ -1,6 +1,6 @@
 import { inspectWindows, windowsCommand } from './agent-windows-installer.js';
-import { compareVersions, PANEL_VERSION } from './version.service.js';
-import { sshUpgrades, upgradingViaSsh, type UpgradeProgress } from './agent-upgrade-state.js';
+import { compareVersions } from './version.service.js';
+import { needsLegacyUpgrade, sshUpgrades, upgradingViaSsh, type UpgradeProgress } from './agent-upgrade-state.js';
 import { createHash } from 'node:crypto';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { db, transaction } from '../db/index.js';
@@ -11,7 +11,7 @@ import { shellQuote } from '../utils/net.js';
 import { trackActivity } from './activity.js';
 import { AgentJobs } from './agent-jobs.js';
 import { setWorkerTransport, workerForProtocol } from './agent-tasks.js';
-import { sshUpgradeInstaller, conversionInstaller, issueInvitation, validateOrigin } from './agents.service.js';
+import { prepareSshUpgradeInstaller, conversionInstaller, issueInvitation, validateOrigin } from './agents.service.js';
 import { EventService } from './event.service.js';
 import { LiveService } from './live.service.js';
 import { MigrationService } from './migration.service.js';
@@ -196,7 +196,9 @@ function upgradeTarget(server: ServerRow, hostId: number) {
     json_extract(metrics_json,'$.version') AS version,json_extract(metrics_json,'$.platform') AS platform
     FROM hosts WHERE id=? AND kind='agent' AND revoked_at IS NULL`).get(hostId);
   if (!host) throw new HttpError(404,'Агент не найден');
-  if (host.version !== '1.4.0' || host.agent_release) throw new HttpError(409,'Этот способ доступен только для агента 1.4.0');
+  if (!needsLegacyUpgrade(host.version ? String(host.version) : undefined, host.agent_release ? String(host.agent_release) : null)) {
+    throw new HttpError(409,'Этот способ доступен только для агентов версии 1.4.0–1.5.x');
+  }
   if (!(Date.now()-Date.parse(String(host.last_seen)) < 1000*(10+3*Number(host.interval_seconds)))) {
     throw new HttpError(409,'Дождитесь подключения агента');
   }
@@ -209,7 +211,7 @@ function upgradeTarget(server: ServerRow, hostId: number) {
 
 async function upgradeRegistered(server: ServerRow, hostId: number, origin: string, job: UpgradeProgress) {
   const target = upgradeTarget(server,hostId);
-  const installer = await sshUpgradeInstaller(origin,target.windows);
+  const { command: installer, release: targetRelease } = await prepareSshUpgradeInstaller(origin,target.windows);
   upgradeTarget(server,hostId);
   const credentials = getServerCredentials(server);
   job.message = 'Проверка SSH и регистрации агента';
@@ -236,8 +238,8 @@ async function upgradeRegistered(server: ServerRow, hostId: number, origin: stri
     const host = db.prepare(`SELECT secret_hash,agent_release,json_extract(metrics_json,'$.version') AS version,
       json_extract(metrics_json,'$.platform') AS platform FROM hosts WHERE id=? AND kind='agent' AND revoked_at IS NULL`).get(hostId);
     if (!host || host.secret_hash !== target.digest) throw new HttpError(409,'Регистрация агента изменилась');
-    if (host.agent_release === PANEL_VERSION && (host.platform === 'windows') === target.windows &&
-        compareVersions('v'+host.version,'v1.4.0') > 0) return;
+    if (host.agent_release === targetRelease && (host.platform === 'windows') === target.windows &&
+        compareVersions('v'+host.version,'v1.5.1') > 0) return;
     await sleep(500);
   }
   throw new HttpError(504,'Новая служба не подтвердила связь. Проверьте версию перед повтором.');
