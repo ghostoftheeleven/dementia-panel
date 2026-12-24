@@ -250,10 +250,10 @@ export const UptimeView: React.FC<UptimeViewProps> = ({ servers, readOnly = fals
   };
 
   const copyPublicUrl = async () => {
-    const url = `${window.location.origin}/api/uptime/public`;
+    const url = `${window.location.origin}/status`;
     try {
       await navigator.clipboard.writeText(url);
-      toast('Ссылка на публичный статус JSON скопирована', 'success');
+      toast('Ссылка на публичную статус-страницу скопирована', 'success');
     } catch {
       toast(url, 'info');
     }

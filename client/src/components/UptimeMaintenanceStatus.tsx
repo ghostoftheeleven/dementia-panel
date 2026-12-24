@@ -51,8 +51,16 @@ export const UptimeMaintenanceStatus: React.FC<UptimeMaintenanceStatusProps> = (
 
   useEffect(() => {
     // После конца окна обратный отсчёт не нужен: интервал на секунду не должен жить вечно
-    if (maintenancePhase(start, end, Date.now()) === 'finished') return;
-    const timer = window.setInterval(() => setNow(Date.now()), 1000);
+    const tick = () => {
+      const current = Date.now();
+      setNow(current);
+      const phase = maintenancePhase(start, end, current);
+      return phase === 'scheduled' || phase === 'active';
+    };
+    if (!tick()) return;
+    const timer = window.setInterval(() => {
+      if (!tick()) window.clearInterval(timer);
+    }, 1000);
     return () => window.clearInterval(timer);
   }, [start, end]);
 

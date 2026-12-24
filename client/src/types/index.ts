@@ -107,7 +107,12 @@ export type PluginPermission =
   | 'secrets'
   | 'protocols'
   | 'backups'
-  | 'subscriptions';
+  | 'subscriptions'
+  | 'storage:read'
+  | 'storage:write'
+  | 'tasks:register'
+  | 'health:register'
+  | 'services:register';
 
 export interface PluginChangelogEntry {
   version: string;

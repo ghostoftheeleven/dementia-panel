@@ -131,7 +131,11 @@ export const App: React.FC = () => {
   // Deep link не обходит гостевое меню: закрытые разделы ядра заменяются общим обзором серверов.
   useEffect(() => {
     if ((isGuest && !guestCanOpenTab(activeTab)) || (isOperator && !operatorCanOpenTab(activeTab, activePluginId))) setActiveTab('servers');
-  }, [isGuest, isOperator, activeTab, activePluginId]);
+    if (isGuest && activeTab === 'plugin') {
+      const plugin = catalogPlugins.find(p => p.id === activePluginId);
+      if (plugin && !defaultPluginSection(plugin, true)) setActiveTab('servers');
+    }
+  }, [isGuest, isOperator, activeTab, activePluginId, catalogPlugins]);
 
   // Выход, 401 или смена пользователя/роли: закрываем все модальные окна и стираем выбор прежней сессии
   // (QR-коды, открытые карточки клиентов и серверов не должны показаться следующему пользователю вкладки).
@@ -226,7 +230,8 @@ export const App: React.FC = () => {
 
   const selectedServer = servers.find((s) => s.id === selectedServerId) || null;
   const subscriptionModalSub = subscribers.find((s) => s.id === subscriptionModalSubId) || null;
-  const installedCatalogPlugins = catalogPlugins.filter((p) => installedPlugins.includes(p.id));
+  const installedCatalogPlugins = catalogPlugins.filter((p) =>
+    installedPlugins.includes(p.id) && (!isGuest || defaultPluginSection(p, true) !== null));
   const activePlugin = activePluginId && (!isOperator || activePluginId === 'sirena')
     ? installedCatalogPlugins.find((p) => p.id === activePluginId) ?? null
     : null;
@@ -234,6 +239,7 @@ export const App: React.FC = () => {
   const openPlugin = (pluginId: string, section?: PluginSectionId | null) => {
     if (isOperator && pluginId !== 'sirena') return;
     const target = installedCatalogPlugins.find((p) => p.id === pluginId);
+    if (isGuest && !target) return;
     setActivePluginId(pluginId);
     setActivePluginSection(section ?? (target ? defaultPluginSection(target, isGuest) : null));
     setActiveTab('plugin');

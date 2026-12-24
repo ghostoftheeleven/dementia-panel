@@ -4,8 +4,8 @@
 
 | Компонент | Источник версии | Текущее значение |
 |---|---|---|
-| Velafall Panel | `package.json` (корень) | 0.3.56 |
-| Расширения VPN (`@velafall/plugin-extensions`) | `dementia-plugins/package.json` | 1.4.1 |
+| Velafall Panel | `package.json` (корень) | 0.3.57 |
+| Расширения VPN (`@velafall/plugin-extensions`) | `dementia-plugins/package.json` | 1.4.2 |
 | Каталог плагинов | `catalog.json`, поле `version` у каждого плагина | см. `catalog.json` |
 | Velafall Agent | `velafall-agent/VERSION` | 1.6.0 |
 
@@ -18,6 +18,8 @@
 - Исходники расширений правятся только в `dementia-plugins` (`plugins/{amneziawg,vless-reality}/panel`, `shared/vpn`), а не в сгенерированных каталогах панели.
 
 ### Панель ↔ каталог плагинов
+
+При подготовке выпуска обновите объект `OFFICIAL_CATALOG` в `server/src/plugins/official-catalog.ts` содержимым `catalog.json`. Тест `server/test/plugins.test.ts` сверяет весь снимок с соседним `dementia-plugins/catalog.json`. В CI путь к каталогу из официального репозитория задаёт `OFFICIAL_CATALOG_FILE`.
 
 - Каталог читается панелью с официального репозитория (`catalog.json`) и обновляется без релиза панели. URL бандлов и их SHA-256 закреплены в манифесте плагина.
 - Установленный манифест фиксируется в `installed_plugins.manifest_json`: операции на нодах не берут свежее описание из каталога.

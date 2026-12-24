@@ -1,4 +1,5 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { UptimeMaintenanceStatus } from './UptimeMaintenanceStatus';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { UptimeView } from './UptimeView';
 import { api } from '../api';
@@ -92,6 +93,19 @@ describe('UptimeView', () => {
 
   afterEach(() => {
     vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
+  it('останавливает отсчёт после окончания работ', () => {
+    vi.useFakeTimers();
+    const now = Date.now();
+    render(<UptimeMaintenanceStatus start={new Date(now + 1000).toISOString()} end={new Date(now + 3000).toISOString()} />);
+    expect(screen.getByText('Обслуживание запланировано')).toBeInTheDocument();
+    act(() => { vi.advanceTimersByTime(1000); });
+    expect(screen.getByText('Идёт обслуживание')).toBeInTheDocument();
+    act(() => { vi.advanceTimersByTime(2000); });
+    expect(screen.getByText('Обслуживание завершено')).toBeInTheDocument();
+    expect(vi.getTimerCount()).toBe(0);
   });
 
   it('загружает и отображает список мониторов, поддерживает ручную проверку', async () => {
@@ -143,6 +157,10 @@ describe('UptimeView', () => {
 
     const pageLink = await screen.findByRole('link', { name: /Открыть страницу/i });
     expect(pageLink).toHaveAttribute('href', '/status');
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal('navigator', { clipboard: { writeText } });
+    fireEvent.click(screen.getByRole('button', { name: 'Копировать URL' }));
+    expect(writeText).toHaveBeenCalledWith(`${window.location.origin}/status`);
     expect(screen.getByRole('link', { name: /RSS/i })).toHaveAttribute('href', '/api/uptime/public.rss');
     expect(screen.getByRole('link', { name: /JSON/i })).toHaveAttribute('href', '/api/uptime/public');
   });

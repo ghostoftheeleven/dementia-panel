@@ -366,6 +366,61 @@ describe('каскад XHTTP', () => {
     }
   });
 
+  it.skipIf(!POSIX)('каскад снимает только собственные правила ufw и firewalld' + POSIX_ONLY, () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'cascade-fw-'));
+    const name = 'dementia-cascade-node-1-2-abcd';
+    const state = path.join(root, name);
+    const run = (script: string) => execFileSync('sh', ['-ec', script], {
+      cwd: root, env: { PATH: `${root}:/usr/bin:/bin` },
+    });
+    const open = cascadeFirewallScript(8443, name, root);
+    const close = cascadeFirewallRemoval(state);
+    try {
+      fs.writeFileSync(path.join(root, 'ufw'), `#!/bin/sh
+case "$1" in
+  status) [ -f inactive ] && exit 1; echo 'Status: active'; cat rules ;;
+  allow) echo "[ 2] $2 ALLOW Anywhere # $4" >> rules ;;
+  --force) [ "$3" = 2 ] || exit 1; sed -i '/^\\[ 2\\]/d' rules ;;
+esac`, { mode: 0o755 });
+      const rules = path.join(root, 'rules');
+      fs.writeFileSync(rules, '8443/tcp ALLOW Anywhere\n');
+      run(open);
+      expect(fs.existsSync(path.join(state, 'ufw'))).toBe(false);
+      fs.writeFileSync(rules, '443/tcp ALLOW Anywhere\n');
+      run(open);
+      expect(fs.readFileSync(rules, 'utf8')).toContain(name);
+      run(close);
+      expect(fs.readFileSync(rules, 'utf8')).toBe('443/tcp ALLOW Anywhere\n');
+      fs.writeFileSync(path.join(root, 'inactive'), '');
+      fs.writeFileSync(path.join(root, 'firewall-cmd'), `#!/bin/sh
+scope=runtime
+case "$1" in --state) exit 0 ;; --get-default-zone) echo public; exit 0 ;; --permanent) scope=permanent; shift ;; esac
+[ "$1" = --zone=public ] || exit 2
+case "$2" in
+  --query-port=8443/tcp) test -f "$scope" ;;
+  --add-port=8443/tcp) touch "$scope" ;;
+  --remove-port=8443/tcp) rm "$scope" ;;
+  *) exit 2 ;;
+esac`, { mode: 0o755 });
+      const runtime = path.join(root, 'runtime');
+      const permanent = path.join(root, 'permanent');
+      fs.writeFileSync(runtime, '');
+      run(open);
+      run(open);
+      expect(fs.existsSync(permanent)).toBe(true);
+      run(close);
+      expect(fs.existsSync(permanent)).toBe(false);
+      expect(fs.existsSync(runtime)).toBe(true);
+      fs.unlinkSync(runtime);
+      run(open);
+      run(close);
+      expect(fs.existsSync(runtime)).toBe(false);
+      expect(fs.existsSync(permanent)).toBe(false);
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   it.skipIf(!POSIX)('голый iptables: правило ACCEPT ставится только при ограничивающем INPUT, переживает перезагрузку и снимается с каскадом' + POSIX_ONLY, () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'cascade-fw-'));
     try {

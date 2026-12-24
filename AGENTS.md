@@ -360,6 +360,8 @@ CI на `main`. Подробно — [docs/releases.md](docs/releases.md).
 
 ## Чек-лист перед коммитом
 
+- [ ] Сверен `OFFICIAL_CATALOG` с `velafall-plugins/catalog.json` по инструкции в `docs/compatibility.md`.
+
 - [ ] `cd server && npx tsc --noEmit && npm test` (при правках провижининга, федерации, WebSocket/HTTPS — с поднятыми нодами `nodes.sh up`)
 - [ ] `cd client && npx tsc -b && npm run lint && npm test && npx vite build`
 - [ ] shellcheck, если менялись `install.sh` / `deploy-bridge.sh` / `update-panel.sh`; при правках `install.sh` — `server/test/install/run.sh`

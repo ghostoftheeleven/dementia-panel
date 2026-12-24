@@ -78,6 +78,11 @@ describe('NodeResources', () => {
     expect(chart).toBeInTheDocument();
     expect(chart).toHaveClass('w-full');
     expect(chart).toHaveAttribute('preserveAspectRatio', 'none');
+    const sample = screen.getByRole('slider', { name: 'Замер ресурсов' });
+    fireEvent.change(sample, { target: { value: '0' } });
+    expect(screen.getByText('18.0%')).toBeInTheDocument();
+    fireEvent.blur(sample);
+    expect(screen.getByText('24.5%')).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: '7д' }));
     await waitFor(() => expect(api.getServerMetrics).toHaveBeenCalledWith(5, '7d'));

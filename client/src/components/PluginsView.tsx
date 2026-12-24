@@ -46,6 +46,11 @@ const PERMISSION_LABELS: Record<PluginPermission, string> = {
   protocols: 'VPN-протоколы',
   backups: 'Резервные копии',
   subscriptions: 'Подписки',
+  'storage:read': 'Чтение хранилища плагина',
+  'storage:write': 'Запись в хранилище плагина',
+  'tasks:register': 'Регистрация фоновых задач',
+  'health:register': 'Регистрация проверок состояния',
+  'services:register': 'Регистрация сервисов',
 };
 
 const pluginSdkVersion = (plugin: CatalogPluginItem): number => plugin.sdk_version ?? 1;
@@ -424,7 +429,7 @@ export const PluginsView: React.FC<PluginsViewProps> = ({ readOnly = false, work
             </div>
 
             <div className="flex items-center gap-2 shrink-0 flex-wrap">
-              {selected.installed && onOpenPlugin && (
+              {selected.installed && onOpenPlugin && workspaces.some(p => p.id === selected.id) && (
                 <button
                   type="button"
                   data-guest-ok
@@ -715,57 +720,57 @@ export const PluginsView: React.FC<PluginsViewProps> = ({ readOnly = false, work
               Плагины по выбранному фильтру не найдены.
             </div>
           ) : (
-            <div className="catalog-grid" role="list" aria-label="Каталог плагинов">
+            <ul className="catalog-grid" aria-label="Каталог плагинов">
               {filtered.map((p) => (
-                <button
-                  key={p.id}
-                  type="button"
-                  role="listitem"
-                  data-guest-ok
-                  onClick={() => openDetails(p.id)}
-                  className="group text-left bg-card border border-line hover:border-brand rounded-2xl p-5 min-w-0 flex flex-col justify-between gap-4 transition cursor-pointer"
-                >
-                  <div className="space-y-2 min-w-0 flex-1">
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="flex items-center gap-2 min-w-0">
-                        <span data-plugin={p.id} className="plugin-glyph grid size-10 rounded-lg place-items-center shrink-0">{React.createElement(getPluginIcon(p), { size: 20 })}</span>
-                        <span className="text-base font-semibold text-ink wrap-anywhere">{p.name}</span>
+                <li key={p.id} className="min-w-0 flex">
+                  <button
+                    type="button"
+                    data-guest-ok
+                    onClick={() => openDetails(p.id)}
+                    className="group w-full text-left bg-card border border-line hover:border-brand rounded-2xl p-5 min-w-0 flex flex-col justify-between gap-4 transition cursor-pointer"
+                  >
+                    <div className="space-y-2 min-w-0 flex-1">
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="flex items-center gap-2 min-w-0">
+                          <span data-plugin={p.id} className="plugin-glyph grid size-10 rounded-lg place-items-center shrink-0">{React.createElement(getPluginIcon(p), { size: 20 })}</span>
+                          <span className="text-base font-semibold text-ink wrap-anywhere">{p.name}</span>
+                        </div>
+                        <span className="shrink-0 text-right">
+                          <span className="block text-xs font-mono text-faint">v{p.version}</span>
+                          {p.kind === 'runtime' && (
+                            <span className="block text-xs text-muted mt-0.5">{sdkBadge(p)}</span>
+                          )}
+                        </span>
                       </div>
-                      <span className="shrink-0 text-right">
-                        <span className="block text-xs font-mono text-faint">v{p.version}</span>
-                        {p.kind === 'runtime' && (
-                          <span className="block text-xs text-muted mt-0.5">{sdkBadge(p)}</span>
-                        )}
-                      </span>
+                      <p className="text-xs text-muted leading-relaxed wrap-anywhere">{p.short_description}</p>
+                      {isSdk5RuntimePlugin(p) && (
+                        <p className="text-xs text-muted wrap-anywhere">
+                          {permissionLabels(p).length ? <>Доступ: {permissionLabels(p).map((label, index) => <React.Fragment key={label}>{index > 0 && ', '}<span>{label}</span></React.Fragment>)}</> : 'Без дополнительных разрешений SDK'}
+                        </p>
+                      )}
                     </div>
-                    <p className="text-xs text-muted leading-relaxed wrap-anywhere">{p.short_description}</p>
-                    {isSdk5RuntimePlugin(p) && (
-                      <p className="text-xs text-muted wrap-anywhere">
-                        {permissionLabels(p).length ? <>Доступ: {permissionLabels(p).map((label, index) => <React.Fragment key={label}>{index > 0 && ', '}<span>{label}</span></React.Fragment>)}</> : 'Без дополнительных разрешений SDK'}
-                      </p>
-                    )}
-                  </div>
 
-                  <div className="pt-2.5 border-t border-line/70 flex items-center justify-between gap-2 text-xs flex-wrap">
-                    <span className="text-faint truncate">
-                      {p.repo_builtin ? 'Официальный' : p.repo_name}
-                    </span>
-                    {p.update_available ? (
-                      <span className="px-2 py-0.5 rounded-full bg-warn-soft text-warn font-medium shrink-0">
-                        Обновление
+                    <div className="pt-2.5 border-t border-line/70 flex items-center justify-between gap-2 text-xs flex-wrap">
+                      <span className="text-faint truncate">
+                        {p.repo_builtin ? 'Официальный' : p.repo_name}
                       </span>
-                    ) : p.installed ? (
-                      <span className="inline-flex items-center gap-1 text-ok font-medium shrink-0">
-                        <Check className="w-3 h-3" />
-                        Установлен
-                      </span>
-                    ) : (
-                      <span className="text-muted group-hover:text-ink transition shrink-0">Открыть</span>
-                    )}
-                  </div>
-                </button>
+                      {p.update_available ? (
+                        <span className="px-2 py-0.5 rounded-full bg-warn-soft text-warn font-medium shrink-0">
+                          Обновление
+                        </span>
+                      ) : p.installed ? (
+                        <span className="inline-flex items-center gap-1 text-ok font-medium shrink-0">
+                          <Check className="w-3 h-3" />
+                          Установлен
+                        </span>
+                      ) : (
+                        <span className="text-muted group-hover:text-ink transition shrink-0">Открыть</span>
+                      )}
+                    </div>
+                  </button>
+                </li>
               ))}
-            </div>
+            </ul>
           )
         ) : (
           <div className="space-y-4">

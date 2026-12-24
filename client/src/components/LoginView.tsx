@@ -112,7 +112,7 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSuccess }) => {
                 aria-label={useRecovery ? 'Код восстановления' : 'Код из приложения-аутентификатора'}
                 autoComplete="one-time-code"
                 inputMode={useRecovery ? 'text' : 'numeric'}
-                maxLength={useRecovery ? 8 : 6}
+                maxLength={useRecovery ? 32 : 6}
                 value={code}
                 onChange={(e) => setCode(e.target.value.trim())}
                 className="w-full bg-paper border border-line rounded-xl px-4 py-2.5 text-ink focus:outline-none focus:border-brand text-sm text-center tracking-widest font-mono"

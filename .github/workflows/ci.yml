@@ -29,8 +29,16 @@ jobs:
       - run: npm audit --omit=dev --audit-level=high
       - run: npx tsc --noEmit
       - run: npm run lint
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ghostoftheeleven/velafall-plugins
+          path: catalog-source
+          sparse-checkout: catalog.json
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
       - run: npm test
         env:
+          OFFICIAL_CATALOG_FILE: ${{ github.workspace }}/catalog-source/catalog.json
           TEST_AGENT_SYSTEMD: "1"
           VELAFALL_TEST_RUNNER: ${{ runner.environment }}
       - run: npm run build

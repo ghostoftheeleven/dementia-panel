@@ -80,6 +80,18 @@ describe('PluginsView', () => {
     });
   });
 
+  it('показывает разрешения SDK v6 в доступной кнопке карточки', async () => {
+    vi.mocked(api.getPlugins).mockResolvedValue({ ...sampleOverview, catalog: [{
+      ...sdk5Plugin, sdk_version: 6,
+      permissions: ['storage:read', 'storage:write', 'tasks:register', 'health:register', 'services:register'],
+    }] });
+    render(<FeedbackProvider><PluginsView /></FeedbackProvider>);
+    const card = await screen.findByRole('button', { name: /Сирена/ });
+    expect(card).toHaveTextContent('Чтение хранилища плагина');
+    expect(card).toHaveTextContent('Регистрация проверок состояния');
+    expect(card).not.toHaveTextContent(/:register|storage:/);
+  });
+
   it('открывает рабочую область установленного плагина прямо из раздела плагинов', async () => {
     const open = vi.fn();
     render(<FeedbackProvider><PluginsView onOpenPlugin={open} workspaces={[{ ...sdk5Plugin, installed: true }]} /></FeedbackProvider>);

@@ -35,9 +35,12 @@ describe('LoginView', () => {
     fireEvent.change(screen.getByPlaceholderText('••••••••'), { target: { value: 'password' } });
     fireEvent.click(screen.getByRole('button', { name: 'Войти в панель' }));
     fireEvent.click(await screen.findByRole('button', { name: 'Использовать код восстановления' }));
-    fireEvent.change(screen.getByLabelText('Код восстановления'), { target: { value: 'ABCDEFGH' } });
+    const field = screen.getByLabelText<HTMLInputElement>('Код восстановления');
+    const recovery = 'ABCDEFGHJKLMNPQR';
+    expect(field.maxLength).toBeGreaterThanOrEqual(recovery.length);
+    fireEvent.change(field, { target: { value: recovery } });
     fireEvent.click(screen.getByRole('button', { name: 'Войти в панель' }));
 
-    await waitFor(() => expect(api.login).toHaveBeenLastCalledWith('admin', 'password', undefined, 'ABCDEFGH'));
+    await waitFor(() => expect(api.login).toHaveBeenLastCalledWith('admin', 'password', undefined, recovery));
   });
 });

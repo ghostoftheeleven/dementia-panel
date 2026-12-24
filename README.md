@@ -58,7 +58,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "$env:TEMP\velafall-install.
 - **Безопасность и доступ (RBAC):**
   - 2FA (TOTP + recovery-коды), HTTPS на одном порту (Let's Encrypt / Cloudflare с оранжевым облаком / свой сертификат), fail2ban, журнал событий.
   - Три роли: **Администратор**, **Оператор** (управление подписчиками, инцидентами Сирены, тегами и синхронизацией без доступа к SSH/бэкапам/плагинам) и **Гость** (только просмотр, без секретов).
-  - **Скоупленные API-ключи (`dpk_…`)** для Telegram-ботов и автоматизации (`subscribers:read`, `subscribers:write`, `servers:read`, `uptime:read`).
+  - **Скоупленные API-ключи (`dpk_…`)** для Telegram-ботов и автоматизации (`subscribers:read`, `subscribers:token`, `subscribers:write`, `servers:read`, `uptime:read`, `metrics:read`).
 - **Резервные копии и обслуживание:**
   - Зашифрованные облачные архивы (AES-256-GCM) на Яндекс Диск и Google Drive с ротацией и **автоматической проверкой целостности** (расшифровка + `PRAGMA integrity_check`).
   - Учёт провайдеров и сроков оплаты серверов с напоминаниями.

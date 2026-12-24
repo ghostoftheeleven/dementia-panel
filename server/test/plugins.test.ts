@@ -51,6 +51,12 @@ async function startCatalogServer(getBody: () => unknown) {
 }
 
 describe('Система плагинов и сторонние репозитории', () => {
+  const catalogFile = process.env.OFFICIAL_CATALOG_FILE ??
+    fileURLToPath(new URL('../../../dementia-plugins/catalog.json', import.meta.url));
+  it.skipIf(!process.env.OFFICIAL_CATALOG_FILE && !fs.existsSync(catalogFile))('снимок совпадает с официальным каталогом', () => {
+    expect(OFFICIAL_CATALOG).toEqual(JSON.parse(fs.readFileSync(catalogFile, 'utf8')));
+  });
+
   it('отдаёт официальный каталог без builtin-плагинов, устанавливает и отключает docker-service', async () => {
     const initial = await admin.api('/api/plugins');
     expect(initial.status).toBe(200);
@@ -64,18 +70,20 @@ describe('Система плагинов и сторонние репозито
     expect(initial.body.catalog.some((p: { kind: string }) => p.kind === 'builtin')).toBe(false);
     expect(initial.body.catalog.find((p: { id: string }) => p.id === 'amneziawg')).toMatchObject({
       kind: 'runtime',
-      version: '2.4.3',
+      version: '2.7.0',
       sdk_version: 5,
       provides: ['vpn', 'subscribers', 'subscription', 'bridges', 'partners'],
     });
     expect(initial.body.catalog.find((p: { id: string }) => p.id === 'vless-reality')).toMatchObject({
       kind: 'runtime',
-      version: '2.3.3',
+      version: '2.6.0',
       sdk_version: 5,
       provides: ['vpn', 'subscribers', 'subscription', 'bridges', 'partners'],
     });
 
+    const install = vi.spyOn(PluginRuntime, 'installBundles').mockImplementation(async (_id, _version, _runtime, persist) => persist?.());
     const inst = await admin.api('/api/plugins/privatebin/install', 'POST');
+    expect(install.mock.calls[0]?.[2]?.client_url).toMatch(/privatebin\/client\.mjs$/);
     expect(inst.status).toBe(200);
     expect(inst.body.installed).toBe(true);
     expect(inst.body.changelog.length).toBeGreaterThan(0);
@@ -100,9 +108,9 @@ describe('Система плагинов и сторонние репозито
       expect(plugin.runtime?.server_sha256).toMatch(/^[0-9a-f]{64}$/);
       expect(plugin.runtime?.client_sha256).toMatch(/^[0-9a-f]{64}$/);
     }
-    expect(validated.plugins.find((p) => p.id === 'midnight-protocol')).toMatchObject({ kind: 'runtime', version: '2.5.5', sdk_version: 5 });
-    expect(validated.plugins.find((p) => p.id === 'caddy-manager')).toMatchObject({ kind: 'runtime', version: '1.3.7', sdk_version: 5 });
-    expect(validated.plugins.find((p) => p.id === 'sirena')).toMatchObject({ kind: 'runtime', version: '1.9.2', sdk_version: 5, permissions: expect.arrayContaining(['db', 'telegram']) });
+    expect(validated.plugins.find((p) => p.id === 'midnight-protocol')).toMatchObject({ kind: 'runtime', version: '2.6.1', sdk_version: 5 });
+    expect(validated.plugins.find((p) => p.id === 'caddy-manager')).toMatchObject({ kind: 'runtime', version: '1.4.0', sdk_version: 5 });
+    expect(validated.plugins.find((p) => p.id === 'sirena')).toMatchObject({ kind: 'runtime', version: '1.12.1', sdk_version: 5, permissions: expect.arrayContaining(['db', 'telegram']) });
   });
 
   it('операции install/uninstall одного плагина сериализуются per-plugin mutex', async () => {
@@ -796,6 +804,7 @@ describe('Закреплённый манифест и целостность с
 
 describe('Защита отключения плагинов и конфликты портов', () => {
   it('не даёт отключить docker-service плагин, пока он установлен на нодах (409 с именами)', async () => {
+    vi.spyOn(PluginRuntime, 'installBundles').mockImplementation(async (_id, _version, _runtime, persist) => persist?.());
     expect((await admin.api('/api/plugins/privatebin/install', 'POST')).status).toBe(200);
     const nodeId = await createNode('pb-node', '198.51.100.81');
     stubSsh(() => ({ stdout: 'ok\n' }));

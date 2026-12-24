@@ -143,6 +143,7 @@ export const NodeResources: React.FC<NodeResourcesProps> = ({ server }) => {
   const points = isCurrent ? loaded.points : [];
   const latest = server.metrics ?? (isCurrent ? loaded.latest : null);
   const safeHover = hoverIdx !== null && hoverIdx < points.length ? hoverIdx : null;
+  const selectedPoint = points[safeHover ?? points.length - 1];
   const active = safeHover !== null ? points[safeHover] : latest;
 
   const cpuDetail = active
@@ -202,7 +203,7 @@ export const NodeResources: React.FC<NodeResourcesProps> = ({ server }) => {
   const diskLine = coordinates(points, (p) => p.disk_percent);
   const thresholdY = PAD_Y + (1 - 0.9) * (CHART_H - PAD_Y * 2);
 
-  const handlePointer = (e: React.MouseEvent<SVGSVGElement>) => {
+  const handlePointer = (e: React.MouseEvent<HTMLDivElement>) => {
     if (points.length < 2) return;
     const rect = e.currentTarget.getBoundingClientRect();
     const ratio = (e.clientX - rect.left) / Math.max(1, rect.width);
@@ -261,43 +262,49 @@ export const NodeResources: React.FC<NodeResourcesProps> = ({ server }) => {
 
           {points.length >= 2 ? (
             <div className="pt-2 border-t border-line/70 space-y-1.5">
-              <svg
-                viewBox={`0 0 ${CHART_W} ${CHART_H}`}
-                preserveAspectRatio="none"
-                className="w-full h-36 block select-none"
-                role="img"
-                aria-label="График загрузки ЦП, ОЗУ и диска"
-                onMouseMove={handlePointer}
-                onMouseLeave={() => setHoverIdx(null)}
-              >
-                {/* Сетка 50% и порог тревоги 90% */}
-                <line vectorEffect="non-scaling-stroke" x1={PAD_X} x2={CHART_W - PAD_X} y1={CHART_H / 2} y2={CHART_H / 2} stroke="var(--color-line)" strokeWidth="1" />
-                <line vectorEffect="non-scaling-stroke"
-                  x1={PAD_X}
-                  x2={CHART_W - PAD_X}
-                  y1={thresholdY}
-                  y2={thresholdY}
-                  stroke="var(--color-bad)"
-                  strokeOpacity="0.35"
-                  strokeDasharray="3 3"
-                  strokeWidth="1"
-                />
-
-                <MetricCurve points={diskLine} color="var(--color-warn)" baseline={CHART_H - PAD_Y} />
-                <MetricCurve points={ramLine} color="var(--color-violet)" baseline={CHART_H - PAD_Y} />
-                <MetricCurve points={cpuLine} color="var(--color-brand)" baseline={CHART_H - PAD_Y} />
-                {safeHover !== null && (
+              <div className="relative focus-within:ring-2 focus-within:ring-brand"
+                onMouseMove={handlePointer} onMouseLeave={() => setHoverIdx(null)}>
+                <input type="range" className="sr-only" data-guest-ok aria-label="Замер ресурсов"
+                  min={0} max={points.length - 1} value={safeHover ?? points.length - 1}
+                  aria-valuetext={`${formatTime(selectedPoint.recorded_at, range)}, ЦП ${selectedPoint.cpu_percent ?? '—'}%, ОЗУ ${selectedPoint.ram_percent ?? '—'}%, диск ${selectedPoint.disk_percent ?? '—'}%`}
+                  onChange={e => setHoverIdx(e.currentTarget.valueAsNumber)}
+                  onBlur={() => setHoverIdx(null)} />
+                <svg
+                  viewBox={`0 0 ${CHART_W} ${CHART_H}`}
+                  preserveAspectRatio="none"
+                  className="w-full h-36 block select-none"
+                  role="img"
+                  aria-label="График загрузки ЦП, ОЗУ и диска"
+                >
+                  {/* Сетка 50% и порог тревоги 90% */}
+                  <line vectorEffect="non-scaling-stroke" x1={PAD_X} x2={CHART_W - PAD_X} y1={CHART_H / 2} y2={CHART_H / 2} stroke="var(--color-line)" strokeWidth="1" />
                   <line vectorEffect="non-scaling-stroke"
-                    x1={PAD_X + (safeHover / (points.length - 1)) * (CHART_W - PAD_X * 2)}
-                    x2={PAD_X + (safeHover / (points.length - 1)) * (CHART_W - PAD_X * 2)}
-                    y1={PAD_Y}
-                    y2={CHART_H - PAD_Y}
-                    stroke="var(--color-muted)"
-                    strokeOpacity="0.45"
+                    x1={PAD_X}
+                    x2={CHART_W - PAD_X}
+                    y1={thresholdY}
+                    y2={thresholdY}
+                    stroke="var(--color-bad)"
+                    strokeOpacity="0.35"
+                    strokeDasharray="3 3"
                     strokeWidth="1"
                   />
-                )}
-              </svg>
+
+                  <MetricCurve points={diskLine} color="var(--color-warn)" baseline={CHART_H - PAD_Y} />
+                  <MetricCurve points={ramLine} color="var(--color-violet)" baseline={CHART_H - PAD_Y} />
+                  <MetricCurve points={cpuLine} color="var(--color-brand)" baseline={CHART_H - PAD_Y} />
+                  {safeHover !== null && (
+                    <line vectorEffect="non-scaling-stroke"
+                      x1={PAD_X + (safeHover / (points.length - 1)) * (CHART_W - PAD_X * 2)}
+                      x2={PAD_X + (safeHover / (points.length - 1)) * (CHART_W - PAD_X * 2)}
+                      y1={PAD_Y}
+                      y2={CHART_H - PAD_Y}
+                      stroke="var(--color-muted)"
+                      strokeOpacity="0.45"
+                      strokeWidth="1"
+                    />
+                  )}
+                </svg>
+              </div>
 
               <div className="flex items-center justify-between text-xs text-faint font-mono">
                 <div className="flex items-center gap-3">

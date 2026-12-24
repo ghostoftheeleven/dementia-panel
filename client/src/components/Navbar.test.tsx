@@ -153,7 +153,7 @@ describe('Navbar: разделение ядра панели и меню пла�
     expect(screen.queryByRole('dialog')).toBeNull();
 
     fireEvent.click(toggle);
-    fireEvent.click(screen.getByRole('dialog'));
+    fireEvent.click(screen.getByRole('button', { name: 'Закрыть боковое меню' }));
     expect(screen.queryByRole('dialog')).toBeNull();
   });
 

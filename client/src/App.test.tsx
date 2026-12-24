@@ -178,6 +178,17 @@ describe('App: deep link при первой проверке сессии', () 
     });
   });
 
+  it('гостю недоступна рабочая область без разрешённых разделов', async () => {
+    api.me.mockResolvedValue({ user: guest });
+    api.getPlugins.mockResolvedValue({ installed_ids: ['sirena'], catalog: [
+      { id: 'sirena', kind: 'runtime', name: 'Сирена', menu: [{ id: 'incidents', label: 'Инциденты', guestAllowed: false }] },
+    ] });
+    window.history.replaceState(null, '', '/#/plugins/sirena/incidents');
+    renderApp();
+    await waitFor(() => expect(window.location.hash).toBe('#/servers'));
+    expect(screen.queryByText('plugin-view')).toBeNull();
+  });
+
   it('операторский deep link в чужой плагин заменяется серверами, а Сирена остаётся доступной', async () => {
     api.me.mockResolvedValue({ user: operator });
     window.history.replaceState(null, '', '/#/plugins/amneziawg/subscribers');

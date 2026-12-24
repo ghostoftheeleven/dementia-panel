@@ -317,7 +317,7 @@ export const TopologyMap: React.FC<TopologyMapProps> = ({ servers, bridges, subs
   };
 
   return (
-    <div ref={containerRef} className={`relative overflow-hidden select-none ${className}`} onKeyDown={(e) => e.key === 'Escape' && onSelect(null)}>
+    <div ref={containerRef} className={`relative overflow-hidden select-none ${className}`}>
       <svg
         ref={svgRef}
         className={`w-full h-full block touch-none ${dragging ? 'cursor-grabbing' : 'cursor-grab'}`}
@@ -419,6 +419,7 @@ export const TopologyMap: React.FC<TopologyMapProps> = ({ servers, bridges, subs
                 onFocus={(e) => showHover(node, e)}
                 onBlur={() => setHover(null)}
                 onKeyDown={(e) => {
+                  if (e.key === 'Escape') onSelect(null);
                   if (e.key === 'Enter' || e.key === ' ') {
                     e.preventDefault();
                     onSelect(node.kind === 'panel' ? null : { kind: node.kind, id: node.id });
