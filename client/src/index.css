@@ -6,7 +6,7 @@
 @source inline("lg:grid-cols-2 space-y-0 h-9 w-9 min-h-8 min-h-9 mt-2.5 opacity-70 tracking-wide uppercase sm:w-52 lg:items-start lg:justify-between xl:col-span-2 xl:col-span-3 xl:grid-cols-5");
 @source inline("file:bg-soft file:border file:border-line file:font-semibold file:mr-3 file:px-3 file:py-1.5 file:rounded-lg file:text-ink file:text-xs");
 
-/* Velafall · Vector. Цвета и размеры общие для панели и загружаемых модулей.
+/* Velafall · Strata. Цвета и размеры общие для панели и загружаемых модулей.
    Шрифты поставляются в сборке, внешние источники запрещены CSP. */
 /* Флаги стран: в Windows нет эмодзи-флагов. Шрифт Twemoji Country Flags (графика Twemoji — CC-BY 4.0,
    сборка — country-flag-emoji-polyfill, MIT) подменяет только символы региональных индикаторов. */
@@ -22,23 +22,22 @@
   --font-display: 'Twemoji Country Flags', Onest, system-ui, -apple-system, 'Segoe UI', sans-serif;
   --font-mono: 'Twemoji Country Flags', 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 
-  /* Поверхности и текст — синий графит */
-  --color-page: #0c1017;      /* фон страницы */
-  --color-paper: #101620;     /* сайдбар, поля ввода и вложенные блоки */
-  --color-card: #141b25;      /* плитки, карточки, модальные окна */
-  --color-soft: #1b2431;      /* вторичные кнопки, выделение, активный пункт */
-  --color-soft-2: #243144;    /* наведение на soft */
-  --color-line: #2a3647;      /* тонкие рамки и разделители */
+  /* Графитовые поверхности */
+  --color-page: #0e1114;
+  --color-paper: #14181c;
+  --color-card: #15191d;
+  --color-soft: #1e2429;
+  --color-soft-2: #293035;
+  --color-line: #2c3338;
   --color-ink: #f3f6fb;       /* основной текст */
-  --color-muted: #abb9cb;     /* второстепенный текст */
-  --color-faint: #9eafc5;     /* подписи, плейсхолдеры (WCAG AA >= 4.5:1 на всех поверхностях) */
+  --color-muted: #adb7bf;
+  --color-faint: #a0acb4;
   --color-on-accent: #0c1017; /* текст на светлой/яркой заливке */
 
-  /* Акценты — сдержанные, без кислоты */
-  --color-brand: #51e2c1;     /* основное действие, выбранный элемент (мята) */
+  --color-brand: #c0fb68;
   --color-cyan: #93c5fd;
   --color-field-edge: #7588a3;
-  --color-selection: rgb(81 226 193 / 0.22);
+  --color-selection: rgb(192 251 104 / 0.22);
   --color-pink: #f43f5e;
   --color-blue: #79b8ff;
   --color-violet: #ad97ff;    /* мосты */
@@ -56,17 +55,48 @@
   --color-info-soft: rgb(96 165 250 / 0.12);
   --color-accent: #ad97ff;
   --color-accent-soft: rgb(167 139 250 / 0.12);
-  --color-brand-soft: rgb(81 226 193 / 0.11);
+  --color-brand-soft: rgb(192 251 104 / 0.11);
 
   --shadow-pop: 0 20px 50px -20px rgb(0 0 0 / 0.75);
 
   --radius-lg: 0.625rem;
-  --radius-xl: 0.875rem;
-  --radius-2xl: 1.0625rem;
+  --radius-xl: 0.75rem;
+  --radius-2xl: 0.875rem;
 }
 
 :root {
   color-scheme: dark;
+}
+
+.strata-wave {
+  position: absolute; z-index: -1; pointer-events: none;
+  width: 61%; height: 94%; right: -5%; bottom: -1%;
+  mask-image: linear-gradient(90deg, transparent 4%, black 47%);
+}
+.strata-table {
+  width: 100%; font-size: .875rem; border-collapse: separate; border-spacing: 0;
+  text-align: center;
+}
+.strata-table :is(td, th) { min-width: 10.8rem; max-width: 18rem; padding: 0; font-weight: 400; color: var(--color-ink); }
+.strata-table tr > :first-child {
+  position: sticky; left: 0; z-index: 1; background: var(--color-card);
+  width: 12rem; text-align: left; font-weight: 600; overflow-wrap: anywhere;
+}
+.strata-table tr > :first-child > :is(a,span) { display: flex; align-items: center; gap: .65rem; padding: 1rem; }
+.strata-table .plugin-glyph, .panel-sidebar .plugin-glyph { background: none; flex: none; }
+.panel-sidebar nav > div > div.text-faint { text-transform: uppercase; letter-spacing: .12em; }
+.strata-table tr > * + * { border-left: 1px solid var(--color-line); }
+.strata-table tbody :is(td, th) { border-top: 1px solid var(--color-line); }
+.strata-table a { display: block; padding: 1rem .75rem; }
+.strata-table a:hover { background: var(--color-soft); }
+.strata-chart { height: 3rem; margin-bottom: .5rem; display: grid; place-items: center; }
+.strata-chart svg { width: 100%; height: 100%; min-width: 0; min-height: 0; }
+.strata-table[data-compact=true] .strata-chart { display: none; }
+.strata-table[data-compact=true] tr > * > :is(a,span) { padding-block: .65rem; }
+@media (max-width: 48rem) {
+  .strata-wave { opacity: .24; width: 100%; }
+  .strata-table tr > :first-child { min-width: 8.5rem; width: 8.5rem; font-size: .75rem; }
+  .strata-table tr > :first-child > :is(a,span) { padding-inline: .5rem; }
 }
 
 body {
@@ -319,13 +349,15 @@ html, body { overflow-x: clip; }
     border-radius: var(--radius-lg);
   }
   .plugin-glyph { color: var(--color-brand); background: color-mix(in srgb, currentColor 12%, transparent); }
-  .plugin-glyph:is([data-plugin="vless-reality"],[data-plugin="stalwart-mail"]) { color: var(--color-violet); }
+  .plugin-glyph[data-plugin="vless-reality"] { color: var(--color-violet); }
+  .plugin-glyph[data-plugin="amneziawg"] { color: var(--color-ok); }
   .plugin-glyph[data-plugin="sirena"] { color: var(--color-bad); }
-  .plugin-glyph:is([data-plugin="caddy-manager"],[data-plugin="rustdesk"]) { color: var(--color-info); }
-  .plugin-glyph[data-plugin="midnight-protocol"] { color: var(--color-warn); }
-  .plugin-glyph[data-plugin="privatebin"] { color: var(--color-violet); }
+  .plugin-glyph[data-plugin="rustdesk"] { color: var(--color-info); }
+  .plugin-glyph:is([data-plugin="caddy-manager"],[data-plugin="stalwart-mail"]) { color: var(--color-warn); }
+  .plugin-glyph[data-plugin="midnight-protocol"] { color: var(--color-violet); }
+  .plugin-glyph[data-plugin="privatebin"] { color: var(--color-muted); }
   .plugin-glyph[data-plugin="librespeed"] { color: var(--color-info); }
-  .plugin-glyph[data-plugin="adguard-home"] { color: var(--color-ok); }
+  .plugin-glyph[data-plugin="adguard-home"] { color: var(--color-brand); }
   .dashboard-stream { display: flex; flex-wrap: wrap; gap: 1.125rem; align-items: start; }
   .dashboard-stream > section { flex: 1 1 21rem; }
   .dashboard-stream > [data-block="events"] { flex-grow: 2; flex-basis: 52%; }

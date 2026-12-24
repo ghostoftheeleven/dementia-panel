@@ -4,7 +4,7 @@
 
 | Компонент | Источник версии | Текущее значение |
 |---|---|---|
-| Velafall Panel | `package.json` (корень) | 0.3.57 |
+| Velafall Panel | `package.json` (корень) | 0.3.59 |
 | Расширения VPN (`@velafall/plugin-extensions`) | `dementia-plugins/package.json` | 1.4.2 |
 | Каталог плагинов | `catalog.json`, поле `version` у каждого плагина | см. `catalog.json` |
 | Velafall Agent | `velafall-agent/VERSION` | 1.6.0 |

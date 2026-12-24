@@ -51,7 +51,7 @@ server/            Node.js 22.13+ / Express 5 / TypeScript, SQLite через no
   test/              vitest: *.test.ts, helpers/ (API, БД, подмена SSH и панели партнёра, процесс панели), docker/ (тестовые ноды)
 client/            React 19 + Vite + Tailwind 4 (SPA, собирается в client/dist и раздаётся сервером)
   src/extensions/    интерфейсы из velafall-plugins после npm ci
-  src/index.css      тема Velafall / Vector: семантические цвета (page, card, line, ink, muted, brand, on-accent…), шрифты, hud-cut, анимации карты
+  src/index.css      тема Velafall / STRATA: семантические цвета (page, card, line, ink, muted, brand, on-accent…), шрифты, hud-cut, анимации карты
   src/topology/      модель карты сети (граф «панель → ноды → мосты → страны», раскладка по кольцам, план города city.ts) — чистые функции, без React
   src/city/          вид «Город»: сцена Three.js (scene.ts) рисует план buildCity; грузится лениво вместе с TopologyCity
   src/components/    экраны и карточки; ui/ (ModalShell, тосты и подтверждения), security/ и partners/ (части больших экранов)
@@ -90,7 +90,7 @@ CI (`.github/workflows/ci.yml`) проверяет PowerShell на каждом 
 - Shell-скрипты хранятся с LF (`.gitattributes`). На Windows с `core.autocrlf=true` рабочие файлы могут быть с CRLF —
   учитывайте это в скриптах, которые патчат исходники.
 - Тексты интерфейса и сообщения об ошибках — на русском.
-- Оформление Velafall / Vector. Сине-графитовые поверхности, тонкие разделители, мятный акцент, однотонные статусы без градиентов. Только семантические токены из client/src/index.css.
+- Оформление Velafall / STRATA. Графитовые поверхности, тонкие разделители, салатовый акцент, однотонные статусы без градиентов. Только семантические токены из client/src/index.css.
   Заголовки и основной текст Onest, данные JetBrains Mono (font-mono). Размер текста от text-xs. Базовые элементы форм и действий находятся в components/ui/Controls.tsx.
   Кнопки действий rounded-lg btn-press, на яркой заливке text-on-accent. На компьютере слева — меню с группами «Сеть», «Плагины» и «Система». При сворачивании до значков сохраняйте доступные подписи и навигацию плагина в рабочей области.
   Все разделы доступны в меню с учётом роли. Пользователи, подписки и другие специализированные функции остаются в рабочей области соответствующего плагина.

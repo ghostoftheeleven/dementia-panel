@@ -12,6 +12,7 @@ import { parseServerDate } from '../utils';
 import { eventLink } from '../overview';
 import { Traffic } from '../extensions/vpn/Traffic';
 import { FleetLoad } from './FleetLoad';
+import { Strata } from './Strata';
 import { getPluginIcon } from '../plugins/menu';
 import { OverviewServers } from './OverviewServers';
 import { Field } from './ui/Controls';
@@ -224,12 +225,8 @@ export default function OverviewView({ onBackups, owner, servers, plugins, onAdd
   ];
   return <div className="space-y-5">
     <section aria-label="Обзор сети" className="space-y-4">
-      <div className="flex items-center justify-between flex-wrap gap-2">
-        <h1 className="text-2xl sm:text-3xl font-semibold">{servers.length ? title : 'Добро пожаловать в Velafall'}</h1>
-        <time className="text-sm text-muted">
-          {new Date(data ? data.hour * 3600000 : now).toLocaleDateString('ru-RU', { weekday: 'long', day: 'numeric', month: 'long' })}
-        </time>
-      </div>
+      <Strata servers={servers} plugins={plugins} owner={owner} now={now} data={error ? undefined : data}
+        title={title} issues={issues.length} attention={lead?.href} />
       {offlineCount > 0 && lead && <a href={lead.href}
         className="flex items-center gap-3 bg-bad-soft text-bad p-3 rounded-lg text-sm hover:underline">
         <CircleAlert className="shrink-0" size={18} />

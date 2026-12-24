@@ -8,9 +8,9 @@ const path = require('node:path');
 const { chromium } = require('playwright');
 
 const OUT = path.resolve(__dirname, '../public');
-const BG = '#0c1017';
+const BG = '#0e1114';
 const { rays } = require('../src/assets/velafall.json');
-const art = `<path transform="translate(64 64) scale(12)" fill="#51e2c1" d="${rays}"/>`;
+const art = `<path transform="translate(64 64) scale(12)" fill="#c0fb68" d="${rays}"/>`;
 
 const svg = (rounded) =>
   `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><rect width="512" height="512" rx="${rounded ? 112 : 0}" fill="${BG}"/>${art}</svg>`;

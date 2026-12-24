@@ -61,18 +61,18 @@ export function DesktopSidebar({
   selectPlugin, onSearch, onAccount, onLogout,
 }: SidebarProps) {
   const [compact, setCompact] = usePreference(
-    `dementia.sidebar.${user.id}:${user.role}`, true, value => typeof value === 'boolean',
+    `dementia.sidebar.${user.id}:${user.role}`, user.role !== 'admin', value => typeof value === 'boolean',
   );
   const admin = user.role === 'admin' && !readOnly;
   const toggleLabel = compact ? 'Развернуть боковое меню' : 'Свернуть боковое меню';
   const Toggle = compact ? PanelLeftOpen : PanelLeftClose;
 
   function link(Icon: LucideIcon, label: string, active: boolean, action: () => void,
-    { badge, update, parent }: { badge?: number; update?: boolean; parent?: boolean } = {}) {
+    { badge, update, parent, plugin }: { badge?: number; update?: boolean; parent?: boolean; plugin?: string } = {}) {
     const title = update && badge ? `${label} — доступно обновлений: ${badge}` : label;
     return <button onClick={action} aria-label={label} title={title} aria-current={active ? (parent ? 'true' : 'page') : undefined}
-      className={`${itemStyle} ${compact ? 'h-11 justify-center' : 'px-2.5 py-1.5'}`}>
-      <Icon className={compact ? 'size-5' : 'size-4 shrink-0'} />
+      className={`${itemStyle} ${compact ? 'h-11 justify-center' : 'px-2.5 py-2'}`}>
+      <Icon data-plugin={plugin} className={`${compact ? 'size-5' : 'size-4.5 shrink-0'} ${plugin && !(compact && active) ? 'plugin-glyph' : ''}`} />
       {!compact && <span className="truncate">{label}</span>}
       {!!badge && (!compact || update) && <span className={`text-xs font-mono tabular-nums ${compact ? 'absolute -right-1 top-0' : 'ml-auto'} ${update ? 'rounded-md px-1.5 bg-info-soft text-info' : 'text-faint'}`}>{badge}</span>}
     </button>;
@@ -88,7 +88,7 @@ export function DesktopSidebar({
         return <Fragment key={id}>
           {link(icon, label, activeTab === id && (compact || !isServers || selectedServerId === null),
             () => selectCore(id), { badge: isServers ? servers.length : id === 'plugins' ? updates : undefined, update: id === 'plugins' })}
-          {isServers && !compact && servers.length > 0 &&
+          {isServers && activeTab === 'servers' && !compact && servers.length > 0 &&
             <ServerLinks servers={servers} selectedServerId={selectedServerId} selectServer={selectServer} />}
         </Fragment>;
       })}
@@ -119,7 +119,7 @@ export function DesktopSidebar({
           const active = activePluginId === plugin.id;
           const menu = active && !compact ? getPluginMenu(plugin, readOnly) : [];
           return <Fragment key={plugin.id}>
-            {link(getPluginIcon(plugin), plugin.name, active, () => selectPlugin?.(plugin.id, defaultPluginSection(plugin, readOnly)), { parent: menu.length > 1 })}
+            {link(getPluginIcon(plugin), plugin.name, active, () => selectPlugin?.(plugin.id, defaultPluginSection(plugin, readOnly)), { parent: menu.length > 1, plugin: plugin.id })}
             {menu.length > 1 && <div className={nested} aria-label={`Подменю плагина ${plugin.name}`}>
               {menu.map(({ id, icon: Icon, label }) => {
                 const count = pluginSectionCount(id, plugin.id, servers, subscriberCount, bridgeCount);

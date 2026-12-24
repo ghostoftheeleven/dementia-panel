@@ -5,9 +5,10 @@ import { hostsApi, type MonitoredHost } from '../api/hosts';
 import type { Overview, PanelEvent, Server } from '../types';
 import { Inbox } from './Inbox';
 import OverviewView from './OverviewView';
+import { trafficRate } from '../overview';
 
 vi.mock('../api/hosts', () => ({ hostsApi: { list: vi.fn() } }));
-vi.mock('../api', () => ({ api: { getEvents: vi.fn(), getOverview: vi.fn() } }));
+vi.mock('../api', () => ({ api: { getEvents: vi.fn(), getOverview: vi.fn(), compareServerMetrics: vi.fn() } }));
 vi.mock('./ServersView', () => ({ PluginWidgetsRow: () => null }));
 
 const props = { servers: [{ id: 7, name: 'Riga', indicator: 'bad' }] as Server[], onAddServer: vi.fn(), plugins: [], servicesOnly: false };
@@ -21,6 +22,32 @@ beforeEach(() => {
   vi.mocked(hostsApi.list).mockResolvedValue([]);
   vi.mocked(api.getOverview).mockResolvedValue(data);
   vi.mocked(api.getEvents).mockResolvedValue({ items: [], total: 0 });
+});
+
+it('STRATA: скорость учитывает оба направления, смену часа и пропуски', () => {
+  const first = { ...data, time: 1000 };
+  const second = { ...first, hour: 2401, time: 61000,
+    traffic: [{ hour: 2400, rx: 1054, tx: 1024 }, { hour: 2401, rx: 10, tx: 20 }] };
+  expect(trafficRate(first, second)).toBe(1);
+  expect(trafficRate(undefined, first)).toBeNull();
+  expect(trafficRate(first, { ...second, time: 300000 })).toBeNull();
+  expect(trafficRate(first, { ...second, traffic: [] })).toBeNull();
+  expect(trafficRate(first, { ...second, since: 500 })).toBeNull();
+});
+
+it('STRATA: различает статус сервиса и отметку, запоминает скрытые слои', async () => {
+  const plugins = [{ id: 'sample', name: 'Sample' }] as import('../types').CatalogPluginItem[];
+  const servers = [...props.servers, { id: 8, name: 'Bern', plugin_badges: ['Sample'] } as Server];
+  const first = render(<OverviewView {...props} plugins={plugins} servers={servers} owner="layers" />);
+  expect((await screen.findByText('Остановлен')).closest('a')).toHaveAttribute('href', '#/servers/7');
+  expect(screen.getByText('Отметка').closest('a')).toHaveAttribute('href', '#/servers/8');
+  expect(api.compareServerMetrics).toHaveBeenCalledWith([7, 8], '1h');
+  fireEvent.click(screen.getByLabelText('Видимые слои'));
+  fireEvent.click(screen.getByLabelText('Sample'));
+  first.unmount();
+  render(<OverviewView {...props} plugins={plugins} servers={servers} owner="layers" />);
+  await screen.findByText('Пока нет событий');
+  expect(screen.queryByText('Остановлен')).toBeNull();
 });
 
 it('суммирует только видимый период и сохраняет раскладку отдельно для каждого пользователя', async () => {
@@ -99,7 +126,9 @@ it('для VPN показывает обе линии, различает нул
   expect(await screen.findByText('↓ Получено 2 KB')).toBeVisible();
   expect(screen.getByText('↑ Отдано 1 KB')).toBeVisible();
   expect(container.querySelectorAll('[data-block="traffic"] linearGradient')).toHaveLength(2);
-  expect(screen.getByRole('link', { name: /AmneziaWG/ })).toHaveAttribute('href', '#/plugins/amneziawg');
+  const links = screen.getAllByRole('link', { name: /AmneziaWG/ });
+  expect(links).toHaveLength(2);
+  for (const link of links) expect(link).toHaveAttribute('href', '#/plugins/amneziawg');
   fireEvent.focus(screen.getAllByRole('button', { name: /нет замеров/ })[0]);
   expect(screen.getByText('Нет замеров', { selector: 'strong' })).toBeVisible();
   fireEvent.focus(screen.getAllByRole('button', { name: /UTC: 0 / })[0]);

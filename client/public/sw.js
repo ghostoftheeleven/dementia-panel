@@ -18,9 +18,9 @@ const STATIC_FILES = /^\/(manifest\.webmanifest|favicon\.svg|icon-\d+\.png|icon-
 const OFFLINE_HTML =
   '<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">' +
   '<meta name="color-scheme" content="dark"><title>Нет связи</title></head>' +
-  '<body style="margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#0c1017;color:#f3f6fb;font-family:system-ui,sans-serif;text-align:center;padding:24px">' +
+  '<body style="margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#0e1114;color:#f3f6fb;font-family:system-ui,sans-serif;text-align:center;padding:24px">' +
   '<div><h1 style="font-size:20px">Нет связи с панелью</h1><p style="color:#abb9cb">Проверьте подключение к сети и обновите страницу.</p>' +
-  '<a class="btn" href="/" style="display:inline-block;padding:10px 20px;border-radius:8px;border:0;background:#51e2c1;color:#0c1017;font-weight:700;font-size:16px;text-decoration:none">Повторить</a></div></body></html>';
+  '<a class="btn" href="/" style="display:inline-block;padding:10px 20px;border-radius:8px;border:0;background:#c0fb68;color:#0e1114;font-weight:700;font-size:16px;text-decoration:none">Повторить</a></div></body></html>';
 
 const OFFLINE_HEADERS = {
   'Content-Type': 'text/html; charset=utf-8',

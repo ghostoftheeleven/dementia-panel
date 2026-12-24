@@ -66,7 +66,9 @@ describe('Navbar: разделение ядра панели и меню пла�
   it('сворачивает до иконок, запоминает выбор по профилю и сохраняет переходы', () => {
     const props = navbarProps(false, [awgPlugin]);
     const first = render(<Navbar {...props} />);
-    const toggle = screen.getByRole('button', { name: 'Развернуть боковое меню' });
+    const toggle = screen.getByRole('button', { name: 'Свернуть боковое меню' });
+    expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    fireEvent.click(toggle);
     expect(toggle).toHaveAttribute('aria-expanded', 'false');
     fireEvent.click(toggle);
     expect(toggle).toHaveAttribute('aria-expanded', 'true');
@@ -96,7 +98,7 @@ describe('Navbar: разделение ядра панели и меню пла�
     const view = render(<Navbar {...props} selectedServerId={7} onSelectServer={onSelectServer}
       servers={[{ id: 7, name: 'Рига', monitor_status: 'online', metrics: { disk_percent: 92 } } as any]} />);
     const scope = within(view.container);
-    fireEvent.click(scope.getByRole('button', { name: 'Развернуть боковое меню' }));
+    expect(scope.getByRole('button', { name: 'Свернуть боковое меню' })).toBeVisible();
     const server = scope.getByRole('button', { name: 'Рига: Мало места на диске' });
     expect(server).toHaveAttribute('aria-current', 'page');
     expect(server).toHaveTextContent('92%');
@@ -269,7 +271,7 @@ describe('Navbar: разделение ядра панели и меню пла�
     );
 
     const sidebar = within(screen.getByRole('complementary', { name: 'Боковое меню' }));
-    fireEvent.click(sidebar.getByRole('button', { name: 'Развернуть боковое меню' }));
+    expect(sidebar.getByRole('button', { name: 'Свернуть боковое меню' })).toBeVisible();
     expect(sidebar.getByRole('button', { name: 'Пользователи и подписки' })).toHaveAttribute('aria-current', 'page');
     fireEvent.click(sidebar.getByRole('button', { name: 'Мосты' }));
     expect(onSelectPlugin).toHaveBeenCalledWith(id, 'bridges');
