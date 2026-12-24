@@ -37,6 +37,7 @@ function Resources({ history, server, now, index }: {
       </svg> : <span className="text-faint text-xs">Нет истории</span>}
     </div>
     <div className="text-xs font-mono text-muted">ЦП {percent(m?.cpu_percent)} · ОЗУ {percent(m?.ram_percent)}</div>
+    {m?.disk_percent != null && <div className={`mt-1 text-xs font-mono ${m.disk_percent > 90 ? 'text-warn' : 'text-muted'}`}>Диск {percent(m.disk_percent)}</div>}
   </a>;
 }
 
@@ -47,8 +48,16 @@ function useHistory(ids: string) {
 
 function Matrix({ servers: all, data, plugins, owner, now }: Props) {
   const [offset, setOffset] = useState(0);
+  const [sort, setSort] = useState('default');
+  const priority = { bad: 0, warn: 1, installing: 2, idle: 3, ok: 4 };
+  const rank = (s: Server) => {
+    if (sort === 'state') return -priority[serverIndicator(s)];
+    const m = freshMetrics(s, now);
+    return (sort === 'cpu' ? m?.cpu_percent : sort === 'ram' ? m?.ram_percent : m?.disk_percent) ?? -1;
+  };
+  const ordered = sort === 'default' ? all : [...all].sort((a, b) => rank(b) - rank(a));
   const start = Math.min(offset, Math.floor((all.length - 1) / 8) * 8);
-  const servers = all.slice(start, start + 8);
+  const servers = ordered.slice(start, start + 8);
   const ids = servers.filter(s => !s.remote_panel_id).map(s => s.id).join(',');
   const [compare, setCompare] = useState(false);
   const [settings, setSettings] = useState(false);
@@ -62,6 +71,11 @@ function Matrix({ servers: all, data, plugins, owner, now }: Props) {
   return <>
     <div className="flex items-center flex-wrap gap-2">
       <h2 className="font-semibold text-lg sm:text-xl mr-auto">Слои сети</h2>
+      <select className="rounded-lg border border-line bg-page text-sm px-2 min-h-10" aria-label="Сортировка серверов"
+        value={sort} onChange={e => { setOffset(0); setSort(e.target.value); }}>
+        <option value="default">По порядку</option><option value="state">Сначала сбои</option>
+        <option value="cpu">По ЦП</option><option value="ram">По ОЗУ</option><option value="disk">По диску</option>
+      </select>
       {all.length > 8 && <>
         <button className={control} disabled={!start} aria-label="Предыдущие серверы" onClick={() => setOffset(start - 8)}>←</button>
         <span className="text-xs text-muted">{start + 1}–{start + servers.length} / {all.length}</span>
@@ -130,7 +144,7 @@ export function Strata(props: Props) {
       <h1 className="text-2xl sm:text-4xl font-semibold tracking-tight">{servers.length ? 'Инфраструктура' : 'Добро пожаловать в Velafall'}</h1>
       {!!servers.length && <p className="mt-1 text-muted text-sm">{title}</p>}
       <div className="mt-5 flex text-xs text-muted">
-        {totals.map(([label, count, href], i) => <a key={label} href={href}
+        {totals.map(([label, count, href], i) => <a key={label} href={href} aria-label={i === 2 ? `Плагины: открыть каталог (${count})` : undefined}
           className="border-l border-line first:border-0 px-2 sm:px-6 first:pl-0 hover:text-brand">
           <strong className={`block text-xl sm:text-3xl font-semibold mb-1 ${i === 3 && count ? 'text-warn' : 'text-ink'}`}>
             {count == null ? '—' : String(count).padStart(2, '0')}

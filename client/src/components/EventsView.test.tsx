@@ -24,6 +24,13 @@ beforeEach(() => {
 });
 
 describe('EventsView', () => {
+  it('показывает warn и не ломает журнал при неизвестных уровнях плагина', async () => {
+    api.getEvents.mockResolvedValue({ items: ['warn', 'notice', 'constructor'].map((level, i) => ({ ...event(i + 1), level })), total: 3 });
+    render(<EventsView />);
+    expect(await screen.findByText('Предупреждение')).toBeInTheDocument();
+    expect(screen.getByText('событие-2')).toBeVisible();
+    expect(screen.getByText('событие-3')).toBeVisible();
+  });
   it('устаревший ответ не перезаписывает актуальный (быстрая смена уровня)', async () => {
     let firstResolve!: (value: { items: PanelEvent[]; total: number }) => void;
     const first = new Promise<{ items: PanelEvent[]; total: number }>((resolve) => {

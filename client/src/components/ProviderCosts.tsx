@@ -178,10 +178,10 @@ export function ProviderCosts({ items, analytics = null, onSaveBudgets, onExport
     }
   };
 
-  return <section className="rounded-xl bg-card border border-line p-4 space-y-4 text-sm">
+  return <section className="space-y-4 text-sm">
     <div className="flex flex-wrap items-center justify-between gap-3">
       <div>
-        <h3 className="font-semibold text-ink">Финансовая аналитика</h3>
+        <h2 className="font-semibold text-lg sm:text-xl text-ink">Финансовая аналитика</h2>
         <p className="text-xs text-muted mt-1">По сохранённым месячным суммам, включая договоры с ежегодной оплатой. Валюты не суммируются между собой. Без суммы: {items.filter((item) => item.amount === null).length}.</p>
       </div>
       <div className="flex flex-wrap gap-2">
@@ -227,15 +227,15 @@ export function ProviderCosts({ items, analytics = null, onSaveBudgets, onExport
       </div>
     )}
 
-    <div className="space-y-3">
-      {summary.length === 0 && <p className="text-xs text-faint">Суммы расходов ещё не заполнены.</p>}
+    <div className="grid gap-px rounded-xl overflow-hidden bg-line">
+      {summary.length === 0 && <p className="text-xs text-faint bg-card p-4">Суммы расходов ещё не заполнены.</p>}
       {summary.map((item) => {
         const percent = item.budget_percent;
         const over = item.over_budget || (percent !== null && percent > 100);
         const warn = !over && percent !== null && percent >= 85;
         const percentLabel = percent === null ? null : `${Math.round(percent)}%`;
         return (
-          <div key={item.currency} className={`rounded-xl border border-line p-3 space-y-2 ${over ? 'bg-bad-soft' : warn ? 'bg-warn-soft' : 'bg-paper'}`}>
+          <div key={item.currency} className="bg-card p-4 sm:p-5 space-y-3">
             <p className="font-mono text-ink">{money(item.monthly_total, item.currency)} в месяц · {money(item.annual_forecast, item.currency)} в год</p>
             {item.budget !== null && (
               <div className="space-y-1.5">
@@ -246,7 +246,7 @@ export function ProviderCosts({ items, analytics = null, onSaveBudgets, onExport
                   {over && <span className="font-medium text-bad">Превышение бюджета</span>}
                   {warn && <span className="font-medium text-warn">Близко к лимиту</span>}
                 </div>
-                <div className="h-1.5 rounded-full bg-soft-2 overflow-hidden" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.min(100, Math.max(0, percent ?? 0))} aria-label={`Использование бюджета ${item.currency}`}>
+                <div className="strata-meter bg-soft-2 overflow-hidden" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.min(100, Math.max(0, percent ?? 0))} aria-label={`Использование бюджета ${item.currency}`}>
                   <div className={`h-full rounded-full ${over ? 'bg-bad' : warn ? 'bg-warn' : 'bg-ok'}`} style={{ width: `${Math.min(100, Math.max(0, percent ?? 0))}%` }} />
                 </div>
               </div>

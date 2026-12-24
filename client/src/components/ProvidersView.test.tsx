@@ -25,6 +25,22 @@ const data = (items: ProviderItem[], telegram_ready = true): ProvidersData => ({
 });
 
 describe('ProvidersView', () => {
+  it('фильтрует сроки и сохраняет черновик при переключении', async () => {
+    vi.mocked(api.getProviders).mockResolvedValue(data([item({ password_saved: true }), item({ name: 'Рига', target_id: 2, days_left: 2, next_due: '2026-12-26' })]));
+    vi.mocked(api.getProviderPassword).mockResolvedValueOnce('preview-secret');
+    render(<ProvidersView />);
+    fireEvent.click(await screen.findByRole('button', { name: /Нода Хельсинки/ }));
+    fireEvent.change(screen.getByRole('textbox', { name: 'Логин' }), { target: { value: 'draft' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Показать пароль' }));
+    expect(await screen.findByDisplayValue('preview-secret')).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: /В течение недели/ }));
+    expect(screen.queryByRole('article', { name: 'Нода Хельсинки' })).toBeNull();
+    expect(screen.getByRole('article', { name: 'Рига' })).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: /Все объекты/ }));
+    expect(screen.getByRole('textbox', { name: 'Логин' })).toHaveValue('draft');
+    expect(screen.queryByDisplayValue('preview-secret')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Показать пароль' })).toBeVisible();
+  });
   it('показывает карточку на каждый сервер и предупреждает, что Telegram не настроен', async () => {
     vi.mocked(api.getProviders).mockResolvedValue(data([item({ target_type: 'panel', target_id: 0, name: 'Панель', host: null }), item()], false));
     render(<ProvidersView />);
@@ -66,6 +82,7 @@ describe('ProvidersView', () => {
     const save = Array.from(card.querySelectorAll('button')).find((b) => b.textContent?.includes('Сохранить'))!;
     const field = card.querySelector<HTMLInputElement>('[id$="-password"]')!;
 
+    fireEvent.click(screen.getByRole('button', { name: /Нода Хельсинки/ }));
     fireEvent.click(screen.getByRole('button', { name: 'Показать пароль' }));
     await waitFor(() => expect(field.value).toBe('old-secret'));
     expect(field.type).toBe('text');
@@ -111,6 +128,7 @@ describe('ProvidersView', () => {
     render(<ProvidersView />);
     const card = await screen.findByRole('article', { name: 'Нода Хельсинки' });
     const field = card.querySelector<HTMLInputElement>('[id$="-password"]')!;
+    fireEvent.click(screen.getByRole('button', { name: /Нода Хельсинки/ }));
     fireEvent.click(screen.getByRole('button', { name: 'Показать пароль' }));
     await waitFor(() => expect(field.value).toBe('old-secret'));
     fireEvent.change(field, { target: { value: 'new-secret' } });

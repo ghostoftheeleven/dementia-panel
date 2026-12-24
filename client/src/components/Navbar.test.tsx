@@ -92,13 +92,22 @@ describe('Navbar: разделение ядра панели и меню пла�
     expect(within(again.container).getByText('Мониторинг')).toBeVisible();
   });
 
-  it('вложенный сервер открывается и остаётся выбранным после сворачивания', () => {
-    const props = navbarProps();
+  it('администратор переходит к серверам через сводку без дублей в боковом меню', () => {
+    render(<Navbar {...navbarProps()} servers={[{ id: 7, name: 'Рига' } as any]} />);
+    const sidebar = within(screen.getByRole('complementary', { name: 'Боковое меню' }));
+    expect(sidebar.getByRole('button', { name: 'Сводка' })).toBeVisible();
+    expect(sidebar.queryByRole('button', { name: 'Серверы' })).toBeNull();
+    expect(sidebar.queryByRole('button', { name: 'Мои сервисы' })).toBeNull();
+    expect(sidebar.queryByText('Рига')).toBeNull();
+  });
+
+  it('у оператора без сводки вложенный сервер остаётся доступен', () => {
+    const props = navbarProps(false, [], operator);
     const onSelectServer = vi.fn();
     const view = render(<Navbar {...props} selectedServerId={7} onSelectServer={onSelectServer}
       servers={[{ id: 7, name: 'Рига', monitor_status: 'online', metrics: { disk_percent: 92 } } as any]} />);
     const scope = within(view.container);
-    expect(scope.getByRole('button', { name: 'Свернуть боковое меню' })).toBeVisible();
+    fireEvent.click(scope.getByRole('button', { name: 'Развернуть боковое меню' }));
     const server = scope.getByRole('button', { name: 'Рига: Мало места на диске' });
     expect(server).toHaveAttribute('aria-current', 'page');
     expect(server).toHaveTextContent('92%');
@@ -296,7 +305,7 @@ describe('Navbar: разделение ядра панели и меню пла�
     );
     const top = screen.getByRole('navigation', { name: 'Разделы панели' });
     expect(within(top).getAllByRole('button').map(b => b.getAttribute('aria-label'))).toEqual([
-      'Сводка', 'Серверы', 'Мои сервисы', 'Мониторинг', 'Провайдеры', 'Каталог плагинов',
+      'Сводка', 'Мониторинг', 'Провайдеры', 'Каталог плагинов',
       'Операции', 'События', 'Безопасность', 'Документация',
     ]);
     expect(screen.getByRole('button', { name: 'Каталог плагинов' })).toBeInTheDocument();

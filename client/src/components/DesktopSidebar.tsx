@@ -79,7 +79,7 @@ export function DesktopSidebar({
   }
 
   function group(name: CoreNavGroup) {
-    const items = tabs.filter(t => t.group === name);
+    const items = tabs.filter(t => t.group === name && !(admin && (t.id === 'servers' || t.id === 'services')));
     if (!items.length) return null;
     return <div className="space-y-0.5">
       {!compact && <div className="mb-1.5 px-2.5 text-xs font-medium text-faint">{name}</div>}

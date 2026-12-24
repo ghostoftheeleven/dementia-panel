@@ -73,6 +73,26 @@
   width: 61%; height: 94%; right: -5%; bottom: -1%;
   mask-image: linear-gradient(90deg, transparent 4%, black 47%);
 }
+.payment-horizon {
+  position: absolute; z-index: -1; right: 0; bottom: 0; width: 55%; height: 95%;
+  mask-image: linear-gradient(90deg, transparent, black 36%); pointer-events: none;
+}
+.provider-row {
+  display: grid; grid-template-columns: minmax(0, 1.35fr) 1fr 1.4fr .85fr 1rem;
+  gap: 1rem; align-items: center; width: 100%; padding: 1rem 1.25rem;
+}
+.provider-labels { background: var(--color-paper); }
+@media (prefers-reduced-motion: no-preference) {
+  .payment-horizon { animation: horizon 6s ease-in-out infinite alternate; transform-origin: bottom; }
+  @keyframes horizon { to { transform: scaleY(.87) translateX(1%); } }
+}
+@media (max-width: 52rem) {
+  .payment-horizon { opacity: .22; width: 90%; }
+  .provider-row { grid-template-columns: minmax(0, 1fr) auto 1rem; gap: .4rem .65rem; padding: .85rem; }
+  .provider-row > :nth-child(3) { grid-row: 2; grid-column: 1 / 3; font-size: .75rem; }
+  .provider-row > :nth-child(5) { grid-column: 3; grid-row: 1; }
+  .provider-row > :nth-child(4), .provider-labels { display: none; }
+}
 .strata-table {
   width: 100%; font-size: .875rem; border-collapse: separate; border-spacing: 0;
   text-align: center;
@@ -89,7 +109,7 @@
 .strata-table tbody :is(td, th) { border-top: 1px solid var(--color-line); }
 .strata-table a { display: block; padding: 1rem .75rem; }
 .strata-table a:hover { background: var(--color-soft); }
-.strata-chart { height: 3rem; margin-bottom: .5rem; display: grid; place-items: center; }
+.strata-chart { height: 3rem; margin-bottom: .5rem; display: grid; grid-template-rows: minmax(0, 1fr); place-items: center; }
 .strata-chart svg { width: 100%; height: 100%; min-width: 0; min-height: 0; }
 .strata-table[data-compact=true] .strata-chart { display: none; }
 .strata-table[data-compact=true] tr > * > :is(a,span) { padding-block: .65rem; }
@@ -530,10 +550,18 @@ button:disabled { cursor: not-allowed; }
   :where([role=dialog]) > .bg-card { box-shadow: var(--shadow-pop); }
 }
 
-.overview-grid { display: grid; gap: 1.25rem; grid-template-columns: minmax(0, 1fr); }
-.fleet-load { display: grid; gap: 1rem; align-items: center; grid-template-columns: 41% 1fr; }
-.fleet-load > h2 { grid-column: 1 / -1; }
+.overview-grid { display: grid; gap: 1rem; grid-template-columns: minmax(0, 1fr); }
+.fleet-load { container-type: inline-size; }
+.fleet-readings { display: grid; gap: 1px; background: var(--color-line); border-top: 1px solid var(--color-line); border-radius: 0 0 .75rem .75rem; overflow: hidden; }
+.fleet-readings > div { background: var(--color-card); }
+.strata-meter { height: .75rem; mask-image: repeating-linear-gradient(90deg, black 0 4px, transparent 4px 6px); }
+@container (min-width: 39rem) { .fleet-readings { grid-template-columns: repeat(3,minmax(0,1fr)); } }
+@media (prefers-reduced-motion: no-preference) {
+  .strata-meter > div { animation: strata-fill .65s ease-out; transform-origin: left; transition: width .6s ease; }
+  .overview-grid [data-block=traffic] svg path[stroke] { animation: strata-trace .85s ease-out; }
+  @keyframes strata-fill { from { transform: scaleX(0); } }
+  @keyframes strata-trace { from { clip-path: inset(0 100% 0 0); } to { clip-path: inset(0); } }
+}
 @media (min-width: 56rem) {
   .overview-grid { grid-template-columns: minmax(0, 2.25fr) minmax(19rem, 1fr); }
-  .fleet-load { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto 1fr auto; }
 }

@@ -9,6 +9,10 @@ import { EventsTimelineFilters } from './EventsTimelineFilters';
 const labels: Record<EventLevel, string> = { info: 'Информация', warning: 'Предупреждение', error: 'Ошибка' };
 const icons = { info: Info, warning: AlertTriangle, error: XCircle };
 const colors = { info: 'text-info bg-info-soft', warning: 'text-warn bg-warn-soft', error: 'text-bad bg-bad-soft' };
+function displayLevel(value: string): EventLevel {
+  if (value === 'warn') return 'warning';
+  return value === 'warning' || value === 'error' ? value : 'info';
+}
 
 const localDateTimeMs = (value: string, endOfMinute = false): number | null => {
   if (!value) return null;
@@ -57,7 +61,7 @@ export const EventsView: React.FC = () => {
     if (fromMs !== null && eventMs < fromMs) return false;
     if (toMs !== null && eventMs > toMs) return false;
     if (!normalizedQuery) return true;
-    return [event.message, event.type, event.entity_kind ?? '', event.level, labels[event.level]]
+    return [event.message, event.type, event.entity_kind ?? '', event.level, labels[displayLevel(event.level)]]
       .join(' ')
       .toLowerCase()
       .includes(normalizedQuery);
@@ -123,10 +127,11 @@ export const EventsView: React.FC = () => {
 
       <div className="divide-y divide-line border-y border-line">
         {filteredEvents.map((event) => {
-          const Icon = icons[event.level];
+          const severity = displayLevel(event.level);
+          const Icon = icons[severity];
           return (
             <div key={event.id} className="py-3 flex items-start gap-3">
-              <span className={`p-1.5 rounded-lg shrink-0 ${colors[event.level]}`}><Icon className="w-4 h-4" /></span>
+              <span className={`p-1.5 rounded-lg shrink-0 ${colors[severity]}`}><Icon className="w-4 h-4" /></span>
               {/* На телефоне время — под сообщением: колонка справа отнимала треть ширины */}
               <div className="min-w-0 flex-1 sm:flex sm:items-start sm:gap-3">
                 <div className="min-w-0 flex-1">
@@ -135,7 +140,7 @@ export const EventsView: React.FC = () => {
                 </div>
                 <time className="block mt-1 sm:mt-0 text-xs text-muted whitespace-nowrap">{parseServerDate(event.created_at).toLocaleString('ru-RU')}</time>
               </div>
-              <span className="sr-only">{labels[event.level]}</span>
+              <span className="sr-only">{labels[severity]}</span>
             </div>
           );
         })}

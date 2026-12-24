@@ -25,6 +25,15 @@ afterEach(() => {
 });
 
 describe('журнал событий', () => {
+  it('предупреждения Сирены доступны до и после обновления с общим фильтром и пагинацией', async () => {
+    db.prepare("INSERT INTO events(level, type, message) VALUES ('warn', 'sirena', 'Старое')").run();
+    EventService.log('warn', 'sirena', 'Новое');
+    expect(db.prepare("SELECT level FROM events WHERE message='Новое'").get()).toMatchObject({ level: 'warning' });
+    const page = await admin.api('/api/events?level=warning&offset=1&limit=1');
+    expect(page.body).toMatchObject({ total: 2, items: [{ message: 'Старое', level: 'warning' }] });
+    expect(EventService.list({}).items.slice(0, 2).map(e => e.level)).toEqual(['warning', 'warning']);
+  });
+
   it('фильтрует события по уровню и возвращает общее число', async () => {
     EventService.log('info', 'test.info', 'Информация');
     EventService.log('error', 'test.error', 'Ошибка', { kind: 'server', id: 7 });

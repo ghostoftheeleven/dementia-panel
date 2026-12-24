@@ -1,6 +1,7 @@
 import { NodeCosts, ProviderCosts } from './ProviderCosts';
-import React, { useCallback, useEffect, useState } from 'react';
-import { BellRing, CreditCard, ExternalLink, Eye, EyeOff, Loader2, RefreshCw, Save } from 'lucide-react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { BellRing, ChevronDown, ExternalLink, Eye, EyeOff, Loader2, RefreshCw, Save } from 'lucide-react';
+import { countryFlag } from '../utils';
 import { api } from '../api';
 import type { ProviderAnalytics, ProviderCurrency, ProviderInput, ProviderItem, ProviderSettings, ProvidersData } from '../types';
 import { useFeedback } from './ui/feedback-context';
@@ -39,13 +40,47 @@ function dueLabel(item: Pick<ProviderItem, 'next_due' | 'days_left'>): string | 
   return `${date} (через ${item.days_left} дн.)`;
 }
 
-const ProviderCard: React.FC<{ item: ProviderItem; onSaved: (items: ProviderItem[]) => void }> = ({ item, onSaved }) => {
+function PaymentHorizon({ items }: { items: ProviderItem[] }) {
+  const days = Array<number>(31).fill(0);
+  for (const { days_left: day } of items) {
+    if (day !== null && day >= 0 && day < days.length) days[day]++;
+  }
+  const peak = Math.max(...days, 1);
+  return <svg className="payment-horizon text-brand" viewBox="0 0 620 150" preserveAspectRatio="none" aria-hidden="true">
+    {Array.from({ length: 20 }, (_, band) => {
+      const points = Array.from({ length: 156 }, (_, i) => {
+        const day = i / 5 - band / 12;
+        const weight = days.reduce((sum, count, k) => count ? sum + count * Math.exp(-((day - k) ** 2) / 4) : sum, 0);
+        const y = 98 + band * 2.5 - Math.sin(day * .5 + band * .12) * 13
+          - Math.sin(day * .23) * 11 - Math.min(1, weight / peak) * (70 - band * 2);
+        return `${i * 4},${y.toFixed(1)}`;
+      });
+      return <polyline key={band} points={points.join(' ')} fill="none" stroke="currentColor" opacity={.85 - band * .032} />;
+    })}
+  </svg>;
+}
+
+const ProviderCard: React.FC<{ item: ProviderItem; onSaved: (items: ProviderItem[]) => void; hidden: boolean }> = ({ item, onSaved, hidden }) => {
   const { toast } = useFeedback();
   const [draft, setDraft] = useState<ProviderInput>(() => toDraft(item));
   const [password, setPassword] = useState<string | null>(null); // null — не менялся; только явная правка
   // Сохранённый пароль, полученный кнопкой «Показать»: просмотр не правка — карточка не «изменена», в PUT не уходит (#89)
   const [revealed, setRevealed] = useState<string | null>(null);
   const [shown, setShown] = useState(false);
+  const [open, setOpen] = useState(false);
+  const revealRequest = useRef(0);
+  const conceal = useCallback(() => {
+    revealRequest.current++;
+    setShown(false);
+    setRevealed(null);
+  }, []);
+  useEffect(() => {
+    if (hidden) revealRequest.current++;
+  }, [hidden]);
+  if (hidden && (shown || revealed !== null)) {
+    setShown(false);
+    setRevealed(null);
+  }
   const [busy, setBusy] = useState(false);
   const id = `${item.target_type}-${item.target_id}`;
 
@@ -55,9 +90,14 @@ const ProviderCard: React.FC<{ item: ProviderItem; onSaved: (items: ProviderItem
   const soon = item.days_left !== null && item.days_left <= 3;
 
   const toggleShow = async () => {
-    if (shown) { setShown(false); return; }
+    if (shown) { conceal(); return; }
     if (password === null && revealed === null && item.password_saved) {
-      try { setRevealed(await api.getProviderPassword(item.target_type, item.target_id)); }
+      const request = ++revealRequest.current;
+      try {
+        const value = await api.getProviderPassword(item.target_type, item.target_id);
+        if (request !== revealRequest.current) return;
+        setRevealed(value);
+      }
       catch (err) { toast(err instanceof Error ? err.message : 'Не удалось получить пароль', 'error'); return; }
     }
     setShown(true);
@@ -69,8 +109,7 @@ const ProviderCard: React.FC<{ item: ProviderItem; onSaved: (items: ProviderItem
       const items = await api.saveProvider(item.target_type, item.target_id, { ...draft, ...(password !== null ? { password } : {}) });
       onSaved(items);
       setPassword(null);
-      setRevealed(null);
-      setShown(false);
+      conceal();
       toast('Данные провайдера сохранены', 'success');
     } catch (err) {
       toast(err instanceof Error ? err.message : 'Не удалось сохранить', 'error');
@@ -80,21 +119,24 @@ const ProviderCard: React.FC<{ item: ProviderItem; onSaved: (items: ProviderItem
   };
 
   return (
-    <article className="bg-card border border-line rounded-2xl p-4 sm:p-5 space-y-4" aria-label={item.name}>
-      <header className="flex flex-wrap items-start justify-between gap-2">
-        <div className="min-w-0">
-          <div className="flex items-center gap-2 flex-wrap">
-            <h3 className="font-display text-base font-bold text-ink break-words">{item.name}</h3>
-            <span className="text-xs px-2 py-0.5 rounded-full bg-paper border border-line text-muted">{TYPE_LABEL[item.target_type]}</span>
-          </div>
-          {item.host && <div className="text-xs font-mono text-faint mt-1 break-all">{item.host}</div>}
-        </div>
-        {due && (
-          <span className={`text-xs px-2.5 py-1 rounded-full ${soon ? 'bg-warn-soft text-warn' : 'bg-info-soft text-info'}`}>
-            Платёж: {due}
-          </span>
-        )}
-      </header>
+    <article hidden={hidden} aria-label={item.name} className="border-t border-line first:border-0">
+      <button className="provider-row text-left text-sm hover:bg-soft aria-expanded:bg-soft"
+        aria-expanded={open} aria-controls={`${id}-form`} onClick={() => {
+          setOpen(!open);
+          if (open) conceal();
+        }}>
+        <span className="min-w-0">
+          <strong className="block truncate">{item.country && countryFlag(item.country)} {item.name}</strong>
+          <span className="text-xs text-muted block truncate">{TYPE_LABEL[item.target_type]}{item.host && ` · ${item.host}`}</span>
+        </span>
+        <span className="font-mono text-xs sm:text-sm">
+          {item.amount == null ? '—' : `${item.amount.toLocaleString('ru-RU')} ${item.currency}`}
+        </span>
+        <span className={soon ? 'text-warn' : 'text-muted'}>{due ? `Платёж: ${due}` : 'Дата не задана'}</span>
+        <span className="text-xs text-muted">{dirty ? 'Есть изменения' : item.url ? 'Кабинет указан' : 'Не указан'}</span>
+        <ChevronDown className={`size-4 text-brand ${open ? 'rotate-180' : ''}`} />
+      </button>
+      <div hidden={!open} id={`${id}-form`} className="space-y-4 p-4 sm:p-5">
       <NodeCosts item={item} />
 
       <div className="grid md:grid-cols-2 gap-4">
@@ -168,6 +210,7 @@ const ProviderCard: React.FC<{ item: ProviderItem; onSaved: (items: ProviderItem
           {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
           Сохранить
         </button>
+      </div>
       </div>
     </article>
   );
@@ -262,6 +305,7 @@ export const RemindersCard: React.FC<RemindersCardProps> = ({ settings, telegram
 };
 
 export const ProvidersView: React.FC = () => {
+  const [filter, setFilter] = useState('all');
   const [data, setData] = useState<ProvidersData | null>(null);
   const [analytics, setAnalytics] = useState<ProviderAnalytics | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -296,6 +340,13 @@ export const ProvidersView: React.FC = () => {
 
   const nextPayment = data?.items.filter(item => item.days_left != null && item.next_due)
     .sort((a, b) => a.days_left! - b.days_left!)[0];
+  const filters = [
+    { id: 'all', title: 'Все объекты', match: () => true },
+    { id: 'week', title: 'В течение недели', match: (item: ProviderItem) => item.days_left != null && item.days_left < 7 },
+    { id: 'annual', title: 'Ежегодно', match: (item: ProviderItem) => item.pay_month != null },
+    { id: 'missing', title: 'Без даты', match: (item: ProviderItem) => !item.next_due },
+  ];
+  const matches = filters.find(f => f.id === filter)!.match;
 
   const providerSaved = useCallback((items: ProviderItem[]) => {
     setData((current) => current ? { ...current, items } : current);
@@ -306,12 +357,20 @@ export const ProvidersView: React.FC = () => {
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h2 className="font-display text-xl font-bold text-ink flex items-center gap-2"><CreditCard className="w-5 h-5 text-brand" />Провайдеры</h2>
-          <p className="text-sm text-muted mt-1">Личные кабинеты, суммы и даты платежей за панель, ноды и мосты. Пароли хранятся зашифрованными.</p>
+      <div className="relative isolate overflow-hidden border-b border-line pt-2 pb-6">
+        {data && <PaymentHorizon items={data.items} />}
+        <div className="flex items-center justify-between">
+          <h1 className="text-2xl sm:text-4xl font-semibold tracking-tight">Провайдеры</h1>
+          <button type="button" onClick={() => void load()} className="p-3 rounded-lg bg-paper border border-line text-muted hover:text-ink" title="Обновить" aria-label="Обновить"><RefreshCw className="w-4 h-4" /></button>
         </div>
-        <button type="button" onClick={() => void load()} className="p-3 rounded-lg bg-paper text-muted hover:text-ink" title="Обновить" aria-label="Обновить"><RefreshCw className="w-4 h-4" /></button>
+        <p className="text-muted text-sm mt-1">Кабинеты и платежи за панель, ноды и мосты</p>
+        <div className="flex text-xs mt-5">
+          {filters.map(f => <button key={f.id} aria-pressed={filter === f.id} onClick={() => setFilter(f.id)}
+            className="text-left flex flex-col border-l border-line first:border-0 px-2 sm:px-6 first:pl-0 text-muted hover:text-brand aria-pressed:text-brand">
+            <strong className="text-xl sm:text-3xl font-semibold mb-1">{data ? String(data.items.filter(f.match).length).padStart(2, '0') : '—'}</strong>
+            {f.title}
+          </button>)}
+        </div>
       </div>
 
       {error && <div className="p-3 rounded-xl border border-line bg-bad-soft text-bad text-sm">{error}</div>}
@@ -319,6 +378,18 @@ export const ProvidersView: React.FC = () => {
 
       {data && (
         <>
+          <div>
+            <h2 className="text-lg sm:text-xl font-semibold mb-4">Платёжные данные</h2>
+            <div className="border border-line bg-card rounded-xl overflow-hidden">
+              <div className="provider-row provider-labels text-xs text-muted uppercase tracking-wider">
+                <span>Объект</span><span>В месяц</span><span>Следующий платёж</span><span>Кабинет</span>
+              </div>
+              {data.items.map(item =>
+                <ProviderCard key={`${keyOf(item)}:${item.url}:${item.login}:${item.amount}:${item.currency}:${item.pay_day}:${item.pay_month}:${item.password_saved}`}
+                  hidden={!matches(item)} item={item} onSaved={providerSaved} />)}
+              {!data.items.some(matches) && <p className="p-5 text-muted text-sm">Нет объектов по этому фильтру. <button className="text-brand" onClick={() => setFilter('all')}>Показать все</button></p>}
+            </div>
+          </div>
           {nextPayment && !(analytics && analytics.calendar.length > 0) && <p className="text-sm text-muted wrap-anywhere">
             Ближайший платёж <strong className="text-ink">{nextPayment.name}</strong>, {dueLabel(nextPayment)}
           </p>}
@@ -330,12 +401,6 @@ export const ProvidersView: React.FC = () => {
             </summary>
             <RemindersCard settings={data.settings} telegramReady={data.telegram_ready} onSaved={(settings) => setData({ ...data, settings })} />
           </details>
-          <div className="grid gap-4 xl:grid-cols-2">
-            {data.items.map((item) => (
-              <ProviderCard key={`${keyOf(item)}:${item.url}:${item.login}:${item.amount}:${item.currency}:${item.pay_day}:${item.pay_month}:${item.password_saved}`}
-                item={item} onSaved={providerSaved} />
-            ))}
-          </div>
         </>
       )}
     </div>

@@ -22,7 +22,9 @@ export class EventService {
     this.insertsSincePrune = 0;
   }
 
-  static log(level: EventLevel, type: string, message: string, entity?: { kind: string; id: number | string }, options?: { silent: boolean }): void {
+  static log(input: EventLevel | 'warn', type: string, message: string, entity?: { kind: string; id: number | string }, options?: { silent: boolean }): void {
+    // Runtime-плагины, в частности Сирена, также используют короткое имя уровня.
+    const level = input === 'warn' ? 'warning' : input;
     db.prepare('INSERT INTO events(level, type, message, entity_kind, entity_id) VALUES (?, ?, ?, ?, ?)').run(
       level,
       type.slice(0, 100),
@@ -43,14 +45,18 @@ export class EventService {
     const offset = Math.min(Math.max(Math.trunc(options.offset ?? 0), 0), 100000);
     const conditions: string[] = [];
     const params: string[] = [];
-    if (options.level) {
+    if (options.level === 'warning') {
+      conditions.push("level IN ('warning', 'warn')");
+    } else if (options.level) {
       conditions.push('level = ?');
       params.push(options.level);
     }
     if (options.hideAccount) conditions.push("type NOT LIKE 'auth.%' AND type NOT LIKE 'admin\\_%' ESCAPE '\\'");
     const where = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
     const total = (db.prepare(`SELECT COUNT(*) AS c FROM events ${where}`).get(...params) as { c: number }).c;
-    const items = db.prepare(`SELECT * FROM events ${where} ORDER BY id DESC LIMIT ? OFFSET ?`).all(...params, limit, offset) as unknown as PanelEvent[];
+    const items = db.prepare(`SELECT id, CASE level WHEN 'warn' THEN 'warning' ELSE level END AS level,
+      type, message, entity_kind, entity_id, created_at FROM events ${where} ORDER BY id DESC LIMIT ? OFFSET ?`)
+      .all(...params, limit, offset) as unknown as PanelEvent[];
     return { items, total };
   }
 }

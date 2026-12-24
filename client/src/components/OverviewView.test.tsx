@@ -127,7 +127,7 @@ it('для VPN показывает обе линии, различает нул
   expect(screen.getByText('↑ Отдано 1 KB')).toBeVisible();
   expect(container.querySelectorAll('[data-block="traffic"] linearGradient')).toHaveLength(2);
   const links = screen.getAllByRole('link', { name: /AmneziaWG/ });
-  expect(links).toHaveLength(2);
+  expect(links).toHaveLength(1);
   for (const link of links) expect(link).toHaveAttribute('href', '#/plugins/amneziawg');
   fireEvent.focus(screen.getAllByRole('button', { name: /нет замеров/ })[0]);
   expect(screen.getByText('Нет замеров', { selector: 'strong' })).toBeVisible();
@@ -135,24 +135,26 @@ it('для VPN показывает обе линии, различает нул
   expect(screen.queryByText('Нет замеров', { selector: 'strong' })).toBeNull();
 });
 
-it('выводит сбой за пределами первой шестёрки и сортирует свежие замеры выше устаревших', async () => {
-  const servers = Array.from({ length: 8 }, (_, id) => ({
-    id, name: `Сервер ${id}`, indicator: id === 7 ? 'bad' : 'ok', agent_managed: id === 6,
+it('в единой матрице сортирует сбои и свежие замеры до разбиения на страницы', async () => {
+  const servers = Array.from({ length: 9 }, (_, id) => ({
+    id, name: `Сервер ${id}`, indicator: id === 8 ? 'bad' : 'ok', agent_managed: id === 6,
     metrics: { cpu_percent: id === 0 ? 99 : id, recorded_at: id === 0 ? '2021-01-01 10:00:00' : null },
   })) as Server[];
   render(<OverviewView {...props} servers={servers} owner="ranking" />);
-  expect(screen.getByRole('link', { name: /^Сервер 7\s*/ })).toBeVisible();
-  expect(screen.queryByRole('link', { name: /^Сервер 6\s*/ })).toBeNull();
+  const sort = screen.getByLabelText('Сортировка серверов');
+  expect(screen.queryByText('Все серверы (9)')).toBeNull();
+  fireEvent.change(sort, { target: { value: 'state' } });
+  expect(screen.getAllByRole('link', { name: /^Открыть узел/ })[0]).toHaveAttribute('href', '#/servers/8');
   expect(screen.queryByText('99%')).toBeNull();
-  fireEvent.click(screen.getByRole('button', { name: 'ЦП' }));
-  expect(screen.getByRole('link', { name: /^Сервер 6\s*Агент/ })).toHaveAttribute('href', '#/servers/6');
-  expect(screen.queryByRole('link', { name: /^Сервер 0\s*/ })).toBeNull();
+  fireEvent.change(sort, { target: { value: 'cpu' } });
+  expect(screen.getAllByRole('link', { name: /^Открыть узел/ })[0]).toHaveAttribute('href', '#/servers/7');
+  expect(screen.getByRole('link', { name: /^Открыть узел: Сервер 6/ })).toHaveAttribute('href', '#/servers/6');
   await screen.findByText('Пока нет событий');
 });
 
 it('связывает состояние сервисов и проверок с нужными разделами', async () => {
   render(<OverviewView {...props} owner="links" />);
-  expect(await screen.findByRole('link', { name: /Сервисы\s*Запущено 0 из 1/ })).toHaveAttribute('href', '#/services');
+  expect(await screen.findByRole('link', { name: /01\s*Сервисы/ })).toHaveAttribute('href', '#/services');
   expect(screen.getByRole('link', { name: /Мониторинг\s*1 из 2 в норме/ })).toHaveAttribute('href', '#/uptime');
   expect(screen.getByRole('link', { name: /Резервная копия\s*Нет расписания/ })).toHaveAttribute('href', '#/security');
 });

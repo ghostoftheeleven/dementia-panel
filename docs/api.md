@@ -135,6 +135,7 @@ UUID не входит в списки и обычные ответы API. Пр�
 или возвращает DNAT. Ответ содержит обновлённый мост с `cascade_port` в привязке. Секреты каскада остаются на сервере.
 
 ## События, уведомления и резервные копии
+- `GET /api/events?level=warning` учитывает предупреждения плагинов с прежним обозначением `warn`. В ответе они имеют уровень `warning`, включая запросы без фильтра.
 - `GET /api/events`, `GET/PUT /api/telegram`, `POST /api/telegram/test`, `POST /api/telegram/detect-chat`.
 - `GET /api/providers` — `{items, settings, telegram_ready}`: панель, ноды и мосты с данными кабинета (без пароля, только `password_saved`) и ближайшим платежом (`next_due`, `days_left`). `PUT /api/providers/:type/:id` (`type` = `panel|node|bridge`, у панели id `0`) — `url`, `login`, `password` (не передан — не менять, пустой — стереть), `amount` (стоимость месяца), `currency`, `pay_day`, `pay_month`; пустая форма удаляет запись. `GET /api/providers/:type/:id/password` — пароль по запросу администратора. `PUT /api/providers/settings` — `{remind_enabled, remind_days, remind_hour}`. Гостю недоступно. См. [providers.md](providers.md).
 - `GET /api/providers/analytics` — финансовая аналитика `{budgets, currency_summary, calendar, monthly_trend, price_history}`: суммы и бюджеты строго по валютам, календарь списаний на 90 дней (`charge_amount` у годовой оплаты равен 12 месячным суммам), тренд за 12 месяцев и последние 100 изменений цены без логинов/паролей.

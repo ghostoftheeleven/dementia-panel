@@ -13,8 +13,6 @@ import { eventLink } from '../overview';
 import { Traffic } from '../extensions/vpn/Traffic';
 import { FleetLoad } from './FleetLoad';
 import { Strata } from './Strata';
-import { getPluginIcon } from '../plugins/menu';
-import { OverviewServers } from './OverviewServers';
 import { Field } from './ui/Controls';
 import { PluginWidgetsRow } from './ServersView';
 
@@ -26,7 +24,7 @@ const headings = {
 type Block = keyof typeof headings;
 const order: Block[] = ['traffic', 'attention', 'events', 'widgets', 'favorites', 'payments', 'backups'];
 const defaults = order.map(id => ({
-  id, wide: id === 'widgets' || id === 'backups', hidden: ['favorites', 'payments', 'backups'].includes(id),
+  id, wide: id === 'widgets' || id === 'backups', hidden: ['favorites', 'payments', 'backups', 'widgets'].includes(id),
 }));
 const date = (value: string | null) => value ? parseServerDate(value).toLocaleString('ru-RU', { dateStyle: 'short', timeStyle: 'short' }) : 'Нет данных';
 const row = 'flex items-center justify-between py-2.5 gap-3 text-sm border-b border-line last:border-0 hover:text-info min-w-0';
@@ -98,7 +96,7 @@ function RecentEvents() {
   const { data, error } = usePeriodicRead(readRecent);
   return <>{error && <p className="text-bad text-xs">{error}</p>}
     {data?.items.map(e => <a href={eventLink(e)} className={row} key={e.id}>
-      <span className={`grid size-9 place-items-center rounded-full shrink-0 ${e.level === 'error' ? 'bg-bad-soft text-bad' : e.level === 'warning' ? 'bg-warn-soft text-warn' : 'bg-brand-soft text-brand'}`}>
+      <span className={`grid size-9 place-items-center rounded-lg shrink-0 ${e.level === 'error' ? 'bg-bad-soft text-bad' : e.level !== 'info' ? 'bg-warn-soft text-warn' : 'bg-brand-soft text-brand'}`}>
         {e.level === 'info' ? <Activity size={17} /> : <CircleAlert size={17} />}
       </span>
       <span className="flex-1 min-w-0 flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between sm:gap-3">
@@ -120,8 +118,6 @@ export default function OverviewView({ onBackups, owner, servers, plugins, onAdd
     blocks.every(b => Object.hasOwn(headings, b.id) && typeof b.wide === 'boolean' && typeof b.hidden === 'boolean'));
   const hasVpn = plugins.some(plugin => extensionFor(plugin.id));
   const layout = saved ?? defaults.map(b => b.id === 'traffic' ? { ...b, hidden: !hasVpn } : b);
-  const visible = layout.filter(b => !b.hidden);
-  const showGraph = servers.length > 0 && visible[0]?.id === 'traffic' && !visible[0].wide;
   const move = (from: number, to: number) => {
     if (!layout[from] || !layout[to]) return;
     const next = [...layout];
@@ -154,6 +150,9 @@ export default function OverviewView({ onBackups, owner, servers, plugins, onAdd
     ...(updates ? [{ title: 'Обновления плагинов', reason: String(updates), href: '#/plugins', action: 'Открыть каталог' }] : []),
   ];
   const [lead, ...rest] = issues;
+  const visible = layout.filter(b => !b.hidden && (b.id !== 'attention' || lead || !servers.length)
+    && (b.id !== 'widgets' || plugins.length));
+  const showGraph = servers.length > 0 && visible[0]?.id === 'traffic' && !visible[0].wide;
   const form = new Intl.PluralRules('ru').select(servers.length);
   const noun = form === 'one' ? 'сервер' : form === 'few' ? 'сервера' : 'серверов';
   const title = online === servers.length
@@ -209,14 +208,10 @@ export default function OverviewView({ onBackups, owner, servers, plugins, onAdd
       {(backup.failed || backup.verificationFailed) && <p className="text-warn">Открыть настройки и проверить ошибки</p>}
     </a>;
   };
-  const serverList = <OverviewServers servers={servers} now={now} />;
   const payment = data?.payments[0];
-  const running = data?.services.filter(service => service.status === 'running').length;
   const summary = [
     { label: 'Мониторинг', href: '#/uptime', warning: monitorIssue,
       value: monitors?.total ? `${monitors.up} из ${monitors.total} в норме` : 'Нет проверок' },
-    { label: 'Сервисы', href: '#/services', warning: serviceProblems.length > 0,
-      value: data?.services.length ? `Запущено ${running} из ${data.services.length}` : 'Нет записей' },
     { label: 'Резервная копия', href: '#/security', warning: backupIssue, action: onBackups,
       value: backup?.failed ? 'Ошибка копирования' : backup?.verificationFailed ? 'Ошибка проверки'
         : backup?.last ? date(backup.last) : backup?.enabled ? 'По расписанию' : 'Нет расписания' },
@@ -234,50 +229,33 @@ export default function OverviewView({ onBackups, owner, servers, plugins, onAdd
           {offlineCount > 1 && ` и ещё с ${offlineCount - 1}`}</span>
         <ArrowUpRight size={16} className="ml-auto shrink-0" />
       </a>}
-      <AgentSummary />
       {loadError}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-px bg-line border border-line rounded-xl overflow-hidden">
+      <div className="flex items-center flex-wrap justify-between gap-2 pt-2">
+        <h2 className="text-lg sm:text-xl font-semibold">Состояние сети</h2>
+        <AgentSummary />
+      </div>
+      <div className="grid sm:grid-cols-3 gap-px bg-line border border-line rounded-xl overflow-hidden">
         {summary.map(item => <a key={item.href} href={item.href} onClick={item.action}
           className="min-w-0 p-3 sm:px-4 bg-card hover:bg-soft focus-visible:outline-offset-[-2px]">
           <span className="flex items-center justify-between gap-1 text-xs text-muted">
-            {item.label} <ArrowUpRight size={14} className="shrink-0" />
+            <span className="flex items-center gap-2"><span className={`size-1.5 rounded-full ${item.warning ? 'bg-warn' : 'bg-muted'}`} />{item.label}</span>
+            <ArrowUpRight size={14} className="shrink-0" />
           </span>
           <strong className={`mt-1 block text-sm sm:text-base font-semibold wrap-anywhere ${item.warning ? 'text-warn' : ''}`}>
             {data ? item.value : error ? 'Нет данных' : 'Загрузка…'}
           </strong>
         </a>)}
       </div>
-      {servers.length > 0 && <div className="overview-grid">
-        {showGraph ? <section data-block="traffic" className="min-w-0 rounded-2xl bg-card border border-line p-5">
+      {servers.length > 0 && <div className={showGraph ? 'overview-grid' : ''}>
+        {showGraph && <section data-block="traffic" className="min-w-0 rounded-xl bg-card border border-line p-4">
           <h2 className="text-lg font-semibold mb-2">{headings.traffic}</h2>
           {renderBlock('traffic')}
-        </section> : serverList}
+        </section>}
         <FleetLoad servers={servers} now={now} />
       </div>}
-      <div className={showGraph ? 'overview-grid' : ''}>
-        {showGraph && serverList}
-        <section className="min-w-0 bg-card border border-line rounded-2xl p-5">
-          <h2 className="flex items-center justify-between font-semibold text-lg mb-2">
-            Плагины <a href="#/plugins" className="text-brand text-sm font-medium" aria-label="Плагины: открыть каталог">Каталог</a>
-          </h2>
-          {!plugins.length && <p className={muted}>В каталоге можно подключить дополнительные сервисы.</p>}
-          <div className={showGraph ? '' : 'grid gap-x-6 sm:grid-cols-2 xl:grid-cols-3'}>
-            {plugins.map(plugin => {
-              const Icon = getPluginIcon(plugin);
-              return <a key={plugin.id} href={`#/plugins/${plugin.id}`} className={row}>
-                <span data-plugin={plugin.id} className="plugin-glyph size-10 shrink-0 rounded-lg grid place-items-center"><Icon size={20} /></span>
-                <span className="flex-1 truncate">{plugin.name}<span className="block text-muted text-xs truncate">{plugin.installed_version ? `v${plugin.installed_version}` : plugin.short_description}
-                  {plugin.update_available && <span className="text-warn"> → v{plugin.version}</span>}
-                  {plugin.enabled === false && <span className="text-warn"> Отключён</span>}</span></span>
-                <ArrowUpRight size={16} className="shrink-0 text-muted" />
-              </a>;
-            })}
-          </div>
-        </section>
-      </div>
     </section>
     <div className="flex items-center justify-between gap-3 border-t border-line pt-3">
-      <h2 className="font-semibold">Сводка</h2>
+      <h2 className="text-lg sm:text-xl font-semibold">Активность</h2>
       <button aria-expanded={edit} onClick={() => setEdit(!edit)} className="flex gap-2 items-center min-h-10 text-muted hover:text-brand text-xs">
         <SlidersHorizontal size={15} />{edit ? 'Готово' : 'Настроить'}
       </button>
