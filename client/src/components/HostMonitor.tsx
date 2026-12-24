@@ -85,13 +85,15 @@ export function InviteAgent({ onClose, onDone = onClose, onAddSsh }: { onAddSsh?
 
 type InventoryServer = Pick<Server, 'id' | 'name' | 'host' | 'remote_panel_id'>;
 
-export function ServerAgent({ host, refresh, available, names, expanded = false, linked = false, serverName, onChanged }: {
+export function ServerAgent({ host, refresh, pendingUpdates, requestUpdate, available, names, expanded = false, linked = false, serverName, onChanged }: {
   expanded?: boolean;
   linked?: boolean;
   serverName?: string;
   onChanged?: () => void;
   host: MonitoredHost;
   refresh: () => void;
+  pendingUpdates: number[];
+  requestUpdate: (id: number) => Promise<void>;
   available: InventoryServer[];
   names: Map<number, string>;
 }) {
@@ -100,7 +102,7 @@ export function ServerAgent({ host, refresh, available, names, expanded = false,
   const [pending, setPending] = useState(false);
   const [sshSelection, setSshSelection] = useState('');
   const sshUpgrade = host.kind === 'agent' ? host.sshUpgrade : undefined;
-  const busy = pending || sshUpgrade?.state === 'running';
+  const busy = pending || pendingUpdates.includes(host.id) || sshUpgrade?.state === 'running';
   const sshIds = host.kind === 'agent' ? sshUpgrade?.serverIds.filter(id => host.serverIds.includes(id)) ?? [] : [];
   const sshId = sshIds.length === 1 ? sshIds[0] : sshIds.find(id => id === Number(sshSelection));
   const [upgrade, setUpgrade] = useState('');
@@ -136,20 +138,18 @@ export function ServerAgent({ host, refresh, available, names, expanded = false,
     }
   }
   async function installUpdate() {
-    if (!update?.available || updating || busy) return;
+    if (!host.online || !update?.available || updating || busy) return;
     if (!await confirm({
       title: 'Обновить агент?',
       message: host.name + ' · ' + update.release + ' → ' + update.latest + '. Служба перезапустится. Если новая версия не подтвердит связь с панелью, установщик попробует вернуть прежнюю сборку.',
       confirmLabel: 'Обновить агент',
     })) return;
-    setPending(true);
     try {
-      await hostsApi.update(host.id);
-      toast('Задание создано. Агент получит его при следующем подключении.', 'success');
-      refresh();
+      await requestUpdate(host.id);
+      toast('Задание создано. Агент получит его при следующем подключении.');
     } catch (e) {
       toast(e instanceof Error ? e.message : 'Не удалось обновить агент', 'error');
-    } finally { setPending(false); }
+    }
   }
   async function installBySsh() {
     if (!host.online || !sshId || busy || update) return;
@@ -216,6 +216,17 @@ export function ServerAgent({ host, refresh, available, names, expanded = false,
       </div>
       <p className="font-mono break-all text-xs text-muted">{linked && host.name !== serverName && host.name + ' · '}{host.hostname} {m && '· ' + m.arch + ' · ' + m.version}</p>
       <p className="text-xs text-muted">Последняя связь · {new Date(host.lastSeen).toLocaleString('ru-RU')}</p>
+      {update && <div className="flex flex-wrap items-center gap-2 pt-1">
+        <span className="text-xs text-muted">Сборка агента · {update.release}</span>
+        {updating ? <span role="status"><StatusBadge tone="warn">
+          {update.state === 'queued' ? 'В очереди' : 'Обновление агента'}{update.requested && ' · ' + update.requested}
+        </StatusBadge></span>
+          : update.available ? <Button tone="primary" disabled={busy || !host.online} onClick={installUpdate}>Обновить агент до {update.latest}</Button>
+          : <StatusBadge tone="ok">Агент актуален</StatusBadge>}
+        {update.available && !updating && ['failed','denied','expired','cancelled','unknown'].includes(update.state) &&
+          <p role="status" className="basis-full text-xs text-warn">{update.state === 'unknown'
+            ? 'Нет подтверждения. Сверьте сборку перед повтором.' : 'Обновление не завершено. Проверьте связь с GitHub и журнал службы.'}</p>}
+      </div>}
     </div>
     {!linked && (m ? <dl className="grid grid-cols-2 min-w-0 sm:grid-cols-4 gap-3 text-xs wrap-anywhere">
       {[
@@ -237,15 +248,6 @@ export function ServerAgent({ host, refresh, available, names, expanded = false,
         </select>
       </label>
       {host.desiredRevision !== host.appliedRevision && <StatusBadge tone="warn">Ждём подтверждения агента</StatusBadge>}
-      {update && <div className="space-y-1">
-        <p className="text-xs text-muted">Сборка агента · {update.release}</p>
-        {updating ? <StatusBadge tone="warn">{update.state === 'queued' ? 'Ждём связи с агентом' : 'Обновление агента'} · {update.requested}</StatusBadge>
-          : update.available ? <Button tone="primary" disabled={busy || !host.online} onClick={installUpdate}>Обновить агент до {update.latest}</Button>
-          : <StatusBadge tone="ok">Агент актуален</StatusBadge>}
-        {update.available && !updating && ['failed','denied','expired','cancelled','unknown'].includes(update.state) &&
-          <p role="status" className="text-xs text-warn">{update.state === 'unknown'
-            ? 'Нет подтверждения. Сверьте сборку перед повтором.' : 'Обновление не завершено. Проверьте связь с GitHub и журнал службы.'}</p>}
-      </div>}
       <Button tone="danger" disabled={busy} onClick={revoke}>Отозвать доступ</Button>
     </div>
     {(available.length > 0 || host.serverIds.length > 0) && (

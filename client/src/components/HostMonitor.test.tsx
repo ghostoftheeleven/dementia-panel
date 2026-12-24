@@ -103,18 +103,94 @@ it('показывает PowerShell и режим мониторинга для 
   expect(hostsApi.invite).toHaveBeenCalledWith('win', 'https://panel.example', 'windows', true);
 });
 
-it('показывает сборку и запрашивает обновление агента только после подтверждения', async () => {
-  const update = {release:'v0.3.47',latest:'v0.3.48',state:'idle' as const,available:true};
-  vi.mocked(hostsApi.list).mockResolvedValueOnce([{...agent,online:true,update}])
-    .mockResolvedValueOnce([{...agent,online:true,update:{...update,state:'queued',requested:update.latest}}]);
-  vi.mocked(hostsApi.update).mockResolvedValue({id:'job',state:'queued'});
-  render(<FeedbackProvider><Cards servers={[]} /></FeedbackProvider>);
-  fireEvent.click(await screen.findByText('Обновить агент до v0.3.48'));
+const update = { release: 'v1.6.0', latest: 'v1.6.1', state: 'idle' as const, available: true };
+const ready = { ...agent, online: true, update };
+const action = 'Обновить агент до v1.6.1';
+const linkedServers = [1, 2].map(id => ({ id, name: 'Узел ' + id, host: 'beta', remote_panel_id: null }));
+
+function CollapsedCards() {
+  const inventory = useServerInventory(linkedServers, true);
+  return <FeedbackProvider>
+    {inventory.standalone.map(host => <ServerAgent key={host.id} {...inventory} host={host} />)}
+    {Array.from(inventory.byServer, ([id, host]) =>
+      <ServerAgent key={'linked-' + id} {...inventory} host={host} linked />)}
+  </FeedbackProvider>;
+}
+
+it.each([false, true])('обновляет только выбранный агент без раскрытия управления (привязка: %s)', async linked => {
+  let resolveList!: (hosts: Awaited<ReturnType<typeof hostsApi.list>>) => void;
+  const next = new Promise<Awaited<ReturnType<typeof hostsApi.list>>>(resolve => { resolveList = resolve; });
+  vi.mocked(hostsApi.list).mockResolvedValueOnce([local, { ...ready, id: 9, name: 'gamma' },
+    { ...ready, serverIds: linked ? [1] : [] }]).mockReturnValueOnce(next);
+  vi.mocked(hostsApi.update).mockResolvedValue({ id: 'job', state: 'queued' });
+  render(<CollapsedCards />);
+  const buttons = await screen.findAllByText(action);
+  expect(buttons).toHaveLength(2);
+  expect(!!screen.queryByText('Агент · На связи')).toBe(linked);
+  expect(screen.queryByText('Отозвать доступ')).toBeNull();
+  fireEvent.click(buttons[1]);
+  const dialog = within(await screen.findByRole('dialog'));
+  expect(dialog.getByText(/beta · v1.6.0 → v1.6.1/)).toBeVisible();
+  fireEvent.click(dialog.getByText('Отмена'));
   expect(hostsApi.update).not.toHaveBeenCalled();
+  fireEvent.click(buttons[1]);
   fireEvent.click(within(await screen.findByRole('dialog')).getByText('Обновить агент'));
-  expect(await screen.findByText(/Ждём связи с агентом/)).toBeVisible();
+  expect(await screen.findByText(/^В очереди/)).toHaveTextContent(/^В очереди$/);
+  expect(screen.getByText(action)).toBe(buttons[0]);
+  resolveList([{ ...ready, update: { ...update, state: 'running', requested: update.latest } }]);
+  expect(await screen.findByText('Обновление агента · v1.6.1')).toBeVisible();
+  expect(screen.queryByText(action)).toBeNull();
+  expect(hostsApi.update).toHaveBeenCalledTimes(1);
   expect(hostsApi.update).toHaveBeenCalledWith(8);
   expect(hostsApi.helper).not.toHaveBeenCalled();
+  expect(hostsApi.sshUpgrade).not.toHaveBeenCalled();
+});
+
+it('после повтора показывает целевую сборку только по свежему ответу панели', async () => {
+  let resolveList!: (hosts: Awaited<ReturnType<typeof hostsApi.list>>) => void;
+  vi.mocked(hostsApi.list)
+    .mockResolvedValueOnce([{ ...ready, update: { ...update, state: 'failed', requested: 'v1.6.1' } }])
+    .mockImplementationOnce(() => new Promise(resolve => { resolveList = resolve; }));
+  vi.mocked(hostsApi.update).mockResolvedValue({ id: 'retry', state: 'queued' });
+  render(<CollapsedCards />);
+  fireEvent.click(await screen.findByText(action));
+  fireEvent.click(within(await screen.findByRole('dialog')).getByText('Обновить агент'));
+  expect(await screen.findByText(/^В очереди/)).toHaveTextContent(/^В очереди$/);
+  resolveList([{ ...ready, update: { ...update, state: 'queued', latest: 'v1.6.2', requested: 'v1.6.2' } }]);
+  expect(await screen.findByText('В очереди · v1.6.2')).toBeVisible();
+  expect(hostsApi.update).toHaveBeenCalledTimes(1);
+});
+
+it('не предлагает переустановку и блокирует обновление без связи и в очереди', async () => {
+  vi.mocked(hostsApi.list).mockResolvedValue([local, { ...agent, id: 2 }, { ...ready, online: false },
+    { ...ready, id: 3, update: { ...update, state: 'queued', requested: update.latest } },
+    { ...ready, id: 4, update: { ...update, state: 'succeeded', release: update.latest, available: false } }]);
+  render(<CollapsedCards />);
+  expect(await screen.findByText(action)).toBeDisabled();
+  expect(screen.getByText('Агент актуален')).toBeVisible();
+  expect(screen.getByText('В очереди · v1.6.1')).toBeVisible();
+  expect(hostsApi.update).not.toHaveBeenCalled();
+});
+
+it('не дублирует кнопку и запрос при раскрытии, после ошибки разрешает ручной повтор', async () => {
+  let rejectPost!: (error: Error) => void;
+  vi.mocked(hostsApi.list).mockResolvedValue([{ ...ready, serverIds: [1, 2], update: { ...update, state: 'unknown' } }]);
+  vi.mocked(hostsApi.update).mockImplementationOnce(() => new Promise((_, reject) => { rejectPost = reject; }));
+  render(<CollapsedCards />);
+  expect(await screen.findAllByText(/Нет подтверждения/)).toHaveLength(2);
+  fireEvent.click(screen.getAllByText('Управление агентом')[0]);
+  const buttons = screen.getAllByText(action);
+  expect(buttons).toHaveLength(2);
+  fireEvent.click(buttons[0]);
+  fireEvent.click(within(await screen.findByRole('dialog')).getByText('Обновить агент'));
+  await waitFor(() => expect(buttons[0]).toBeDisabled());
+  expect(buttons[1]).toBeDisabled();
+  fireEvent.click(buttons[1]);
+  rejectPost(new Error('Дождитесь завершения задания'));
+  expect(await screen.findByRole('alert')).toHaveTextContent('Дождитесь завершения задания');
+  expect(buttons[0]).toBeEnabled();
+  expect(buttons[1]).toBeEnabled();
+  expect(hostsApi.update).toHaveBeenCalledTimes(1);
 });
 
 const legacy = { ...agent, online: true, serverIds: [1, 2, 3], metrics: {
@@ -195,7 +271,7 @@ it('скрывает дублирующиеся метрики железа и �
       uptimeSeconds: 7200,
     },
   };
-  const baseProps = { refresh: vi.fn(), available: [], names: new Map<number, string>() };
+  const baseProps = { refresh: vi.fn(), available: [], names: new Map<number, string>(), requestUpdate: vi.fn(), pendingUpdates: [] };
 
   const { unmount } = render(
     <FeedbackProvider>

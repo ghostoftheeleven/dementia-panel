@@ -1,4 +1,6 @@
 import crypto from 'node:crypto';
+import { spawnSync } from 'node:child_process';
+import os from 'node:os';
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
@@ -6,12 +8,13 @@ import { fileURLToPath } from 'node:url';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { db, getSetting, initDatabase } from '../src/db/index.js';
 import { PluginService, validateCatalog } from '../src/services/plugin.service.js';
-import { PluginRuntime, pluginsDir } from '../src/services/plugin-runtime.service.js';
+import { replaceDockerService } from '../src/services/plugin-docker-ssh.js';
+import { getUsedPortsForServer, PluginRuntime, pluginsDir } from '../src/services/plugin-runtime.service.js';
 import { OFFICIAL_CATALOG } from '../src/plugins/official-catalog.js';
 import { ProvisionService } from '../src/services/provision.service.js';
 import { AuthService } from '../src/services/auth.service.js';
 import { createAdminApi } from './helpers/api.js';
-import { insertServer } from './helpers/db.js';
+import { getServer, insertServer } from './helpers/db.js';
 import { stubSsh } from './helpers/ssh-stub.js';
 import { startTestServer } from './test-app.js';
 import { decryptSecret } from '../src/services/secrets.service.js';
@@ -803,6 +806,107 @@ describe('Закреплённый манифест и целостность с
 });
 
 describe('Защита отключения плагинов и конфликты портов', () => {
+  const POSIX = process.platform !== 'win32';
+  it.skipIf(!POSIX).each(['delete', 'missing', 'running', 'exited', 'rollback-error', 'not-running', 'success', 'foreign', 'script'])(
+    'выполняет SSH-команды на подменном Docker: %s [только Linux/macOS: нужен POSIX shell]', async mode => {
+      vi.spyOn(PluginRuntime, 'installBundles').mockImplementation(async (_id, _version, _runtime, persist) => persist?.());
+      expect((await admin.api('/api/plugins/privatebin/install', 'POST')).status).toBe(200);
+      const id = insertServer();
+      const url = `/api/servers/${id}/plugins/privatebin`;
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'plugin-ssh-'));
+      const name = 'dementia-plg-privatebin';
+      const state = () => fs.readFileSync(path.join(dir, name), 'utf8');
+      fs.writeFileSync(path.join(dir, 'docker'), `#!/bin/sh
+set -eu
+case "$1" in
+  ps)
+    if [ "$MODE" = down ]; then exit 1; fi
+    if [ -f "$NAME" ]; then cat "$NAME"; fi ;;
+  rename)
+    src=$2
+    if [ "$src" = old ]; then src=$(grep -l '^old ' "$NAME"*); fi
+    [ ! -e "$3" ] && mv "$src" "$3" ;;
+  stop|start)
+    file=$(grep -l '^old ' "$NAME"*)
+    if [ "$1" = start ]; then
+      [ "$MODE" != rollback-error ] || exit 1
+      sed 's/ exited / running /' "$file" >tmp
+    else sed 's/ running / exited /' "$file" >tmp; fi
+    mv tmp "$file" ;;
+  rm)
+    [ "$MODE" != delete ] || exit 1
+    for arg in "$@"; do last=$arg; done
+    case "$last" in old|new) rm "$(grep -l "^$last " "$NAME"*)";; *) rm -f "$last";; esac ;;
+  run)
+    [ ! -e "$NAME" ] || exit 1
+    for arg in "$@"; do case "$arg" in dementia.operation=*) op=\${arg#*=};; esac; done
+    echo "new exited 1 privatebin \${op:-none}" > "$NAME"
+    case "$MODE" in running|exited|rollback-error|script) exit 1;; not-running) exit 0;; esac
+    sed 's/ exited / running /' "$NAME" >tmp && mv tmp "$NAME" ;;
+  *) exit 2 ;;
+esac`, { mode: 0o700 });
+      let scenario = 'success';
+      const execute = (command: string, input?: string) => {
+        const result = spawnSync('/bin/sh', ['-c', command], {
+          cwd: dir, env: { PATH: `${dir}:/usr/bin:/bin`, MODE: scenario, NAME: name }, encoding: 'utf8', input,
+        });
+        return { code: result.status ?? -1, stdout: result.stdout, stderr: result.stderr };
+      };
+      stubSsh(({ command, input }) => execute(command, input));
+      try {
+        const apply = (port: number) => admin.api(url, 'POST', { inputs: { HOST_PORT: port } });
+        expect((await apply(18100)).status).toBe(200);
+        const old = `old ${mode === 'exited' ? 'exited' : 'running'} 1 ${mode === 'foreign' ? 'other' : 'privatebin'} none\n`;
+        fs.writeFileSync(path.join(dir, name), old);
+        const ports = () => getUsedPortsForServer(getServer(id)).map(p => p.port);
+        scenario = mode;
+        if (mode === 'script') {
+          const file = path.join(dir, 'app.py');
+          fs.writeFileSync(file, 'previous script');
+          const command = replaceDockerService('', name, 'privatebin', ['docker run -d', '--name', name, 'image'], dir);
+          expect(execute(command, 'new script').code).toBe(1);
+          expect(fs.readFileSync(file, 'utf8')).toBe('previous script');
+          expect(state()).toBe(old);
+          scenario = 'success';
+          expect(execute(command, 'new script').code).toBe(0);
+          expect(fs.readFileSync(file, 'utf8')).toBe('new script');
+          expect(fs.readdirSync(dir).sort()).toEqual(['app.py', name, 'docker']);
+          return;
+        }
+        if (mode === 'delete' || mode === 'missing') {
+          if (mode === 'delete') {
+            for (scenario of ['down', 'delete']) {
+              expect((await admin.api(url, 'DELETE')).status).toBe(502);
+              expect(state()).toBe(old);
+              expect(ports()).toContain(18100);
+              expect((await admin.api('/api/plugins/privatebin', 'DELETE')).status).toBe(409);
+            }
+          } else fs.unlinkSync(path.join(dir, name));
+          scenario = 'success';
+          expect((await admin.api(url, 'DELETE')).status).toBe(200);
+          expect(ports()).not.toContain(18100);
+          expect(fs.existsSync(path.join(dir, name))).toBe(false);
+          return;
+        }
+        const result = await apply(18101);
+        if (mode === 'success') {
+          expect(result.status).toBe(200);
+          expect(state()).toMatch(/^new running /);
+          expect(ports()).toContain(18101);
+        } else {
+          expect(result.status).toBe(502);
+          if (mode === 'rollback-error') expect(result.body.error).toMatch(/восстановить/);
+          else expect(state()).toBe(old);
+          expect(ports()).toContain(18100);
+          expect(ports()).not.toContain(18101);
+        }
+        expect(fs.readdirSync(dir).sort()).toEqual([name, 'docker']);
+      } finally {
+        db.prepare('DELETE FROM servers WHERE id=?').run(id);
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
+    });
+
   it('не даёт отключить docker-service плагин, пока он установлен на нодах (409 с именами)', async () => {
     vi.spyOn(PluginRuntime, 'installBundles').mockImplementation(async (_id, _version, _runtime, persist) => persist?.());
     expect((await admin.api('/api/plugins/privatebin/install', 'POST')).status).toBe(200);

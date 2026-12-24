@@ -10,6 +10,23 @@ export function useServerInventory(servers: InventoryServer[], enabled: boolean)
   const [error, setError] = useState('');
   const [revision, setRevision] = useState(0);
   const refresh = () => setRevision(n => n + 1);
+  // Несколько карточек серверов могут показывать один и тот же агент.
+  const [pendingUpdates, setPendingUpdates] = useState<number[]>([]);
+  async function requestUpdate(id: number) {
+    setPendingUpdates(ids => [...ids, id]);
+    try {
+      await hostsApi.update(id);
+      // Сервер выбирает сборку при постановке в очередь и сообщает её только в списке хостов.
+      setHosts(current => current?.map(host =>
+        host.id === id && host.kind === 'agent' && host.update?.available &&
+        host.update.state !== 'running' && host.update.state !== 'queued'
+          ? { ...host, update: { ...host.update, state: 'queued', requested: undefined } }
+          : host));
+      refresh();
+    } finally {
+      setPendingUpdates(ids => ids.filter(value => value !== id));
+    }
+  }
   useEffect(() => {
     if (!enabled) return;
     let cancelled = false;
@@ -48,5 +65,5 @@ export function useServerInventory(servers: InventoryServer[], enabled: boolean)
     return !host.serverIds.some(id => names.has(id));
   });
   const available = local.filter(server => !byServer.has(server.id));
-  return { entries, standalone, byServer, available, names, refresh, error, loading: enabled && !hosts && !error };
+  return { entries, standalone, byServer, available, names, refresh, pendingUpdates, requestUpdate, error, loading: enabled && !hosts && !error };
 }

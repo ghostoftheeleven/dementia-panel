@@ -756,17 +756,26 @@ export class PluginRuntime {
     runtime: PluginRuntimeSpec,
     persistManifest?: () => void,
     access: PluginRuntimeAccess = {},
+    saved?: Record<BundleFile, Buffer | null>,
   ): Promise<void> {
     const dir = bundleDir(pluginId, version);
     const verified: { file: BundleFile; sha256: string; buf: Buffer }[] = [];
+    const readBundle = async (file: BundleFile, url: string, hash: string) => {
+      if (!saved) return downloadVerifiedBundle(url, hash, `${pluginId}/${file}`);
+      const buf = saved[file];
+      if (!buf || sha256Hex(buf) !== hash.toLowerCase()) {
+        throw new HttpError(500, `Сохранённый ${file} плагина ${pluginId} повреждён`);
+      }
+      return buf;
+    };
     if (runtime.server_url) {
       if (!runtime.server_sha256) throw new HttpError(400, `Для server_url плагина ${pluginId} требуется server_sha256`);
-      const buf = await downloadVerifiedBundle(runtime.server_url, runtime.server_sha256, `${pluginId}/server.mjs`);
+      const buf = await readBundle('server.mjs', runtime.server_url, runtime.server_sha256);
       verified.push({ file: 'server.mjs', sha256: runtime.server_sha256, buf });
     }
     if (runtime.client_url) {
       if (!runtime.client_sha256) throw new HttpError(400, `Для client_url плагина ${pluginId} требуется client_sha256`);
-      const buf = await downloadVerifiedBundle(runtime.client_url, runtime.client_sha256, `${pluginId}/client.mjs`);
+      const buf = await readBundle('client.mjs', runtime.client_url, runtime.client_sha256);
       verified.push({ file: 'client.mjs', sha256: runtime.client_sha256, buf });
     }
     const dirExisted = fs.existsSync(dir);
@@ -1101,18 +1110,6 @@ export class PluginRuntime {
       console.error(`[PLUGIN:${pluginId}] Ошибка проверки здоровья:`, err);
       return { status: 'bad', message: `Ошибка проверки здоровья: ${message}` };
     }
-  }
-
-  /** Восстанавливает файлы бандлов указанной версии из plugin_bundles (например, после отката версии) */
-  static materializeBundlesFromDb(pluginId: string, version: string, runtime: PluginRuntimeSpec): boolean {
-    let ok = true;
-    if (runtime.server_url && runtime.server_sha256) {
-      ok = restoreBundleFromDb(pluginId, version, 'server.mjs', runtime.server_sha256) && ok;
-    }
-    if (runtime.client_url && runtime.client_sha256) {
-      ok = restoreBundleFromDb(pluginId, version, 'client.mjs', runtime.client_sha256) && ok;
-    }
-    return ok;
   }
 
   /** Все зарегистрированные teardown-действия плагинов для локальной ноды; выполняются последовательно */

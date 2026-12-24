@@ -22,6 +22,7 @@ import { HttpError, readBodyLimited } from '../utils/http.js';
 import { outboundFetch } from '../utils/outbound-fetch.js';
 import { shellQuote } from '../utils/net.js';
 import { serviceAgent, serviceProvider } from './service-workers.js';
+import { removeDockerService, replaceDockerService } from './plugin-docker-ssh.js';
 import { SshService } from './ssh.service.js';
 import { ProvisionService, runExclusive } from './provision.service.js';
 import { EventService } from './event.service.js';
@@ -862,48 +863,20 @@ export class PluginService {
         throw new HttpError(500, 'Сохранённая версия плагина повреждена');
       }
 
-      const serverBundle = blobToBuffer(history.server_bundle);
-      const clientBundle = blobToBuffer(history.client_bundle);
-      const validHistoryBundle = (bundle: Buffer | null, sha256: string): boolean =>
-        bundle !== null && crypto.createHash('sha256').update(bundle).digest('hex') === sha256.toLowerCase();
-      if (manifest.runtime?.server_url && manifest.runtime.server_sha256 && !validHistoryBundle(serverBundle, manifest.runtime.server_sha256)) {
-        throw new HttpError(500, 'Сохранённый серверный бандл версии повреждён');
-      }
-      if (manifest.runtime?.client_url && manifest.runtime.client_sha256 && !validHistoryBundle(clientBundle, manifest.runtime.client_sha256)) {
-        throw new HttpError(500, 'Сохранённый клиентский бандл версии повреждён');
-      }
-      transaction(() => {
+      const persist = () => {
         db.prepare(`
           UPDATE installed_plugins
           SET version = ?, manifest_json = ?, enabled = 1, updated_at = ?
           WHERE id = ?
         `).run(targetVersion, history.manifest_json, new Date().toISOString(), pluginId);
-        db.prepare('DELETE FROM plugin_bundles WHERE plugin_id = ?').run(pluginId);
-        const insertBundle = db.prepare(`
-          INSERT INTO plugin_bundles (plugin_id, file, version, sha256, content)
-          VALUES (?, ?, ?, ?, ?)
-        `);
-        if (serverBundle && manifest.runtime?.server_sha256) {
-          insertBundle.run(pluginId, 'server.mjs', targetVersion, manifest.runtime.server_sha256, serverBundle);
-        }
-        if (clientBundle && manifest.runtime?.client_sha256) {
-          insertBundle.run(pluginId, 'client.mjs', targetVersion, manifest.runtime.client_sha256, clientBundle);
-        }
+      };
+      await PluginRuntime.installBundles(pluginId, targetVersion, manifest.runtime ?? {}, persist, {
+        sdk_version: manifest.sdk_version,
+        permissions: manifest.permissions,
+      }, {
+        'server.mjs': blobToBuffer(history.server_bundle),
+        'client.mjs': blobToBuffer(history.client_bundle),
       });
-
-      await PluginRuntime.unloadPlugin(pluginId);
-      if (manifest.runtime) {
-        const materialized = PluginRuntime.materializeBundlesFromDb(pluginId, targetVersion, manifest.runtime);
-        if (!materialized) {
-          throw new HttpError(500, 'Не удалось восстановить бандлы выбранной версии плагина');
-        }
-        if (manifest.runtime.server_url && manifest.runtime.server_sha256) {
-          await PluginRuntime.loadPlugin(pluginId, targetVersion, manifest.runtime, {
-            sdk_version: manifest.sdk_version,
-            permissions: manifest.permissions,
-          });
-        }
-      }
 
       EventService.log('info', 'plugin.rollback', `Плагин «${pluginId}» откачен на версию ${targetVersion}`);
       return this.getPlugin(pluginId);
@@ -1133,21 +1106,13 @@ export class PluginService {
           throw new HttpError(502, `Не удалось обновить образ «${spec.image}»: ${errText}`);
         }
       }
-      if (!agentResult && scriptContent !== null) {
-        const uploadCmd = `${sudo}mkdir -p ${shellQuote(hostDir)} && ${sudo}tee ${shellQuote(`${hostDir}/app.py`)} >/dev/null && ${sudo}chmod 644 ${shellQuote(`${hostDir}/app.py`)}`;
-        const up = await SshService.executeCommand(credentials, uploadCmd, { input: scriptContent, timeoutMs: 30_000 });
-        if (up.code !== 0) {
-          const errText = up.stderr.trim() || `код ${up.code}`;
-          throw new HttpError(502, `Не удалось загрузить скрипт «${plugin.name}»: ${errText}`);
-        }
-      }
-      const cmd = [
-        `${sudo}docker rm -f ${shellQuote(container)} >/dev/null 2>&1 || true`,
-        `${sudo}${runArgs.join(' ')}`,
-      ].join(' && ');
-      const res = agentResult ?? await SshService.executeCommand(credentials, cmd, { timeoutMs: 120_000 });
+      const res = agentResult ?? await SshService.executeCommand(credentials,
+        replaceDockerService(sudo, container, plugin.id, runArgs, scriptContent !== null ? hostDir : null),
+        { input: scriptContent ?? undefined, timeoutMs: 180_000 });
       if (res.code !== 0) {
-        const errText = agentResult ? `Исполнитель Docker завершился с кодом ${res.code}` : res.stderr.trim() || `код ${res.code}`;
+        const errText = agentResult ? `Исполнитель Docker завершился с кодом ${res.code}`
+          : res.code === 42 ? 'Не удалось восстановить прежнее состояние. Проверьте контейнер на сервере.'
+          : res.stderr.trim() || `код ${res.code}`;
         db.prepare(`
           INSERT INTO server_plugin_instances (server_id, plugin_id, container_name, config_json, status, last_error, updated_at)
           VALUES (?, ?, ?, ?, 'error', ?, datetime('now'))
@@ -1156,17 +1121,21 @@ export class PluginService {
         throw new HttpError(502, `Не удалось запустить «${plugin.name}»: ${errText}`);
       }
 
+      const warning = res.stdout.trim().split('\n').includes('cleanup-pending')
+        ? 'Сервис запущен, но не удалось удалить предыдущий контейнер или его файлы. Проверьте сервер.'
+        : null;
       db.prepare(`
         INSERT INTO server_plugin_instances (server_id, plugin_id, container_name, config_json, published_port, status, last_error, updated_at)
-        VALUES (?, ?, ?, ?, ?, 'running', NULL, datetime('now'))
+        VALUES (?, ?, ?, ?, ?, 'running', ?, datetime('now'))
         ON CONFLICT(server_id, plugin_id) DO UPDATE SET
           container_name = excluded.container_name,
           config_json = excluded.config_json,
           published_port = excluded.published_port,
           status = 'running',
-          last_error = NULL,
+          last_error = excluded.last_error,
           updated_at = excluded.updated_at
-      `).run(serverId, plugin.id, container, writeInstanceConfig(instanceConfig), publishedPort);
+      `).run(serverId, plugin.id, container, writeInstanceConfig(instanceConfig), publishedPort, warning);
+      if (warning) EventService.log('warning', 'server.plugin.cleanup', `${plugin.name}: ${warning}`, { kind: 'server', id: serverId });
     });
 
     EventService.log(
@@ -1287,12 +1256,9 @@ export class PluginService {
       const sudo = SshService.sudo(credentials);
 
       await runExclusive(serverId, async () => {
-        const cleanup = hostDir
-          ? `${sudo}docker rm -f ${shellQuote(container)} >/dev/null 2>&1 || true; ${sudo}rm -rf ${shellQuote(hostDir)}`
-          : `${sudo}docker rm -f ${shellQuote(container)} >/dev/null 2>&1 || true`;
-        const result = await serviceAgent(pluginId).run(server, 'remove', {});
-        if (result?.code) throw new HttpError(502, 'Агент не смог удалить контейнер');
-        if (!result) await SshService.executeCommand(credentials, cleanup, { timeoutMs: 30_000 });
+        const result = await serviceAgent(pluginId).run(server, 'remove', {}) ??
+          await SshService.executeCommand(credentials, removeDockerService(sudo, container, pluginId, hostDir), { timeoutMs: 30_000 });
+        if (result.code !== 0) throw new HttpError(502, 'Не удалось удалить сервис. Проверьте Docker и файлы на сервере.');
         db.prepare('DELETE FROM server_plugin_instances WHERE server_id = ? AND plugin_id = ?').run(serverId, pluginId);
       });
 

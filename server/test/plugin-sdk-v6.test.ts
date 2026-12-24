@@ -22,6 +22,9 @@ const RUNTIME_IDS = [
   'sdk6-tasks',
   'sdk6-lifecycle',
   'sdk6-history',
+  'sdk6-register',
+  'sdk6-write',
+  'sdk6-database',
 ];
 
 function sha256(text: string): string {
@@ -383,6 +386,41 @@ describe('Plugin SDK v6: зависимости плагинов', () => {
 });
 
 describe('Plugin SDK v6: история версий и откат', () => {
+  it.each(['register', 'write', 'database'])('сохраняет рабочую версию при ошибке отката: %s', async failure => {
+    const id = `sdk6-${failure}`;
+    const active = `export function register(ctx) { ctx.router.get('/ping', (_,res) => res.json({active:true})); }`;
+    const target = `export function register() { ${failure === 'register' ? 'throw Error("registration failed")' : ''} }`;
+    const manifest = (version: string, code: string) => JSON.stringify(runtimeManifest(id, 6, {
+      version, runtime: { server_url: 'https://example.com/server.mjs', server_sha256: sha256(code) },
+    }));
+    db.prepare("INSERT INTO installed_plugins(id,repo_id,version,manifest_json) VALUES (?,'official','2.0.0',?)")
+      .run(id, manifest('2.0.0', active));
+    db.prepare("INSERT INTO plugin_bundles(plugin_id,file,version,sha256,content) VALUES (?,'server.mjs','2.0.0',?,?)")
+      .run(id, sha256(active), Buffer.from(active));
+    db.prepare("INSERT INTO plugin_version_history(plugin_id,version,manifest_json,server_bundle) VALUES (?,'1.0.0',?,?)")
+      .run(id, manifest('1.0.0', target), Buffer.from(target));
+    await loadRuntime(id, active, {}, '2.0.0');
+    if (failure === 'write') {
+      const write = fs.writeFileSync;
+      vi.spyOn(fs, 'writeFileSync').mockImplementation((file, data, options) => {
+        if (String(file).includes(path.join(id, '1.0.0', 'server.mjs'))) throw new Error('test disk full');
+        return write(file, data, options);
+      });
+    }
+    if (failure === 'database') db.exec(`CREATE TEMP TRIGGER fail_rollback BEFORE UPDATE ON installed_plugins
+      BEGIN SELECT RAISE(ABORT, 'failed write'); END`);
+    try {
+      const result = await admin.api(`/api/plugins/${id}/rollback`, 'POST', { version: '1.0.0' });
+      expect(result.status).toBe(500);
+      expect(db.prepare('SELECT version FROM installed_plugins WHERE id=?').get(id)?.version).toBe('2.0.0');
+      expect(db.prepare('SELECT sha256 FROM plugin_bundles WHERE plugin_id=?').get(id)?.sha256).toBe(sha256(active));
+      expect((await admin.api(`/api/p/${id}/ping`)).body).toEqual({ active: true });
+      expect(fs.readFileSync(path.join(pluginsDir, id, '2.0.0', 'server.mjs'), 'utf8')).toBe(active);
+    } finally {
+      db.exec('DROP TRIGGER IF EXISTS fail_rollback');
+    }
+  });
+
   it('сохраняет прежнюю версию при обновлении, откатывает бандл без сети и хранит не более пяти версий', async () => {
     const codeFor = (version: string) => `export function register(ctx) {
   ctx.router.get('/ping', (_req, res) => res.json({ version: ${JSON.stringify(version)} }));

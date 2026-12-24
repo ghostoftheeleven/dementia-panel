@@ -287,8 +287,13 @@ it('передаёт операции восьми исполнителей на
     if (id === 'privatebin' || id === 'librespeed') {
       const port = id === 'privatebin' ? 18100 : 18200;
       expect(await exchange(id,'install',() => PluginService.installOnServer(serverId,id,{HOST_PORT:port}))).toEqual({port,image});
-      await exchange(id,'apply',() => PluginService.installOnServer(serverId,id,{HOST_PORT:port+1}));
+      await exchange(id,'apply',() => PluginService.installOnServer(serverId,id,{HOST_PORT:port+1}), 'cleanup-pending\n');
+      expect(PluginService.listServerPlugins(serverId).find(item => item.plugin_id === id)).toMatchObject({
+        status:'running', published_port:port+1, last_error:expect.stringContaining('предыдущий контейнер'),
+      });
+      expect(getUsedPortsForServer(node).map(item => item.port)).not.toContain(port);
       expect(await exchange(id,'update',() => PluginService.updateOnServer(serverId,id))).toEqual({port:port+1,image});
+      expect(PluginService.listServerPlugins(serverId).find(item => item.plugin_id === id)?.last_error).toBeNull();
       expect(getUsedPortsForServer(node)).toContainEqual({port:port+1,protocol:'tcp',owner:'плагин «'+id+'»'});
       await exchange(id,'inspect',() => PluginService.checkOnServer(serverId,id),'running');
       await exchange(id,'apply',() => PluginService.restartOnServer(serverId,id));
